@@ -1,89 +1,245 @@
-// The projects pane, for now: the tree of folders and projects.
-// Clicking a project selects it for every pane.
+// The projects pane: the tree of folders and projects, and the search
+// over it. Narrow by design: one line per row.
 import { RequestError, events, hasToken, request } from "./lib/bench.js";
+import {
+  ancestors,
+  changedPaths,
+  folderPaths,
+  hitRows,
+  step,
+  visibleRows,
+} from "./lib/tree.js";
 
 const root = document.getElementById("page");
+const search = root.querySelector("[data-search]");
 const list = root.querySelector("[data-list]");
-const current = root.querySelector("[data-project]");
 const state = root.querySelector("[data-state]");
 const versions = root.querySelector("[data-versions]");
-let selected = null;
 
-function mark() {
-  current.textContent = selected ?? "No project selected";
-  current.classList.toggle("none", selected === null);
-  for (const button of list.querySelectorAll("button")) {
-    button.setAttribute("aria-current", String(button.dataset.name === selected));
-  }
+// Where the closed folders are remembered: with the backend, so they
+// outlast the page and the port it was served from.
+const REMEMBERED = "/api/ui/projects-pane";
+
+let tree = [];
+let closed = new Set();
+let selected = null;
+let changed = new Set();
+// The search results while there is a query, else null.
+let hits = null;
+let rows = [];
+// The path of the row the keyboard is on.
+let active = null;
+let asked = 0;
+
+function activeIndex() {
+  return rows.findIndex((row) => row.path === active);
 }
 
-// One row per folder and project, indented by depth.
-function rows(nodes, depth = 0) {
-  return nodes.flatMap((node) => {
-    const item = document.createElement("li");
-    item.style.paddingLeft = `${depth * 0.9}rem`;
-    if (node.kind === "project") {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.name = node.path;
-      button.textContent = node.name;
-      button.addEventListener("click", () => select(node.path));
-      item.append(button);
-    } else {
-      item.className = "folder";
-      item.textContent = node.name;
-    }
-    return [item, ...rows(node.children ?? [], depth + 1)];
-  });
+function draw() {
+  rows = hits === null ? visibleRows(tree, closed) : hitRows(hits);
+  if (activeIndex() < 0) {
+    const first = hits === null ? rows.find((row) => row.path === selected) : undefined;
+    active = (first ?? rows[0])?.path ?? null;
+  }
+  list.replaceChildren(
+    ...rows.map((row, index) => {
+      const item = document.createElement("li");
+      item.id = `row-${index}`;
+      item.setAttribute("role", "treeitem");
+      item.setAttribute("aria-level", String(row.depth + 1));
+      item.dataset.path = row.path;
+      item.dataset.kind = row.kind;
+      item.style.paddingLeft = `${0.35 + row.depth * 0.8}rem`;
+      item.title = row.excerpt ? `${row.path}\n${row.excerpt}` : row.path;
+      if (row.kind === "folder") item.setAttribute("aria-expanded", String(row.open));
+      if (row.path === selected) item.setAttribute("aria-current", "true");
+      if (row.path === active) item.classList.add("active");
+
+      const twist = document.createElement("span");
+      twist.className = "twist";
+      twist.textContent = row.kind === "folder" ? (row.open ? "▾" : "▸") : "";
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = row.name;
+      // Search results are a flat list: nothing to open or close.
+      if (hits === null) item.append(twist);
+      item.append(name);
+      if (row.where) {
+        const where = document.createElement("span");
+        where.className = "where";
+        where.textContent = row.where;
+        item.append(where);
+      }
+      if (changed.has(row.path)) {
+        const dot = document.createElement("span");
+        dot.className = "changed";
+        dot.textContent = "●";
+        dot.title = "Has changes that are not committed";
+        dot.setAttribute("aria-label", "has changes that are not committed");
+        item.append(dot);
+      }
+      return item;
+    }),
+  );
+  const at = activeIndex();
+  if (at < 0) list.removeAttribute("aria-activedescendant");
+  else list.setAttribute("aria-activedescendant", `row-${at}`);
+
+  if (hits !== null && rows.length === 0) state.textContent = "Nothing found.";
+  else if (hits === null && tree.length === 0) state.textContent = "No projects yet.";
+  else state.textContent = "";
+}
+
+function activate(path) {
+  active = path;
+  draw();
+  list.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+}
+
+function toggle(path) {
+  if (closed.has(path)) closed.delete(path);
+  else closed.add(path);
+  activate(path);
+  // Folders that are gone are forgotten as they are saved.
+  const there = new Set(folderPaths(tree));
+  const kept = [...closed].filter((folder) => there.has(folder)).sort();
+  request(REMEMBERED, { closed: kept }).catch(() => {});
+}
+
+function fail(error) {
+  state.textContent = error instanceof RequestError ? error.message : String(error);
+}
+
+function choose(row) {
+  if (row.kind === "folder") toggle(row.path);
+  else request("/api/project/select", { project: row.path }).catch(fail);
 }
 
 async function refresh() {
-  const { tree } = await request("/api/projects");
-  list.replaceChildren(...rows(tree));
-  state.textContent = tree.length === 0 ? "No projects yet." : "";
-  mark();
+  tree = (await request("/api/projects")).tree;
+  draw();
+  // A project that was renamed or deleted leaves the results as well.
+  if (hits !== null) find(search.value);
 }
 
-// The branch and, when a remote is set, how far ahead and behind it is.
+// The branch and, when it is on a remote, how far ahead and behind it is;
+// and which projects have changes that are not committed.
 async function refreshVersions() {
   const status = await request("/api/versions");
+  changed = changedPaths(status.changes);
   const parts = [status.branch];
   if (status.distance) parts.push(`↑${status.distance.ahead} ↓${status.distance.behind}`);
   else if (status.remote) parts.push("not pushed yet");
-  if (status.changes.length > 0) parts.push(`${status.changes.length} changed`);
+  if (status.changes.length > 0) parts.push(`● ${status.changes.length} changed`);
   versions.textContent = parts.join("  ");
+  versions.title = "Branch, commits ahead of and behind the remote, uncommitted changes";
+  draw();
 }
 
-async function select(name) {
+// Results replace the tree while there is a query.
+async function find(query) {
+  const mine = ++asked;
+  if (query.trim() === "") {
+    hits = null;
+    draw();
+    return;
+  }
   try {
-    await request("/api/project/select", { project: name });
+    const found = await request(`/api/search?q=${encodeURIComponent(query)}`);
+    // A slower answer to an earlier query is dropped.
+    if (mine !== asked) return;
+    hits = found.hits;
+    active = null;
+    draw();
   } catch (error) {
-    state.textContent = error instanceof RequestError ? error.message : String(error);
+    if (mine === asked) fail(error);
   }
 }
+
+function selectionChanged(project) {
+  selected = project;
+  // Shown where it is: the folders above it open. They are not saved as
+  // open, so closing them again is remembered.
+  if (project !== null) for (const folder of ancestors(project)) closed.delete(folder);
+  if (hits === null && project !== null) activate(project);
+  else draw();
+}
+
+let waiting;
+search.addEventListener("input", () => {
+  clearTimeout(waiting);
+  waiting = setTimeout(() => find(search.value), 80);
+});
+
+list.addEventListener("click", (event) => {
+  const item = event.target.closest("[role=treeitem]");
+  if (!item) return;
+  const row = rows.find((candidate) => candidate.path === item.dataset.path);
+  if (!row) return;
+  active = row.path;
+  choose(row);
+  draw();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const typing = document.activeElement === search;
+  if (event.key === "/" && !typing) {
+    event.preventDefault();
+    search.focus();
+    search.select();
+    return;
+  }
+  if (event.key === "Escape") {
+    clearTimeout(waiting);
+    search.value = "";
+    find("");
+    list.focus();
+    return;
+  }
+  if (event.key === "Enter") {
+    const row = rows[activeIndex()];
+    if (row) {
+      event.preventDefault();
+      choose(row);
+    }
+    return;
+  }
+  // In the search field, left, right, Home and End belong to the text.
+  const moves = typing
+    ? ["ArrowDown", "ArrowUp"]
+    : ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"];
+  if (!moves.includes(event.key)) return;
+  event.preventDefault();
+  const moved = step(rows, activeIndex(), event.key);
+  if (moved.toggle !== undefined) toggle(moved.toggle);
+  else if (moved.index >= 0) activate(rows[moved.index].path);
+});
 
 if (!hasToken()) {
   state.textContent = "Opened without a token. Run `daudio up`.";
 } else {
   const reload = () => {
-    refresh().catch((error) => {
-      state.textContent = error.message;
-    });
+    refresh().catch(fail);
     refreshVersions().catch(() => {
       versions.textContent = "";
     });
   };
+  const remembered = request(REMEMBERED)
+    .then((answer) => {
+      closed = new Set(answer.value?.closed ?? []);
+    })
+    .catch(() => {});
   events(
     (event) => {
       if (event.type === "hello" || event.type === "project.selected") {
-        selected = event.data.project ?? null;
-        mark();
+        remembered.then(() => selectionChanged(event.data.project ?? null));
       } else if (event.type === "projects.changed" || event.type === "versions.changed") {
         reload();
       }
     },
     (connected) => {
-      if (connected) reload();
+      if (connected) remembered.then(reload);
       else state.textContent = "Waiting for the backend…";
     },
   );

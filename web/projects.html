@@ -7,14 +7,18 @@
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
-    <main id="page">
-      <header>
-        <h1>Projects</h1>
-        <p class="project" data-project></p>
-      </header>
-      <ul class="projects" data-list></ul>
-      <p class="state" data-state></p>
+  <body class="pane">
+    <main id="page" class="tree-pane">
+      <input
+        type="search"
+        data-search
+        placeholder="Search  /"
+        aria-label="Search projects by name, notes and parts"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <ul class="tree" data-list role="tree" tabindex="0" aria-label="Projects"></ul>
+      <p class="state" data-state role="status"></p>
       <p class="versions" data-versions></p>
     </main>
     <script type="module" src="projects.js"></script>

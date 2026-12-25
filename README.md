@@ -83,3 +83,17 @@ A development build (`cargo run -p daudio-cli -- serve`) serves the pages from t
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+## The projects pane
+
+The narrow pane on the left is the tree of folders and projects, one line each. The selected project is highlighted; `●` marks a project with changes that are not committed, and the folders it is in. The last line is the branch and how far it is ahead of (`↑`) and behind (`↓`) its remote.
+
+| Key | Does |
+| --- | --- |
+| `↑` `↓` `Home` `End` | move |
+| `→` `←` | open or close a folder, or step into or out of it |
+| `Enter` | select the project, or open or close the folder |
+| `/` | search by name, notes and parts; the results replace the tree |
+| `Esc` | leave the search |
+
+Which folders are closed is remembered in the projects repository's `.cache/`.

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -26,6 +26,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/projects/op", post(project_op))
         .route("/api/project/select", post(select_project))
         .route("/api/search", get(search))
+        .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
         .route("/api/versions", get(versions))
         .route("/api/versions/refresh", post(versions_refresh))
         .route("/api/shutdown", post(shutdown))
@@ -151,6 +152,64 @@ async fn search(
             )
         })?;
     Ok(Json(json!({ "hits": hits })))
+}
+
+/// What a pane remembers between runs, such as which folders are closed:
+/// one small JSON value per key, in the repository's `.cache/`, which is
+/// not versioned. Nothing depends on it being there.
+fn ui_file(shared: &Shared, key: &str) -> Result<std::path::PathBuf, Response> {
+    let plain = !key.is_empty()
+        && key.len() <= 40
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !plain {
+        return Err(refuse(
+            StatusCode::BAD_REQUEST,
+            "bad_key",
+            "a key is lower-case letters, digits and `-`",
+        ));
+    }
+    let directory = shared.store.repository().cache_dir().join("ui");
+    Ok(directory.join(format!("{key}.json")))
+}
+
+async fn ui_state(
+    State(shared): State<Arc<Shared>>,
+    Path(key): Path<String>,
+) -> Result<Json<Value>, Response> {
+    let file = ui_file(&shared, &key)?;
+    let value = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    Ok(Json(json!({ "value": value })))
+}
+
+async fn set_ui_state(
+    State(shared): State<Arc<Shared>>,
+    Path(key): Path<String>,
+    Json(value): Json<Value>,
+) -> Result<Json<Value>, Response> {
+    let file = ui_file(&shared, &key)?;
+    let text = value.to_string();
+    if text.len() > 64 * 1024 {
+        return Err(refuse(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+            "a pane remembers at most 64 KiB",
+        ));
+    }
+    let write = || -> std::io::Result<()> {
+        let directory = file.parent().expect("in a directory");
+        std::fs::create_dir_all(directory)?;
+        // Whole or not at all: written beside it, then moved over it.
+        let partial = file.with_extension("json.partial");
+        std::fs::write(&partial, &text)?;
+        std::fs::rename(&partial, &file)
+    };
+    write().map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &error.to_string()))?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// The branch, the remote and how far apart they are, and what changed
