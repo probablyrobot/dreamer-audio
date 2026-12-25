@@ -33,6 +33,10 @@ pub enum Event {
     /// with it.
     #[serde(rename = "results.changed")]
     ResultsChanged { project: ProjectPath },
+    /// The parts catalogue changed: a part was added, edited or removed.
+    /// Ask for the parts again.
+    #[serde(rename = "parts.changed")]
+    PartsChanged,
     /// Someone points at a piece of the selected project's circuit: the
     /// canvas brings it into view. `key` is a scene key, `component:Q3`.
     #[serde(rename = "circuit.show")]

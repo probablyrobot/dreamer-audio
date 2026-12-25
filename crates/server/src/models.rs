@@ -7,7 +7,7 @@
 
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use daudio_core::ProjectPath;
 use daudio_core::analysis::{Analysis, Kind};
@@ -1025,6 +1025,50 @@ pub fn kept_text(model: &Model) -> String {
     text
 }
 
+/// Where something taken out of the database is kept: a file in this
+/// directory of the trash, which is made, named for the thing. A name is
+/// whatever the database held, so only what a file's name can safely be
+/// is kept of it, and the file is in that directory or is not written.
+pub(crate) fn trash_file(
+    trash: &Path,
+    name: &str,
+    what: &str,
+    extension: &str,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(trash).map_err(|error| error.to_string())?;
+    let mut stem: String = name
+        .chars()
+        .map(|c| match c {
+            c if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+') => c,
+            '.' => '.',
+            _ => '_',
+        })
+        .take(64)
+        .collect();
+    if stem.is_empty() || stem.starts_with('.') {
+        stem.insert_str(0, what);
+    }
+    let inside = |file: &Path| {
+        file.parent() == Some(trash)
+            && file.file_name().is_some_and(|name| {
+                Path::new(name).components().count() == 1 && name != ".." && name != "."
+            })
+    };
+    let mut file = trash.join(format!("{stem}.{extension}"));
+    let mut count = 1;
+    while file.exists() {
+        count += 1;
+        file = trash.join(format!("{stem}-{count}.{extension}"));
+    }
+    if !inside(&file) {
+        return Err(format!(
+            "{} would not be in the trash; nothing was removed",
+            file.display()
+        ));
+    }
+    Ok(file)
+}
+
 /// Takes an imported model out of the library. Its text goes to the
 /// repository's trash first.
 pub fn remove(
@@ -1067,42 +1111,13 @@ pub fn remove(
     else {
         return Err(refused(format!("there is no imported model named {name}")));
     };
-    let trash = repository.trash_dir().join("models");
-    fs::create_dir_all(&trash).map_err(|error| io(&error))?;
-    // The file is named for the model, and a name is whatever the
-    // database holds: only what a file's name can safely be is kept of
-    // it, so that the file is in the trash and nowhere else.
-    let mut stem: String = model
-        .name
-        .chars()
-        .map(|c| match c {
-            c if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+') => c,
-            '.' => '.',
-            _ => '_',
-        })
-        .take(64)
-        .collect();
-    if stem.is_empty() || stem.starts_with('.') {
-        stem.insert_str(0, "model");
-    }
-    let inside = |file: &Path| {
-        file.parent() == Some(trash.as_path())
-            && file.file_name().is_some_and(|name| {
-                Path::new(name).components().count() == 1 && name != ".." && name != "."
-            })
-    };
-    let mut file = trash.join(format!("{stem}.lib"));
-    let mut count = 1;
-    while file.exists() {
-        count += 1;
-        file = trash.join(format!("{stem}-{count}.lib"));
-    }
-    if !inside(&file) {
-        return Err(io(&format!(
-            "{} would not be in the trash; nothing was removed",
-            file.display()
-        )));
-    }
+    let file = trash_file(
+        &repository.trash_dir().join("models"),
+        &model.name,
+        "model",
+        "lib",
+    )
+    .map_err(|problem| io(&problem))?;
     fs::write(&file, kept_text(model)).map_err(|error| io(&error))?;
     database
         .remove_model(&model.name)

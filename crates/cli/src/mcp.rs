@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::circuit;
 use crate::models;
+use crate::parts;
 use crate::projects::{Backend, backend, without_status};
 use crate::sim;
 
@@ -259,6 +260,122 @@ pub fn tools() -> Value {
                 "type": "object",
                 "properties": { "name": { "type": "string" } },
                 "required": ["name"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "parts_search",
+            "description": format!("Find real parts in the catalogue: by words, by kind, and \
+                by what their parameters are. {}", parts::ASKING),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description":
+                        "Words that must all be in its id, number, maker, model, notes or an \
+                         alternate." },
+                    "kind": { "type": "string", "description":
+                        "Only this kind of component: resistor, capacitor, npn, opamp, ..." },
+                    "where": { "type": "array", "items": { "type": "string" }, "description":
+                        "Conditions on its parameters: [\"voltage>=400\", \"tolerance<=5%\"]." },
+                    "value": { "type": "string", "description":
+                        "A value it must be made in: 4.7k, 100n." },
+                    "model": { "type": "string", "description":
+                        "Only the parts this model simulates." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "parts_show",
+            "description": "Everything known of a part: its maker and number, its parameters, \
+                its model, its datasheet, the parts that can stand in for it, and where the \
+                record came from.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "parts_add",
+            "description": format!("Add a part to the catalogue. Needs the backend. {}",
+                parts::about()),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description":
+                        "What to call it here: the part number where that is enough." },
+                    "kind": { "type": "string", "description":
+                        "The kind of component it is: resistor, capacitor, npn, ..." },
+                    "manufacturer": { "type": "string", "description":
+                        "Who makes it; `any` for a class that many do." },
+                    "number": { "type": "string", "description":
+                        "The maker's number for it, as one orders it." },
+                    "datasheet": { "type": "string", "description":
+                        "The address of its datasheet." },
+                    "model": { "type": "string", "description":
+                        "The SPICE model that simulates it (models_list)." },
+                    "notes": { "type": "string", "description":
+                        "What else is worth knowing, in a line." },
+                    "source": { "type": "string", "description":
+                        "Where the record came from: the datasheet, a distributor's page, a \
+                         measurement." },
+                    "params": { "type": "object", "additionalProperties": { "type": "string" },
+                        "description": "Its parameters and their values: {\"voltage\": \
+                         \"400\", \"package\": \"TO-92\"}." },
+                    "alternates": { "type": "array", "items": { "type": "string" },
+                        "description": "The ids of parts that can stand in for it, and it for \
+                         them." },
+                },
+                "required": ["id", "kind"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "parts_edit",
+            "description": "Change what is said of a part. Only what is given changes; an \
+                empty text takes a field away. Needs the backend. Parameters are as parts_add \
+                describes them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "manufacturer": { "type": "string", "description":
+                        "Who makes it; `any` for a class that many do." },
+                    "number": { "type": "string", "description":
+                        "The maker's number for it, as one orders it." },
+                    "datasheet": { "type": "string", "description":
+                        "The address of its datasheet." },
+                    "model": { "type": "string", "description":
+                        "The SPICE model that simulates it (models_list)." },
+                    "notes": { "type": "string", "description":
+                        "What else is worth knowing, in a line." },
+                    "source": { "type": "string", "description":
+                        "Where the record came from: the datasheet, a distributor's page, a \
+                         measurement." },
+                    "set": { "type": "object", "additionalProperties": { "type": "string" },
+                        "description": "Parameters to give a value: {\"voltage\": \"630\"}." },
+                    "unset": { "type": "array", "items": { "type": "string" }, "description":
+                        "Parameters to take away." },
+                    "alternates": { "type": "array", "items": { "type": "string" },
+                        "description": "Parts that can stand in for it." },
+                    "no_alternates": { "type": "array", "items": { "type": "string" },
+                        "description": "Parts that cannot after all." },
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "parts_remove",
+            "description": "Take a part out of the catalogue. Its record goes to the projects \
+                repository's trash. Needs the backend.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"],
                 "additionalProperties": false,
             },
         },
@@ -592,6 +709,38 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     "removed {}; its text is in the trash (.trash/models)\n",
                     removed.name
                 )
+            }
+            "parts_search" => {
+                let query: daudio_core::parts::Query = serde_json::from_value(arguments.clone())
+                    .map_err(|error| format!("that is not a search for parts: {error}"))?;
+                parts::list_text(&parts::searched(projects, &query)?)
+            }
+            "parts_show" => {
+                let id = arguments["id"].as_str().ok_or("`id` is missing")?;
+                parts::shown(projects, id)?.text()
+            }
+            "parts_add" => {
+                let part: daudio_core::parts::Part = serde_json::from_value(arguments.clone())
+                    .map_err(|error| format!("that is not a part's record: {error}"))?;
+                parts::added_text(&parts::add(projects, &part).await?)
+            }
+            "parts_edit" => {
+                let id = arguments["id"].as_str().ok_or("`id` is missing")?;
+                let mut rest = arguments.clone();
+                if let Some(fields) = rest.as_object_mut() {
+                    fields.remove("id");
+                }
+                let change: daudio_core::parts::Change = serde_json::from_value(rest)
+                    .map_err(|error| format!("that is not a change to a part: {error}"))?;
+                if change.is_empty() {
+                    return Err("nothing to change was given".into());
+                }
+                let (part, changed) = parts::edit(projects, id, &change).await?;
+                parts::edited_text(&part, changed)
+            }
+            "parts_remove" => {
+                let id = arguments["id"].as_str().ok_or("`id` is missing")?;
+                parts::removed_text(&parts::remove(projects, id).await?)
             }
             "circuit_kinds" => circuit::kinds_text(),
             "circuit_edit" => {

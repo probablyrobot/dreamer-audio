@@ -179,11 +179,22 @@ fn the_dump_is_text_and_the_same_for_the_same_rows() {
     let one = Database::open(&dir.path().join("one.sqlite")).unwrap();
     let empty = one.dump().unwrap();
     assert!(
-        empty.starts_with("-- dreamer-audio database, schema 2\n"),
+        empty.starts_with("-- dreamer-audio database, schema 3\n"),
         "{empty}"
     );
     assert!(empty.contains("CREATE TABLE indexed_project"), "{empty}");
-    assert!(!empty.contains("INSERT"), "{empty}");
+    // A new database holds nothing but the seed of parts.
+    assert!(
+        empty
+            .lines()
+            .filter(|line| line.starts_with("INSERT"))
+            .all(|line| line.starts_with("INSERT INTO \"part")),
+        "{empty}"
+    );
+    assert!(
+        empty.contains("\nINSERT INTO \"part_param\" VALUES('TL072', 'supply_max', '36');\n"),
+        "{empty}"
+    );
     // FTS5's internal tables are not shown.
     assert!(!empty.contains("search_data"), "{empty}");
 
@@ -200,7 +211,7 @@ fn the_dump_is_text_and_the_same_for_the_same_rows() {
 
     let rows: Vec<&str> = dump
         .lines()
-        .filter(|line| line.starts_with("INSERT"))
+        .filter(|line| line.starts_with("INSERT") && !line.starts_with("INSERT INTO \"part"))
         .collect();
     assert_eq!(rows.len(), 6);
     assert!(rows[0].starts_with("INSERT INTO \"indexed_project\" VALUES('amps/5F2-A', '"));

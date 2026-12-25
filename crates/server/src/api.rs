@@ -40,6 +40,11 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/models", get(models_list))
         .route("/api/models/import", post(models_import))
         .route("/api/models/remove", post(models_remove))
+        .route("/api/parts", get(parts_list))
+        .route("/api/parts/search", post(parts_search))
+        .route("/api/parts/add", post(parts_add))
+        .route("/api/parts/edit", post(parts_edit))
+        .route("/api/parts/remove", post(parts_remove))
         .route("/api/search", get(search))
         .route("/api/symbols", get(symbols))
         .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
@@ -550,6 +555,91 @@ async fn models_remove(
     let mut database = shared.database.lock().expect("database lock");
     let removed = crate::models::remove(&mut database, shared.store.repository(), &body.name)
         .map_err(|error| import_error(&error))?;
+    Ok(Json(json!({ "removed": removed })))
+}
+
+fn part_error(error: &crate::parts::PartError) -> Response {
+    use crate::parts::PartError;
+    let status = match error {
+        PartError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        PartError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    refuse(status, error.code(), &error.to_string())
+}
+
+/// Every part of the catalogue.
+async fn parts_list(State(shared): State<Arc<Shared>>) -> Result<Json<Value>, Response> {
+    let database = shared.database.lock().expect("database lock");
+    let parts = crate::parts::all(&database).map_err(|error| part_error(&error))?;
+    Ok(Json(json!({ "parts": parts })))
+}
+
+/// The parts a search finds.
+async fn parts_search(
+    State(shared): State<Arc<Shared>>,
+    Json(query): Json<daudio_core::parts::Query>,
+) -> Result<Json<Value>, Response> {
+    let database = shared.database.lock().expect("database lock");
+    let parts = crate::parts::all(&database).map_err(|error| part_error(&error))?;
+    let found = crate::parts::search(&parts, &query).map_err(|error| part_error(&error))?;
+    Ok(Json(json!({ "parts": found })))
+}
+
+/// Adds a part to the catalogue.
+async fn parts_add(
+    State(shared): State<Arc<Shared>>,
+    Json(part): Json<daudio_core::parts::Part>,
+) -> Result<Json<Value>, Response> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let added = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::parts::add(&mut database, part, &today).map_err(|error| part_error(&error))?
+    };
+    shared.emit(Event::PartsChanged);
+    Ok(Json(json!({ "part": added })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartEdit {
+    id: String,
+    #[serde(default)]
+    change: daudio_core::parts::Change,
+}
+
+/// Changes a part of the catalogue.
+async fn parts_edit(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<PartEdit>,
+) -> Result<Json<Value>, Response> {
+    let (part, changed) = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::parts::edit(&mut database, &body.id, &body.change)
+            .map_err(|error| part_error(&error))?
+    };
+    if changed {
+        shared.emit(Event::PartsChanged);
+    }
+    Ok(Json(json!({ "part": part, "changed": changed })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartId {
+    id: String,
+}
+
+/// Takes a part out of the catalogue; its record goes to the trash.
+async fn parts_remove(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<PartId>,
+) -> Result<Json<Value>, Response> {
+    let removed = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::parts::remove(&mut database, shared.store.repository(), &body.id)
+            .map_err(|error| part_error(&error))?
+    };
+    shared.emit(Event::PartsChanged);
     Ok(Json(json!({ "removed": removed })))
 }
 

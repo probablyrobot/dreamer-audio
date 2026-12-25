@@ -6,6 +6,7 @@ mod event;
 pub mod layout;
 pub mod models;
 pub mod netlist;
+pub mod parts;
 mod project;
 pub mod results;
 pub mod scene;

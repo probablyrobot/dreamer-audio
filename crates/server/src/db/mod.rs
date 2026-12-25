@@ -8,6 +8,7 @@
 
 mod dump;
 mod models;
+mod parts;
 mod search;
 
 use std::fmt;
@@ -20,10 +21,16 @@ pub use search::{Hit, SearchSource};
 /// The migrations, in order. Migration `n` (from 1) takes the schema from
 /// version `n - 1` to `n`; the version is SQLite's `user_version`. Never
 /// change one that has shipped: add another.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     include_str!("migrations/0001-search.sql"),
     include_str!("migrations/0002-models.sql"),
+    include_str!("migrations/0003-parts.sql"),
 ];
+
+/// The schema version that brought the parts catalogue. A database that
+/// comes to it from below is given the seed, once: after that its parts
+/// are the user's, and one they removed stays removed.
+const PARTS_SINCE: u32 = 3;
 
 /// `dAud`, in the file's header: this is a dreamer-audio database.
 const APPLICATION_ID: i32 = 0x6441_7564;
@@ -91,6 +98,9 @@ impl Database {
             }
             for migration in &MIGRATIONS[version as usize..] {
                 transaction.execute_batch(migration)?;
+            }
+            if version < PARTS_SINCE {
+                parts::seed_into(&transaction)?;
             }
             transaction.pragma_update(None, "user_version", Self::SCHEMA)?;
             transaction.commit()?;

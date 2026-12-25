@@ -15,6 +15,7 @@ pub enum Unit {
     Ampere,
     Hertz,
     Second,
+    Watt,
 }
 
 impl Unit {
@@ -28,6 +29,7 @@ impl Unit {
             Self::Ampere => "current",
             Self::Hertz => "frequency",
             Self::Second => "time",
+            Self::Watt => "power",
         }
     }
 
@@ -41,6 +43,7 @@ impl Unit {
             Self::Ampere => "1m, 0.5 or 10u",
             Self::Hertz => "1k, 440 or 20kHz",
             Self::Second => "20m, 1 or 500us",
+            Self::Watt => "0.25, 500m or 5",
         }
     }
 
@@ -53,6 +56,7 @@ impl Unit {
             Self::Ampere => &["A"],
             Self::Hertz => &["Hz"],
             Self::Second => &["s"],
+            Self::Watt => &["W"],
         }
     }
 }
