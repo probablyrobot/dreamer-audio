@@ -154,6 +154,84 @@ async fn a_restart_keeps_the_port_and_changes_the_token() {
 }
 
 #[tokio::test]
+async fn the_selected_project_is_remembered_across_a_restart() {
+    use daudio_core::ProjectPath;
+    use daudio_server::projects::Start;
+    let bench = Bench::new();
+    let store = bench.store();
+    for name in ["booster", "fuzz"] {
+        store
+            .create(&ProjectPath::root(), name, &Start::Empty)
+            .unwrap();
+    }
+    let selected = |server: &Server| {
+        let info = server.info().clone();
+        async move { client::get(&info, "/api/state").await.unwrap()["project"].clone() }
+    };
+    let select = |server: &Server, project: serde_json::Value| {
+        let info = server.info().clone();
+        async move {
+            client::post(&info, "/api/project/select", &json!({ "project": project }))
+                .await
+                .unwrap();
+        }
+    };
+
+    // Nothing is selected in a backend that never had a selection.
+    let first = bench.start().await;
+    assert_eq!(selected(&first).await, json!(null));
+    select(&first, json!("fuzz")).await;
+    first.shutdown().await.unwrap();
+
+    // The next one has what the last one had, and says so in its hello.
+    let second = bench.start().await;
+    assert_eq!(selected(&second).await, "fuzz");
+    let mut socket = common::connect_raw(&second).await;
+    assert!(matches!(
+        next_event(&mut socket).await,
+        Event::Hello { project: Some(project), .. } if project == path("fuzz")
+    ));
+    drop(socket);
+    // It is kept beside the lock, readable only by the user, and nothing
+    // of it is in the projects repository.
+    let kept: Vec<_> = std::fs::read_dir(bench.runtime.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|e| e == "selected"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "fuzz\n");
+    assert_eq!(
+        kept[0].metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    second.shutdown().await.unwrap();
+
+    // The project is removed while no backend runs: none is selected,
+    // and nothing fails.
+    std::fs::remove_dir_all(store.directory(&path("fuzz"))).unwrap();
+    let third = bench.start().await;
+    assert_eq!(selected(&third).await, json!(null));
+    // Selecting none is remembered too.
+    select(&third, json!("booster")).await;
+    select(&third, json!(null)).await;
+    third.shutdown().await.unwrap();
+    assert!(!kept[0].path().exists());
+    let fourth = bench.start().await;
+    assert_eq!(selected(&fourth).await, json!(null));
+    fourth.shutdown().await.unwrap();
+
+    // A file that names no project, or something that is not a path of
+    // one, selects nothing.
+    for text in ["../../etc\n", "\n", "no such project\n"] {
+        std::fs::write(kept[0].path(), text).unwrap();
+        let server = bench.start().await;
+        assert_eq!(selected(&server).await, json!(null), "{text:?}");
+        server.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn requests_without_the_token_or_from_elsewhere_are_refused() {
     let bench = Bench::new();
     let server = bench.start().await;

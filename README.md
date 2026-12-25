@@ -69,7 +69,7 @@ daudio stop     # stop it
 
 `--projects DIR` (or `DAUDIO_PROJECTS`) names another projects repository for one command; `projects` in the settings file names it for all of them.
 
-The backend listens on loopback only, on a port it chooses, and keeps that port across restarts when it can. It writes the port and a token to a file only you can read, in `$DAUDIO_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/daudio`, else `~/.local/state/daudio/run`. Everything except the pages themselves needs the token, and requests from another origin are refused.
+The backend listens on loopback only, on a port it chooses, and keeps that port across restarts when it can. It writes the port and a token to a file only you can read, in `$DAUDIO_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/daudio`, else `~/.local/state/daudio/run`. Everything except the pages themselves needs the token, and requests from another origin are refused. Beside that file it remembers which project is selected, so a restart comes back to it; a project that is gone by then is simply not selected.
 
 A development build (`cargo run -p daudio-cli -- serve`) serves the pages from the source tree's `web/`, so an edit shows on reload; a release build serves the copies built into it. `--web-dir DIR` overrides both.
 

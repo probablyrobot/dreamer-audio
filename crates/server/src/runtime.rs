@@ -44,6 +44,7 @@ fn non_empty_env(name: &str) -> Option<std::ffi::OsString> {
 pub struct RuntimeFiles {
     info: PathBuf,
     lock: PathBuf,
+    selected: PathBuf,
 }
 
 /// Held for as long as a backend runs. Dropping it lets the next one start.
@@ -59,6 +60,7 @@ impl RuntimeFiles {
         Self {
             info: runtime_dir.join(format!("{key}.json")),
             lock: runtime_dir.join(format!("{key}.lock")),
+            selected: runtime_dir.join(format!("{key}.selected")),
         }
     }
 
@@ -115,6 +117,35 @@ impl RuntimeFiles {
         file.write_all(b"\n")?;
         file.sync_all()?;
         fs::rename(&temporary, &self.info)
+    }
+
+    /// The project that was selected when a backend for this projects
+    /// repository last said, as it was written. Whoever reads it checks
+    /// that it is still a project.
+    pub fn read_selected(&self) -> Option<String> {
+        let text = fs::read_to_string(&self.selected).ok()?;
+        let line = text.lines().next()?.trim();
+        (!line.is_empty()).then(|| line.to_owned())
+    }
+
+    /// Remembers which project is selected, or that none is, in one step.
+    pub fn write_selected(&self, project: Option<&str>) -> io::Result<()> {
+        let Some(project) = project else {
+            return match fs::remove_file(&self.selected) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            };
+        };
+        let temporary = self.selected.with_extension("selected.tmp");
+        let _ = fs::remove_file(&temporary);
+        let mut file = File::options()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        file.write_all(project.as_bytes())?;
+        file.write_all(b"\n")?;
+        fs::rename(&temporary, &self.selected)
     }
 
     pub fn remove_info(&self) {
