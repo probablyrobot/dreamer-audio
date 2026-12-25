@@ -77,7 +77,7 @@ A development build (`cargo run -p daudio-cli -- serve`) serves the pages from t
 | `crates/core` | Types shared by everything. No I/O. |
 | `crates/server` | The backend every pane and the agent talk to. |
 | `crates/cli` | The `daudio` program. |
-| `crates/dsp` | Analysis; builds natively and for WebAssembly. |
+| `crates/dsp` | Analysis: spectra, distortion, levels, responses, resampling, WAV ([docs/dsp.md](docs/dsp.md)). Builds and is tested natively and as WebAssembly. |
 | `web/` | The pages, served by the backend with no bundler. |
 
 ## License

@@ -50,6 +50,215 @@ impl Harmonics {
         }
         self.harmonics.iter().map(|h| h * h).sum::<f64>().sqrt() / self.fundamental
     }
+
+    /// The amplitude of the harmonic of an order: 2 for the second. None
+    /// for one that was not measured.
+    pub fn order(&self, order: usize) -> Option<f64> {
+        self.harmonics.get(order.checked_sub(2)?).copied()
+    }
+
+    /// The level of a harmonic against the fundamental, in decibels.
+    pub fn level(&self, order: usize) -> Option<f64> {
+        let amplitude = self.order(order)?;
+        (self.fundamental > 0.0).then(|| crate::decibels(amplitude / self.fundamental))
+    }
+
+    fn together(&self, even: bool) -> f64 {
+        if self.fundamental == 0.0 {
+            return 0.0;
+        }
+        self.harmonics
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| (index % 2 == 0) == even)
+            .map(|(_, h)| h * h)
+            .sum::<f64>()
+            .sqrt()
+            / self.fundamental
+    }
+
+    /// The second, fourth and so on together against the fundamental, as
+    /// a ratio: what an asymmetry adds, and an ear takes for warmth.
+    pub fn even(&self) -> f64 {
+        self.together(true)
+    }
+
+    /// The third, fifth and so on together against the fundamental: what
+    /// symmetrical clipping adds.
+    pub fn odd(&self) -> f64 {
+        self.together(false)
+    }
+}
+
+/// Everything in a signal that is not its tone or its mean, against the
+/// tone, as a ratio of root mean squares: distortion and noise together.
+/// The samples should span whole cycles (see [`whole_cycles`]); the tone
+/// is taken out by fitting it, so nothing else needs to sit on a bin.
+pub fn thd_and_noise(samples: &[f64], rate: f64, frequency: f64) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let (amplitude, phase) = component(samples, rate, frequency);
+    if amplitude == 0.0 {
+        return 0.0;
+    }
+    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+    let step = TAU * frequency / rate;
+    let left: f64 = samples
+        .iter()
+        .enumerate()
+        .map(|(n, sample)| {
+            let rest = sample - mean - amplitude * (step * n as f64 + phase).cos();
+            rest * rest
+        })
+        .sum();
+    (left / samples.len() as f64).sqrt() / (amplitude / 2f64.sqrt())
+}
+
+/// How many samples at the end of a block span the most whole cycles of
+/// every one of `frequencies` that fit in `longest` samples: whole
+/// periods of what they repeat at together. The frequencies are taken to
+/// the nearest thousandth of a hertz. Zero if not one fits.
+pub fn whole_cycles_of(rate: f64, frequencies: &[f64], longest: usize) -> usize {
+    let common = frequencies
+        .iter()
+        .map(|frequency| (frequency * 1000.0).round() as u64)
+        .fold(0, |a, b| {
+            let (mut a, mut b) = (a, b);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            a
+        });
+    if common == 0 {
+        return 0;
+    }
+    whole_cycles(rate, common as f64 / 1000.0, longest)
+}
+
+/// Something two tones made together in a circuit: `low_times` of the
+/// lower plus `high_times` of the higher.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Product {
+    pub low_times: i32,
+    pub high_times: i32,
+    pub frequency: f64,
+    /// Its amplitude (peak).
+    pub amplitude: f64,
+}
+
+impl Product {
+    /// How many times the tones were multiplied to make it: 2 for the
+    /// difference, 3 for twice one less the other.
+    pub fn order(&self) -> u32 {
+        self.low_times.unsigned_abs() + self.high_times.unsigned_abs()
+    }
+}
+
+/// Two tones and what a circuit made of them together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TwoTone {
+    /// The amplitude (peak) and frequency of the lower tone.
+    pub low: (f64, f64),
+    pub high: (f64, f64),
+    /// What they made that is neither tone nor a harmonic of one, up to
+    /// the order asked for and under half the rate, lowest first.
+    pub products: Vec<Product>,
+}
+
+impl TwoTone {
+    fn sum_where(&self, wanted: impl Fn(&Product) -> bool) -> f64 {
+        self.products
+            .iter()
+            .filter(|product| wanted(product))
+            .map(|product| product.amplitude * product.amplitude)
+            .sum::<f64>()
+            .sqrt()
+    }
+
+    /// Everything they made together against the two tones together, as
+    /// a ratio of root mean squares.
+    pub fn total(&self) -> f64 {
+        let tones = self.low.0.hypot(self.high.0);
+        if tones == 0.0 {
+            return 0.0;
+        }
+        self.sum_where(|_| true) / tones
+    }
+
+    /// As SMPTE measures it, with a low tone four times a high one (60 Hz
+    /// and 7 kHz): the sidebands the low tone puts on the high one, a
+    /// multiple of the low tone to either side, against the high tone.
+    pub fn smpte(&self) -> f64 {
+        if self.high.0 == 0.0 {
+            return 0.0;
+        }
+        self.sum_where(|product| product.high_times == 1 && product.low_times != 0) / self.high.0
+    }
+
+    /// The difference tone, as CCIF measures it with two close high tones
+    /// (19 and 20 kHz): what there is at the higher less the lower,
+    /// against the two tones' amplitudes added.
+    pub fn difference(&self) -> f64 {
+        let tones = self.low.0 + self.high.0;
+        if tones == 0.0 {
+            return 0.0;
+        }
+        self.sum_where(|product| product.low_times == -1 && product.high_times == 1) / tones
+    }
+
+    /// The third-order products beside the tones, twice one less the
+    /// other, added and against the two tones' amplitudes added.
+    pub fn third(&self) -> f64 {
+        let tones = self.low.0 + self.high.0;
+        if tones == 0.0 {
+            return 0.0;
+        }
+        self.products
+            .iter()
+            .filter(|product| matches!((product.low_times, product.high_times), (2, -1) | (-1, 2)))
+            .map(|product| product.amplitude)
+            .sum::<f64>()
+            / tones
+    }
+}
+
+/// Two tones in a signal and what they made together, up to products of
+/// `order` (3 gives the difference, the sum, and twice one plus or less
+/// the other). The samples should span whole cycles of both (see
+/// [`whole_cycles_of`]).
+pub fn two_tone(samples: &[f64], rate: f64, first: f64, second: f64, order: u32) -> TwoTone {
+    let (low, high) = (first.min(second), first.max(second));
+    let amplitude = |frequency: f64| component(samples, rate, frequency).0;
+    let reach = i32::try_from(order).unwrap_or(i32::MAX);
+    let mut products = Vec::new();
+    for high_times in -reach..=reach {
+        for low_times in -reach..=reach {
+            // Both tones in it, or it is a harmonic of one.
+            if low_times == 0 || high_times == 0 {
+                continue;
+            }
+            if low_times.unsigned_abs() + high_times.unsigned_abs() > order {
+                continue;
+            }
+            let frequency = f64::from(low_times) * low + f64::from(high_times) * high;
+            if frequency <= 0.0 || frequency >= rate / 2.0 {
+                continue;
+            }
+            products.push(Product {
+                low_times,
+                high_times,
+                frequency,
+                amplitude: amplitude(frequency),
+            });
+        }
+    }
+    products.sort_by(|a, b| a.frequency.total_cmp(&b.frequency));
+    TwoTone {
+        low: (amplitude(low), low),
+        high: (amplitude(high), high),
+        products,
+    }
 }
 
 /// The fundamental and up to `orders - 1` harmonics of it in samples that
@@ -90,6 +299,118 @@ mod tests {
         assert!((found.thd() - (0.01f64.powi(2) + 0.002f64.powi(2)).sqrt()).abs() < 1e-12);
         let (amplitude, phase) = component(&all[..window], rate, 2000.0);
         assert!((amplitude - 0.01).abs() < 1e-12 && (phase - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn even_and_odd_harmonics_are_told_apart() {
+        let rate = 96_000.0;
+        // A second of 1 %, a third of 0.5 %, a fourth of 0.2 %, a fifth of
+        // 0.1 %.
+        let made = [0.01, 0.005, 0.002, 0.001];
+        let samples: Vec<f64> = (0..9600)
+            .map(|n| {
+                let turn = TAU * 1000.0 * f64::from(n) / rate;
+                turn.sin()
+                    + made
+                        .iter()
+                        .zip(2..)
+                        .map(|(amplitude, order)| amplitude * (turn * f64::from(order)).cos())
+                        .sum::<f64>()
+            })
+            .collect();
+        let found = harmonics(&samples, rate, 1000.0, 9);
+        assert!((found.even() - 0.01f64.hypot(0.002)).abs() < 1e-12);
+        assert!((found.odd() - 0.005f64.hypot(0.001)).abs() < 1e-12);
+        assert!((found.thd() - found.even().hypot(found.odd())).abs() < 1e-12);
+        assert!((found.level(2).unwrap() + 40.0).abs() < 1e-9);
+        assert!((found.level(3).unwrap() + 46.0206).abs() < 1e-3);
+        assert_eq!(found.order(1), None);
+        assert_eq!(found.order(40), None);
+        // With no noise, distortion and noise is the distortion.
+        assert!((thd_and_noise(&samples, rate, 1000.0) - found.thd()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn distortion_and_noise_together_are_both() {
+        let rate = 96_000.0;
+        let mut noise = crate::signal::Noise::new(5);
+        // A tone of 1 on a mean, a third harmonic of 0.3 %, and noise of
+        // 0.2 % root mean square.
+        let samples: Vec<f64> = (0..96_000)
+            .map(|n| {
+                let turn = TAU * 1000.0 * f64::from(n) / rate;
+                0.4 + turn.sin() + 0.003 * (3.0 * turn).sin() + 0.002 * noise.gaussian()
+            })
+            .collect();
+        let made = (0.003f64.powi(2) / 2.0 + 0.002f64.powi(2)).sqrt() / (1.0 / 2f64.sqrt());
+        let found = thd_and_noise(&samples, rate, 1000.0);
+        // The noise is 96 000 samples of chance: its level is within 1 %.
+        assert!((found / made - 1.0).abs() < 0.01, "{found} for {made}");
+        // The harmonics alone are read through the noise.
+        let harmonics = harmonics(&samples, rate, 1000.0, 5);
+        assert!((harmonics.thd() / 0.003 - 1.0).abs() < 0.01);
+        assert_eq!(thd_and_noise(&[], rate, 1000.0), 0.0);
+        assert_eq!(thd_and_noise(&[0.0; 96], rate, 1000.0), 0.0);
+    }
+
+    #[test]
+    fn what_two_tones_make_together_is_found_by_each_measure() {
+        let rate = 96_000.0;
+        // SMPTE's tones, 60 Hz and 7 kHz at four to one, with sidebands
+        // of 60 and 120 Hz on the high tone.
+        let tone = |frequency: f64, amplitude: f64, n: usize| {
+            amplitude * (TAU * frequency * n as f64 / rate).cos()
+        };
+        let count = whole_cycles_of(rate, &[60.0, 7000.0], 20_000);
+        // They repeat together every twentieth of a second.
+        assert_eq!(count, 19_200);
+        let samples: Vec<f64> = (0..count)
+            .map(|n| {
+                tone(60.0, 0.8, n)
+                    + tone(7000.0, 0.2, n)
+                    + tone(6940.0, 0.002, n)
+                    + tone(7060.0, 0.002, n)
+                    + tone(7120.0, 0.001, n)
+                    // A harmonic of the low tone is not theirs together.
+                    + tone(180.0, 0.01, n)
+            })
+            .collect();
+        let found = two_tone(&samples, rate, 7000.0, 60.0, 3);
+        assert!((found.low.0 - 0.8).abs() < 1e-12 && found.low.1 == 60.0);
+        assert!((found.high.0 - 0.2).abs() < 1e-12 && found.high.1 == 7000.0);
+        let made = (2.0 * 0.002f64.powi(2) + 0.001f64.powi(2)).sqrt() / 0.2;
+        assert!((found.smpte() - made).abs() < 1e-12, "{}", found.smpte());
+        // Up to the third order: each tone once or twice with the other.
+        let at: Vec<f64> = found.products.iter().map(|p| p.frequency).collect();
+        assert_eq!(at, [6880.0, 6940.0, 7060.0, 7120.0, 13_940.0, 14_060.0]);
+        assert_eq!(found.products[1].order(), 2);
+        assert_eq!(found.products[0].order(), 3);
+
+        // CCIF's, 19 and 20 kHz alike, with a difference tone at 1 kHz
+        // and third-order products at 18 and 21 kHz.
+        let count = whole_cycles_of(rate, &[19_000.0, 20_000.0], 10_000);
+        assert_eq!(count, 9984);
+        let samples: Vec<f64> = (0..count)
+            .map(|n| {
+                tone(19_000.0, 0.5, n)
+                    + tone(20_000.0, 0.5, n)
+                    + tone(1000.0, 0.004, n)
+                    + tone(18_000.0, 0.001, n)
+                    + tone(21_000.0, 0.003, n)
+            })
+            .collect();
+        let found = two_tone(&samples, rate, 19_000.0, 20_000.0, 3);
+        assert!((found.difference() - 0.004).abs() < 1e-12);
+        assert!((found.third() - 0.004).abs() < 1e-12);
+        let all = (0.004f64.powi(2) + 0.001f64.powi(2) + 0.003f64.powi(2)).sqrt();
+        assert!((found.total() - all / 0.5f64.hypot(0.5)).abs() < 1e-12);
+        // Nothing made together reads as nothing.
+        let clean: Vec<f64> = (0..count)
+            .map(|n| tone(19_000.0, 0.5, n) + tone(20_000.0, 0.5, n))
+            .collect();
+        assert!(two_tone(&clean, rate, 19_000.0, 20_000.0, 5).total() < 1e-12);
+        assert_eq!(whole_cycles_of(rate, &[], 100), 0);
+        assert_eq!(two_tone(&[], rate, 1.0, 2.0, 3).total(), 0.0);
     }
 
     #[test]
