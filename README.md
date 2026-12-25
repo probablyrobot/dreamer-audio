@@ -254,13 +254,24 @@ A projects repository tells a harness about them itself, so nothing in your own 
 The circuit pane draws the selected project's circuit and redraws when its file changes, whoever changed it; what changed is lit for a moment. It only shows: nothing is edited there.
 
 - Drag or scroll to move, pinch or Ctrl-scroll to zoom, `F` to fit the whole circuit, `+` `-` and the arrows from the keyboard.
-- Point at a component to see its value, model, stage and nets; click to keep that open, `Esc` to let go.
+- Point at a component to see its value, model, stage and nets; click to keep that open, `Esc` to let go. A line picked in the bill of materials pane is outlined here.
 - After `daudio sim run` of an `op` analysis, what it found lies over the drawing: point at a net for its voltage, or press **Voltages** (`V`) for all of them; a component's panel says what it carries and dissipates; a sign marks a transistor that is saturated or cut off and an op-amp output at a rail. The top line says which run it is from, and calls it stale once the circuit is no longer the one measured.
 - `daudio show Q3` brings a component into view from anywhere; a stage (`daudio show "tone stack"`), a net, a port or a probe works the same way.
 
 A component with no position in the file is still drawn, in a plain grid by stage, and each of its pins names its net. Wires, dots where they meet, ground and supply symbols come from the file ([docs/circuit-file.md](docs/circuit-file.md)).
 
 `daudio url circuit` prints the page's address, to open it in a browser.
+
+## The bill of materials pane
+
+The pane under the agent's shows what to buy as a table ([docs/bom.md](docs/bom.md)): references, quantity, what, what the part sees at rest over what it is rated for, the price and a link to the datasheet. It is made for 28% of a window, and columns give way in a set order as it narrows.
+
+- A mark in a line says what there is to look at: no part chosen, under-rated, little margin, no price.
+- Press a header to sort, type to filter (`/`), **Marked** for only the lines with something wrong.
+- Pick a line to have its components picked out on the canvas; pin a component on the canvas to pick its line. `Esc` lets go.
+- **Measure** runs the circuit at rest, for what the parts must withstand. **CSV** saves the list, **Table** copies it as a text table for the notes; `daudio bom export` does the same from the command line.
+
+`daudio url bom` prints the page's address.
 
 ## The projects pane
 

@@ -455,6 +455,9 @@ fn catalogue_tools() -> Value {
                     "project": project,
                     "run": { "type": "boolean", "description":
                         "False to leave the circuit unrun: ratings are then not checked." },
+                    "format": { "type": "string", "enum": ["text", "csv", "table"],
+                        "description": "`csv` for a file of rows, `table` for a text table to \
+                        put in the project's notes; without it, the list to read." },
                 },
                 "additionalProperties": false,
             },
@@ -874,7 +877,14 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let project = project_of(arguments)?;
                 let run = arguments["run"].as_bool().unwrap_or(true);
                 let (project, list) = bom::shown(projects, project.as_ref(), run).await?;
-                format!("{project}:\n{}", list.text())
+                match arguments["format"].as_str() {
+                    None | Some("text") => format!("{project}:\n{}", list.text()),
+                    Some("csv") => bom::Format::Csv.of(&list),
+                    Some("table") => bom::Format::Table.of(&list),
+                    Some(other) => {
+                        return Err(format!("`{other}` is not a format: text, csv or table").into());
+                    }
+                }
             }
             "bom_edit" => {
                 let project = project_of(arguments)?;

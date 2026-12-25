@@ -97,6 +97,29 @@ A price is a snapshot: an amount as text with at most four places, a currency of
 
 Something kept for a component the circuit no longer has is said in the list's notes and stays in the file until it is changed.
 
+## Written out
+
+```sh
+daudio bom export                            # CSV, printed
+daudio bom export --to ~/Desktop/booster.csv
+daudio bom export --format table             # a text table, for the project's notes
+```
+
+The CSV has a header and a row for each line and each extra: quantity, references, kind, value, part, description, fitted, what it sees at rest, marks, note, the price's five fields and the datasheet. A field that a spreadsheet would take for a formula (one that starts with `=`, `+`, `-` or `@`) is written with a `'` before it, since the list holds what was read from the web. The table is for people: quantity, references, what to buy, what it sees, the note with whatever is wrong, and the price, with what it comes to under it. Both are a snapshot of the list as it was derived then; neither is read back.
+
+## The pane
+
+The pane under the agent's (`/bom`) shows the same list as a table: quantity, references, what to buy with its marks, what the part sees at rest over what it is rated for, the price, and a link to the datasheet.
+
+- It is made for 28% of a window. As it narrows the columns give way in a set order: the datasheet below 560 pixels, the price below 460, what the part sees below 340. The picked line's panel under the table says everything about it, whatever the width.
+- A mark is a word in a box (`under-rated`, `little margin`, `no part`, `no price`, ...), never a colour alone, with its sentence as the tooltip and in the panel.
+- A header sorts by its column, a second press the other way, a third back to the list's order. The field filters by words in the references, the part, the value, the note and the marks; `Marked` leaves only lines with something wrong.
+- Picking a line picks its components out on the canvas, which moves to them if one is out of view; pinning a component on the canvas picks its line here. `Escape` lets go. Both go through `POST /api/circuit/highlight` and the event `circuit.highlight`, which names the pane that picked so that it is not told what it said.
+- The pane runs nothing by itself. It uses the last run at rest the backend holds if the circuit is still the one that run measured, and otherwise says that ratings are not checked; `Measure` runs the analysis `op`.
+- `CSV` saves the file and `Table` copies the table (or saves it, where there is no clipboard).
+
+The pane formats no number: what a part sees and is rated for come as text with the list.
+
 ## In the code
 
-`crates/core/src/bom.rs` derives the list (`derive`) and holds what is kept (`Kept`) and the changes to it (`BomOp`, applied all or none by `Kept::changed_by`); it reads and writes nothing. `crates/server/src/bom.rs` is the only writer of a `bom.json`, replaces it in one step, and writes nothing when nothing changed. The tools are `bom_show` and `bom_edit`.
+`crates/core/src/bom.rs` derives the list (`derive`) and holds what is kept (`Kept`) and the changes to it (`BomOp`, applied all or none by `Kept::changed_by`); it reads and writes nothing. `crates/server/src/bom.rs` is the only writer of a `bom.json`, replaces it in one step, and writes nothing when nothing changed. The tools are `bom_show` and `bom_edit`. The backend's routes are `GET /api/bom`, `GET /api/bom/export`, `POST /api/bom/edit` and `POST /api/circuit/highlight`; a change to a `bom.json`, by whoever made it, is told to the pages by the tree's watcher as `bom.changed`. The page is `web/bom.html` and `web/bom.js`.

@@ -35,6 +35,9 @@ let view = { x: 0, y: 0, w: 100, h: 100 };
 // Whether the user has moved the view since it was last fitted.
 let moved = false;
 let pinned = null;
+// The keys of the components another pane picked out: a line of the
+// bill of materials.
+let picked = [];
 let asked = 0;
 
 function pane() {
@@ -139,6 +142,7 @@ function clear(message) {
   scene = null;
   circuit = null;
   pinned = null;
+  picked = [];
   describe(null);
   problems.textContent = "";
   state.textContent = message;
@@ -180,6 +184,8 @@ async function load(announce) {
   if (first || !moved) fitAll();
   if (pinned && !drawn.has(pinned) && !laid.has(pinned)) pinned = null;
   describe(pinned);
+  // A piece drawn again has lost its mark.
+  pickOut(picked.filter((key) => drawn.has(key)), false);
 }
 
 // Asks what there is to read about the parts of the project's circuit.
@@ -306,6 +312,46 @@ function describe(key) {
   ]);
 }
 
+// Marks the components another pane picked out, and brings them into
+// view if one of them is outside it.
+function pickOut(keys, bring) {
+  picked = keys;
+  for (const node of sceneGroup.querySelectorAll(".picked")) node.classList.remove("picked");
+  const boxes = [];
+  for (const key of picked) {
+    drawn.get(key)?.node.classList.add("picked");
+    const item = scene?.items.find((candidate) => candidate.key === key);
+    if (item) boxes.push(item.bounds);
+  }
+  if (!bring || boxes.length === 0) return;
+  const outside = boxes.some(
+    ([left, top, right, bottom]) =>
+      left < view.x || top < view.y || right > view.x + view.w || bottom > view.y + view.h,
+  );
+  if (!outside) return;
+  const all = [
+    Math.min(...boxes.map((box) => box[0])),
+    Math.min(...boxes.map((box) => box[1])),
+    Math.max(...boxes.map((box) => box[2])),
+    Math.max(...boxes.map((box) => box[3])),
+  ];
+  moved = true;
+  show(fit(all, pane(), Math.max(12, (all[2] - all[0]) * 0.2, (all[3] - all[1]) * 0.2)));
+}
+
+// Tells the other panes which component is pinned here, or that none is.
+function tellPinned() {
+  if (project === null) return;
+  const reference = pinned?.startsWith("component:") ? pinned.slice("component:".length) : null;
+  // What was picked out elsewhere is let go of: this is the pick now.
+  pickOut([], false);
+  request("/api/circuit/highlight", {
+    project,
+    refs: reference === null ? [] : [reference],
+    from: "circuit",
+  }).catch(() => {});
+}
+
 function showVoltages(all) {
   overlayGroup.classList.toggle("all", all);
   voltages.setAttribute("aria-pressed", String(all));
@@ -365,8 +411,10 @@ canvas.addEventListener("pointerup", (event) => {
   // lets go of them.
   if (drag && drag.travelled <= 3) {
     const key = described(drag.key);
+    const before = pinned;
     pinned = key?.startsWith("warning:") ? `component:${key.slice("warning:".length)}` : key;
     describe(pinned);
+    if (pinned !== before) tellPinned();
   }
   drag = null;
 });
@@ -402,7 +450,11 @@ document.addEventListener("keydown", (event) => {
   else if (event.key === "+" || event.key === "=") show(zoom(view, 1.25, centre, limits()));
   else if (event.key === "-") show(zoom(view, 0.8, centre, limits()));
   else if (event.key === "v" && results) showVoltages(!overlayGroup.classList.contains("all"));
-  else if (event.key === "Escape") describe((pinned = null));
+  else if (event.key === "Escape") {
+    const had = pinned !== null || picked.length > 0;
+    describe((pinned = null));
+    if (had) tellPinned();
+  }
   else if (moves[event.key]) show(pan(view, ...moves[event.key], pane()));
   else return;
   if (!["f", "0", "v", "Escape"].includes(event.key)) moved = true;
@@ -440,6 +492,14 @@ if (!hasToken()) {
         loadReading();
       } else if (event.type === "results.changed" && event.data.project === project) {
         load(false);
+      } else if (
+        event.type === "circuit.highlight" &&
+        event.data.project === project &&
+        event.data.from !== "circuit"
+      ) {
+        // The other pane's pick takes the place of what was pinned here.
+        describe((pinned = null));
+        pickOut(event.data.keys, true);
       } else if (event.type === "circuit.show") {
         pointAtPiece(event.data.key);
       }

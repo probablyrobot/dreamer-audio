@@ -72,6 +72,21 @@ pub(crate) fn start(shared: Arc<Shared>) -> io::Result<Watcher> {
                 .collect();
             references.sort();
             references.dedup();
+            // And those whose bill of materials' kept things were.
+            let mut bills: Vec<ProjectPath> = paths
+                .iter()
+                .filter(|path| {
+                    path.file_name()
+                        .is_some_and(|name| name == daudio_core::bom::FILE)
+                })
+                .filter_map(|path| path.parent()?.strip_prefix(&directory).ok())
+                .filter_map(|inside| ProjectPath::parse(inside.to_str()?).ok())
+                .collect();
+            bills.sort();
+            bills.dedup();
+            for project in bills {
+                shared.emit(Event::BomChanged { project });
+            }
             for project in references {
                 shared.emit(Event::RefsChanged {
                     project: Some(project),
