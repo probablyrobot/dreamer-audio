@@ -3,6 +3,8 @@
 pub mod circuit;
 mod event;
 pub mod layout;
+pub mod models;
+pub mod netlist;
 mod project;
 pub mod scene;
 mod server_info;

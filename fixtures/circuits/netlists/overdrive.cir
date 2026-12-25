@@ -1,0 +1,68 @@
+* Overdrive
+* Models
+.model D_CLAMP D(IS=1n N=1 RS=1 CJO=1p)
+.model D_SIGNAL D(IS=2.5n N=1.75 RS=0.6 BV=100 IBV=100u CJO=4p M=0.33 VJ=0.5 TT=6n)
+.subckt OPAMP_AUDIO inp inn vp vn out
+Rid inp inn 5Meg
+Cid inp inn 2p
+Bmid mid 0 V=(V(vp)+V(vn))/2
+G1 mid x inp inn 1m
+Rp x mid 100Meg
+Cp x mid 53p
+Vhi vp chi 1.9
+Dhi x chi D_CLAMP
+Vlo clo vn 1.9
+Dlo clo x D_CLAMP
+E1 xo 0 x 0 1
+Ro xo out 60
+.ends OPAMP_AUDIO
+.model QN_SMALL NPN(IS=20f BF=450 NF=1 VAF=100 IKF=0.1 ISE=50f NE=1.5 BR=6 VAR=30
++ RB=120 RE=0.5 RC=1 CJE=11p VJE=0.7 MJE=0.33 CJC=4p VJC=0.55 MJC=0.33 TF=450p TR=50n XTB=1.5)
+* Supplies, source and load
+V_in in_emf 0 DC 0 AC 1
+R_in in_emf in_coil 6e3
+L_in in_coil in 2.5e0
+C_in in 0 5e-10
+R_out out 0 5e5
+C_out out 0 4.7e-10
+V_9V vcc 0 DC 9e0
+* Components
+C1 vref 0 4.7e-5
+C2 vcc 0 1e-4
+C3 in b1 2e-8
+C4 e1 p1 1e-6
+C5 f1 vref 4.7e-8
+C6 m1 o1 5.1e-11
+C7 t1 vref 2.2e-7
+C8 t2 vref 2.2e-7
+C9 o2 v1 1e-6
+C10 vw b2 1e-7
+C11 o3 out 1e-5
+D1 m1 o1 D_SIGNAL
+D2 o1 m1 D_SIGNAL
+Q1 vcc b1 e1 QN_SMALL
+Q2 vcc b2 e2 QN_SMALL
+R1 vcc vref 1e4
+R2 vref 0 1e4
+R3 in 0 1e6
+R4 b1 vref 5.1e5
+R5 e1 0 1e4
+R6 p1 vref 1e4
+R7 m1 f1 4.7e3
+R8 m1 d1 5.1e4
+R9 o1 t1 1e3
+R10 m2 o2 1e3
+R11 tw t2 2.2e2
+R12 v1 v2 1e3
+R13 b2 vref 5.1e5
+R14 e2 0 1e4
+R15 e2 o3 1e2
+R16 out 0 1e4
+RV1_lo d1 o1 2.50001e5
+RV1_hi o1 o1 2.50001e5
+RV2_lo m2 tw 1.0001e4
+RV2_hi tw t1 1.0001e4
+RV3_lo vref vw 8.0001e4
+RV3_hi vw v2 2.0001e4
+X_U1a p1 m1 vcc 0 o1 OPAMP_AUDIO
+X_U1b t1 m2 vcc 0 o2 OPAMP_AUDIO

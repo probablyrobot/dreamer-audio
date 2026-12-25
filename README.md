@@ -132,6 +132,21 @@ daudio circuit place Q2 below Q1 --pin c --faces up
 
 `place` puts one part beside another, in line with the pin they share. It looks only at those two parts; `lint` says if it landed on a third.
 
+## Netlists
+
+```sh
+daudio sim netlist            # the SPICE netlist of the selected project's circuit
+daudio sim netlist --hash     # the name its runs are kept under
+```
+
+`daudio-core` turns a circuit into a SPICE netlist (`crates/core/src/netlist.rs`): the models it uses, each once, from the model library; a source for each supply port; the input's source behind its impedance; the output's load; then the components. The ground net is node `0` and every other net keeps its name. The same circuit gives the same text byte for byte, wherever its parts are drawn, so a run can be kept under the netlist's hash.
+
+A potentiometer is two resistors set by its control's rotation and its taper (a logarithmic track has a tenth of its resistance at half way). A switch is a contact of 10 mΩ or 1 GΩ. A transformer whose value is only its impedances gets a primary inductance that puts its low corner at 17 Hz, winding resistance, and coupling of 0.9995. A loudspeaker is a voice coil and one resonance. A probe of a current reads a source of no voltage in series with the part.
+
+A circuit that cannot be simulated is refused with the part or net it is about: what `daudio circuit check` finds, a model the library does not have or of the wrong sort, a net that no direct current can reach the ground from.
+
+The models that come with the app are `crates/core/models/generic.lib`. The netlists of the reference circuits are stored in `fixtures/circuits/netlists/`, and with ngspice installed a test holds each to the operating point of the netlist it was written from (`fixtures/spice/`).
+
 ## Pictures
 
 ```sh
@@ -147,7 +162,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 

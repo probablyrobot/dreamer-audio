@@ -326,6 +326,34 @@ fn the_same_commands_work_on_disk_when_no_backend_runs() {
             .contains("npn              c b e")
     );
 
+    // The netlist the simulator is given: the stored one, every time.
+    let netlist = home
+        .run(&["sim", "netlist", "--project", "booster"])
+        .unwrap();
+    assert_eq!(
+        netlist.trim_end(),
+        fixture("netlists/booster.cir").trim_end()
+    );
+    let hash = home
+        .run(&["sim", "netlist", "--hash", "--project", "booster"])
+        .unwrap();
+    assert!(hash.trim().len() == 32 && hash.trim().bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(
+        home.run(&["sim", "netlist", "--hash", "--project", "booster"])
+            .unwrap(),
+        hash
+    );
+    // A part whose model the library does not have: refused, by name.
+    home.circuit("set Q1 model 2N5088 --project booster")
+        .unwrap();
+    assert_eq!(
+        home.run(&["sim", "netlist", "--project", "booster"])
+            .unwrap_err(),
+        "booster cannot be simulated:\n  Q1.model: the model 2N5088 of Q1 is not in the model library"
+    );
+    home.circuit("set Q1 model QN_SMALL --project booster")
+        .unwrap();
+
     // Pictures, with no backend and no window.
     let out = home.dir.path().join("out");
     fs::create_dir(&out).unwrap();

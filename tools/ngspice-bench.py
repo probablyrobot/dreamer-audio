@@ -25,6 +25,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SPICE = ROOT / "fixtures" / "spice"
+MODELS = ROOT / "crates" / "core" / "models" / "generic.lib"
 
 # A plucked low A that is struck again half way, as a function of `time`.
 PLUCK = (
@@ -54,7 +55,7 @@ def deck(name, analysis, raw=None):
     out = circuit["out"]
     lines = [
         f"* {name}: {analysis}",
-        f".include {SPICE / 'models' / 'generic.lib'}",
+        f".include {MODELS}",
         f".include {SPICE / circuit['file']}",
     ]
     if analysis.startswith("tran"):

@@ -38,6 +38,16 @@ pub struct Target {
     json: bool,
 }
 
+impl Target {
+    pub(crate) fn project(&self) -> Option<&ProjectPath> {
+        self.project.as_ref()
+    }
+
+    pub(crate) fn json(&self) -> bool {
+        self.json
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub enum FieldName {
     Value,
@@ -845,6 +855,16 @@ pub(crate) async fn pictured(
     chosen: Option<&ProjectPath>,
     wanted: Wanted<'_>,
 ) -> Result<(ProjectPath, Picture), Failure> {
+    let (store, project, circuit) = on_disk(projects, chosen).await?;
+    picture_of(&store, &project, &circuit, wanted)
+}
+
+/// A project's circuit as its file has it, read here. A running backend
+/// only says which project is selected.
+pub(crate) async fn on_disk(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+) -> Result<(Store, ProjectPath, Circuit), Failure> {
     let (store, project) = match backend(projects).await? {
         Backend::None(store) => {
             let (project, _) = file_on_disk(&store, chosen)?;
@@ -868,6 +888,15 @@ pub(crate) async fn pictured(
     };
     store.must_be_project(&project)?;
     let (_, circuit) = circuits::read(&store.directory(&project).join(CIRCUIT_FILE))?;
+    Ok((store, project, circuit))
+}
+
+fn picture_of(
+    store: &Store,
+    project: &ProjectPath,
+    circuit: &Circuit,
+    wanted: Wanted<'_>,
+) -> Result<(ProjectPath, Picture), Failure> {
     let stage = match wanted.stage {
         None => None,
         Some(name) => Some(
@@ -891,14 +920,14 @@ pub(crate) async fn pictured(
     let block = wanted.title.then(|| {
         render::title_block(
             &Git::new(),
-            &store,
-            &project,
-            &circuit,
+            store,
+            project,
+            circuit,
             stage.map(|stage| stage.name.as_str()),
         )
     });
     let picture = scene::picture(
-        &circuit,
+        circuit,
         &Sheet {
             stage: stage.map(|stage| stage.id.as_str()),
             palette: if wanted.dark {
@@ -909,7 +938,7 @@ pub(crate) async fn pictured(
             title: block.as_ref(),
         },
     )?;
-    Ok((project, picture))
+    Ok((project.clone(), picture))
 }
 
 /// Makes changes to a project's circuit, all or none: through the backend

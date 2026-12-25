@@ -990,3 +990,215 @@ fn a_picture_is_the_drawing_with_its_colours_written_out() {
     }
     assert_eq!(stage("tone").unwrap_err(), "there is no stage `tone`");
 }
+
+/// The netlist of a fixture, from the models that come with the app.
+fn netlist_of(circuit: &Circuit) -> Result<daudio_core::netlist::Netlist, Vec<String>> {
+    use daudio_core::models::Library;
+    use daudio_core::netlist::{Options, netlist};
+    netlist(circuit, Library::generic(), Options::default())
+        .map_err(|problems| problems.iter().map(ToString::to_string).collect())
+}
+
+/// A fixture changed by operations given as JSON.
+fn changed(circuit: &Circuit, ops: &str) -> Circuit {
+    let ops: Vec<daudio_core::circuit::CircuitOp> = serde_json::from_str(ops).unwrap();
+    circuit.changed_by(&ops).unwrap().0
+}
+
+#[test]
+fn the_netlists_of_the_fixtures_are_the_stored_ones() {
+    // `DAUDIO_UPDATE_NETLISTS=1` stores them again after a change to the
+    // generator; read the difference before committing it.
+    let update = std::env::var_os("DAUDIO_UPDATE_NETLISTS").is_some();
+    for name in ["booster", "overdrive", "tube-amp", "power-amp"] {
+        let (_, circuit) = read(&format!("{name}.json"));
+        let made = netlist_of(&circuit).unwrap();
+        // The same circuit, the same text and so the same hash.
+        assert_eq!(netlist_of(&circuit).unwrap(), made);
+        assert_eq!(made.hash().len(), 32);
+        let file = fixtures().join(format!("netlists/{name}.cir"));
+        if update {
+            fs::write(&file, &made.text).unwrap();
+        }
+        let stored = fs::read_to_string(&file).unwrap_or_default();
+        assert!(
+            made.text == stored,
+            "{name}.cir is not what the generator gives; store it again"
+        );
+        // Where a part is drawn is not part of the netlist.
+        let mut moved = circuit.clone();
+        for component in &mut moved.components {
+            component.at = None;
+        }
+        assert_eq!(netlist_of(&moved).unwrap().hash(), made.hash());
+        // Every component is in the map, and every net but the ground.
+        for component in &circuit.components {
+            assert!(
+                made.map.elements.values().any(|origin| {
+                    *origin == daudio_core::netlist::Origin::Component(component.reference.clone())
+                }),
+                "{name}: {}",
+                component.reference
+            );
+        }
+        for net in circuit.nets.iter().filter(|net| net.class != "ground") {
+            assert!(
+                made.map.node_of(&net.name).is_some(),
+                "{name}: {}",
+                net.name
+            );
+        }
+    }
+}
+
+#[test]
+fn a_netlist_follows_the_controls_and_names_what_it_made() {
+    use daudio_core::netlist::Origin;
+    let (_, booster) = read("booster.json");
+    let made = netlist_of(&booster).unwrap();
+    let has = |made: &daudio_core::netlist::Netlist, line: &str| {
+        assert!(
+            made.text.lines().any(|l| l == line),
+            "no {line:?} in:\n{}",
+            made.text
+        );
+    };
+    // The title, then each model once, then the world, then the parts.
+    assert!(
+        made.text
+            .starts_with("* Booster\n* Models\n.model QN_SMALL NPN(")
+    );
+    assert_eq!(made.text.matches(".model").count(), 1);
+    has(&made, "V_9V vcc 0 DC 9e0");
+    has(&made, "V_in in_emf 0 DC 0 AC 1");
+    has(&made, "R_in in_emf in_coil 6e3");
+    has(&made, "L_in in_coil in 2.5e0");
+    has(&made, "C_in in 0 5e-10");
+    has(&made, "R_out out 0 1e6");
+    has(&made, "Q1 c b 0 QN_SMALL");
+    // A 100k logarithmic track at 0.7 of its rotation: 25.8 % below the
+    // wiper, and an ohm at each end.
+    has(&made, "RV1_lo 0 out 2.58435277e4");
+    has(&made, "RV1_hi out o 7.41584723e4");
+    // The switch is off.
+    has(&made, "R_SW1 o sw 1e9");
+    // The current through R2 is read in a source of no voltage before it.
+    has(&made, "V_sense_ic vcc r2_sense DC 0");
+    has(&made, "R2 r2_sense c 1e4");
+    assert_eq!(made.map.probes["ic"], "i(v_sense_ic)");
+    assert_eq!(made.map.probes["out"], "v(out)");
+    assert_eq!(made.map.inputs["in"], "V_in");
+    assert_eq!(made.map.outputs["out"], "out");
+
+    // Names lead back, as ngspice writes them.
+    let part = |reference: &str| Some(Origin::Component(reference.to_owned()));
+    assert_eq!(made.map.origin_of("q1").cloned(), part("Q1"));
+    assert_eq!(made.map.origin_of("RV1_LO").cloned(), part("RV1"));
+    assert_eq!(
+        made.map.origin_of("v(r2_sense)").cloned(),
+        Some(Origin::Probe("ic".to_owned()))
+    );
+    assert_eq!(
+        made.map.origin_of("v_in").cloned(),
+        Some(Origin::Port("in".to_owned()))
+    );
+    assert_eq!(made.map.net_of("V(vcc)"), Some("vcc"));
+    assert_eq!(made.map.net_of("0"), None);
+    assert_eq!(made.map.origin_of("r99"), None);
+    let (_, overdrive) = read("overdrive.json");
+    let made = netlist_of(&overdrive).unwrap();
+    assert_eq!(made.map.origin_of("d.x_u1a.dhi").cloned(), part("U1a"));
+    assert_eq!(made.map.origin_of("v(x_u1b.x)").cloned(), part("U1b"));
+    has(&made, "X_U1a p1 m1 vcc 0 o1 OPAMP_AUDIO");
+    // The op-amp's model and the diode it needs, once each for two sections.
+    assert_eq!(made.text.matches(".subckt OPAMP_AUDIO").count(), 1);
+    assert_eq!(made.text.matches(".model D_CLAMP").count(), 1);
+    // The second section may leave the supply pins to the first.
+    let mut shared = overdrive.clone();
+    for component in &mut shared.components {
+        if component.reference == "U1b" {
+            component.pins.insert("v+".to_owned(), None);
+            component.pins.insert("v-".to_owned(), None);
+        }
+    }
+    assert_eq!(netlist_of(&shared).unwrap().text, made.text);
+
+    // A setting changes the netlist, and so its hash.
+    let on = changed(
+        &booster,
+        r#"[{"op":"control","ref":"SW1","name":"Bright","setting":"on"}]"#,
+    );
+    let on = netlist_of(&on).unwrap();
+    assert!(on.text.contains("R_SW1 o sw 1e-2\n"));
+    assert_ne!(on.hash(), netlist_of(&booster).unwrap().hash());
+}
+
+#[test]
+fn what_cannot_be_simulated_is_refused_with_the_part_it_is_about() {
+    let (_, booster) = read("booster.json");
+    let with_model = |model: &str| {
+        let mut circuit = booster.clone();
+        circuit
+            .components
+            .iter_mut()
+            .find(|c| c.reference == "Q1")
+            .unwrap()
+            .model = Some(model.to_owned());
+        netlist_of(&circuit)
+    };
+    assert_eq!(
+        with_model("2N5088").unwrap_err(),
+        ["Q1.model: the model 2N5088 of Q1 is not in the model library"]
+    );
+    assert_eq!(
+        with_model("D_SIGNAL").unwrap_err(),
+        [
+            "Q1.model: the model D_SIGNAL is a .model of type D; Q1 is an NPN transistor and needs \
+          a .model of type NPN, or a subcircuit with 3 pins"
+        ]
+    );
+    // A subcircuit with as many pins stands in for a device.
+    assert!(
+        with_model("TRIODE_12AX7")
+            .unwrap()
+            .text
+            .contains("X_Q1 c b 0 TRIODE_12AX7\n")
+    );
+    // Two capacitors in series: the net between them is held by nothing.
+    let series = changed(
+        &booster,
+        r#"[{"op":"add","ref":"C8","kind":"capacitor","value":"1n","pins":{"1":"o","2":"mid"}},
+            {"op":"add","ref":"C9","kind":"capacitor","value":"1n","pins":{"1":"mid","2":"gnd"}}]"#,
+    );
+    assert_eq!(
+        netlist_of(&series).unwrap_err(),
+        [
+            "nets.mid: the net mid floats: no direct current can reach the ground from there, so \
+          the voltage is not defined. On it: C8, C9. Give it a resistor to ground or to a net \
+          that has one"
+        ]
+    );
+    // The checks let a circuit wait for its ground; a simulation cannot.
+    let mut bare = Circuit::empty("bare");
+    bare.nets.clear();
+    assert!(bare.problems().is_empty());
+    assert_eq!(
+        netlist_of(&bare).unwrap_err(),
+        [
+            "nets: there is no ground net, and every voltage is measured from one; give a net \
+          the class ground"
+        ]
+    );
+    // What is wrong with the circuit itself is said as the checks say it.
+    let (_, unfinished) = read("broken/model-missing.json");
+    let said = netlist_of(&unfinished).unwrap_err();
+    assert_eq!(
+        said,
+        unfinished
+            .problems()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    );
+    assert!(!said.is_empty());
+}

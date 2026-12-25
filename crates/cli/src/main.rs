@@ -6,6 +6,7 @@ mod dream;
 mod mcp;
 mod projects;
 mod settings;
+mod sim;
 mod up;
 
 use std::io;
@@ -78,6 +79,15 @@ enum Command {
         target: circuit::Target,
         #[command(subcommand)]
         command: circuit::CircuitCommand,
+    },
+    /// What the simulator is given: the netlist of a project's circuit.
+    Sim {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        target: circuit::Target,
+        #[command(subcommand)]
+        command: sim::SimCommand,
     },
     /// Say what is missing on this machine, each with the command that
     /// fixes it. Exits 1 when something needed is missing.
@@ -175,6 +185,11 @@ fn main() -> ExitCode {
                 target,
                 command,
             } => circuit::run(command, target, place.projects()).await,
+            Command::Sim {
+                place,
+                target,
+                command,
+            } => sim::run(command, target, place.projects()).await,
             Command::Mcp { place } => {
                 // Started in a projects repository, it serves that one.
                 let here = match &place.projects {
