@@ -19,8 +19,8 @@ type Failure = Box<dyn std::error::Error>;
 pub async fn up(projects: &Path, harness: &str) -> Result<(), Failure> {
     let Ok(projects) = projects.canonicalize() else {
         return Err(format!(
-            "the projects repository {0} does not exist. Create it with \
-             `mkdir -p {0} && git -C {0} init`, or name another with --projects.",
+            "the projects repository {0} does not exist. Make it with \
+             `daudio projects init {0}`, or name another with --projects.",
             projects.display()
         )
         .into());

@@ -7,7 +7,9 @@
 mod api;
 mod assets;
 pub mod client;
+pub mod git;
 mod guard;
+pub mod projects;
 pub mod runtime;
 
 use std::fmt;

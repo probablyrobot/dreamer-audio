@@ -22,6 +22,12 @@ daudio doctor
 says what is missing on this machine, each with the command that fixes it: ngspice 47 or later, Dreamer's `dream`, a harness on `PATH`, git, and the projects repository; and, only to build from source, the `wasm32-unknown-unknown` target and `wasm-bindgen`. It exits 0 when nothing needed is missing, and `--json` gives the same as data.
 
 ```sh
+daudio projects init
+```
+
+makes the projects repository, where your circuits live apart from the app: a directory under git with one commit, laid out as its own `README.md` describes. It is `~/Devel/dreamer-audio-projects` unless you name a directory, set `DAUDIO_PROJECTS`, or set `projects` in `~/.config/daudio/settings.toml`. A directory with anything else in it is never changed.
+
+```sh
 daudio up
 ```
 
@@ -40,7 +46,7 @@ daudio status   # is it running, on which port, for which projects repository
 daudio stop     # stop it
 ```
 
-`--projects DIR` (or `DAUDIO_PROJECTS`) names another projects repository.
+`--projects DIR` (or `DAUDIO_PROJECTS`) names another projects repository for one command; `projects` in the settings file names it for all of them.
 
 The backend listens on loopback only, on a port it chooses, and keeps that port across restarts when it can. It writes the port and a token to a file only you can read, in `$DAUDIO_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/daudio`, else `~/.local/state/daudio/run`. Everything except the pages themselves needs the token, and requests from another origin are refused.
 
