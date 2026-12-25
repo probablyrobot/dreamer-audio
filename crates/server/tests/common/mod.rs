@@ -2,6 +2,8 @@
 //! temporary directories, with git kept away from the user's configuration.
 #![allow(dead_code)]
 
+pub mod browser;
+
 use std::time::Duration;
 
 use daudio_core::{Event, ProjectPath};
@@ -68,6 +70,16 @@ impl Bench {
             web: WebSource::Embedded,
             git: git(),
         }
+    }
+
+    /// The backend serving the pages from the source tree as they are now.
+    pub async fn start_with_pages(&self) -> Server {
+        let web = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web");
+        let config = Config {
+            web: WebSource::Directory(web.into()),
+            ..self.config()
+        };
+        Server::start(config).await.unwrap()
     }
 
     pub async fn start(&self) -> Server {

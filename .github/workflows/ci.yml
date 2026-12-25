@@ -36,3 +36,6 @@ jobs:
         run: cargo build --locked -p daudio-dsp --target wasm32-unknown-unknown
       - name: test
         run: cargo test --locked --workspace
+        env:
+          # The page tests drive the runner's Chrome, headless.
+          DAUDIO_PAGE_TESTS: required

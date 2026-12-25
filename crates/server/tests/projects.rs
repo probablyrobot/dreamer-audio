@@ -556,3 +556,42 @@ async fn the_versions_status_is_served_and_a_refresh_is_announced() {
     assert_eq!(next_event(&mut socket).await, Event::VersionsChanged);
     server.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_pane_remembers_a_small_value_in_the_cache() {
+    let bench = Bench::new();
+    let server = bench.start().await;
+    let info = server.info().clone();
+
+    let nothing = client::get(&info, "/api/ui/projects-pane").await.unwrap();
+    assert_eq!(nothing, json!({ "value": null }));
+    let value = json!({ "closed": ["pedals"] });
+    client::post(&info, "/api/ui/projects-pane", &value)
+        .await
+        .unwrap();
+    let kept = client::get(&info, "/api/ui/projects-pane").await.unwrap();
+    assert_eq!(kept, json!({ "value": value }));
+
+    // It is in the part of the repository that is never versioned.
+    assert!(
+        bench
+            .projects
+            .path()
+            .join(".cache/ui/projects-pane.json")
+            .is_file()
+    );
+    let status = git()
+        .run(bench.projects.path(), &["status", "--porcelain"])
+        .unwrap();
+    assert!(!status.contains(".cache"), "{status}");
+
+    // A key cannot name a file anywhere else.
+    for key in ["..%2F..%2Fdaudio", "A", "a.b"] {
+        let refused = client::post(&info, &format!("/api/ui/{key}"), &value).await;
+        assert!(refused.is_err(), "{key}");
+    }
+    assert!(bench.projects.path().join("daudio.toml").is_file());
+    let big = json!({ "closed": "x".repeat(70_000) });
+    assert!(client::post(&info, "/api/ui/big", &big).await.is_err());
+    server.shutdown().await.unwrap();
+}

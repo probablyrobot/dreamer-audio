@@ -33,6 +33,7 @@ dreamer-audio is an analog electronics workbench that runs inside Dreamer: desig
 - Only `crates/server/src/git.rs` runs git, and only on a projects repository. A test passes `Git::with_env` (or sets `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` for a `daudio` it starts), so the user's git configuration is never read.
 - A test that runs `daudio` gives it its own `HOME` and `DAUDIO_CONFIG_DIR`.
 - Only `crates/cli/src/dream.rs` runs Dreamer's `dream`. Tests put a stand-in script in `DAUDIO_DREAM` (`crates/cli/tests/up.rs`) and never run the real one.
+- **Page tests** (`crates/server/tests/pages.rs`) drive a headless Chrome with its own temporary profile through `crates/server/tests/common/browser.rs`; no window opens. Without a Chrome or Chromium they are skipped with a note, except under `DAUDIO_PAGE_TESTS=required`, which CI sets. `DAUDIO_PAGE_SHOTS=DIR` saves pictures of what a test saw.
 - A test that starts the backend passes its own `runtime_dir` and `projects` in `Config`; see `crates/server/tests/serve.rs`.
 - `unsafe` is forbidden workspace-wide. Lifting it for one crate needs a reason written in that crate.
 - The Rust toolchain is pinned in `rust-toolchain.toml`. Builds use `--locked`; commit `Cargo.lock` with any dependency change.

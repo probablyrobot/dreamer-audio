@@ -1,0 +1,340 @@
+//! A headless browser for page tests, driven over the DevTools protocol.
+//! It has its own profile in a temporary directory and opens no window.
+//!
+//! The browser is `DAUDIO_CHROME`, or a Chrome or Chromium found in the
+//! usual places. Without one the page tests are skipped with a note,
+//! unless `DAUDIO_PAGE_TESTS=required`, as it is in CI.
+
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio_tungstenite::tungstenite::Message;
+
+use super::Socket;
+
+fn program() -> Option<PathBuf> {
+    if let Some(named) = std::env::var_os("DAUDIO_CHROME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(named));
+    }
+    let fixed = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    ];
+    let named = [
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+    ];
+    let on_path = std::env::var_os("PATH").into_iter().flat_map(|path| {
+        let directories: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        named
+            .iter()
+            .flat_map(move |name| {
+                directories
+                    .clone()
+                    .into_iter()
+                    .map(move |dir| dir.join(name))
+            })
+            .collect::<Vec<_>>()
+    });
+    fixed
+        .iter()
+        .map(PathBuf::from)
+        .chain(on_path)
+        .find(|candidate| candidate.is_file())
+}
+
+pub struct Browser {
+    child: Child,
+    socket: Socket,
+    next_id: u64,
+    _profile: TempDir,
+}
+
+/// One open page.
+pub struct Page<'a> {
+    browser: &'a mut Browser,
+    session: String,
+}
+
+impl Browser {
+    /// Starts the browser, or returns `None` where there is none and the
+    /// page tests are not required.
+    pub async fn start() -> Option<Self> {
+        let Some(program) = program() else {
+            let required = std::env::var("DAUDIO_PAGE_TESTS").is_ok_and(|v| v == "required");
+            assert!(
+                !required,
+                "page tests are required, but no Chrome or Chromium was found"
+            );
+            eprintln!("skipped: no Chrome or Chromium for the page test (set DAUDIO_CHROME)");
+            return None;
+        };
+        let profile = TempDir::new().unwrap();
+        let mut command = Command::new(program);
+        command
+            .arg("--headless=new")
+            .arg("--remote-debugging-port=0")
+            .arg(format!("--user-data-dir={}", profile.path().display()))
+            .args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--disable-sync",
+                "--disable-gpu",
+                // Nothing of the user's is asked for: no keychain, no store.
+                "--use-mock-keychain",
+                "--password-store=basic",
+                "about:blank",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        // A CI container has no user namespace for the sandbox.
+        if std::env::var_os("CI").is_some() {
+            command.arg("--no-sandbox");
+        }
+        let mut child = command.spawn().expect("the browser starts");
+
+        // It says where it listens on its error stream.
+        let stderr = child.stderr.take().unwrap();
+        let (found, address) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Some(url) = line.strip_prefix("DevTools listening on ") {
+                    let _ = found.send(url.trim().to_owned());
+                }
+            }
+        });
+        let Ok(url) = address.recv_timeout(Duration::from_secs(30)) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the browser did not say where it listens");
+        };
+        let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        Some(Self {
+            child,
+            socket,
+            next_id: 0,
+            _profile: profile,
+        })
+    }
+
+    async fn call(&mut self, session: Option<&str>, method: &str, params: Value) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        let mut message = json!({ "id": id, "method": method, "params": params });
+        if let Some(session) = session {
+            message["sessionId"] = json!(session);
+        }
+        self.socket
+            .send(Message::Text(message.to_string().into()))
+            .await
+            .unwrap();
+        loop {
+            let wait = tokio::time::timeout(Duration::from_secs(30), self.socket.next());
+            let Some(Ok(Message::Text(text))) = wait.await.expect("the browser answers") else {
+                panic!("the browser closed the connection during {method}");
+            };
+            let answer: Value = serde_json::from_str(&text).unwrap();
+            if answer["id"] == json!(id) {
+                assert!(
+                    answer.get("error").is_none(),
+                    "{method}: {}",
+                    answer["error"]
+                );
+                return answer["result"].clone();
+            }
+        }
+    }
+
+    /// Opens `url` in a new page `width` by `height` CSS pixels.
+    pub async fn open(&mut self, url: &str, width: u32, height: u32) -> Page<'_> {
+        let target = self
+            .call(None, "Target.createTarget", json!({ "url": "about:blank" }))
+            .await;
+        let attached = self
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({ "targetId": target["targetId"], "flatten": true }),
+            )
+            .await;
+        let session = attached["sessionId"].as_str().unwrap().to_owned();
+        let mut page = Page {
+            browser: self,
+            session,
+        };
+        page.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
+        )
+        .await;
+        page.call(
+            "Emulation.setFocusEmulationEnabled",
+            json!({ "enabled": true }),
+        )
+        .await;
+        page.call("Page.navigate", json!({ "url": url })).await;
+        page
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Page<'_> {
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        let session = self.session.clone();
+        self.browser.call(Some(&session), method, params).await
+    }
+
+    /// The value of a JavaScript expression in the page. A promise is
+    /// waited for; an exception fails the test.
+    pub async fn eval(&mut self, expression: &str) -> Value {
+        let result = self
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }),
+            )
+            .await;
+        assert!(
+            result.get("exceptionDetails").is_none(),
+            "`{expression}` threw: {}",
+            result["exceptionDetails"]
+        );
+        result["result"]["value"].clone()
+    }
+
+    /// Waits until the expression is true.
+    pub async fn wait_for(&mut self, expression: &str) {
+        let started = Instant::now();
+        loop {
+            // The page may be between documents; that is not yet a failure.
+            let result = self
+                .call(
+                    "Runtime.evaluate",
+                    json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }),
+                )
+                .await;
+            if result["result"]["value"] == json!(true) {
+                return;
+            }
+            if started.elapsed() > Duration::from_secs(15) {
+                let seen = self
+                    .eval("document.body ? document.body.innerText.slice(0, 600) : ''")
+                    .await;
+                panic!("never true: `{expression}`\nlast answer: {result}\nthe page shows: {seen}");
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// Presses and releases a key, as a keyboard does.
+    pub async fn press(&mut self, key: &str) {
+        let (code, number) = match key {
+            "ArrowDown" => ("ArrowDown", 40),
+            "ArrowUp" => ("ArrowUp", 38),
+            "ArrowLeft" => ("ArrowLeft", 37),
+            "ArrowRight" => ("ArrowRight", 39),
+            "Enter" => ("Enter", 13),
+            "Escape" => ("Escape", 27),
+            "Home" => ("Home", 36),
+            "End" => ("End", 35),
+            "/" => ("Slash", 191),
+            other => panic!("no key `{other}` in the test keyboard"),
+        };
+        for kind in ["rawKeyDown", "keyUp"] {
+            self.call(
+                "Input.dispatchKeyEvent",
+                json!({
+                    "type": kind,
+                    "key": key,
+                    "code": code,
+                    "windowsVirtualKeyCode": number,
+                    "nativeVirtualKeyCode": number,
+                }),
+            )
+            .await;
+        }
+    }
+
+    /// Types text into whatever has the focus.
+    pub async fn type_text(&mut self, text: &str) {
+        self.call("Input.insertText", json!({ "text": text })).await;
+    }
+
+    /// Clicks the middle of the first element matching the selector, with
+    /// the mouse.
+    pub async fn click(&mut self, selector: &str) {
+        let quoted = serde_json::to_string(selector).unwrap();
+        let at = self
+            .eval(&format!(
+                "(() => {{ const e = document.querySelector({quoted}); if (!e) return null; \
+                 e.scrollIntoView({{ block: 'nearest' }}); const r = e.getBoundingClientRect(); \
+                 return [r.x + r.width / 2, r.y + r.height / 2]; }})()"
+            ))
+            .await;
+        assert!(at.is_array(), "nothing matches `{selector}`");
+        for kind in ["mousePressed", "mouseReleased"] {
+            self.call(
+                "Input.dispatchMouseEvent",
+                json!({ "type": kind, "x": at[0], "y": at[1], "button": "left", "clickCount": 1 }),
+            )
+            .await;
+        }
+    }
+
+    /// Saves a picture of the page as `NAME.png` in the directory
+    /// `DAUDIO_PAGE_SHOTS` names; does nothing when it is not set. For
+    /// looking at what a test saw.
+    pub async fn shot(&mut self, name: &str) {
+        let Some(directory) = std::env::var_os("DAUDIO_PAGE_SHOTS") else {
+            return;
+        };
+        let shot = self
+            .call("Page.captureScreenshot", json!({ "format": "png" }))
+            .await;
+        let file = PathBuf::from(directory).join(format!("{name}.png"));
+        std::fs::write(file, base64(shot["data"].as_str().unwrap())).unwrap();
+    }
+
+    pub async fn reload(&mut self) {
+        self.call("Page.reload", json!({})).await;
+    }
+}
+
+/// Decodes standard base64, which is how the browser sends a picture.
+fn base64(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut count) = (0u32, 0);
+    for symbol in text.bytes() {
+        let value = match symbol {
+            b'A'..=b'Z' => symbol - b'A',
+            b'a'..=b'z' => symbol - b'a' + 26,
+            b'0'..=b'9' => symbol - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => continue,
+        };
+        bits = bits << 6 | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            bytes.push((bits >> count) as u8);
+        }
+    }
+    bytes
+}

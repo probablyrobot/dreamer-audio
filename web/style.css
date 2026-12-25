@@ -1,10 +1,14 @@
+/* The colours. A page in a Dreamer pane has no way yet to read Dreamer's
+   theme, so these are the dark default; a theme would set these same
+   properties and nothing else. */
 :root {
-  color-scheme: light dark;
-  --ink: light-dark(#1d2126, #e4e7eb);
-  --faint: light-dark(#6a727c, #8d96a1);
-  --paper: light-dark(#fbfbfa, #16181b);
-  --line: light-dark(#dcdfe3, #2b3036);
-  --mark: light-dark(#0b6bcb, #6cb1ff);
+  color-scheme: dark;
+  --ink: #e4e7eb;
+  --faint: #8d96a1;
+  --paper: #16181b;
+  --line: #2b3036;
+  --mark: #6cb1ff;
+  --changed: #e0a458;
   font: 13px/1.45 system-ui, sans-serif;
 }
 
@@ -50,44 +54,6 @@ h1 {
   display: none;
 }
 
-.projects {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.projects .folder {
-  padding: 0.3rem 0.5rem;
-  color: var(--faint);
-  overflow-wrap: anywhere;
-}
-
-.projects button {
-  display: block;
-  width: 100%;
-  padding: 0.3rem 0.5rem;
-  border: 0;
-  border-left: 2px solid transparent;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-
-.projects button:hover,
-.projects button:focus-visible {
-  background: color-mix(in srgb, var(--mark) 12%, transparent);
-  outline: none;
-}
-
-.projects button[aria-current="true"] {
-  border-left-color: var(--mark);
-  color: var(--mark);
-  font-weight: 600;
-}
-
 code {
   font: 0.95em ui-monospace, monospace;
 }
@@ -102,4 +68,122 @@ code {
 
 .versions:empty {
   display: none;
+}
+
+/* The projects pane. Made for 12% of a window: one line per row. */
+body.pane {
+  height: 100vh;
+  overflow: hidden;
+}
+
+.tree-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0.4rem 0.3rem 0.3rem;
+}
+
+.tree-pane input[type="search"] {
+  flex: none;
+  min-width: 0;
+  margin: 0 0.1rem 0.35rem;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+
+.tree-pane input[type="search"]:focus-visible {
+  border-color: var(--mark);
+  outline: none;
+}
+
+.tree {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  outline: none;
+}
+
+.tree li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  padding: 0.12rem 0.35rem 0.12rem 0;
+  border-left: 2px solid transparent;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+
+.tree li[data-kind="folder"] {
+  color: var(--faint);
+}
+
+.tree .twist {
+  flex: none;
+  width: 0.8rem;
+  font-size: 0.95em;
+  text-align: center;
+}
+
+.tree .name {
+  flex: 0 1 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree .where {
+  flex: 1 10 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 0.9em;
+  text-overflow: ellipsis;
+}
+
+.tree .changed {
+  flex: none;
+  margin-left: auto;
+  color: var(--changed);
+  font-size: 0.65em;
+}
+
+.tree li:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.tree li.active {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+
+.tree:focus-visible li.active {
+  background: color-mix(in srgb, var(--mark) 22%, transparent);
+}
+
+.tree li[aria-current="true"] {
+  border-left-color: var(--mark);
+  color: var(--mark);
+  font-weight: 600;
+}
+
+.tree-pane .state {
+  flex: none;
+  margin: 0.3rem 0.4rem;
+}
+
+.tree-pane .versions {
+  flex: none;
+  margin: 0.3rem 0 0;
+  padding: 0.3rem 0.4rem 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
