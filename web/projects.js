@@ -41,46 +41,53 @@ function draw() {
     const first = hits === null ? rows.find((row) => row.path === selected) : undefined;
     active = (first ?? rows[0])?.path ?? null;
   }
-  list.replaceChildren(
-    ...rows.map((row, index) => {
-      const item = document.createElement("li");
-      item.id = `row-${index}`;
-      item.setAttribute("role", "treeitem");
-      item.setAttribute("aria-level", String(row.depth + 1));
-      item.dataset.path = row.path;
-      item.dataset.kind = row.kind;
-      item.style.paddingLeft = `${0.35 + row.depth * 0.8}rem`;
-      item.title = row.excerpt ? `${row.path}\n${row.excerpt}` : row.path;
-      if (row.kind === "folder") item.setAttribute("aria-expanded", String(row.open));
-      if (row.path === selected) item.setAttribute("aria-current", "true");
-      if (row.path === active) item.classList.add("active");
+  const made = rows.map((row, index) => {
+    const item = document.createElement("li");
+    item.id = `row-${index}`;
+    item.setAttribute("role", "treeitem");
+    item.setAttribute("aria-level", String(row.depth + 1));
+    item.dataset.path = row.path;
+    item.dataset.kind = row.kind;
+    item.style.paddingLeft = `${0.35 + row.depth * 0.8}rem`;
+    item.title = row.excerpt ? `${row.path}\n${row.excerpt}` : row.path;
+    if (row.kind === "folder") item.setAttribute("aria-expanded", String(row.open));
+    if (row.path === selected) item.setAttribute("aria-current", "true");
+    if (row.path === active) item.classList.add("active");
 
-      const twist = document.createElement("span");
-      twist.className = "twist";
-      twist.textContent = row.kind === "folder" ? (row.open ? "▾" : "▸") : "";
-      const name = document.createElement("span");
-      name.className = "name";
-      name.textContent = row.name;
-      // Search results are a flat list: nothing to open or close.
-      if (hits === null) item.append(twist);
-      item.append(name);
-      if (row.where) {
-        const where = document.createElement("span");
-        where.className = "where";
-        where.textContent = row.where;
-        item.append(where);
-      }
-      if (changed.has(row.path)) {
-        const dot = document.createElement("span");
-        dot.className = "changed";
-        dot.textContent = "●";
-        dot.title = "Has changes that are not committed";
-        dot.setAttribute("aria-label", "has changes that are not committed");
-        item.append(dot);
-      }
-      return item;
-    }),
-  );
+    const twist = document.createElement("span");
+    twist.className = "twist";
+    twist.textContent = row.kind === "folder" ? (row.open ? "▾" : "▸") : "";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = row.name;
+    // Search results are a flat list: nothing to open or close.
+    if (hits === null) item.append(twist);
+    item.append(name);
+    if (row.where) {
+      const where = document.createElement("span");
+      where.className = "where";
+      where.textContent = row.where;
+      item.append(where);
+    }
+    if (changed.has(row.path)) {
+      const dot = document.createElement("span");
+      dot.className = "changed";
+      dot.textContent = "●";
+      dot.title = "Has changes that are not committed";
+      dot.setAttribute("aria-label", "has changes that are not committed");
+      item.append(dot);
+    }
+    return item;
+  });
+  // A row that is as it was stays the node it was. The list is drawn again
+  // whenever anything changes anywhere, and a click that began on a row
+  // must still end on it.
+  made.forEach((item, index) => {
+    const there = list.children[index];
+    if (!there) list.append(item);
+    else if (!there.isEqualNode(item)) there.replaceWith(item);
+  });
+  while (list.children.length > made.length) list.lastElementChild.remove();
   const at = activeIndex();
   if (at < 0) list.removeAttribute("aria-activedescendant");
   else list.setAttribute("aria-activedescendant", `row-${at}`);

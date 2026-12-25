@@ -182,6 +182,13 @@ async fn the_projects_pane_draws_searches_and_selects_among_200_projects() {
         selected(event, "amps/drafts/amps drafts 08")
     })
     .await;
+    // The page hears of the selection on its own connection, and moves
+    // the keyboard's row to it: a key pressed before that is undone.
+    page.wait_for(
+        "document.querySelector('[aria-current=true]').dataset.path === \
+         'amps/drafts/amps drafts 08'",
+    )
+    .await;
     page.press("ArrowUp").await;
     page.press("ArrowUp").await;
     assert_eq!(
@@ -286,11 +293,23 @@ async fn the_projects_pane_draws_searches_and_selects_among_200_projects() {
 
     page.shot("projects-tree").await;
 
-    // A project made elsewhere appears without a reload.
+    // A project made elsewhere appears without a reload. The rows that
+    // did not change are the nodes they were: a list that is rebuilt
+    // while the mouse button is down loses the click.
+    page.eval("window.kept = [...document.querySelectorAll('[role=treeitem]')].slice(0, 5)")
+        .await;
     store
         .create(&ProjectPath::root(), "newcomer", &Start::Empty)
         .unwrap();
     page.wait_for(&format!("{ROWS} === 231")).await;
+    assert_eq!(
+        page.eval(
+            "window.kept.every((row, index) => \
+             row === document.querySelectorAll('[role=treeitem]')[index])"
+        )
+        .await,
+        true
+    );
 
     drop(page);
     server.shutdown().await.unwrap();

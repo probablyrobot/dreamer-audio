@@ -1,2 +1,5 @@
 /target
 .DS_Store
+
+# Python leaves these beside the tools it runs.
+__pycache__/
