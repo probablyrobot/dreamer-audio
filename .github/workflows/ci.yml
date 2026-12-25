@@ -67,7 +67,7 @@ jobs:
           "$HOME/ngspice/bin/ngspice" --version | sed -n '1,3p'
       - name: test
         run: >
-          cargo test --locked
+          cargo test --locked --no-fail-fast
           -p daudio-server --test fixtures --test netlist --test sim --test analyses
           --test models --test known_answers
           -p daudio-cli --test sim --test models
