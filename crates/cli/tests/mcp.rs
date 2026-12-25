@@ -2,6 +2,7 @@
 //! repository, spoken to in JSON-RPC lines. Everything is in a temporary
 //! home; no harness is run.
 
+use base64::Engine as _;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -178,7 +179,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         assert_eq!(
             names,
             [
-                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_kinds",
+                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_picture", "circuit_kinds",
                 "circuit_edit", "circuit_undo", "circuit_redo", "circuit_show"
             ]
         );
@@ -333,6 +334,40 @@ fn without_the_window_the_tools_work_on_a_named_project() {
             .unwrap()
             .contains("  R1 resistor 10k  1=- 2=-\n")
     );
+    // A picture needs no window: an image an agent can take in, and a
+    // line saying what it is.
+    let answer = mcp.request(
+        "tools/call",
+        json!({ "name": "circuit_picture", "arguments": { "project": "buffer" } }),
+    );
+    let content = &answer["result"]["content"];
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    assert_eq!(content[0]["type"], "image");
+    assert_eq!(content[0]["mimeType"], "image/png");
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(content[0]["data"].as_str().unwrap())
+        .unwrap();
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    // The size is in the file's header, and in what the tool says.
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    let [width, height] = [side(16), side(20)];
+    assert!(
+        width.max(height) <= 1568 && width.min(height) >= 100,
+        "{width} by {height}"
+    );
+    assert_eq!(
+        content[1]["text"],
+        format!("buffer: the whole circuit, {width} by {height} pixels\n")
+    );
+    assert_eq!(
+        mcp.call(
+            "circuit_picture",
+            json!({ "project": "buffer", "stage": "tone" })
+        )
+        .unwrap_err(),
+        "there is no stage `tone` in `buffer`; it has no stages"
+    );
+
     // What needs the window says so, and how the user starts it.
     for (tool, arguments) in [
         ("project_select", json!({ "project": "buffer" })),

@@ -994,3 +994,204 @@ impl Scene {
         out
     }
 }
+
+/// The colours of a picture file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub paper: &'static str,
+    pub ink: &'static str,
+    pub faint: &'static str,
+    pub line: &'static str,
+    pub mark: &'static str,
+}
+
+/// The canvas's own colours.
+pub const DARK: Palette = Palette {
+    paper: "#16181b",
+    ink: "#e4e7eb",
+    faint: "#8d96a1",
+    line: "#2b3036",
+    mark: "#6cb1ff",
+};
+
+/// Dark on white, for paper.
+pub const PAPER: Palette = Palette {
+    paper: "#ffffff",
+    ink: "#16181b",
+    faint: "#5b6570",
+    line: "#aab2bc",
+    mark: "#1f6fd0",
+};
+
+/// What a sheet says about itself in its corner: a title, then lines of
+/// a word and what it is (`project`, `pedals/booster`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TitleBlock {
+    pub title: String,
+    pub lines: Vec<(String, String)>,
+}
+
+/// How a circuit is put on a sheet.
+#[derive(Debug, Clone, Copy)]
+pub struct Sheet<'a> {
+    /// A stage's id or name: only that stage is in view.
+    pub stage: Option<&'a str>,
+    pub palette: Palette,
+    pub title: Option<&'a TitleBlock>,
+}
+
+/// A circuit as a file: the canvas's drawing with its colours written
+/// out, so that anything that reads SVG can show it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub svg: String,
+    /// Width and height in grid steps.
+    pub size: [f64; 2],
+}
+
+/// `STYLE` with every custom property replaced by a colour.
+fn style_in(palette: &Palette) -> String {
+    let mut out = String::new();
+    let mut rest = STYLE;
+    while let Some(start) = rest.find("var(--") {
+        out.push_str(&rest[..start]);
+        let end = start + rest[start..].find(')').unwrap_or(rest.len() - start - 1);
+        let name = rest[start + 6..end].split(',').next().unwrap_or_default();
+        out.push_str(match name {
+            "ink" => palette.ink,
+            "faint" => palette.faint,
+            "line" => palette.line,
+            "mark" => palette.mark,
+            _ => palette.ink,
+        });
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    // What only catches the pointer on the canvas is not part of a file.
+    out.replace("fill:transparent", "fill:none")
+}
+
+/// The picture of a circuit: all of it or one stage, with a title block
+/// if one is given. The pieces are the canvas's, text for text.
+pub fn picture(circuit: &Circuit, sheet: &Sheet<'_>) -> Result<Picture, String> {
+    let scene = Scene::of(circuit);
+    let mut only = None;
+    let view = match sheet.stage {
+        None => scene.bounds,
+        Some(wanted) => {
+            let stage = circuit
+                .stages
+                .iter()
+                .find(|stage| stage.id == wanted || stage.name.eq_ignore_ascii_case(wanted))
+                .ok_or_else(|| format!("there is no stage `{wanted}`"))?;
+            let frame = scene
+                .item(&format!("stage:{}", stage.id))
+                .ok_or_else(|| format!("the stage `{}` has nothing in it", stage.id))?;
+            only = Some(stage.id.as_str());
+            grown(frame.bounds, 2.0)
+        }
+    };
+    // Of one stage: its own frame and components. Nets, ports and probes
+    // stay, cut at the edge, since they say where the stage leads.
+    let shown = |item: &Item| {
+        let Some(only) = only else { return true };
+        if let Some(id) = item.key.strip_prefix("stage:") {
+            return id == only;
+        }
+        item.key.strip_prefix("component:").is_none_or(|reference| {
+            circuit
+                .components
+                .iter()
+                .any(|c| c.reference == reference && c.stage.as_deref() == Some(only))
+        })
+    };
+    let [l, t, mut r, mut b] = view;
+    let palette = &sheet.palette;
+    let mut corner = String::new();
+    if let Some(block) = sheet.title {
+        // The block sits under the drawing, at the right, inside a frame
+        // around the whole sheet.
+        let column = block
+            .lines
+            .iter()
+            .map(|(word, _)| word.chars().count())
+            .max()
+            .unwrap_or(0) as f64
+            * 0.6
+            + 1.2;
+        let wide = block
+            .lines
+            .iter()
+            .map(|(_, value)| column + value.chars().count() as f64 * 0.6)
+            .fold(block.title.chars().count() as f64 * 1.4 * 0.6, f64::max)
+            + 2.0;
+        let tall = 2.6 + block.lines.len() as f64 * 1.5;
+        r = r.max(l + wide + 2.0);
+        b += tall + 1.0;
+        let [x, y] = [r - 1.0 - wide, b - 1.0 - tall];
+        corner.push_str(&format!(
+            "<g class=\"sheet\">\n<rect class=\"edge\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>\n\
+             <rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>\n\
+             <text class=\"title\" x=\"{}\" y=\"{}\">{}</text>\n",
+            n(l + 0.4),
+            n(t + 0.4),
+            n(r - l - 0.8),
+            n(b - t - 0.8),
+            n(x),
+            n(y),
+            n(wide),
+            n(tall),
+            n(x + 1.0),
+            n(y + 1.4),
+            esc(&block.title)
+        ));
+        for (row, (word, value)) in block.lines.iter().enumerate() {
+            let line = y + 3.1 + row as f64 * 1.5;
+            corner.push_str(&format!(
+                "<text class=\"word\" x=\"{}\" y=\"{}\">{}</text>\
+                 <text x=\"{}\" y=\"{}\">{}</text>\n",
+                n(x + 1.0),
+                n(line),
+                esc(word),
+                n(x + 1.0 + column),
+                n(line),
+                esc(value)
+            ));
+        }
+        corner.push_str("</g>\n");
+    }
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\">\n\
+         <style>{}\
+         .sheet{{color:{};font-family:system-ui,sans-serif;font-size:0.95px}}\
+         .sheet rect{{fill:{};stroke:{};stroke-width:0.12}}\
+         .sheet .edge{{fill:none}}\
+         .sheet text{{fill:currentColor;dominant-baseline:central}}\
+         .sheet .title{{font-size:1.4px}}.sheet .word{{fill:{}}}</style>\n\
+         <rect x=\"{0}\" y=\"{1}\" width=\"{2}\" height=\"{3}\" fill=\"{}\"/>\n\
+         <g class=\"scene\">\n",
+        n(l),
+        n(t),
+        n(r - l),
+        n(b - t),
+        n((r - l) * 10.0),
+        n((b - t) * 10.0),
+        style_in(palette),
+        palette.ink,
+        palette.paper,
+        palette.line,
+        palette.faint,
+        palette.paper,
+    );
+    for item in scene.items.iter().filter(|item| shown(item)) {
+        svg.push_str(&item.svg);
+        svg.push('\n');
+    }
+    svg.push_str("</g>\n");
+    svg.push_str(&corner);
+    svg.push_str("</svg>\n");
+    Ok(Picture {
+        svg,
+        size: [r - l, b - t],
+    })
+}

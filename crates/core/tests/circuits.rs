@@ -908,3 +908,85 @@ fn the_linter_says_what_reads_badly_and_what_to_do() {
     assert_eq!(place(&one, "Q1"), place(&booster, "Q1"));
     assert_ne!(place(&one, "RV1"), place(&booster, "RV1"));
 }
+
+#[test]
+fn a_picture_is_the_drawing_with_its_colours_written_out() {
+    use daudio_core::scene::{DARK, PAPER, Scene, Sheet, TitleBlock, picture};
+    let (_, booster) = read("booster.json");
+    let scene = Scene::of(&booster);
+    let plain = Sheet {
+        stage: None,
+        palette: PAPER,
+        title: None,
+    };
+    let whole = picture(&booster, &plain).unwrap();
+    // Every piece of the canvas, as it is, in the same order.
+    let mut from = 0;
+    for item in &scene.items {
+        let at = whole.svg[from..].find(&format!("{}\n", item.svg));
+        from += at.unwrap_or_else(|| panic!("{} is not in the picture, or out of order", item.key));
+    }
+    // Nothing a plain reader of SVG cannot do.
+    assert!(!whole.svg.contains("var(") && !whole.svg.contains("transparent"));
+    assert!(whole.svg.contains("fill=\"#ffffff\"") && whole.svg.contains("color:#16181b"));
+    let [l, t, r, b] = scene.bounds;
+    assert_eq!(whole.size, [r - l, b - t]);
+    assert!(!whole.svg.contains("class=\"sheet\""));
+
+    let block = TitleBlock {
+        title: "Boost <1> & more".to_owned(),
+        lines: vec![
+            ("project".to_owned(), "pedals/booster".to_owned()),
+            ("revision".to_owned(), "1a2b3c4".to_owned()),
+        ],
+    };
+    let titled = picture(
+        &booster,
+        &Sheet {
+            palette: DARK,
+            title: Some(&block),
+            ..plain
+        },
+    )
+    .unwrap();
+    for wanted in [
+        ">Boost &lt;1&gt; &amp; more</text>",
+        ">project</text>",
+        ">pedals/booster</text>",
+        ">1a2b3c4</text>",
+        "fill=\"#16181b\"",
+    ] {
+        assert!(titled.svg.contains(wanted), "{wanted}");
+    }
+    // The block is under the drawing, not over it.
+    assert_eq!(titled.size[0], whole.size[0]);
+    assert!(titled.size[1] > whole.size[1] + 5.0);
+
+    // One stage, by id or by name: its own parts, in a smaller view.
+    let stage = |name| {
+        picture(
+            &booster,
+            &Sheet {
+                stage: Some(name),
+                ..plain
+            },
+        )
+    };
+    let out = stage("Volume").unwrap();
+    assert_eq!(stage("out").unwrap(), out);
+    assert!(out.size[0] < whole.size[0]);
+    for (piece, there) in [
+        ("stage:out", true),
+        ("component:RV1", true),
+        ("net:out", true),
+        ("stage:gain", false),
+        ("component:Q1", false),
+    ] {
+        assert_eq!(
+            out.svg.contains(&format!("data-key=\"{piece}\"")),
+            there,
+            "{piece}"
+        );
+    }
+    assert_eq!(stage("tone").unwrap_err(), "there is no stage `tone`");
+}

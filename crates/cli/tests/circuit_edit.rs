@@ -326,6 +326,51 @@ fn the_same_commands_work_on_disk_when_no_backend_runs() {
             .contains("npn              c b e")
     );
 
+    // Pictures, with no backend and no window.
+    let out = home.dir.path().join("out");
+    fs::create_dir(&out).unwrap();
+    let [svg, png, pdf] = ["svg", "png", "pdf"].map(|kind| out.join(format!("booster.{kind}")));
+    let said = home
+        .circuit(&format!(
+            "render --project booster --svg {} --png {} --pdf {}",
+            svg.display(),
+            png.display(),
+            pdf.display()
+        ))
+        .unwrap();
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        [&svg, &png, &pdf].map(|file| format!("booster: wrote {}", file.display()))
+    );
+    let drawn = fs::read_to_string(&svg).unwrap();
+    for wanted in [
+        "data-key=\"component:Q1\"",
+        "<text class=\"title\"",
+        ">Booster</text>",
+        ">project</text>",
+        ">booster</text>",
+        ">revision</text>",
+        // The repository has its first commit; the circuit is not in it.
+        ", changed since</text>",
+        ">date</text>",
+    ] {
+        assert!(drawn.contains(wanted), "{wanted}");
+    }
+    assert!(fs::read(&png).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+    // With no file, the SVG is printed; one stage, and no title block.
+    let stage = home
+        .circuit("render --project booster --stage Volume --no-title")
+        .unwrap();
+    assert!(stage.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\""));
+    assert!(stage.contains("data-key=\"component:RV1\""));
+    assert!(!stage.contains("data-key=\"component:Q1\"") && !stage.contains("class=\"sheet\""));
+    assert_eq!(
+        home.circuit("render --project booster --stage tone")
+            .unwrap_err(),
+        "daudio: there is no stage `tone` in `booster`; its stages are gain, out"
+    );
+
     // Standard input is a batch too.
     use std::io::Write as _;
     let mut apply = home

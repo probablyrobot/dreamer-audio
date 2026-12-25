@@ -13,9 +13,12 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand, ValueEnum};
 use daudio_core::ProjectPath;
 use daudio_core::circuit::{Circuit, CircuitOp, Field, KINDS, Setting, Termination};
+use daudio_core::scene::{self, Picture, Sheet};
 use daudio_server::circuits;
 use daudio_server::client;
-use daudio_server::projects::CIRCUIT_FILE;
+use daudio_server::git::Git;
+use daudio_server::projects::{CIRCUIT_FILE, Repository, Store};
+use daudio_server::render;
 use serde_json::{Value, json};
 
 use crate::projects::{Backend, backend, url_encoded, without_status};
@@ -316,6 +319,29 @@ pub enum CircuitCommand {
     /// Say what makes the drawing hard to read: overlaps, wires through
     /// symbols, too many crossings. Exits 1 if anything does.
     Lint,
+    /// Make a picture of the circuit as the canvas draws it, with no
+    /// window: `render --pdf booster.pdf`, `render --stage gain --png
+    /// gain.png`. With no file, the SVG is printed.
+    Render {
+        /// Only this stage, by id or name.
+        #[arg(long, value_name = "NAME")]
+        stage: Option<String>,
+        #[arg(long, value_name = "FILE")]
+        svg: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        png: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        pdf: Option<PathBuf>,
+        /// The canvas's colours instead of dark on white.
+        #[arg(long)]
+        dark: bool,
+        /// Leave out the title block (project, revision, date).
+        #[arg(long)]
+        no_title: bool,
+        /// Pixels to a grid step in a PNG.
+        #[arg(long, value_name = "PIXELS", default_value_t = 20.0)]
+        scale: f64,
+    },
     /// Set the circuit's own name and description.
     Describe {
         #[arg(long)]
@@ -803,6 +829,89 @@ pub(crate) async fn findings(
     }
 }
 
+/// How a picture is wanted.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Wanted<'a> {
+    pub stage: Option<&'a str>,
+    pub dark: bool,
+    pub title: bool,
+}
+
+/// The picture of a project's circuit: the project and the picture. It
+/// is made here from the file; a running backend only says which project
+/// is selected.
+pub(crate) async fn pictured(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    wanted: Wanted<'_>,
+) -> Result<(ProjectPath, Picture), Failure> {
+    let (store, project) = match backend(projects).await? {
+        Backend::None(store) => {
+            let (project, _) = file_on_disk(&store, chosen)?;
+            (store, project)
+        }
+        Backend::Running(info) => {
+            let project = match chosen {
+                Some(project) => project.clone(),
+                None => {
+                    let answer = client::get(&info, "/api/circuit")
+                        .await
+                        .map_err(without_status)?;
+                    serde_json::from_value(answer["project"].clone())?
+                }
+            };
+            let Some(repository) = Repository::open(projects)? else {
+                return Err(format!("{} is not a projects repository", projects.display()).into());
+            };
+            (Store::new(repository), project)
+        }
+    };
+    store.must_be_project(&project)?;
+    let (_, circuit) = circuits::read(&store.directory(&project).join(CIRCUIT_FILE))?;
+    let stage = match wanted.stage {
+        None => None,
+        Some(name) => Some(
+            circuit
+                .stages
+                .iter()
+                .find(|stage| stage.id == name || stage.name.eq_ignore_ascii_case(name))
+                .ok_or_else(|| {
+                    let ids: Vec<&str> = circuit.stages.iter().map(|s| s.id.as_str()).collect();
+                    if ids.is_empty() {
+                        format!("there is no stage `{name}` in `{project}`; it has no stages")
+                    } else {
+                        format!(
+                            "there is no stage `{name}` in `{project}`; its stages are {}",
+                            ids.join(", ")
+                        )
+                    }
+                })?,
+        ),
+    };
+    let block = wanted.title.then(|| {
+        render::title_block(
+            &Git::new(),
+            &store,
+            &project,
+            &circuit,
+            stage.map(|stage| stage.name.as_str()),
+        )
+    });
+    let picture = scene::picture(
+        &circuit,
+        &Sheet {
+            stage: stage.map(|stage| stage.id.as_str()),
+            palette: if wanted.dark {
+                scene::DARK
+            } else {
+                scene::PAPER
+            },
+            title: block.as_ref(),
+        },
+    )?;
+    Ok((project, picture))
+}
+
 /// Makes changes to a project's circuit, all or none: through the backend
 /// if one runs, else on disk. Answers as the backend does.
 pub(crate) async fn change(
@@ -900,6 +1009,50 @@ pub async fn run(
             }
             if !found.is_empty() {
                 return Ok(ExitCode::FAILURE);
+            }
+        }
+        CircuitCommand::Render {
+            stage,
+            svg,
+            png,
+            pdf,
+            dark,
+            no_title,
+            scale,
+        } => {
+            if !(1.0..=200.0).contains(&scale) {
+                return Err("--scale is pixels to a grid step, from 1 to 200".into());
+            }
+            let wanted = Wanted {
+                stage: stage.as_deref(),
+                dark,
+                title: !no_title,
+            };
+            let (project, picture) = pictured(&projects, chosen, wanted).await?;
+            let mut wrote = Vec::new();
+            let mut write = |file: &PathBuf, bytes: &[u8]| -> Result<(), Failure> {
+                std::fs::write(file, bytes)
+                    .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
+                wrote.push(file.display().to_string());
+                Ok(())
+            };
+            if let Some(file) = &svg {
+                write(file, picture.svg.as_bytes())?;
+            }
+            if let Some(file) = &png {
+                write(file, &render::png(&picture, scale, render::LONGEST)?.bytes)?;
+            }
+            if let Some(file) = &pdf {
+                write(file, &render::pdf(&picture)?)?;
+            }
+            if wrote.is_empty() {
+                print!("{}", picture.svg);
+            } else if target.json {
+                println!("{:#}", json!({ "project": project, "files": wrote }));
+            } else {
+                for file in &wrote {
+                    println!("{project}: wrote {file}");
+                }
             }
         }
         CircuitCommand::Lint => {

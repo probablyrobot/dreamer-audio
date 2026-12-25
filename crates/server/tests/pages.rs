@@ -6,9 +6,12 @@ use std::fs;
 
 use common::browser::Browser;
 use common::{Bench, connect, event_where, git, path};
+use daudio_core::circuit::Circuit;
+use daudio_core::scene::{PAPER, Sheet};
 use daudio_core::{Event, ProjectPath};
 use daudio_server::client;
 use daudio_server::projects::{Start, Versions};
+use daudio_server::render;
 use serde_json::json;
 
 const TOPS: [&str; 10] = [
@@ -452,6 +455,20 @@ async fn the_canvas_draws_the_reference_circuits_as_their_stored_pictures() {
             })
             .collect();
         assert_eq!(page.eval(order).await, json!(keys), "{name}");
+        // The backend's own picture of it, made with no page, has the
+        // canvas's pieces: the same keys, the same markup.
+        let circuit = Circuit::from_json(&fixture(&format!("{name}.json"))).unwrap();
+        let sheet = Sheet {
+            stage: None,
+            palette: PAPER,
+            title: None,
+        };
+        let backend = render::picture(&circuit, &sheet).unwrap();
+        assert_eq!(
+            pieces(&mut page, Some(&backend.svg)).await,
+            drawn,
+            "{name}: the backend's picture is not the canvas's"
+        );
         // The whole circuit is in view, and the drawing has a size.
         assert_eq!(
             page.eval(
