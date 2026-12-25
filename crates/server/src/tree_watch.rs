@@ -60,6 +60,23 @@ pub(crate) fn start(shared: Arc<Shared>) -> io::Result<Watcher> {
             for project in circuits {
                 shared.emit(Event::CircuitChanged { project });
             }
+            // And those whose references were.
+            let mut references: Vec<ProjectPath> = paths
+                .iter()
+                .filter(|path| {
+                    path.file_name()
+                        .is_some_and(|name| name == daudio_core::reference::FILE)
+                })
+                .filter_map(|path| path.parent()?.strip_prefix(&directory).ok())
+                .filter_map(|inside| ProjectPath::parse(inside.to_str()?).ok())
+                .collect();
+            references.sort();
+            references.dedup();
+            for project in references {
+                shared.emit(Event::RefsChanged {
+                    project: Some(project),
+                });
+            }
         }
     });
     Ok(Watcher { _watcher: watcher })

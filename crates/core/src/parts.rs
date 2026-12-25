@@ -266,6 +266,18 @@ pub fn id_problem(id: &str) -> Option<String> {
     name_problem(id, "a part's id")
 }
 
+/// Whether this is an address on the web, and nothing more: it is shown
+/// as a link.
+pub fn is_address(address: &str) -> bool {
+    let rest = address
+        .strip_prefix("https://")
+        .or_else(|| address.strip_prefix("http://"));
+    let plain = !address
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '<' | '>'));
+    plain && rest.is_some_and(|rest| !rest.is_empty()) && address.len() <= LONGEST_TEXT
+}
+
 /// What is wrong with a line of text in a record, if anything.
 fn text_problem(what: &str, text: &str) -> Option<String> {
     if text.chars().any(char::is_control) {
@@ -311,21 +323,11 @@ impl Part {
         ] {
             found.extend(text_problem(what, text));
         }
-        if !self.datasheet.is_empty() {
-            let address = &self.datasheet;
-            let rest = address
-                .strip_prefix("https://")
-                .or_else(|| address.strip_prefix("http://"));
-            let plain = !address
-                .chars()
-                .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '<' | '>'));
-            if !plain || rest.is_none_or(str::is_empty) || address.len() > LONGEST_TEXT {
-                found.push(
-                    "the datasheet is an address that begins http:// or https://, with no \
-                     spaces"
-                        .to_owned(),
-                );
-            }
+        if !self.datasheet.is_empty() && !is_address(&self.datasheet) {
+            found.push(
+                "the datasheet is an address that begins http:// or https://, with no spaces"
+                    .to_owned(),
+            );
         }
         if !self.model.is_empty()
             && let Some(problem) = crate::models::name_problem(&self.model)

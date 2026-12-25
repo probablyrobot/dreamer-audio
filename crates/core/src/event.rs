@@ -37,6 +37,11 @@ pub enum Event {
     /// Ask for the parts again.
     #[serde(rename = "parts.changed")]
     PartsChanged,
+    /// A reference was recorded or removed: one of a project's own, or
+    /// one about a part (`project` is then none). Ask for the references
+    /// again.
+    #[serde(rename = "refs.changed")]
+    RefsChanged { project: Option<ProjectPath> },
     /// Someone points at a piece of the selected project's circuit: the
     /// canvas brings it into view. `key` is a scene key, `component:Q3`.
     #[serde(rename = "circuit.show")]

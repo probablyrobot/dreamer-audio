@@ -671,6 +671,135 @@ async fn the_canvas_redraws_only_what_changed_and_shows_what_it_is_pointed_at() 
     server.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn the_canvas_links_a_part_to_its_datasheet_and_its_references() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("booster.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "booster" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1100, 700).await;
+    page.wait_for("document.querySelectorAll('[data-scene] > [data-key]').length === 22")
+        .await;
+
+    // Q1 is a 2N5088, which the catalogue has, with nothing to read yet.
+    page.hover("[data-key='component:Q1'] .hit").await;
+    page.wait_for("!document.querySelector('[data-info]').hidden")
+        .await;
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-info] a').length")
+            .await,
+        0
+    );
+
+    // Its datasheet is recorded, from a file on this computer, and the
+    // panel that is open links to it without being asked again.
+    let sheet = "https://www.example.com/datasheets/2n5088.pdf";
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/refs/small-signal-npn.txt"
+    );
+    let added = client::post(
+        &info,
+        "/api/refs/add",
+        &json!({ "address": sheet, "what": "datasheet", "part": "2N5088", "file": file,
+                 "title": "2N5088 small-signal NPN transistor" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(added["reference"]["kept"], "database");
+    page.wait_for("document.querySelectorAll('[data-info] a').length === 1")
+        .await;
+    let link = page
+        .eval(
+            "(() => { const a = document.querySelector('[data-info] a'); \
+             return [a.previousSibling === null ? a.parentElement.previousElementSibling.textContent : '', \
+             a.href, a.textContent, a.target, a.rel, getComputedStyle(a).pointerEvents]; })()",
+        )
+        .await;
+    assert_eq!(
+        link,
+        json!([
+            "datasheet",
+            sheet,
+            "www.example.com",
+            "_blank",
+            "noreferrer noopener",
+            "auto"
+        ])
+    );
+
+    // Something else to read about the part is a link by its title.
+    let note = "https://www.example.org/notes/low-noise-transistors";
+    client::post(
+        &info,
+        "/api/refs/add",
+        &json!({ "address": note, "what": "article", "part": "2N5088",
+                 "title": "Choosing a low-noise transistor" }),
+    )
+    .await
+    .unwrap();
+    page.wait_for("document.querySelectorAll('[data-info] a').length === 2")
+        .await;
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-info] a')].map((a) => \
+             [a.parentElement.previousElementSibling.textContent, a.textContent, a.href])"
+        )
+        .await,
+        json!([
+            ["datasheet", "www.example.com", sheet],
+            ["article", "Choosing a low-noise transistor", note]
+        ])
+    );
+    page.shot("canvas-datasheet").await;
+
+    // A component whose part the catalogue does not have links nowhere.
+    page.hover("[data-key='component:R1'] .hit").await;
+    page.wait_for("document.querySelector('[data-info]').innerText.includes('R1')")
+        .await;
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-info] a').length")
+            .await,
+        0
+    );
+
+    // What the backend answers for the project is what the panel showed.
+    let linked = client::get(&info, "/api/refs?project=booster")
+        .await
+        .unwrap();
+    assert_eq!(linked["components"]["Q1"]["datasheet"], sheet);
+    assert_eq!(
+        linked["components"]["Q1"]["references"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(linked["references"], json!([]));
+}
+
 /// Whether there is an ngspice to make a simulation with; said when not.
 fn ngspice() -> bool {
     let found = daudio_server::sim::Ngspice::at("ngspice".into()).is_ok();

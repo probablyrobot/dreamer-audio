@@ -551,3 +551,9 @@ body.pane {
 .canvas-pane .info dd {
   margin: 0;
 }
+
+/* The panel lets the pointer through to the circuit; its links take it. */
+.canvas-pane .info a {
+  color: var(--accent, var(--ink));
+  pointer-events: auto;
+}

@@ -14,6 +14,7 @@ mod guard;
 pub mod models;
 pub mod parts;
 pub mod projects;
+pub mod refs;
 pub mod render;
 pub mod runtime;
 pub mod sim;

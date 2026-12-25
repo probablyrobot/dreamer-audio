@@ -5,6 +5,7 @@
 //! projects/          <folder>/.../<project>/ with circuit.json, notes.md,
 //!                    analysis.json, audio/, refs/
 //! bench.sqlite       parts, references, the search index, measurements
+//! refs/              what was fetched for the parts' references
 //! .cache/            rendered audio and waveforms; not versioned
 //! .trash/            deleted projects; not versioned
 //! ```
