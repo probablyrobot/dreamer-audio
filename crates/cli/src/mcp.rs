@@ -1,0 +1,392 @@
+//! `daudio mcp`: the workbench as tools for an agent, over standard input
+//! and output (the Model Context Protocol: JSON-RPC, one message a line).
+//!
+//! A tool does what the `daudio` command of the same name does, through
+//! the same functions: nothing can be done here that cannot be done there.
+//! Nothing but protocol messages is written to standard output.
+
+use std::io::{BufRead as _, Write as _};
+use std::path::Path;
+
+use daudio_core::circuit::CircuitOp;
+use daudio_core::{Node, NodeKind, ProjectPath};
+use daudio_server::client;
+use serde_json::{Value, json};
+
+use crate::circuit;
+use crate::projects::{Backend, backend, without_status};
+
+type Failure = Box<dyn std::error::Error>;
+
+/// The protocol versions this speaks, newest first.
+const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+const INSTRUCTIONS: &str = "The dreamer-audio workbench: analog circuits as projects. Read a \
+circuit with circuit_read before changing it, and change it only with circuit_edit, never by \
+editing circuit.json. Tools act on the selected project unless given `project`; every answer \
+starts with the project it acted on.";
+
+const PROJECT: &str =
+    "The project, as a path: pedals/fuzz. Without one, the project selected in the window.";
+
+/// The tools, as `tools/list` gives them.
+pub fn tools() -> Value {
+    let op: Value = serde_json::from_str(include_str!("../../../schema/circuit-op.schema.json"))
+        .expect("the schema of operations is JSON");
+    let project = json!({ "type": "string", "description": PROJECT });
+    let only_project = json!({
+        "type": "object",
+        "properties": { "project": project },
+        "additionalProperties": false,
+    });
+    json!([
+        {
+            "name": "projects_list",
+            "description": "List the projects as a tree, and say which one is selected.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        },
+        {
+            "name": "project_select",
+            "description": "Select the project every pane of the window shows, and that the \
+                other tools act on when given none. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": { "type": ["string", "null"], "description":
+                    "The project's path, or null to select nothing." } },
+                "required": ["project"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "circuit_read",
+            "description": "Read a circuit as text: components by stage with their pins and \
+                nets, then nets, controls, ports and probes. With `item`, one component (Q1) \
+                or one net (vcc, or net:vcc) in full. Read before you change.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "item": { "type": "string", "description": "A component's reference or a net's name." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "circuit_check",
+            "description": "Say what is wrong with a circuit, naming the component and the field.",
+            "inputSchema": only_project,
+        },
+        {
+            "name": "circuit_kinds",
+            "description": "List the kinds of component there are, with their pins in order; \
+                pins in brackets are optional.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        },
+        {
+            "name": "circuit_edit",
+            "description": "Change a circuit with a list of operations, applied all or none \
+                and undone as one step. Answers with what each did and what the checks now \
+                find. An operation that cannot be carried out refuses the whole list and \
+                changes nothing. Send one stage, or one idea, as one list.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "ops": { "type": "array", "minItems": 1, "items": {
+                        "description": op["description"],
+                        "oneOf": op["oneOf"],
+                    } },
+                    "strict": { "type": "boolean", "description":
+                        "Also refuse a list that would add a problem to the circuit." },
+                },
+                "required": ["ops"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "circuit_undo",
+            "description": "Take back the last change made to a circuit. Needs the running window.",
+            "inputSchema": only_project,
+        },
+        {
+            "name": "circuit_redo",
+            "description": "Make again the change last taken back.",
+            "inputSchema": only_project,
+        },
+        {
+            "name": "circuit_show",
+            "description": "Bring a component, stage, net, port or probe of the selected \
+                project into view on the user's canvas, lit for a moment. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "target": { "type": "string", "description":
+                    "A reference (Q3), a stage's id or name, or the name of a net, port or probe." } },
+                "required": ["target"],
+                "additionalProperties": false,
+            },
+        },
+    ])
+}
+
+fn tree_lines(nodes: &[Node], depth: usize, selected: Option<&ProjectPath>, out: &mut String) {
+    for node in nodes {
+        let slash = if node.kind == NodeKind::Folder {
+            "/"
+        } else {
+            ""
+        };
+        let mark = if selected == Some(&node.path) {
+            "  (selected)"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "{}{}{slash}{mark}\n",
+            "  ".repeat(depth),
+            node.name
+        ));
+        tree_lines(&node.children, depth + 1, selected, out);
+    }
+}
+
+fn project_of(arguments: &Value) -> Result<Option<ProjectPath>, Failure> {
+    match arguments.get("project") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(
+            ProjectPath::parse(text).map_err(|error| format!("`{text}`: {error}"))?,
+        )),
+        Some(_) => Err("`project` is a path, as text".into()),
+    }
+}
+
+/// What a change or a step did, as text that starts with the project.
+fn changes(answer: &Value, heading: &str) -> String {
+    let mut text = format!(
+        "{}{heading}\n",
+        answer["project"].as_str().unwrap_or_default()
+    );
+    for change in answer["changes"].as_array().into_iter().flatten() {
+        text.push_str(&format!("{}\n", change.as_str().unwrap_or_default()));
+    }
+    if answer["changed"] == false {
+        text.push_str("the circuit is as it was\n");
+    }
+    let problems: Vec<&Value> = answer["problems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect();
+    if problems.is_empty() {
+        text.push_str("no problems\n");
+    }
+    for problem in problems {
+        text.push_str(&format!(
+            "problem: {}: {}\n",
+            problem["at"].as_str().unwrap_or_default(),
+            problem["message"].as_str().unwrap_or_default()
+        ));
+    }
+    text
+}
+
+async fn window(projects: &Path, tool: &str) -> Result<daudio_core::ServerInfo, Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => Ok(info),
+        Backend::None(_) => Err(format!(
+            "{tool} needs the window, which is not running; the user starts it with `daudio up`"
+        )
+        .into()),
+    }
+}
+
+/// Runs a tool. `None` if there is no tool of that name.
+async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<String, Failure>> {
+    let result = async {
+        Ok(match name {
+            "projects_list" => {
+                let listed = match backend(projects).await? {
+                    Backend::Running(info) => client::get(&info, "/api/projects").await?,
+                    Backend::None(store) => json!({ "tree": store.tree()?, "selected": null }),
+                };
+                let tree: Vec<Node> = serde_json::from_value(listed["tree"].clone())?;
+                let selected: Option<ProjectPath> =
+                    serde_json::from_value(listed["selected"].clone())?;
+                let mut text = String::new();
+                tree_lines(&tree, 0, selected.as_ref(), &mut text);
+                if tree.is_empty() {
+                    text.push_str("no projects yet\n");
+                }
+                if selected.is_none() {
+                    text.push_str("no project is selected\n");
+                }
+                text
+            }
+            "project_select" => {
+                let project = project_of(arguments)?;
+                let info = window(projects, name).await?;
+                client::post(&info, "/api/project/select", &json!({ "project": project }))
+                    .await
+                    .map_err(without_status)?;
+                match project {
+                    Some(project) => format!("selected {project}\n"),
+                    None => "selected nothing\n".to_owned(),
+                }
+            }
+            "circuit_read" => {
+                let project = project_of(arguments)?;
+                let item = arguments["item"].as_str();
+                let (project, text) = circuit::read_text(projects, project.as_ref(), item).await?;
+                format!("{project}:\n{text}")
+            }
+            "circuit_check" => {
+                let project = project_of(arguments)?;
+                let (project, problems) = circuit::problems(projects, project.as_ref()).await?;
+                if problems.is_empty() {
+                    format!("{project}: no problems\n")
+                } else {
+                    format!("{project}:\n{}\n", problems.join("\n"))
+                }
+            }
+            "circuit_kinds" => circuit::kinds_text(),
+            "circuit_edit" => {
+                let project = project_of(arguments)?;
+                let ops: Vec<CircuitOp> = serde_json::from_value(arguments["ops"].clone())
+                    .map_err(|error| format!("`ops` is not a list of operations: {error}"))?;
+                if ops.is_empty() {
+                    return Err("`ops` is empty; give at least one operation".into());
+                }
+                let strict = arguments["strict"].as_bool().unwrap_or(false);
+                let answer = circuit::change(projects, project.as_ref(), &ops, strict).await?;
+                changes(&answer, ":")
+            }
+            "circuit_undo" | "circuit_redo" => {
+                let project = project_of(arguments)?;
+                let again = name == "circuit_redo";
+                let answer = circuit::step(projects, project.as_ref(), again).await?;
+                changes(&answer, if again { ": made again" } else { ": took back" })
+            }
+            "circuit_show" => {
+                let Some(target) = arguments["target"].as_str() else {
+                    return Err("`target` is what to show, as text".into());
+                };
+                let info = window(projects, name).await?;
+                let shown = client::post(&info, "/api/circuit/show", &json!({ "target": target }))
+                    .await
+                    .map_err(without_status)?;
+                format!(
+                    "{}: showing {}\n",
+                    shown["project"].as_str().unwrap_or_default(),
+                    shown["key"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .replacen(':', " ", 1)
+                )
+            }
+            _ => return Err("".into()),
+        })
+    };
+    let known = tools()
+        .as_array()
+        .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name));
+    if known { Some(result.await) } else { None }
+}
+
+fn answer(id: &Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn error(id: &Value, code: i32, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// What to send back for one message; nothing for a notification.
+pub async fn handle(projects: &Path, message: &Value) -> Option<Value> {
+    let method = message.get("method").and_then(Value::as_str);
+    let Some(id) = message.get("id") else {
+        // A notification, such as notifications/initialized: no answer.
+        return None;
+    };
+    let Some(method) = method else {
+        // An answer to something this never asked: nothing to say.
+        return message
+            .get("result")
+            .or(message.get("error"))
+            .is_none()
+            .then(|| error(id, -32600, "a request has a method"));
+    };
+    let params = message.get("params").cloned().unwrap_or(Value::Null);
+    Some(match method {
+        "initialize" => {
+            let asked = params["protocolVersion"].as_str().unwrap_or_default();
+            let version = if VERSIONS.contains(&asked) {
+                asked
+            } else {
+                VERSIONS[0]
+            };
+            answer(
+                id,
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": "daudio", "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": INSTRUCTIONS,
+                }),
+            )
+        }
+        "ping" => answer(id, json!({})),
+        "tools/list" => answer(id, json!({ "tools": tools() })),
+        "tools/call" => {
+            let Some(name) = params["name"].as_str() else {
+                return Some(error(id, -32602, "tools/call needs the tool's name"));
+            };
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match call(projects, name, &arguments).await {
+                None => error(id, -32602, &format!("there is no tool `{name}`")),
+                Some(Ok(text)) => answer(
+                    id,
+                    json!({ "content": [{ "type": "text", "text": text }], "isError": false }),
+                ),
+                // A tool that fails says why to the agent, which can then
+                // do something about it.
+                Some(Err(failure)) => answer(
+                    id,
+                    json!({
+                        "content": [{ "type": "text", "text": failure.to_string() }],
+                        "isError": true,
+                    }),
+                ),
+            }
+        }
+        _ => error(id, -32601, &format!("there is no method `{method}`")),
+    })
+}
+
+/// Serves until standard input ends.
+pub async fn run(projects: &Path) -> Result<(), Failure> {
+    // One message is handled at a time, so waiting for the next line here
+    // keeps nothing else from running.
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(message) if message.is_object() => handle(projects, &message).await,
+            Ok(_) => Some(error(&Value::Null, -32600, "a message is one JSON object")),
+            Err(why) => Some(error(
+                &Value::Null,
+                -32700,
+                &format!("that is not JSON: {why}"),
+            )),
+        };
+        if let Some(reply) = reply {
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{reply}")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}

@@ -114,6 +114,18 @@ daudio circuit undo                      # and redo, for as long as the backend 
 
 Commands act on the selected project, or on `--project PATH`. With no backend running they work on disk and need `--project`; undo needs the backend. Beyond the session, git is the history.
 
+## The agent's tools
+
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on.
+
+A projects repository tells a harness about them itself, so nothing in your own configuration changes:
+
+- `.mcp.json` names the server. Claude Code asks once whether to use it.
+- `AGENTS.md` (and `CLAUDE.md`, which imports it) says what the workbench is and lists the tools beside their commands.
+- `.claude/skills/circuit-design/SKILL.md` is how to design here: in stages, how to place, how to check, how to record where a circuit or a part came from.
+
+`daudio projects init` writes these. After updating dreamer-audio, `daudio projects update-instructions` brings them up to date; it replaces only the marked block of `AGENTS.md` and its own entry in `.mcp.json`, and keeps what you wrote.
+
 ## The circuit pane
 
 The circuit pane draws the selected project's circuit and redraws when its file changes, whoever changed it; what changed is lit for a moment. It only shows: nothing is edited there.

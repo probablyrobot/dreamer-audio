@@ -645,3 +645,66 @@ fn the_summary_is_the_circuit_in_a_few_lines() {
     );
     assert!(summary.contains("\n  Q55 pnp "));
 }
+
+/// `schema/circuit-op.schema.json` describes the operations there are:
+/// every one, by the name it is read by, with the fields it must have.
+#[test]
+fn the_schema_of_operations_names_every_operation() {
+    use daudio_core::circuit::{CircuitOp, OP_NAMES};
+    let schema =
+        fs::read_to_string(fixtures().join("../../schema/circuit-op.schema.json")).unwrap();
+    let schema: serde_json::Value = serde_json::from_str(&schema).unwrap();
+    let described: Vec<&str> = schema["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|op| op["properties"]["op"]["const"].as_str().unwrap())
+        .collect();
+    assert_eq!(described, OP_NAMES);
+    for op in schema["oneOf"].as_array().unwrap() {
+        let name = op["properties"]["op"]["const"].as_str().unwrap();
+        // With nothing but its name, an operation is missing exactly the
+        // first field the schema requires, or is complete.
+        let bare = serde_json::from_value::<CircuitOp>(serde_json::json!({ "op": name }));
+        let required: Vec<&str> = op["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f.as_str())
+            .collect();
+        match bare {
+            Ok(read) => {
+                assert_eq!(required, ["op"], "{name}");
+                assert_eq!(read.name(), name);
+            }
+            Err(error) => {
+                let message = error.to_string();
+                assert!(
+                    message.contains(&format!("missing field `{}`", required[1])),
+                    "{name}: {message}"
+                );
+            }
+        }
+        // And it has no field the schema does not list.
+        let fields = op["properties"].as_object().unwrap();
+        for field in [
+            "ref", "name", "net", "item", "id", "from", "ids", "kind", "pin", "field", "to",
+            "class", "at", "rot", "mirror", "wires",
+        ] {
+            if fields.contains_key(field) {
+                continue;
+            }
+            let extra = serde_json::json!({ "op": name, field: "x" });
+            let message = serde_json::from_value::<CircuitOp>(extra)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                message.contains("unknown field") || message.contains("missing field"),
+                "{name}.{field}: {message}"
+            );
+        }
+    }
+    // The booster's operations are all of described kinds.
+    let ops: Vec<CircuitOp> = serde_json::from_str(&text("built/booster.ops.json")).unwrap();
+    assert!(ops.iter().all(|op| OP_NAMES.contains(&op.name())));
+}
