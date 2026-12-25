@@ -2,3 +2,6 @@
 .DS_Store
 # Built by tools/build-web.sh.
 /web/pkg
+
+# Python leaves these beside the tools it runs.
+__pycache__/
