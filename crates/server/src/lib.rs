@@ -20,6 +20,7 @@ pub mod render;
 pub mod runtime;
 pub mod sim;
 mod tree_watch;
+pub mod websearch;
 
 use std::collections::BTreeMap;
 use std::fmt;

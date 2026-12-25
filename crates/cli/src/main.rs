@@ -9,6 +9,7 @@ mod models;
 mod parts;
 mod projects;
 mod refs;
+mod search;
 mod settings;
 mod sim;
 mod up;
@@ -135,6 +136,9 @@ enum Command {
         #[command(subcommand)]
         command: refs::RefCommand,
     },
+    /// Search the web for parts, datasheets, models and schematics,
+    /// through Parallel or Exa when its key is in the environment.
+    Search(search::Search),
     /// Say what is missing on this machine, each with the command that
     /// fixes it. Exits 1 when something needed is missing.
     Doctor(Doctor),
@@ -256,6 +260,7 @@ fn main() -> ExitCode {
                 whose,
                 command,
             } => refs::run(command, whose, place.projects()).await,
+            Command::Search(args) => search::run(args).await,
             Command::Mcp { place } => {
                 // Started in a projects repository, it serves that one.
                 let here = match &place.projects {

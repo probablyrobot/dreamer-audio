@@ -1,0 +1,14 @@
+{
+  "requestId": "0123456789abcdef0123456789abcdef",
+  "results": [],
+  "statuses": [
+    {
+      "id": "https://www.example.com/gone",
+      "status": "error",
+      "error": {
+        "tag": "CRAWL_NOT_FOUND",
+        "httpStatusCode": 404
+      }
+    }
+  ]
+}

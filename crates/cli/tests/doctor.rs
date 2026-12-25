@@ -62,6 +62,8 @@ esac"#,
             .args(arguments)
             .env_clear()
             .env("PATH", self.path("bin"))
+            .env_remove("PARALLEL_API_KEY")
+            .env_remove("EXA_API_KEY")
             .env("HOME", self.dir.path())
             .env("DAUDIO_CONFIG_DIR", self.path("config"))
             .env("DAUDIO_PROJECTS", self.path("projects"))
@@ -116,7 +118,8 @@ fn a_complete_machine_passes() {
             "git",
             "projects repository",
             "wasm32 target",
-            "wasm-bindgen"
+            "wasm-bindgen",
+            "web search"
         ]
     );
     for check in report["checks"].as_array().unwrap() {

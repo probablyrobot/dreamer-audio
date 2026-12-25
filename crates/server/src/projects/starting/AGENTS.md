@@ -38,6 +38,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | see what is recorded for a part, or for the project and the parts its circuit uses; read one; take one out | `ref_list`, `ref_show`, `ref_remove` | `daudio ref list [--part ID]`, `daudio ref show ID`, `daudio ref remove ID` |
 | see what to buy to build it, and whether the chosen parts withstand what the run shows; or write that out as CSV or a text table | `bom_show` | `daudio bom`, `daudio bom export [--format table] [--to FILE]` |
 | keep a note on a component, that one is not fitted, a line's price, or a line for hardware | `bom_edit` | `daudio bom note TEXT REF...`, `daudio bom fit REF... [--no]`, `daudio bom price REF EACH --currency EUR --source WHERE`, `daudio bom extra ID --description TEXT`, `daudio bom remove-extra ID` |
+| search the web for a part, a datasheet, a model or a schematic, or read one page; only where a search provider has a key, otherwise these two tools are not there | `web_search`, `web_read` | `daudio search QUERY [--what datasheet] [--provider exa]`, `daudio search --read ADDRESS [--to FILE]` |
 | list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
 | take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |

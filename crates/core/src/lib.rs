@@ -14,6 +14,7 @@ pub mod results;
 pub mod scene;
 mod server_info;
 pub mod symbol;
+pub mod websearch;
 mod workspace;
 
 pub use event::Event;

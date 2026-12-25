@@ -16,7 +16,7 @@ A reference says where something came from: a part's ratings, a model, a circuit
 | `taken` | What was taken from it: "ratings and pinout", "the model's text". |
 | `part` | The part it is about; a project's own has none. |
 
-**The workbench fetches nothing.** The backend does not crawl and no page asks the network for anything. The agent fetches a page or a file with its own tools, reads it, and records it with `daudio ref add` (or `ref_add`), giving the file it fetched so that its hash is kept. A link in a pane is only a link: it goes where the user sends it.
+**The backend and the pages fetch nothing.** The backend does not crawl and no page asks the network for anything. The agent fetches a page or a file with its own tools, or finds and reads it with `daudio search` where a search provider has a key (`docs/search.md`), reads it, and records it with `daudio ref add` (or `ref_add`), giving the file it fetched so that its hash is kept. A link in a pane is only a link: it goes where the user sends it.
 
 ## Whose a reference is
 

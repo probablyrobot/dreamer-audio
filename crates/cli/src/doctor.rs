@@ -99,6 +99,7 @@ pub fn examine(projects: &Path, harness: &str) -> Report {
         projects_repository(projects, git.state == State::Ok),
         wasm_target(),
         wasm_bindgen(),
+        web_search(),
     ];
     Report {
         ok: checks
@@ -303,6 +304,26 @@ fn projects_repository(projects: &Path, have_git: bool) -> Check {
             ..Check::missing(name, format!("git -C {shown} init"))
         }
     }
+}
+
+/// Which search providers `daudio search` can ask: by whether a key is in
+/// the environment, never by what it is. Nothing else needs one.
+fn web_search() -> Check {
+    let available = crate::search::available();
+    if available.is_empty() {
+        // Not something to fix: the agent has its own tools.
+        return Check::ok(
+            "web search",
+            "no provider has a key, so `daudio search` is off; PARALLEL_API_KEY or EXA_API_KEY \
+             turns it on",
+        )
+        .optional();
+    }
+    let found: Vec<String> = available
+        .iter()
+        .map(|provider| format!("{} ({} is set)", provider.name(), provider.variable()))
+        .collect();
+    Check::ok("web search", found.join(", ")).optional()
 }
 
 fn wasm_target() -> Check {
