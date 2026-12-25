@@ -15,6 +15,7 @@ use daudio_server::client;
 use daudio_server::render;
 use serde_json::{Value, json};
 
+use crate::bom;
 use crate::circuit;
 use crate::models;
 use crate::parts;
@@ -446,6 +447,43 @@ fn catalogue_tools() -> Value {
             },
         },
         {
+            "name": "bom_show",
+            "description": format!("The bill of materials of a project's circuit. {}", bom::ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "run": { "type": "boolean", "description":
+                        "False to leave the circuit unrun: ratings are then not checked." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "bom_edit",
+            "description": "Change what a project keeps for its bill of materials, with a list \
+                of changes applied all or none: \
+                {\"op\": \"note\", \"refs\": [\"C2\"], \"note\": \"film, not ceramic\"} (an empty \
+                note takes it away); \
+                {\"op\": \"fit\", \"refs\": [\"C3\"], \"fit\": false}; \
+                {\"op\": \"price\", \"ref\": \"R1\", \"price\": {\"each\": \"0.12\", \"currency\": \
+                \"EUR\", \"date\": \"2027-01-31\", \"source\": \"where it was read\"}} for the line R1 \
+                is in (without `price`, none any more); \
+                {\"op\": \"extra\", \"id\": \"enclosure\", \"description\": \"1590B enclosure\", \
+                \"quantity\": 1, \"note\": \"\", \"price\": {...}} for hardware that is in no \
+                schematic; {\"op\": \"remove_extra\", \"id\": \"enclosure\"}. A price is read from \
+                a shop's page or an invoice and says which and when; never estimate one.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "ops": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+                },
+                "required": ["ops"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "ref_add",
             "description": format!("Record a reference: where a part's ratings, a model or a \
                 circuit came from. {}", refs::ABOUT),
@@ -831,6 +869,20 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             "parts_remove" => {
                 let id = arguments["id"].as_str().ok_or("`id` is missing")?;
                 parts::removed_text(&parts::remove(projects, id).await?)
+            }
+            "bom_show" => {
+                let project = project_of(arguments)?;
+                let run = arguments["run"].as_bool().unwrap_or(true);
+                let (project, list) = bom::shown(projects, project.as_ref(), run).await?;
+                format!("{project}:\n{}", list.text())
+            }
+            "bom_edit" => {
+                let project = project_of(arguments)?;
+                let ops: Vec<daudio_core::bom::BomOp> =
+                    serde_json::from_value(arguments["ops"].clone())
+                        .map_err(|error| format!("`ops` is not a list of changes: {error}"))?;
+                let (project, said) = bom::edit(projects, project.as_ref(), &ops).await?;
+                format!("{project}: {}\n", said.join("; "))
             }
             "ref_add" => {
                 let project = project_of(arguments)?;

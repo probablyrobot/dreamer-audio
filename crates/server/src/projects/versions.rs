@@ -420,6 +420,7 @@ fn describe_one(group: &Changes) -> String {
                         "notes.md" => "notes",
                         "analysis.json" => "analysis settings",
                         "refs.json" => "references",
+                        "bom.json" => "bill of materials",
                         other => other,
                     },
                 )

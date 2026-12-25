@@ -61,6 +61,12 @@ You do not work out coordinates. Place when the circuit is electrically right.
 - If a run fails, the answer names the net or the part. A net with "no defined voltage" has no path for direct current to the rest of the circuit: give it one.
 - You cannot see the canvas. To have the user look at something, `circuit_show` it and ask what they see.
 
+## What to buy
+
+When the circuit works, `bom_show` gives what to buy: a line for each thing, with the components it is for. It runs the circuit at rest and holds each chosen part against what it sees there, so read every line it marks: a part that is under-rated is replaced (`circuit_edit`, setting the component's `part`), one with little margin is replaced or the reason it will do is said in a note. Choose parts from the catalogue (`parts_search`; the line of an unchosen component names some that would do); a part the catalogue does not have is added with its datasheet first. The ratings are checked at rest only: where the signal or the supply at switch-on goes higher, say so and choose for that.
+
+Keep with `bom_edit` what the circuit does not say: a note on a component, one that is not to be fitted, and a line for each piece of hardware that is in no schematic (the enclosure, knobs, jacks, a battery clip, the tube sockets). Record a price only when you read it on a shop's page or the user gave it, with where and the day; never estimate one.
+
 ## Where things came from
 
 Write this down as you go, in the project's `notes.md`, under a heading `Sources`:

@@ -6,6 +6,7 @@
 
 mod api;
 mod assets;
+pub mod bom;
 pub mod circuits;
 pub mod client;
 pub mod db;

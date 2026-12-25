@@ -189,6 +189,19 @@ daudio ref list                       # the project's own, and those of the part
 
 A part's reference is the catalogue's; a project's own is `refs.json` in its folder. A little text is kept in the database, a PDF in `refs/`, and of a file above 16 MB only the address and the hash. On the canvas a component's part links to its datasheet.
 
+## The bill of materials
+
+What to buy is derived from the circuit, the catalogue and a run at rest (`docs/bom.md`), and never kept as a list.
+
+```sh
+daudio bom                                   # a line for each thing to buy
+daudio circuit set C2 part C-FILM-63V        # choose a part
+daudio bom price C2 0.21 --currency EUR --source "a shop's page"
+daudio bom extra enclosure --description "1590B die-cast enclosure"
+```
+
+A component with no part chosen is described by what the circuit needs ("any 22n capacitor, 400 V or more"). A chosen part is held against what the run shows it must withstand, and marked when it is rated for less. A project keeps notes, what is not fitted, prices and extra lines in `bom.json`.
+
 ## Running ngspice
 
 `crates/server/src/sim/` runs a netlist in ngspice as a job: queued, watched, cancellable, stopped at a time limit, and with its results kept under the hash of what was run, so the same run is never made twice. What ngspice complains about is said about the circuit's parts: "the net mid (on it: C8 and C9) has no defined voltage". `docs/ngspice.md` has the details.
