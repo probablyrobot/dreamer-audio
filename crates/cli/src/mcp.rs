@@ -77,6 +77,14 @@ pub fn tools() -> Value {
             "inputSchema": only_project,
         },
         {
+            "name": "circuit_lint",
+            "description": "Say what makes a circuit's drawing hard to read: parts with no \
+                place, symbols or text over each other, wires through symbols, too many \
+                crossings. Each finding says what to do. The circuit can be right and still \
+                drawn badly; circuit_check is about the circuit itself.",
+            "inputSchema": only_project,
+        },
+        {
             "name": "circuit_kinds",
             "description": "List the kinds of component there are, with their pins in order; \
                 pins in brackets are optional.",
@@ -245,6 +253,15 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     format!("{project}: no problems\n")
                 } else {
                     format!("{project}:\n{}\n", problems.join("\n"))
+                }
+            }
+            "circuit_lint" => {
+                let project = project_of(arguments)?;
+                let (project, found) = circuit::findings(projects, project.as_ref()).await?;
+                if found.is_empty() {
+                    format!("{project}: reads well\n")
+                } else {
+                    format!("{project}:\n{}\n", found.join("\n"))
                 }
             }
             "circuit_kinds" => circuit::kinds_text(),

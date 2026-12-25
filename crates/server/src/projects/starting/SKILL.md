@@ -34,17 +34,18 @@ Changing a part's kind is `replace`, which keeps its place and its nets; say whe
 
 ## Placing
 
-Positions are grid steps, x to the right and y downward. A part with no position is still drawn, in a plain grid by stage with each pin naming its net, so place only when the circuit is electrically right.
+You do not work out coordinates. Place when the circuit is electrically right.
 
-- Signal runs left to right, one stage beside the next. Supply rails above, ground below.
-- A two-pin part lies along x; `rot` 270 stands it up with pin 1 on top. Use `mirror` rather than a wire that crosses.
-- Leave at least four steps between neighbouring parts so their labels fit.
-- Wires are horizontal or vertical and run from pin to pin (`wire`). For ground and supply, put the net's symbol at the pin (`flag`) instead of drawing a long wire.
-- Place and wire one stage as one `circuit_edit`.
+1. `tidy` (an operation of `circuit_edit`) lays out the whole circuit: stages in order, the signal left to right inside each, what hangs from a supply above and what stands on ground below, and wires where they can be drawn without crossing. Nets that leave a stage, and supplies and ground, are named at their pins instead of wired. With `stage`, it lays out that stage only, where it is.
+2. `circuit_lint` says what still reads badly, and what to do about each finding.
+3. To move one part, use `place`: `{"op": "place", "ref": "R4", "relation": "right_of", "of": "R3"}`. Pins the two share are put in line. Add `"pin": "c", "faces": "up"` to turn it so that pin faces that way. Then `wire` the nets you want drawn, or leave them named.
+4. Use `move`, `rotate` and `wire` with numbers only for a last touch. Positions are grid steps, x to the right and y downward; wires are horizontal or vertical.
+
+`tidy` replaces places and wires. After changing a stage's parts, tidy that stage rather than the whole circuit, so the rest stays where the user has seen it.
 
 ## Checking the result
 
-- `circuit_check` after the last change of a stage, and again when you think you are done. Done means it says no problems.
+- `circuit_check` after the last change of a stage, and again when you think you are done. Done means it says no problems, and `circuit_lint` says the drawing reads well.
 - `circuit_read` once more at the end and compare it with what was asked for: every stage present, every control named, the ports in place.
 - You cannot see the canvas. To have the user look at something, `circuit_show` it and ask what they see.
 

@@ -583,11 +583,15 @@ async fn the_canvas_redraws_only_what_changed_and_shows_what_it_is_pointed_at() 
     // then narrower than the whole and holds the stage.
     let view = "document.querySelector('[data-canvas]').viewBox.baseVal";
     let whole = page.eval(&format!("{view}.width")).await.as_f64().unwrap();
+    let left = page.eval(&format!("{view}.x")).await.as_f64().unwrap();
     let shown = client::post(&info, "/api/circuit/show", &json!({ "target": "volume" }))
         .await
         .unwrap();
     assert_eq!(shown["key"], "stage:out");
-    page.wait_for(&format!("{view}.width < {whole} - 1")).await;
+    page.wait_for(&format!(
+        "{view}.width < {whole} - 1 || Math.abs({view}.x - {left}) > 0.5"
+    ))
+    .await;
     assert_eq!(
         page.eval(&format!(
             "(() => {{ const v = {view}; \

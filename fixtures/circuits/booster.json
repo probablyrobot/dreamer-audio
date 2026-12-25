@@ -36,7 +36,7 @@
     {"name": "9V", "kind": "supply", "net": "vcc", "voltage": "9", "at": [16, 8]}
   ],
   "probes": [
-    {"name": "out", "net": "out", "at": [38, 20]},
+    {"name": "out", "net": "out", "at": [36, 20]},
     {"name": "ic", "through": "R2"}
   ]
 }

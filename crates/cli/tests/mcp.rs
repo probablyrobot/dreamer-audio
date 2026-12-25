@@ -178,7 +178,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         assert_eq!(
             names,
             [
-                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_kinds",
+                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_kinds",
                 "circuit_edit", "circuit_undo", "circuit_redo", "circuit_show"
             ]
         );
@@ -187,7 +187,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
             assert!(tool["description"].as_str().unwrap().len() > 20);
         }
         let edit = tools.iter().find(|tool| tool["name"] == "circuit_edit").unwrap();
-        assert_eq!(edit["inputSchema"]["properties"]["ops"]["items"]["oneOf"].as_array().unwrap().len(), 26);
+        assert_eq!(edit["inputSchema"]["properties"]["ops"]["items"]["oneOf"].as_array().unwrap().len(), 28);
 
         // Nothing is selected yet, and a tool that needs a project says so.
         assert_eq!(mcp.call("projects_list", json!({})).unwrap(), "pedals/\n  buffer\nno project is selected\n");
@@ -270,6 +270,19 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         assert!(mcp.call("circuit_read", json!({ "item": "R2" })).unwrap().contains("  value: 10k\n"));
         assert_eq!(mcp.call("circuit_redo", json!({})).unwrap(), "pedals/buffer: made again\nR2: value is 4.7k\nno problems\n");
         assert_eq!(mcp.call("circuit_show", json!({ "target": "Q1" })).unwrap(), "pedals/buffer: showing component Q1\n");
+
+        // Nothing is placed yet, and the linter says so; one operation lays
+        // the circuit out, and then it reads well.
+        let lint = mcp.call("circuit_lint", json!({})).unwrap();
+        assert!(lint.starts_with("pedals/buffer:\nC1: C1, C2, C3, Q1, R1, R2, R3, R4 and 1 more have no place; "), "{lint}");
+        let tidied = mcp.call("circuit_edit", json!({ "ops": [{ "op": "tidy" }] })).unwrap();
+        assert!(tidied.starts_with("pedals/buffer:\nlaid out 9 components in 2 stages; drew "), "{tidied}");
+        assert_eq!(mcp.call("circuit_lint", json!({})).unwrap(), "pedals/buffer: reads well\n");
+        // A part put beside another by relation, not by coordinates.
+        let placed = mcp
+            .call("circuit_edit", json!({ "ops": [{ "op": "place", "ref": "R3", "relation": "below", "of": "C2", "pin": "2", "faces": "down" }] }))
+            .unwrap();
+        assert!(placed.starts_with("pedals/buffer:\nR3 is below C2, at "), "{placed}");
 
         // The file is the circuit, written the one way it is written.
         let file = home.repository().join("projects/pedals/buffer/circuit.json");

@@ -793,6 +793,70 @@
         "at"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Place a component beside another without working out coordinates. Pins the two share are put in line. With pin and faces, it is first turned so that pin faces that way: a transistor below Q1 with its collector up.",
+      "properties": {
+        "op": {
+          "const": "place"
+        },
+        "ref": {
+          "type": "string",
+          "description": "A component's reference: R1, RV2, V1a."
+        },
+        "relation": {
+          "enum": [
+            "right_of",
+            "left_of",
+            "above",
+            "below"
+          ]
+        },
+        "of": {
+          "type": "string",
+          "description": "The component it goes beside, which must be placed."
+        },
+        "gap": {
+          "type": "integer",
+          "description": "Grid steps between the two, labels included. 1 if not given."
+        },
+        "pin": {
+          "type": "string"
+        },
+        "faces": {
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "ref",
+        "relation",
+        "of"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Lay out the whole circuit, or one stage where it is: the stages in order, the signal left to right, supplies above and ground below, and wires where they can be drawn well. Replaces the places, turns, wires and flags there were.",
+      "properties": {
+        "op": {
+          "const": "tidy"
+        },
+        "stage": {
+          "type": "string",
+          "description": "A stage's id. Without one, the whole circuit."
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false
     }
   ]
 }

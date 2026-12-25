@@ -114,9 +114,27 @@ daudio circuit undo                      # and redo, for as long as the backend 
 
 Commands act on the selected project, or on `--project PATH`. With no backend running they work on disk and need `--project`; undo needs the backend. Beyond the session, git is the history.
 
+## Laying a circuit out
+
+Nobody works out coordinates.
+
+```sh
+daudio circuit tidy            # lay out the whole circuit
+daudio circuit tidy gain       # or one stage, where it is
+daudio circuit lint            # what still reads badly, and what to do about it
+daudio circuit place R4 right-of R3
+daudio circuit place Q2 below Q1 --pin c --faces up
+```
+
+`tidy` puts the stages in order, the signal left to right inside each, what hangs from a supply above the signal and what stands on ground below it. It draws a net as wires when the net stays inside one stage, joins few pins, and can be drawn horizontally and vertically around every symbol and label without crossing another wire. Every other net, and supplies and ground, are named at their pins. It replaces the places and wires that were there.
+
+`lint` finds parts with no place, symbols or text over each other, wires through symbols or text, diagonal wires, wires that run along or touch another net's, wire ends on nothing, more crossings than two plus one for every ten components, ground symbols pointing up, and a stage more than three times as wide as tall and twice as wide as its neighbours. Text is not measured: a letter is taken to be six tenths as wide as it is tall.
+
+`place` puts one part beside another, in line with the pin they share. It looks only at those two parts; `lint` says if it landed on a third.
+
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 

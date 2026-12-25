@@ -284,6 +284,7 @@ fn the_schema_lists_what_the_code_knows() {
 fn the_pictures_of_the_fixtures_are_the_stored_ones() {
     use daudio_core::scene::Scene;
     let update = std::env::var_os("DAUDIO_UPDATE_PICTURES").is_some();
+    the_references_are_laid_out_by_tidy_alone(update);
     for name in ["booster", "overdrive", "tube-amp", "power-amp"] {
         let (_, circuit) = read(&format!("{name}.json"));
         let scene = Scene::of(&circuit);
@@ -375,6 +376,12 @@ fn the_booster_is_drawn_as_placed_with_dots_where_wires_meet() {
     // An unplaced circuit: every pin says its net, and names are escaped.
     let (_, mut overdrive) = read("overdrive.json");
     overdrive.stages[0].name = "In <&> out".to_owned();
+    for component in &mut overdrive.components {
+        component.at = None;
+    }
+    for net in &mut overdrive.nets {
+        net.wires.clear();
+    }
     let scene = Scene::of(&overdrive);
     assert!(
         scene
@@ -707,4 +714,197 @@ fn the_schema_of_operations_names_every_operation() {
     // The booster's operations are all of described kinds.
     let ops: Vec<CircuitOp> = serde_json::from_str(&text("built/booster.ops.json")).unwrap();
     assert!(ops.iter().all(|op| OP_NAMES.contains(&op.name())));
+}
+
+/// The three large references are placed and wired by `tidy` and nothing
+/// else: with every place and wire taken away, `tidy` gives the file
+/// again. All four read well. (Called from the pictures test, so that
+/// storing the files again and storing their pictures do not race.)
+fn the_references_are_laid_out_by_tidy_alone(update: bool) {
+    use daudio_core::circuit::CircuitOp;
+    use daudio_core::layout::lint;
+    for name in ["overdrive", "tube-amp", "power-amp"] {
+        let (stored, mut bare) = read(&format!("{name}.json"));
+        for component in &mut bare.components {
+            (component.at, component.rot, component.mirror) = (None, 0, false);
+        }
+        for net in &mut bare.nets {
+            net.wires.clear();
+            net.flags.clear();
+        }
+        for port in &mut bare.ports {
+            (port.at, port.rot) = (None, 0);
+        }
+        for probe in &mut bare.probes {
+            probe.at = None;
+        }
+        assert!(lint(&bare).iter().any(|finding| finding.rule == "unplaced"));
+        let (tidy, said) = bare.changed_by(&[CircuitOp::Tidy { stage: None }]).unwrap();
+        assert!(
+            said[0].starts_with(&format!(
+                "laid out {} components in ",
+                bare.components.len()
+            )),
+            "{}",
+            said[0]
+        );
+        if update {
+            fs::write(fixtures().join(format!("{name}.json")), tidy.to_json()).unwrap();
+        } else {
+            assert!(
+                tidy.to_json() == stored,
+                "{name}.json is not what tidy gives; store it again"
+            );
+        }
+        // Nothing of the circuit itself changed.
+        assert!(tidy.problems().is_empty());
+        assert_eq!(tidy.used_nets(), bare.used_nets());
+    }
+    for name in ["booster", "overdrive", "tube-amp", "power-amp"] {
+        let (_, circuit) = read(&format!("{name}.json"));
+        let findings: Vec<String> = lint(&circuit).iter().map(ToString::to_string).collect();
+        assert_eq!(findings, Vec::<String>::new(), "{name}");
+    }
+}
+
+#[test]
+fn the_linter_says_what_reads_badly_and_what_to_do() {
+    use daudio_core::circuit::CircuitOp;
+    use daudio_core::layout::lint;
+    let (_, booster) = read("booster.json");
+    let found = |ops: &str| -> Vec<String> {
+        let ops: Vec<CircuitOp> = serde_json::from_str(ops).unwrap();
+        let (changed, _) = booster.changed_by(&ops).unwrap();
+        lint(&changed)
+            .iter()
+            .map(|finding| format!("{} {finding}", finding.rule))
+            .collect()
+    };
+    let has = |ops: &str, wanted: &str| {
+        let found = found(ops);
+        assert!(
+            found.iter().any(|line| line.starts_with(wanted)),
+            "no `{wanted}` in {found:#?}"
+        );
+    };
+    has(
+        r#"[{"op":"move","item":"R2","at":[16,14]}]"#,
+        "overlap R1: R1 is drawn over R2; move one of them",
+    );
+    has(
+        r#"[{"op":"move","item":"R2","at":[18,14]}]"#,
+        "label R1: the text \"R1\" of R1 is over R2; move one apart",
+    );
+    has(
+        r#"[{"op":"wire","net":"in","wires":[[9,20,9,26],[9,26,20,26],[20,26,20,19]]}]"#,
+        "through nets.in: the wire from 20, 26 to 20, 19 goes through Q1; take it around",
+    );
+    has(
+        r#"[{"op":"wire","net":"sw","wires":[[41,14,44,17]]}]"#,
+        "diagonal nets.sw: the wire from 41, 14 to 44, 17 is diagonal; draw it as a horizontal and a vertical piece",
+    );
+    has(
+        r#"[{"op":"wire","net":"sw","wires":[[41,14,44,14]]}]"#,
+        "loose nets.sw: a wire ends at 44, 14 on nothing; take it to a pin of the net or remove it",
+    );
+    has(
+        r#"[{"op":"wire","net":"sw","wires":[[39,14,39,17],[39,17,31,17]]}]"#,
+        "along nets.o: the wire from 29, 17 to 34, 17 runs along a wire of the net sw; they look joined. Move one aside",
+    );
+    has(
+        r#"[{"op":"flag","net":"gnd","at":[21,22],"rot":180}]"#,
+        "upside-down nets.gnd: at 21, 22 the ground symbol points up; turn it to 0",
+    );
+    has(
+        r#"[{"op":"move","item":"R1"},{"op":"move","item":"port:in"}]"#,
+        "unplaced R1: R1 has no place; place it, or tidy the stage",
+    );
+    has(
+        r#"[{"op":"move","item":"port:in"}]"#,
+        "unplaced ports.in: it has no place; move it to where its net begins or ends",
+    );
+    // Two crossings are allowed in a circuit this small; this makes three.
+    has(
+        r#"[{"op":"wire","net":"in","wires":[[19,9,19,12],[31,15,31,19],[38,18,38,22]]}]"#,
+        "crossings nets: wires cross in ",
+    );
+
+    // Placing by relation: beside, in line with the pin they share, and
+    // turned so that a pin faces a way.
+    let ops: Vec<CircuitOp> = serde_json::from_str(
+        r#"[{"op":"add","ref":"R3","kind":"resistor","value":"1k","pins":{"1":"o","2":"x"}},
+            {"op":"place","ref":"R3","relation":"right_of","of":"C2"},
+            {"op":"add","ref":"Q2","kind":"npn","model":"QN_SMALL","pins":{"c":"x","b":"y","e":"gnd"}},
+            {"op":"place","ref":"Q2","relation":"below","of":"R3","pin":"c","faces":"up"}]"#,
+    )
+    .unwrap();
+    let (placed, said) = booster.changed_by(&ops).unwrap();
+    let at = |reference: &str| {
+        placed
+            .components
+            .iter()
+            .find(|c| c.reference == reference)
+            .unwrap()
+            .at
+            .unwrap()
+    };
+    assert_eq!(
+        said[1],
+        format!("R3 is right of C2, at {}, {}", at("R3")[0], at("R3")[1])
+    );
+    // In line with C2's pin on the net they share, and clear of it.
+    assert_eq!(at("R3")[1], 17);
+    assert!(at("R3")[0] > 29 + 3);
+    assert!(at("Q2")[1] > at("R3")[1]);
+    // Clear of the part it was put beside; what else is there is the
+    // linter's to say, and the caller's to move.
+    let against = |one: &str, other: &str| {
+        lint(&placed).iter().any(|finding| {
+            let text = finding.to_string();
+            text.contains(one) && text.contains(other)
+        })
+    };
+    assert!(!against("R3", "C2") && !against("Q2", "R3"));
+    for (op, message) in [
+        (
+            r#"{"op":"place","ref":"R1","relation":"beside","of":"R2"}"#,
+            "\"beside\" is not a relation; use right_of, left_of, above or below; nothing was changed",
+        ),
+        (
+            r#"{"op":"place","ref":"R1","relation":"below","of":"R1"}"#,
+            "R1 cannot be placed beside itself; nothing was changed",
+        ),
+        (
+            r#"{"op":"place","ref":"R1","relation":"below","of":"R2","pin":"1"}"#,
+            "give both `pin` and `faces`, or neither; nothing was changed",
+        ),
+        (
+            r#"{"op":"tidy","stage":"tone"}"#,
+            "there is no stage \"tone\"; nothing was changed",
+        ),
+    ] {
+        let op: CircuitOp = serde_json::from_str(op).unwrap();
+        assert_eq!(booster.changed_by(&[op]).unwrap_err().to_string(), message);
+    }
+    // One stage laid out where it is: the other stage does not move.
+    let (one, said) = booster
+        .changed_by(&[CircuitOp::Tidy {
+            stage: Some("out".to_owned()),
+        }])
+        .unwrap();
+    assert!(
+        said[0].starts_with("laid out 3 components in 1 stage; "),
+        "{}",
+        said[0]
+    );
+    let place = |circuit: &Circuit, reference: &str| {
+        circuit
+            .components
+            .iter()
+            .find(|c| c.reference == reference)
+            .unwrap()
+            .at
+    };
+    assert_eq!(place(&one, "Q1"), place(&booster, "Q1"));
+    assert_ne!(place(&one, "RV1"), place(&booster, "RV1"));
 }
