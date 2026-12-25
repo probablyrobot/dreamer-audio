@@ -187,3 +187,60 @@ body.pane {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* The symbol review page. */
+.symbols [data-sheet] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.4rem;
+}
+
+.symbols h2 {
+  margin: 0.4rem 0 0.2rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.symbols h2 code {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.symbols .rotations {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.symbols figure {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.symbols figcaption {
+  padding: 0 0.3rem 0.1rem;
+  color: var(--faint);
+  font-size: 0.8rem;
+}
+
+.symbols svg {
+  display: block;
+  color: var(--ink);
+}
+
+.symbols .dot {
+  fill: var(--line);
+}
+
+.symbols .pin {
+  fill: var(--changed);
+}
+
+.symbols .pin-name {
+  fill: var(--changed);
+  font-family: ui-monospace, monospace;
+}
+
+.symbols .labels .value {
+  fill: var(--faint);
+}

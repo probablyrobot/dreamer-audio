@@ -291,3 +291,81 @@ async fn the_projects_pane_draws_searches_and_selects_among_200_projects() {
     drop(page);
     server.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn the_symbol_page_draws_every_symbol_in_every_rotation_on_the_grid() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let count = daudio_core::symbol::library().len();
+
+    let url = format!(
+        "http://127.0.0.1:{}/symbols#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1500, 5200).await;
+    page.wait_for(&format!(
+        "document.querySelectorAll('figure').length === {}",
+        count * 4
+    ))
+    .await;
+    assert_eq!(
+        page.eval("document.querySelectorAll('figure .symbol path').length > 200")
+            .await,
+        true
+    );
+
+    // Where the page drew each pin, in the grid units of its picture: the
+    // rotation the page applies must leave every one on a grid point, where
+    // the library says it is.
+    let drawn = page
+        .eval(
+            "[...document.querySelectorAll('figure')].map((figure) => { \
+               const picture = figure.querySelector('svg'); \
+               const back = picture.getScreenCTM().inverse(); \
+               return [figure.dataset.symbol, Number(figure.dataset.rot), \
+                 [...figure.querySelectorAll('.pin')].map((pin) => { \
+                   const m = back.multiply(pin.getScreenCTM()); \
+                   const x = pin.cx.baseVal.value, y = pin.cy.baseVal.value; \
+                   return [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]; })]; })",
+        )
+        .await;
+    let library = daudio_core::symbol::library();
+    let drawn = drawn.as_array().unwrap();
+    assert_eq!(drawn.len(), count * 4);
+    for figure in drawn {
+        let id = figure[0].as_str().unwrap();
+        let rot = figure[1].as_u64().unwrap() as u16;
+        let symbol = library.iter().find(|symbol| symbol.id == id).unwrap();
+        let pins = figure[2].as_array().unwrap();
+        assert_eq!(pins.len(), symbol.pins.len(), "{id}");
+        for (pin, at) in symbol.pins.iter().zip(pins) {
+            let wanted = symbol.pin_at(pin, rot);
+            let (x, y) = (at[0].as_f64().unwrap(), at[1].as_f64().unwrap());
+            assert!(
+                (x - wanted[0]).abs() < 1e-3 && (y - wanted[1]).abs() < 1e-3,
+                "{id}.{} at {rot} degrees is drawn at ({x}, {y}), not {wanted:?}",
+                pin.name
+            );
+        }
+    }
+    // No label is drawn outside its picture.
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('figure')].every((figure) => { \
+               const box = figure.querySelector('svg').getBoundingClientRect(); \
+               return [...figure.querySelectorAll('.labels text')].every((text) => { \
+                 const r = text.getBoundingClientRect(); \
+                 return r.width === 0 || (r.left >= box.left && r.right <= box.right && \
+                   r.top >= box.top && r.bottom <= box.bottom); }); })"
+        )
+        .await,
+        true
+    );
+    page.shot("symbols").await;
+    drop(page);
+    server.shutdown().await.unwrap();
+}

@@ -93,6 +93,8 @@ daudio circuit check circuit.json     # what is wrong, by component and field
 daudio circuit format circuit.json    # written the one way: one component per line
 ```
 
+Components are drawn from one symbol library ([docs/symbols.md](docs/symbols.md)); `/symbols` on the backend shows every symbol in every rotation.
+
 ## The projects pane
 
 The narrow pane on the left is the tree of folders and projects, one line each. The selected project is highlighted; `●` marks a project with changes that are not committed, and the folders it is in. The last line is the branch and how far it is ahead of (`↑`) and behind (`↓`) its remote.

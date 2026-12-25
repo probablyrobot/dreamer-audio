@@ -26,6 +26,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/projects/op", post(project_op))
         .route("/api/project/select", post(select_project))
         .route("/api/search", get(search))
+        .route("/api/symbols", get(symbols))
         .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
         .route("/api/versions", get(versions))
         .route("/api/versions/refresh", post(versions_refresh))
@@ -126,6 +127,18 @@ async fn select_project(
     }
     shared.select(body.project.clone());
     Ok(Json(json!({ "project": body.project })))
+}
+
+/// The symbol library, with the sizes everything is drawn at.
+async fn symbols() -> Json<Value> {
+    use daudio_core::symbol;
+    Json(json!({
+        "stroke": symbol::STROKE,
+        "reference_text": symbol::REFERENCE_TEXT,
+        "value_text": symbol::VALUE_TEXT,
+        "rotations": symbol::ROTATIONS,
+        "symbols": symbol::library(),
+    }))
 }
 
 #[derive(Deserialize)]
