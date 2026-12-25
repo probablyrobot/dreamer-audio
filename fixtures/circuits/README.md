@@ -20,3 +20,5 @@ The three large ones are the reference circuits of `fixtures/spice/` (M0-05), wi
 None of them is placed yet: no component has a position, and no net has wires. Positions need the symbols (M2-02) and placement (M2-06).
 
 `cargo test -p daudio-core` checks all of this; `daudio circuit format --check fixtures/circuits/*.json` checks that they are written the one way.
+
+`pictures/` holds each circuit as the canvas draws it (`Scene::to_svg`). Only the booster has positions and wires; the others are drawn in the plain grid a circuit gets before it is placed.

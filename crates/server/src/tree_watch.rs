@@ -2,13 +2,17 @@
 //! picked up without anyone asking.
 
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use notify::{RecursiveMode, Watcher as _};
 use tokio::sync::mpsc;
 
+use daudio_core::{Event, ProjectPath};
+
 use crate::Shared;
+use crate::projects::CIRCUIT_FILE;
 
 /// How long the directory must be quiet before a burst of changes is
 /// reported as one.
@@ -23,11 +27,13 @@ pub(crate) fn start(shared: Arc<Shared>) -> io::Result<Watcher> {
     let directory = shared.store.repository().projects_dir();
     std::fs::create_dir_all(&directory)?;
 
-    let (changed, mut changes) = mpsc::unbounded_channel::<()>();
+    let (changed, mut changes) = mpsc::unbounded_channel::<Vec<PathBuf>>();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         // Reads do not change the tree.
-        if event.is_ok_and(|event| !event.kind.is_access()) {
-            let _ = changed.send(());
+        if let Ok(event) = event
+            && !event.kind.is_access()
+        {
+            let _ = changed.send(event.paths);
         }
     })
     .map_err(io::Error::other)?;
@@ -36,10 +42,24 @@ pub(crate) fn start(shared: Arc<Shared>) -> io::Result<Watcher> {
         .map_err(io::Error::other)?;
 
     tokio::spawn(async move {
-        while changes.recv().await.is_some() {
+        while let Some(mut paths) = changes.recv().await {
             // Wait for the burst to end: a checkout touches many files.
-            while let Ok(Some(())) = tokio::time::timeout(QUIET, changes.recv()).await {}
+            while let Ok(Some(more)) = tokio::time::timeout(QUIET, changes.recv()).await {
+                paths.extend(more);
+            }
             shared.tree_changed_outside();
+            // The projects whose circuit file was among them.
+            let mut circuits: Vec<ProjectPath> = paths
+                .iter()
+                .filter(|path| path.file_name().is_some_and(|name| name == CIRCUIT_FILE))
+                .filter_map(|path| path.parent()?.strip_prefix(&directory).ok())
+                .filter_map(|inside| ProjectPath::parse(inside.to_str()?).ok())
+                .collect();
+            circuits.sort();
+            circuits.dedup();
+            for project in circuits {
+                shared.emit(Event::CircuitChanged { project });
+            }
         }
     });
     Ok(Watcher { _watcher: watcher })

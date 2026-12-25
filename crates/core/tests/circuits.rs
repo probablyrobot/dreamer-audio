@@ -272,3 +272,125 @@ fn the_schema_lists_what_the_code_knows() {
         }
     }
 }
+
+/// The stored pictures of the fixtures: what `Scene::to_svg` gives for
+/// each. Run with `DAUDIO_UPDATE_PICTURES=1` to store them again after a
+/// change to the drawing, and look at what changed before committing.
+#[test]
+fn the_pictures_of_the_fixtures_are_the_stored_ones() {
+    use daudio_core::scene::Scene;
+    let update = std::env::var_os("DAUDIO_UPDATE_PICTURES").is_some();
+    for name in ["booster", "overdrive", "tube-amp", "power-amp"] {
+        let (_, circuit) = read(&format!("{name}.json"));
+        let scene = Scene::of(&circuit);
+        let picture = scene.to_svg();
+        let file = fixtures().join("pictures").join(format!("{name}.svg"));
+        if update {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, &picture).unwrap();
+        }
+        let stored = fs::read_to_string(&file).unwrap_or_else(|_| {
+            panic!(
+                "{} is not stored; run with DAUDIO_UPDATE_PICTURES=1",
+                file.display()
+            )
+        });
+        assert!(
+            stored == picture,
+            "{name}: the drawing differs from {}",
+            file.display()
+        );
+
+        // Every component, used net and port is a piece of it, once.
+        let mut keys: Vec<&str> = scene.items.iter().map(|item| item.key.as_str()).collect();
+        for component in &circuit.components {
+            assert!(keys.contains(&format!("component:{}", component.reference).as_str()));
+        }
+        for net in circuit.used_nets() {
+            assert!(
+                keys.contains(&format!("net:{net}").as_str()),
+                "{name}: net {net}"
+            );
+        }
+        for port in &circuit.ports {
+            assert!(keys.contains(&format!("port:{}", port.name).as_str()));
+        }
+        let count = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), count, "{name}: a key twice");
+        let [l, t, r, b] = scene.bounds;
+        for item in &scene.items {
+            let [il, it, ir, ib] = item.bounds;
+            assert!(
+                il >= l && it >= t && ir <= r && ib <= b,
+                "{name}: {} is outside",
+                item.key
+            );
+        }
+    }
+}
+
+#[test]
+fn the_booster_is_drawn_as_placed_with_dots_where_wires_meet() {
+    use daudio_core::scene::Scene;
+    let (_, booster) = read("booster.json");
+    let scene = Scene::of(&booster);
+    let svg = |key: &str| {
+        scene
+            .item(key)
+            .unwrap_or_else(|| panic!("no {key}"))
+            .svg
+            .as_str()
+    };
+    // Placed, turned and mirrored as the file says.
+    assert!(svg("component:Q1").contains("transform=\"translate(20 20)\""));
+    assert!(svg("component:R1").contains("transform=\"translate(16 14) rotate(-270)\""));
+    assert!(
+        svg("component:RV1").contains("transform=\"translate(34 20) rotate(-270) scale(-1 1)\"")
+    );
+    assert!(!svg("component:Q1").contains("unplaced"));
+    // The base node: the capacitor, the bias resistor and the base meet.
+    assert_eq!(svg("net:b").matches("<circle").count(), 1);
+    assert!(svg("net:b").contains("cx=\"16\" cy=\"20\""));
+    // A wire that only turns a corner has no dot.
+    assert_eq!(svg("net:sw").matches("<circle").count(), 0);
+    // Every pin is reached, so no pin needs a stub and a name.
+    assert!(
+        scene
+            .items
+            .iter()
+            .all(|item| !item.svg.contains("class=\"stub\""))
+    );
+    // Two ground symbols, where the file flags them.
+    assert_eq!(svg("net:gnd").matches("class=\"sym\"").count(), 2);
+    assert!(svg("stage:gain").contains(">Gain stage<"));
+    assert!(svg("port:9V").contains(">9V<"));
+    assert!(scene.item("probe:out").is_some() && scene.item("probe:ic").is_none());
+
+    // An unplaced circuit: every pin says its net, and names are escaped.
+    let (_, mut overdrive) = read("overdrive.json");
+    overdrive.stages[0].name = "In <&> out".to_owned();
+    let scene = Scene::of(&overdrive);
+    assert!(
+        scene
+            .item("stage:input")
+            .unwrap()
+            .svg
+            .contains(">In &lt;&amp;&gt; out<")
+    );
+    assert!(
+        scene
+            .item("component:R1")
+            .unwrap()
+            .svg
+            .contains("component unplaced")
+    );
+    assert!(
+        scene
+            .item("net:vref")
+            .unwrap()
+            .svg
+            .contains("class=\"stub\"")
+    );
+}

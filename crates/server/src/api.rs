@@ -9,6 +9,8 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
+use daudio_core::circuit::Circuit;
+use daudio_core::scene::{self, Scene};
 use daudio_core::{Event, ProjectOp, ProjectOpResult, ProjectPath};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,6 +27,8 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/projects", get(projects))
         .route("/api/projects/op", post(project_op))
         .route("/api/project/select", post(select_project))
+        .route("/api/circuit", get(circuit))
+        .route("/api/circuit/show", post(show))
         .route("/api/search", get(search))
         .route("/api/symbols", get(symbols))
         .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
@@ -127,6 +131,100 @@ async fn select_project(
     }
     shared.select(body.project.clone());
     Ok(Json(json!({ "project": body.project })))
+}
+
+#[derive(Deserialize)]
+struct OfProject {
+    /// The project; without one, the selected project.
+    project: Option<ProjectPath>,
+}
+
+/// Reads a project's circuit file: the project, and the circuit or why it
+/// cannot be read.
+fn read_circuit(
+    shared: &Shared,
+    project: Option<ProjectPath>,
+) -> Result<(ProjectPath, Result<Circuit, String>), Response> {
+    let Some(project) = project.or_else(|| shared.selected()) else {
+        return Err(refuse(
+            StatusCode::NOT_FOUND,
+            "no_project",
+            "no project is selected",
+        ));
+    };
+    shared
+        .store
+        .must_be_project(&project)
+        .map_err(|error| project_error(&error))?;
+    let file = shared
+        .store
+        .directory(&project)
+        .join(projects::CIRCUIT_FILE);
+    let circuit = std::fs::read_to_string(file)
+        .map_err(|error| error.to_string())
+        .and_then(|text| Circuit::from_json(&text).map_err(|error| error.to_string()));
+    Ok((project, circuit))
+}
+
+/// A project's circuit: the file's content, what is wrong with it, and its
+/// drawing as keyed pieces of SVG. A file that cannot be read gives
+/// `error` and no drawing.
+async fn circuit(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, circuit) = read_circuit(&shared, of.project)?;
+    Ok(Json(match circuit {
+        Ok(circuit) => json!({
+            "project": project,
+            "error": null,
+            "circuit": circuit,
+            "problems": circuit.problems(),
+            "scene": Scene::of(&circuit),
+            "style": scene::STYLE,
+        }),
+        Err(error) => json!({ "project": project, "error": error }),
+    }))
+}
+
+#[derive(Deserialize)]
+struct Show {
+    /// A component's reference, a stage's id or name, a net's, a port's or
+    /// a probe's name.
+    target: String,
+}
+
+/// Points every canvas at a piece of the selected project's circuit.
+async fn show(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<Show>,
+) -> Result<Json<Value>, Response> {
+    let (project, circuit) = read_circuit(&shared, None)?;
+    let circuit = circuit.map_err(|error| refuse(StatusCode::CONFLICT, "unreadable", &error))?;
+    let target = body.target.trim();
+    let stage = circuit
+        .stages
+        .iter()
+        .find(|stage| stage.id == target || stage.name.eq_ignore_ascii_case(target));
+    let candidates = [
+        format!("component:{target}"),
+        stage
+            .map(|stage| format!("stage:{}", stage.id))
+            .unwrap_or_default(),
+        format!("net:{target}"),
+        format!("port:{target}"),
+        format!("probe:{target}"),
+    ];
+    let scene = Scene::of(&circuit);
+    let Some(key) = candidates.iter().find(|key| scene.item(key).is_some()) else {
+        return Err(refuse(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            &format!("there is no component, stage, net, port or probe `{target}` in `{project}`"),
+        ));
+    };
+    shared.emit(Event::Show { key: key.clone() });
+    Ok(Json(json!({ "project": project, "key": key })))
 }
 
 /// The symbol library, with the sizes everything is drawn at.

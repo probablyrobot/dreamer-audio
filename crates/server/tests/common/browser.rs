@@ -254,6 +254,7 @@ impl Page<'_> {
             "Home" => ("Home", 36),
             "End" => ("End", 35),
             "/" => ("Slash", 191),
+            "f" => ("KeyF", 70),
             other => panic!("no key `{other}` in the test keyboard"),
         };
         for kind in ["rawKeyDown", "keyUp"] {
@@ -309,6 +310,25 @@ impl Page<'_> {
             .await;
         let file = PathBuf::from(directory).join(format!("{name}.png"));
         std::fs::write(file, base64(shot["data"].as_str().unwrap())).unwrap();
+    }
+
+    /// Moves the mouse to the middle of the first element matching the
+    /// selector.
+    pub async fn hover(&mut self, selector: &str) {
+        let quoted = serde_json::to_string(selector).unwrap();
+        let at = self
+            .eval(&format!(
+                "(() => {{ const e = document.querySelector({quoted}); if (!e) return null; \
+                 const r = e.getBoundingClientRect(); \
+                 return [r.x + r.width / 2, r.y + r.height / 2]; }})()"
+            ))
+            .await;
+        assert!(at.is_array(), "nothing matches `{selector}`");
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": at[0], "y": at[1] }),
+        )
+        .await;
     }
 
     pub async fn reload(&mut self) {

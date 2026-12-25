@@ -274,8 +274,37 @@ fn the_commands_go_through_a_running_backend() {
                 .unwrap_err()
                 .contains("is a folder")
         );
+        // `show` points the canvas at a piece of the selected circuit.
+        let run = |arguments: &[&str]| {
+            let output = home.daudio(arguments);
+            (
+                output.status.success(),
+                text(&output.stdout).trim().to_owned(),
+                text(&output.stderr).trim().to_owned(),
+            )
+        };
+        let booster = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/circuits/booster.json"
+        );
+        let circuit =
+            home.path("Devel/dreamer-audio-projects/projects/stompboxes/fuzz/circuit.json");
+        fs::copy(booster, circuit).unwrap();
+        assert_eq!(run(&["show", "Q1"]).1, "showing component Q1");
+        assert_eq!(run(&["show", "volume"]).1, "showing stage out");
+        assert_eq!(run(&["show", "vcc"]).1, "showing net vcc");
+        let (ok, _, error) = run(&["show", "Q9"]);
+        assert!(!ok);
+        assert_eq!(
+            error,
+            "daudio: there is no component, stage, net, port or probe `Q9` in `stompboxes/fuzz`"
+        );
+        let (ok, url, _) = run(&["url", "circuit"]);
+        assert!(ok && url.starts_with("http://localhost:") && url.contains("/circuit#token="));
+
         assert_eq!(home.projects(&["select", "--none"])?, "selected nothing");
         assert_eq!(home.projects(&["list"])?, "  stompboxes/\n    fuzz");
+        assert_eq!(run(&["show", "Q1"]).2, "daudio: no project is selected");
         Ok(())
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));

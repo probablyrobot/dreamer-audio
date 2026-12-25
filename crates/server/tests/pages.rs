@@ -7,6 +7,7 @@ use std::fs;
 use common::browser::Browser;
 use common::{Bench, connect, event_where, git, path};
 use daudio_core::{Event, ProjectPath};
+use daudio_server::client;
 use daudio_server::projects::{Start, Versions};
 use serde_json::json;
 
@@ -366,6 +367,266 @@ async fn the_symbol_page_draws_every_symbol_in_every_rotation_on_the_grid() {
         true
     );
     page.shot("symbols").await;
+    drop(page);
+    server.shutdown().await.unwrap();
+}
+
+fn fixture(name: &str) -> String {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/circuits/");
+    fs::read_to_string(format!("{file}{name}")).unwrap()
+}
+
+/// The pieces of a drawing by key, as the browser serializes them: of the
+/// page's canvas, or of a stored picture given as text.
+async fn pieces(page: &mut common::browser::Page<'_>, stored: Option<&str>) -> serde_json::Value {
+    let source = match stored {
+        Some(text) => format!(
+            "new DOMParser().parseFromString({}, 'image/svg+xml')",
+            serde_json::to_string(text).unwrap()
+        ),
+        None => "document".to_owned(),
+    };
+    page.eval(&format!(
+        "Object.fromEntries([...({source}).querySelectorAll('.scene > [data-key]')]\
+         .map((node) => [node.getAttribute('data-key'), new XMLSerializer().serializeToString(node)]))"
+    ))
+    .await
+}
+
+#[tokio::test]
+async fn the_canvas_draws_the_reference_circuits_as_their_stored_pictures() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let names = ["booster", "overdrive", "tube-amp", "power-amp"];
+    for name in names {
+        let made = store
+            .create(&ProjectPath::root(), name, &Start::Empty)
+            .unwrap();
+        fs::write(
+            store.directory(&made).join("circuit.json"),
+            fixture(&format!("{name}.json")),
+        )
+        .unwrap();
+    }
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1100, 1000).await;
+    page.wait_for("document.querySelector('[data-state]').textContent === 'No project selected.'")
+        .await;
+
+    for name in names {
+        client::post(&info, "/api/project/select", &json!({ "project": name }))
+            .await
+            .unwrap();
+        let stored = fixture(&format!("pictures/{name}.svg"));
+        let count = stored.matches("data-key=").count();
+        page.wait_for(&format!(
+            "document.querySelector('[data-project]').textContent === '{name}' && \
+             document.querySelectorAll('[data-scene] > [data-key]').length === {count}"
+        ))
+        .await;
+        // Piece for piece what the stored picture has, in the same order.
+        let drawn = pieces(&mut page, None).await;
+        let wanted = pieces(&mut page, Some(&stored)).await;
+        assert_eq!(drawn.as_object().unwrap().len(), count, "{name}");
+        for (key, piece) in wanted.as_object().unwrap() {
+            assert_eq!(drawn[key], *piece, "{name}: {key}");
+        }
+        let order =
+            "[...document.querySelectorAll('[data-scene] > [data-key]')].map((n) => n.dataset.key)";
+        let keys: Vec<String> = stored
+            .lines()
+            .filter_map(|line| {
+                line.split("data-key=\"")
+                    .nth(1)?
+                    .split('"')
+                    .next()
+                    .map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(page.eval(order).await, json!(keys), "{name}");
+        // The whole circuit is in view, and the drawing has a size.
+        assert_eq!(
+            page.eval(
+                "(() => { const c = document.querySelector('[data-canvas]').getBoundingClientRect(); \
+                 const s = document.querySelector('[data-scene]').getBoundingClientRect(); \
+                 return s.width > 200 && s.left >= c.left - 1 && s.right <= c.right + 1 && \
+                   s.top >= c.top - 1 && s.bottom <= c.bottom + 1; })()"
+            )
+            .await,
+            true,
+            "{name} is not fitted to the pane"
+        );
+        assert_eq!(
+            page.eval("document.querySelector('[data-problems]').textContent")
+                .await,
+            ""
+        );
+        page.shot(&format!("canvas-{name}")).await;
+    }
+    drop(page);
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_canvas_redraws_only_what_changed_and_shows_what_it_is_pointed_at() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    let file = store.directory(&made).join("circuit.json");
+    fs::write(&file, fixture("booster.json")).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "booster" }),
+    )
+    .await
+    .unwrap();
+
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1100, 700).await;
+    let all = "[...document.querySelectorAll('[data-scene] > [data-key]')]";
+    page.wait_for(&format!("{all}.length === 22")).await;
+    assert_eq!(
+        page.eval("document.querySelectorAll('.changed').length")
+            .await,
+        0
+    );
+
+    // Every piece is marked; then one value changes on disk.
+    page.eval(&format!("{all}.forEach((node) => {{ node.old = true; }})"))
+        .await;
+    let changed = fixture("booster.json").replace("\"value\": \"10k\"", "\"value\": \"22k\"");
+    fs::write(&file, &changed).unwrap();
+    page.wait_for(
+        "document.querySelector(\"[data-key='component:R2'] .val\")?.textContent === '22k'",
+    )
+    .await;
+    // Only that component's piece is a new node, and it is the one lit.
+    let new = format!("{all}.filter((node) => !node.old).map((node) => node.dataset.key)");
+    assert_eq!(page.eval(&new).await, json!(["component:R2"]));
+    assert_eq!(
+        page.eval("[...document.querySelectorAll('.changed')].map((node) => node.dataset.key)")
+            .await,
+        json!(["component:R2"])
+    );
+    assert_eq!(page.eval(&format!("{all}.length")).await, 22);
+
+    // A component removed and a wire moved: those pieces, and the frame
+    // that shrinks around what is left, and nothing else.
+    page.eval(&format!("{all}.forEach((node) => {{ node.old = true; }})"))
+        .await;
+    let mut circuit: serde_json::Value = serde_json::from_str(&changed).unwrap();
+    circuit["components"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|c| c["ref"] != "C3");
+    circuit["nets"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|n| n["name"] != "sw");
+    let switch = circuit["components"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|c| c["ref"] == "SW1");
+    switch.unwrap()["pins"]["2"] = json!("out");
+    fs::write(&file, circuit.to_string()).unwrap();
+    page.wait_for("document.querySelector(\"[data-key='component:C3']\") === null")
+        .await;
+    page.wait_for(&format!("{new}.length >= 2")).await;
+    assert_eq!(page.eval(&new).await, json!(["stage:out", "net:out"]));
+    // The page says what is wrong with the file as it now stands.
+    let problems = page
+        .eval("document.querySelector('[data-problems]').textContent")
+        .await;
+    assert_eq!(problems, "");
+
+    // Hovering a component shows what it is.
+    page.hover("[data-key='component:Q1'] .hit").await;
+    page.wait_for("!document.querySelector('[data-info]').hidden")
+        .await;
+    let shown = page
+        .eval("document.querySelector('[data-info]').innerText")
+        .await;
+    let shown = shown.as_str().unwrap();
+    for word in [
+        "Q1",
+        "npn",
+        "QN_SMALL",
+        "2N5088",
+        "Gain stage",
+        "pin c",
+        "gnd",
+    ] {
+        assert!(shown.contains(word), "no `{word}` in: {shown}");
+    }
+
+    // Pointing at a stage by its name brings it into view: the view is
+    // then narrower than the whole and holds the stage.
+    let view = "document.querySelector('[data-canvas]').viewBox.baseVal";
+    let whole = page.eval(&format!("{view}.width")).await.as_f64().unwrap();
+    let shown = client::post(&info, "/api/circuit/show", &json!({ "target": "volume" }))
+        .await
+        .unwrap();
+    assert_eq!(shown["key"], "stage:out");
+    page.wait_for(&format!("{view}.width < {whole} - 1")).await;
+    assert_eq!(
+        page.eval(&format!(
+            "(() => {{ const v = {view}; \
+             const s = document.querySelector(\"[data-key='stage:out'] rect\"); \
+             const x = s.x.baseVal.value, y = s.y.baseVal.value; \
+             return v.x <= x && v.y <= y && v.x + v.width >= x + s.width.baseVal.value && \
+               v.y + v.height >= y + s.height.baseVal.value; }})()"
+        ))
+        .await,
+        true
+    );
+    // A component pointed at is lit and described.
+    client::post(&info, "/api/circuit/show", &json!({ "target": "RV1" }))
+        .await
+        .unwrap();
+    page.wait_for(
+        "document.querySelector(\"[data-key='component:RV1']\").classList.contains('changed')",
+    )
+    .await;
+    page.wait_for("document.querySelector('[data-info]').innerText.includes('Volume')")
+        .await;
+    assert!(
+        client::post(&info, "/api/circuit/show", &json!({ "target": "Q9" }))
+            .await
+            .is_err()
+    );
+
+    // F fits the whole again.
+    page.press("f").await;
+    page.wait_for(&format!("Math.abs({view}.width - {whole}) < 4"))
+        .await;
+
+    // A file that cannot be read says so, and is drawn again once it can.
+    fs::write(&file, "{\"format\": 1, \"components\": [").unwrap();
+    page.wait_for("document.querySelector('[data-state]').textContent.startsWith('The circuit cannot be read')")
+        .await;
+    assert_eq!(page.eval(&format!("{all}.length")).await, 0);
+    fs::write(&file, fixture("booster.json")).unwrap();
+    page.wait_for(&format!("{all}.length === 22")).await;
     drop(page);
     server.shutdown().await.unwrap();
 }

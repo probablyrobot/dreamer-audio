@@ -25,6 +25,13 @@ pub enum Event {
     /// for the versions' status again.
     #[serde(rename = "versions.changed")]
     VersionsChanged,
+    /// A project's circuit file changed. Ask for the circuit again.
+    #[serde(rename = "circuit.changed")]
+    CircuitChanged { project: ProjectPath },
+    /// Someone points at a piece of the selected project's circuit: the
+    /// canvas brings it into view. `key` is a scene key, `component:Q3`.
+    #[serde(rename = "circuit.show")]
+    Show { key: String },
 }
 
 #[cfg(test)]

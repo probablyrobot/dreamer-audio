@@ -3,6 +3,7 @@
 pub mod circuit;
 mod event;
 mod project;
+pub mod scene;
 mod server_info;
 pub mod symbol;
 mod workspace;

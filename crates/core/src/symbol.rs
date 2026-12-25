@@ -162,7 +162,7 @@ pub fn vertices(d: &str) -> Result<Vec<[f64; 2]>, String> {
 }
 
 /// A number as a path writes it.
-fn n(value: f64) -> String {
+pub(crate) fn n(value: f64) -> String {
     let text = format!("{value:.3}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" {
