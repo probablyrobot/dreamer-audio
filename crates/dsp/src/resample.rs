@@ -81,6 +81,10 @@ pub fn to_rate(samples: &[f64], from: f64, to: f64) -> Vec<f64> {
         return Vec::new();
     }
     if from == to {
+        // The same rate holds all of it.
+        return samples.to_vec();
+    }
+    if from == to {
         return samples.to_vec();
     }
     // In the input's samples: the filter passes up to `pass` of a cycle a

@@ -118,6 +118,22 @@ fn newest(file: &Path) -> Option<f64> {
     Some(f64::from_le_bytes(eight))
 }
 
+/// How far a run that is a script has come: where it last stopped for
+/// more of what its source follows, which it prints each time.
+fn stopped_at(log: &Path) -> Option<f64> {
+    let mut file = std::fs::File::open(log).ok()?;
+    let length = file.metadata().ok()?.len();
+    let from = length.saturating_sub(4096);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut tail = String::new();
+    file.take(4096).read_to_string(&mut tail).ok()?;
+    let said = "when time > ";
+    let after = &tail[tail.rfind(said)? + said.len()..];
+    // A line still being written has no end yet.
+    let (number, _) = after.split_once('\n')?;
+    number.trim().parse().ok()
+}
+
 /// What every attempt at one job shares.
 #[derive(Clone, Copy)]
 struct Run<'a> {
@@ -126,6 +142,8 @@ struct Run<'a> {
     directory: &'a Path,
     /// Where the sweep ends, for saying how far it is.
     finish: Option<f64>,
+    /// Whether the deck runs itself and writes its own results.
+    scripted: bool,
     deadline: Instant,
     limit: Duration,
 }
@@ -157,6 +175,7 @@ impl Inner {
             ngspice,
             directory,
             finish,
+            scripted,
             deadline,
             limit,
         } = *run;
@@ -165,7 +184,13 @@ impl Inner {
         let _ = std::fs::remove_file(directory.join("out.raw"));
         let printed = std::fs::File::create(directory.join("log.txt")).map_err(io)?;
         let mut child = tokio::process::Command::new(&ngspice.program)
-            .args(["-n", "-b", "-r", "out.raw", "deck.cir"])
+            // A deck that is a script writes the raw file itself, and
+            // ngspice asked for one too would leave none.
+            .args(if scripted {
+                &["-n", "-b", "deck.cir"][..]
+            } else {
+                &["-n", "-b", "-r", "out.raw", "deck.cir"][..]
+            })
             .current_dir(directory)
             .env_clear()
             .env("HOME", directory)
@@ -195,7 +220,12 @@ impl Inner {
                 }
                 _ = look.tick() => {
                     let Some(finish) = finish.filter(|finish| *finish > 0.0) else { continue };
-                    let Some(now) = newest(&directory.join("out.raw")) else { continue };
+                    let now = if scripted {
+                        stopped_at(&directory.join("log.txt"))
+                    } else {
+                        newest(&directory.join("out.raw"))
+                    };
+                    let Some(now) = now else { continue };
                     let progress = (now / finish).clamp(0.0, 1.0);
                     self.change(id, |status| status.progress = Some(progress));
                     let thousandths = (progress * 1000.0) as u16;
@@ -236,6 +266,7 @@ impl Inner {
             ngspice: &ngspice,
             directory,
             finish: request.analysis.finish(),
+            scripted: request.analysis.scripted(),
             deadline,
             limit: request.limit,
         };
@@ -394,6 +425,24 @@ impl Runner {
     /// The ngspice runs are made with, or why there is none.
     pub fn ngspice(&self) -> Result<&Ngspice, &SimError> {
         self.inner.ngspice.as_ref()
+    }
+
+    /// Where results are kept.
+    pub fn kept(&self) -> &Path {
+        &self.inner.kept
+    }
+
+    /// Stops every run of a project that is queued or running, and says
+    /// how many there were.
+    pub fn cancel_of(&self, project: &ProjectPath) -> usize {
+        let jobs = self.inner.jobs.lock().expect("jobs lock");
+        jobs.values()
+            .filter(|job| {
+                job.status.project.as_ref() == Some(project)
+                    && matches!(job.status.state, State::Queued | State::Running)
+            })
+            .filter(|job| job.cancel.send(true).is_ok())
+            .count()
     }
 
     /// Puts a run in the queue and gives its number.

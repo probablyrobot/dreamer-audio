@@ -79,6 +79,28 @@ pub struct Tran {
     pub max_step: Option<f64>,
 }
 
+/// A source that follows samples through a transient run: sound, of
+/// which there is too much for a source to hold at once. ngspice looks
+/// for the place in a piecewise-linear source from its start at every
+/// step, so a source of a million points takes hours; given a few
+/// hundred at a time, as the run comes to them, it takes no time at all,
+/// and the run is the same run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Follow {
+    /// The source's name in the netlist. It must be written there as a
+    /// piecewise-linear one (`PWL(0 0 1 0)` will do).
+    pub source: String,
+    /// Samples a second.
+    pub rate: f64,
+    /// Its voltage at each sample, the first at the start of the run.
+    /// Between two it moves in a straight line; after the last it stays.
+    pub samples: std::sync::Arc<Vec<f64>>,
+}
+
+/// How many samples a followed source is given at a time: ngspice's
+/// `alter` takes a thousand words, and each sample is two.
+const STRETCH: usize = 400;
+
 /// What to do with a netlist.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Analysis {
@@ -94,6 +116,8 @@ pub struct Analysis {
     /// Where the sweep ends, for saying how far a run is. A transient
     /// run's is its stop time.
     pub end: Option<f64>,
+    /// A source that follows samples through the transient run.
+    pub follow: Option<Follow>,
 }
 
 impl Analysis {
@@ -113,6 +137,38 @@ impl Analysis {
     pub(crate) fn finish(&self) -> Option<f64> {
         self.tran.as_ref().map(|tran| tran.stop).or(self.end)
     }
+
+    /// Whether the deck runs itself and writes its own results, which a
+    /// run that follows samples does: it is started otherwise, and says
+    /// how far it is otherwise.
+    pub(crate) fn scripted(&self) -> bool {
+        self.follow.is_some() && self.tran.is_some()
+    }
+}
+
+/// A stretch of a followed source's samples as `alter` takes it, from two
+/// samples before `from` to six after the stretch's last: the run stops
+/// just past that last one, and must find the source still there.
+fn stretch(follow: &Follow, from: usize) -> String {
+    let first = from.saturating_sub(2);
+    let last = (from + STRETCH + 6).min(follow.samples.len());
+    let mut words = format!("alter @{}[pwl] = [", follow.source);
+    for (n, volts) in follow.samples[first..last].iter().enumerate() {
+        words.push_str(&format!(
+            " {} {volts:.9e}",
+            num((first + n) as f64 / follow.rate)
+        ));
+    }
+    // A source needs two points, and a stretch of one sample has one.
+    if last - first == 1 {
+        words.push_str(&format!(
+            " {} {:.9e}",
+            num((first + 1) as f64 / follow.rate),
+            follow.samples[first]
+        ));
+    }
+    words.push_str(" ]\n");
+    words
 }
 
 fn num(value: f64) -> String {
@@ -161,16 +217,43 @@ pub(crate) fn deck(
             (longest, None) => longest,
             (longest, Some(by)) => Some(longest.unwrap_or(tran.step).min(tran.step) / by),
         };
-        deck.push_str(&format!(
-            ".tran {} {} {}",
+        let mut line = format!(
+            "tran {} {} {}",
             num(tran.step),
             num(tran.stop),
             num(tran.start)
-        ));
+        );
         if let Some(longest) = longest {
-            deck.push_str(&format!(" {}", num(longest)));
+            line.push_str(&format!(" {}", num(longest)));
         }
-        deck.push('\n');
+        match &analysis.follow {
+            None => deck.push_str(&format!(".{line}\n")),
+            // The run as a script: it stops just before the source runs
+            // out of samples, is given the next ones, and goes on. What
+            // it found is written at the end, on the grid of its step.
+            Some(follow) => {
+                deck.push_str(".control\nset filetype=binary\noption interp\n");
+                let stops = |from: usize| {
+                    let at = (from + STRETCH - 1) as f64 / follow.rate;
+                    (from + STRETCH < follow.samples.len() && at < tran.stop)
+                        .then(|| format!("stop when time > {}\n", num(at)))
+                };
+                deck.push_str(&stretch(follow, 0));
+                let mut stop = stops(0);
+                deck.push_str(stop.as_deref().unwrap_or(""));
+                deck.push_str(&format!("{line}\n"));
+                let mut from = STRETCH;
+                while stop.is_some() {
+                    deck.push_str("delete all\n");
+                    deck.push_str(&stretch(follow, from));
+                    stop = stops(from);
+                    deck.push_str(stop.as_deref().unwrap_or(""));
+                    deck.push_str("resume\n");
+                    from += STRETCH;
+                }
+                deck.push_str("write out.raw\n.endc\n");
+            }
+        }
     }
     deck.push_str(".end\n");
     deck

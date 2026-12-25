@@ -12,6 +12,7 @@ What a designer asks of a circuit, as `daudio sim run NAME` and the tool `sim_ru
 | `dc` | `output` as the direct voltage of `source`, an input or a supply port, is swept. | `source` the first input; `start` and `stop` −1 V and 1 V for an input, 0 and its voltage for a supply; `points` 101 |
 | `transfer` | `output` against the input over one cycle of a sine: the slope where the input crosses nothing, and how far the output follows it in a straight line. It finds where a stage clips behind capacitors, which a `dc` sweep cannot. | `signal` a sine of 1 kHz and 1 V |
 | `noise` | The noise at `output` over a band, the same referred to the input, and its density. | `start` 20 Hz, `stop` 20 kHz, `points` 20 in a decade |
+| `render` | A clip of sound through the circuit, written as sound: what `output` gives with the clip as the source's voltage, as a WAV at `rate`, beside the clip as it went in at the same rate. Levels of both, and an envelope (the largest of each hundredth of a second). See [Rendering sound](#rendering-sound). | `signal` must be a clip; `time` the clip's length; `rate` 48 kHz; `oversample` 4; `output_full_scale` the clip's |
 
 Every kind also takes:
 
@@ -19,6 +20,8 @@ Every kind also takes:
 - `output`: an output port, a probe or a net; the first output port if not said.
 - `controls`: potentiometers and switches held somewhere else than the circuit has them, for this analysis only: `{"RV1": 0.8, "SW1": "on"}`.
 - `sweep`: the same analysis at several settings of one control: `{"control": "RV1", "steps": 5}`, `{"control": "RV1", "values": [0, 0.3, 1]}`, or `{"control": "SW1"}` for every position. The answer has a line and a set of tables for each setting. A `tran` with a sine can also sweep the signal itself, `{"control": "amplitude", "values": ["10m", "100m", "1"]}` or `{"control": "frequency", "values": ["100", "1k", "10k"]}`: that gives distortion against level or against frequency, as one more table, `distortion` (the input, the frequency, the output, THD and its even and odd parts in percent, the second and the third harmonic in dB). `amplitude` and `frequency` are therefore not names for a control of the circuit to be swept by.
+- `driver` and `load`: what is on the other side of the input and of the output for this analysis, in place of what the circuit's ports say. A source is `{"kind": "pickup", "resistance": "8k", "inductance": "3", "capacitance": "500p"}` (the coil's resistance and inductance in series, the cable's capacitance across), `"line"` with its output `resistance`, or `"ideal"`. A load is `"resistive"` with a `resistance` and any `capacitance` beside it, or `"speaker"` with its nominal `resistance`.
+- `volume`: a guitar's volume control between the pickup and the cable, `{"pot": "500k", "at": 0.5}`. `at` is the part of the resistance under the wiper, from 0 to 1: not the knob's angle, since an audio taper at half way is near 0.1.
 - `reltol`: the simulator's relative tolerance. Its usual 0.001 is too coarse for distortion far below a percent; give 1e-5 or less.
 - `limit`: how long a run may take, a minute if not said.
 
@@ -38,7 +41,27 @@ A part over its rated voltage or power is not warned of yet: a part has no ratin
 | `two_tone` | `frequencies` (two), `amplitude` of each |
 | `step` | `from`, `to`; `at` (a tenth of the run), `rise` (1 µs) |
 | `burst` | `frequency`, `amplitude`, `cycles`; then silence |
-| `clip` | `file`, a WAV in the project's `audio/` (uncompressed; channels are mixed to one); `full_scale`, the voltage a full-scale sample stands for (1 V). At most 5 seconds. |
+| `clip` | `file`, a WAV in the project's `audio/` (uncompressed; channels are mixed to one); `full_scale`, the voltage a full-scale sample stands for (1 V). At most 5 seconds in a `tran`; a `render` takes the whole clip. |
+
+## Rendering sound
+
+```sh
+daudio audio add guitar
+daudio sim run --settings '{"name": "riff", "kind": "render",
+  "signal": {"kind": "clip", "file": "guitar.wav"},
+  "driver": {"kind": "pickup", "resistance": "8k", "inductance": "3", "capacitance": "500p"},
+  "volume": {"pot": "500k", "at": 1}}'
+```
+
+- **Clips** are WAV files in the project's `audio/`: uncompressed, any rate, channels mixed to one. `daudio audio` lists them, and `daudio audio add` brings in a file or one of the three that come with the app. Those three (`guitar`, `bass`, `music`) are synthesized by `crates/server/src/audio.rs`, the same every time: they are not recordings, and stand in until the user has their own.
+- **Calibration.** A clip is the voltage of the source before its own impedance: what a pickup's coil makes, or a line output unloaded. A full-scale sample stands for `signal.full_scale`, 1 V if not said. What is written is the output's voltage over `output_full_scale`, the same as the clip's if not said; a power amplifier's output passes that, the answer says so, and a larger `output_full_scale` writes it lower. The files are 32-bit floating point, so nothing is lost by passing full scale but a player will clip it.
+- **The source and the load** are the ports' own unless `driver`, `volume` and `load` say others. A pickup's inductance with the cable's capacitance and the circuit's input impedance makes the resonance a guitar has; into a low input impedance the treble goes, as it does on the bench.
+- **Oversampling.** The circuit is simulated at `oversample` times `rate` (1, 2, 4 or 8; 4 if not said), the source moving in a straight line between its points, and the result is filtered and brought down to `rate`. What clipping makes above half of `rate` is then taken off and not folded back under it.
+- **A cabinet** (`cabinet`, a WAV in `audio/`) is an impulse response the sound is convolved with after the run. It is outside the simulation: the circuit is not loaded by it, and the answer says so. The sound without it is written too.
+- **Where the sound goes.** Into the cache (`.cache/sim/audio/` of the projects repository), under the hash of the netlist and the settings that made it, so the same render is not made twice. The answer gives the files' paths.
+- **How long.** A run gives at most 4 million points: 20 s of sound at 48 kHz and 4 times. A pedal renders a second of sound in a few seconds; a tube amplifier takes many times longer. `limit` is how long a run may take. The backend says how far a run is (`run.progress`), and `daudio sim cancel` stops it.
+
+A sine rendered this way and measured with `daudio-dsp` gives the THD the `tran` analysis gives for the same sine, which a test holds.
 
 ## `analysis.json`
 

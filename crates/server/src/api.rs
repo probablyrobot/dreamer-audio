@@ -39,6 +39,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/circuit/redo", post(redo_circuit))
         .route("/api/circuit/summary", get(circuit_summary))
         .route("/api/sim/run", post(sim_run))
+        .route("/api/sim/cancel", post(sim_cancel))
         .route("/api/sim/runs", get(sim_runs))
         .route("/api/sim/report", get(sim_report))
         .route("/api/models", get(models_list))
@@ -644,6 +645,16 @@ fn sine_of(analysis: &daudio_core::analysis::Analysis) -> Option<(f64, f64)> {
 /// The reports kept of a project's runs, newest first, without their
 /// tables: which analysis, when, and whether the circuit has changed
 /// since.
+/// Stops a project's runs that are going or waiting.
+async fn sim_cancel(
+    State(shared): State<Arc<Shared>>,
+    Json(of): Json<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, _) = circuit_file(&shared, of.project)?;
+    let cancelled = shared.runner.cancel_of(&project);
+    Ok(Json(json!({ "project": project, "cancelled": cancelled })))
+}
+
 async fn sim_runs(
     State(shared): State<Arc<Shared>>,
     Query(of): Query<OfProject>,

@@ -5,6 +5,7 @@
 //! clocks here.
 
 pub mod fft;
+pub mod filter;
 pub mod level;
 pub mod resample;
 pub mod response;

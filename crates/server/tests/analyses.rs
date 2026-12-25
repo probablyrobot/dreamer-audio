@@ -838,3 +838,390 @@ async fn distortion_against_level_and_against_frequency() {
         .contains("`loud` is not an amplitude to sweep to"),
     );
 }
+
+/// Sound read back from a file a render wrote, in volts.
+fn rendered(file: &str, full_scale: f64) -> (u32, Vec<f64>) {
+    let sound = daudio_dsp::wav::read(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(sound.channels.len(), 1);
+    let volts = sound.channels[0]
+        .iter()
+        .map(|sample| f64::from(*sample) * full_scale)
+        .collect();
+    (sound.rate, volts)
+}
+
+/// Puts a WAV in a bench's `audio/`.
+fn clip(bench: &Bench, file: &str, rate: u32, samples: Vec<f64>) {
+    use daudio_dsp::wav::{Format, Wav, write};
+    let sound = Wav {
+        rate,
+        channels: vec![samples.into_iter().map(|sample| sample as f32).collect()],
+    };
+    fs::create_dir_all(bench.path().join("audio")).unwrap();
+    fs::write(
+        bench.path().join("audio").join(file),
+        write(&sound, Format::Float32),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_sine_rendered_as_sound_distorts_as_the_transient_analysis_says() {
+    use daudio_dsp::tone;
+    if !ngspice() {
+        return;
+    }
+    // The overdrive with a guitar's 100 mV at 1 kHz: a tenth of full
+    // scale, full scale being a volt.
+    let bench = Bench::of("overdrive");
+    clip(
+        &bench,
+        "sine.wav",
+        48_000,
+        daudio_dsp::signal::sine(1000.0, 0.1, 48_000.0, 9601),
+    );
+    let report = bench
+        .run(
+            r#"{"name": "sound", "kind": "render",
+                "signal": {"kind": "clip", "file": "sine.wav"}}"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.audio.len(), 1, "{}", report.text());
+    let sound = &report.audio[0];
+    assert_eq!(
+        (sound.rate, sound.full_scale, sound.output_full_scale),
+        (48_000, 1.0, 1.0)
+    );
+    assert!((sound.seconds - 0.2).abs() < 1e-9);
+    let (rate, out) = rendered(&sound.output, sound.output_full_scale);
+    assert_eq!((rate, out.len()), (48_000, 9601));
+    let heard = tone::measure(&out, 48_000.0, 1000.0, 9).unwrap();
+
+    // The same circuit and the same source in a transient analysis, at
+    // the step the render was simulated with: four times 48 kHz.
+    let analysed = bench
+        .run(
+            r#"{"name": "tran", "kind": "tran", "time": "200ms", "rate": "192k",
+                "signal": {"kind": "sine", "frequency": "1k", "amplitude": "100m"}}"#,
+        )
+        .await
+        .unwrap();
+    let harmonics = analysed.table("harmonics").unwrap();
+    let amplitude = |order: usize| harmonics.value(&order.to_string(), "amplitude").unwrap();
+    let fundamental = amplitude(1);
+    let thd = (2..=9).map(|n| amplitude(n).powi(2)).sum::<f64>().sqrt() / fundamental;
+    assert!(thd > 0.05, "{thd}: the overdrive clips at this level");
+
+    // The fundamental to a part in a thousand and the distortion to a
+    // part in a hundred of itself. What differs is how the sine went in
+    // (straight lines between 192 points a cycle, against the
+    // simulator's own sine) and the filter that brings 192 kHz down to
+    // 48 kHz, which leaves everything under 21 kHz as it was: the ninth
+    // harmonic is at 9 kHz.
+    let found = heard.harmonics.fundamental;
+    assert!(
+        (found / fundamental - 1.0).abs() < 1e-3,
+        "{found} and {fundamental}"
+    );
+    let found = heard.harmonics.thd();
+    assert!((found / thd - 1.0).abs() < 0.01, "{found} and {thd}");
+    // Harmonic by harmonic, the ones that matter, to 0.2 dB. That is
+    // how far the analysis itself is from where it settles: its seventh
+    // harmonic is -37.30 dB stepped at 96 kHz, -37.16 dB at 192 kHz and
+    // -37.11 dB from 768 kHz up. The render is stepped finer than its
+    // 192 kHz, since ngspice stops at every sample of a source that
+    // follows samples, and its sine is made of straight lines.
+    for order in [3, 5, 7] {
+        let level = harmonics.value(&order.to_string(), "level").unwrap();
+        let found = heard.harmonics.level(order).unwrap();
+        assert!((found - level).abs() < 0.2, "{order}: {found} and {level}");
+    }
+
+    // The clip as it went in is written too, at the same length.
+    let (_, went_in) = rendered(&sound.input, sound.full_scale);
+    assert_eq!(went_in.len(), 9601);
+    let source = tone::measure(&went_in, 48_000.0, 1000.0, 5).unwrap();
+    assert!((source.harmonics.fundamental - 0.1).abs() < 1e-5);
+}
+
+#[tokio::test]
+async fn a_clip_renders_through_the_overdrive_and_the_tube_amplifier() {
+    if !ngspice() {
+        return;
+    }
+    // A second of single notes through the pedal. The amplifier's tubes
+    // and transformer take a hundred times longer to simulate: a quarter
+    // of a second, at twice the sound's rate.
+    for (circuit, more, seconds, fast) in [
+        ("overdrive", r#""time": "1""#, 1.0, "192 kHz"),
+        (
+            "tube-amp",
+            r#""time": "0.25", "oversample": 2"#,
+            0.25,
+            "96.0 kHz",
+        ),
+    ] {
+        let bench = Bench::of(circuit);
+        let count = (seconds * 48_000.0) as usize + 1;
+        assert_eq!(
+            daudio_server::audio::add(bench.path(), "guitar").unwrap(),
+            "guitar.wav"
+        );
+        let settings = format!(
+            r#"{{"name": "riff", "kind": "render", {more},
+                "signal": {{"kind": "clip", "file": "guitar.wav"}}}}"#
+        );
+        let settings = settings.as_str();
+        let report = bench.run(settings).await.unwrap();
+        let text = report.text();
+        let sound = &report.audio[0];
+        assert_eq!(sound.clip, "guitar.wav");
+        assert_eq!(
+            (sound.rate, sound.dry.as_ref(), sound.cabinet.as_ref()),
+            (48_000, None, None)
+        );
+        let (_, out) = rendered(&sound.output, sound.output_full_scale);
+        let (_, went_in) = rendered(&sound.input, sound.full_scale);
+        assert_eq!((out.len(), went_in.len()), (count, count), "{circuit}");
+
+        // What went in is the clip: at its own rate nothing is done to
+        // it. It is in the project as whole numbers of 16 bits, so to
+        // half of the least of those.
+        let own = daudio_server::audio::shipped("guitar").unwrap();
+        for (n, sample) in went_in.iter().enumerate().step_by(997) {
+            let made = f64::from(own.channels[0][n]);
+            assert!(
+                (sample - made).abs() < 0.51 / 32768.0,
+                "{n}: {sample} and {made}"
+            );
+        }
+        // What came out is louder than what went in, and is no copy of it.
+        let loud = |samples: &[f64]| daudio_dsp::level::level(samples).ac_rms;
+        assert!(loud(&out) > 2.0 * loud(&went_in), "{circuit}: {text}");
+        // The envelope: a row for each hundredth of a second.
+        let envelope = report.table("envelope").unwrap();
+        assert_eq!(envelope.column("time").unwrap().len(), count.div_ceil(480));
+        assert_eq!(envelope.columns[1].name, "in");
+        // The third column is the output, by its own name.
+        let most = envelope.columns[2]
+            .values
+            .iter()
+            .fold(0.0f64, |most, v| most.max(*v));
+        let peak = out.iter().fold(0.0f64, |most, v| most.max(v.abs()));
+        assert!((most - peak).abs() < 1e-6 * peak, "{most} and {peak}");
+        let said = format!(
+            "{} of `guitar.wav` at 48.0 kHz, simulated at {fast}",
+            daudio_core::results::eng(seconds, "s")
+        );
+        assert!(text.contains(&said), "{text}");
+        assert!(text.contains(&format!("sound: {}", sound.output)), "{text}");
+
+        // Asked for again, nothing runs and the same files answer.
+        assert!(!report.cached);
+        let again = bench.run(settings).await.unwrap();
+        assert!(again.cached);
+        assert_eq!(again.audio, report.audio);
+
+        // The amplifier, driven hard, puts well over a hundred volts on
+        // its speaker at the peaks: its output tubes push a current, and
+        // the speaker's impedance is many times its 8 ohms where it
+        // resonates and where its coil's inductance rules. That is past
+        // a full scale of one volt, which the answer says, and inside
+        // one of a thousand.
+        let passes = report
+            .notes
+            .iter()
+            .any(|note| note.contains("passes full scale"));
+        assert_eq!(passes, circuit == "tube-amp", "{circuit}: {text}");
+        if circuit == "tube-amp" {
+            let lower = bench
+                .run(&format!(
+                    r#"{{"name": "riff", "kind": "render", {more},
+                        "output_full_scale": "1k",
+                        "signal": {{"kind": "clip", "file": "guitar.wav"}}}}"#
+                ))
+                .await
+                .unwrap();
+            assert!(lower.cached, "the simulation is the same one");
+            assert!(
+                lower.notes.iter().all(|note| !note.contains("full scale")),
+                "{}",
+                lower.text()
+            );
+            let quiet = daudio_dsp::wav::read(&fs::read(&lower.audio[0].output).unwrap()).unwrap();
+            let most = quiet.channels[0].iter().fold(0f32, |m, s| m.max(s.abs()));
+            assert!(
+                most < 1.0 && f64::from(most) > peak / 1000.0 * 0.999,
+                "{most}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_render_takes_a_source_a_volume_a_load_and_a_cabinet() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::of("overdrive");
+    daudio_server::audio::add(bench.path(), "guitar").unwrap();
+    let render = |more: &str| {
+        format!(
+            r#"{{"name": "riff", "kind": "render", "time": "0.5",
+                "signal": {{"kind": "clip", "file": "guitar.wav"}}{more}}}"#
+        )
+    };
+    let loud = |report: &Report| {
+        let sound = &report.audio[0];
+        daudio_dsp::level::level(&rendered(&sound.output, sound.output_full_scale).1).ac_rms
+    };
+    let plain = bench.run(&render("")).await.unwrap();
+
+    // The volume turned down to a hundredth of its track: quieter.
+    let low = bench
+        .run(&render(r#", "volume": {"pot": "500k", "at": 0.01}"#))
+        .await
+        .unwrap();
+    assert!(
+        loud(&low) < loud(&plain) / 3.0,
+        "{} and {}",
+        loud(&low),
+        loud(&plain)
+    );
+    // A volume control is a guitar's: a line source has none.
+    let refused = settings_error(
+        bench
+            .run(&render(
+                r#", "driver": {"kind": "line", "resistance": "600"},
+                    "volume": {"pot": "500k", "at": 0.5}"#,
+            ))
+            .await,
+    );
+    assert!(refused.contains("is not a pickup"), "{refused}");
+    // Another source and another load are another run.
+    let line = bench
+        .run(&render(
+            r#", "driver": {"kind": "line", "resistance": "600"},
+                "load": {"kind": "resistive", "resistance": "600"}"#,
+        ))
+        .await
+        .unwrap();
+    assert!(!line.cached);
+    assert_ne!(line.audio[0].output, plain.audio[0].output);
+    // The overdrive's output stage into 600 ohms is quieter than into
+    // the megohm of the amplifier it expects.
+    assert!(
+        loud(&line) < loud(&plain),
+        "{} and {}",
+        loud(&line),
+        loud(&plain)
+    );
+
+    // A cabinet that is one sample of a half, a millisecond late: what
+    // comes out is the same sound, halved and a millisecond late, and
+    // the circuit was not run again for it.
+    let mut answer = vec![0.0; 100];
+    answer[48] = 0.5;
+    clip(&bench, "cab.wav", 48_000, answer);
+    let through = bench
+        .run(&render(r#", "cabinet": "cab.wav""#))
+        .await
+        .unwrap();
+    assert!(through.cached);
+    let sound = &through.audio[0];
+    assert_eq!(sound.cabinet.as_deref(), Some("cab.wav"));
+    assert_eq!(sound.dry.as_ref(), Some(&plain.audio[0].output));
+    let (_, dry) = rendered(&plain.audio[0].output, 1.0);
+    let (_, wet) = rendered(&sound.output, 1.0);
+    assert_eq!(wet.len(), dry.len());
+    for n in (48..wet.len()).step_by(101) {
+        assert!((wet[n] - dry[n - 48] / 2.0).abs() < 1e-6, "{n}");
+    }
+    assert!(
+        through.text().contains("it is outside the simulation"),
+        "{}",
+        through.text()
+    );
+
+    // What cannot be rendered says why.
+    for (more, why) in [
+        (
+            r#", "cabinet": "none.wav""#,
+            "the cabinet `audio/none.wav` cannot be read",
+        ),
+        (r#", "oversample": 3"#, "`oversample` is 1, 2, 4 or 8"),
+        (r#", "rate": "1k""#, "sound is written at 8 kHz to 192 kHz"),
+        (
+            r#", "reference": "in""#,
+            "`reference` means nothing to a render",
+        ),
+    ] {
+        let said = settings_error(bench.run(&render(more)).await);
+        assert!(said.contains(why), "{said}");
+    }
+    let said = settings_error(
+        bench
+            .run(
+                r#"{"name": "riff", "kind": "render", "signal": {"kind": "sine",
+                "frequency": "1k", "amplitude": "100m"}}"#,
+            )
+            .await,
+    );
+    assert!(said.contains("a render plays a clip"), "{said}");
+    // Six seconds at eight times 96 kHz is more than a run gives.
+    let said = settings_error(
+        bench
+            .run(
+                r#"{"name": "riff", "kind": "render", "rate": "96k", "oversample": 8,
+                "signal": {"kind": "clip", "file": "guitar.wav"}}"#,
+            )
+            .await,
+    );
+    assert!(
+        said.contains("4.6 million points") && said.contains("that is 5.21 s of it"),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_volume_control_divides_what_the_pickup_gives() {
+    if !ngspice() {
+        return;
+    }
+    // The overdrive from its pickup (6 kΩ and 2.5 H, with 500 pF of
+    // cable), through a 500 kΩ volume control with a hundredth of its
+    // track under the wiper.
+    let bench = Bench::of("overdrive");
+    let at_input = |report: &Report| -> f64 {
+        let text = report.text();
+        let after = text
+            .split("the signal is ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("{text}"));
+        after.split(" dB").next().unwrap().parse().unwrap()
+    };
+    let full = bench.run(r#"{"name": "ac", "kind": "ac"}"#).await.unwrap();
+    let low = bench
+        .run(r#"{"name": "ac", "kind": "ac", "volume": {"pot": "500k", "at": 0.01}}"#)
+        .await
+        .unwrap();
+    // At 1 kHz the pickup is 6 kΩ and 15.7 kΩ of reactance; above the
+    // wiper are 495 kΩ; under it 5 kΩ beside the cable's 318 kΩ of
+    // reactance and the pedal's own input, which the response gives as
+    // 284 kΩ. The divider, as sizes:
+    let omega = std::f64::consts::TAU * 1000.0;
+    let (under, over) = (5e3, 495e3);
+    let beside = 1.0 / (1.0 / under + 1.0 / 284e3);
+    let cable = 1.0 / (omega * 500e-12);
+    let below = beside * cable / (beside * beside + cable * cable).sqrt();
+    let whole = ((6e3 + over + below).powi(2) + (omega * 2.5).powi(2)).sqrt();
+    let expected = 20.0 * (below / whole).log10();
+    assert!((expected + 40.3).abs() < 0.05, "{expected}");
+    // To 0.2 dB: the pedal's input is taken as a resistance, which it is
+    // not quite, and beside 5 kΩ its 284 kΩ moves the answer by 0.15 dB
+    // at the very most; the report gives a tenth of a decibel.
+    assert!((at_input(&low) - expected).abs() < 0.2, "{}", low.text());
+    // Without the control the pickup is hardly loaded at all.
+    assert!(at_input(&full).abs() < 0.5, "{}", full.text());
+}

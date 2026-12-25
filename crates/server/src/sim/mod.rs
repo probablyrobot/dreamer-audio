@@ -13,7 +13,7 @@ pub mod raw;
 pub mod report;
 pub mod runner;
 
-pub use ngspice::{Analysis, Ngspice, PINNED, SimError, Tran, Trouble};
+pub use ngspice::{Analysis, Follow, Ngspice, PINNED, SimError, Tran, Trouble};
 pub use raw::{Plot, Vector};
 pub use report::{AtRest, Column, KEPT, Kept, Report, RunError, Table};
 pub use runner::{Outcome, Request, Runner, State, Status};
