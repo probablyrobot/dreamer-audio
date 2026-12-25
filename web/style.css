@@ -1,15 +1,138 @@
-/* The colours. A page in a Dreamer pane has no way yet to read Dreamer's
-   theme, so these are the dark default; a theme would set these same
-   properties and nothing else. */
+/* The bench's tokens: every page takes its colours, faces and measures
+   from here, and the circuit's drawing takes the same colours by name
+   (`crates/core/src/scene.rs` has them again for a picture file).
+
+   A page in a Dreamer pane has no way yet to read Dreamer's theme, so
+   these are the bench's own; a theme would set these same properties and
+   nothing else.
+
+   Colour says something or is not used: a supply net, the ground, a
+   probe and its trace, a state. A state is never told by colour alone:
+   a lamp has its word beside it. */
 :root {
   color-scheme: dark;
-  --ink: #e4e7eb;
-  --faint: #8d96a1;
-  --paper: #16181b;
-  --line: #2b3036;
-  --mark: #6cb1ff;
-  --changed: #e0a458;
-  font: 13px/1.45 system-ui, sans-serif;
+
+  /* The panel the controls sit on, and the darker well of a display:
+     the drawing sheet and the plots. */
+  --panel: #1b2027;
+  --well: #11151a;
+  --paper: var(--panel);
+  --ink: #dde3e9;
+  --faint: #8b97a5;
+  --line: #303843;
+
+  /* What is picked, pointed at or pressed. */
+  --mark: #5cc8ff;
+
+  /* Net classes on the drawing. A signal net is the ink. */
+  --supply: #e8a23d;
+  --ground: #6fae9b;
+
+  /* Probes, and their traces in the plots: the Okabe-Ito set, which
+     keeps apart for the common colour-vision deficiencies. The first
+     probe of a circuit has the first, wherever it is drawn. */
+  --probe-0: #56b4e9;
+  --probe-1: #cc79a7;
+  --probe-2: #f0e442;
+  --probe-3: #009e73;
+  --probe-4: #d55e00;
+  --probe-5: #e69f00;
+
+  /* States, for lamps and marks. */
+  --ok: #6fd08c;
+  --changed: #e8a23d;
+  --bad: #ff7b6e;
+
+  /* Prose and titles; and every figure, reference, value, net name,
+     unit and status line. The computer's own faces: none is fetched. */
+  --sans: system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+
+  font: 13px/1.45 var(--sans);
+}
+
+/* A figure: fixed-width, so that columns of them line up. */
+.fig,
+code {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.94em;
+}
+
+/* A lamp: a state as a small light with its word. `data-lamp` is ok,
+   warn, bad, run or off. */
+.lamp {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4em;
+  font-family: var(--mono);
+  font-size: 0.94em;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.lamp:empty {
+  display: none;
+}
+
+.lamp::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  border: 1px solid var(--faint);
+  box-sizing: border-box;
+}
+
+.lamp[data-lamp="ok"]::before {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.lamp[data-lamp="warn"] {
+  color: var(--changed);
+}
+
+.lamp[data-lamp="warn"]::before {
+  border-color: var(--changed);
+  background: var(--changed);
+}
+
+.lamp[data-lamp="bad"] {
+  color: var(--bad);
+}
+
+.lamp[data-lamp="bad"]::before {
+  border-color: var(--bad);
+  background: var(--bad);
+}
+
+.lamp[data-lamp="run"] {
+  color: var(--ink);
+}
+
+.lamp[data-lamp="run"]::before {
+  border-color: var(--mark);
+  background: var(--mark);
+  animation: lamp 1s steps(2, jump-none) infinite;
+}
+
+@keyframes lamp {
+  to {
+    background: transparent;
+  }
+}
+
+/* Nothing moves that was not asked to, for whoever asked for that. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 body {
@@ -22,6 +145,106 @@ main {
   padding: 0.75rem 0.9rem;
 }
 
+:focus-visible {
+  outline: 1px solid var(--mark);
+  outline-offset: 1px;
+}
+
+/* A pane's header: one thin line. What the pane is about, which is a
+   path and so in the figures' face; then its lamps; then what can be
+   done, at the right. */
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 1.75rem;
+  padding: 0 0.5rem;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.bar .project {
+  flex: 0 1 auto;
+  min-width: 3ch;
+  margin: 0;
+  overflow: hidden;
+  font: 600 0.94em var(--mono);
+  text-overflow: ellipsis;
+}
+
+.bar .project.none {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.bar .lamp {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar .project + .lamp ~ button,
+.bar .sum ~ button {
+  flex: none;
+}
+
+.bar button:first-of-type {
+  margin-left: auto;
+}
+
+/* Controls: a key is square and flat, and lit at its edge while it is
+   on. */
+.pane button,
+.pane select,
+.pane input[type="search"] {
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--faint);
+  font: inherit;
+}
+
+.pane button {
+  padding: 0.05rem 0.5rem;
+  cursor: pointer;
+}
+
+.pane button:hover {
+  color: var(--ink);
+}
+
+.pane button[hidden] {
+  display: none;
+}
+
+.pane button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pane button[aria-pressed="true"] {
+  border-color: var(--mark);
+  color: var(--ink);
+}
+
+.pane select {
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.pane input[type="search"] {
+  min-width: 0;
+  padding: 0.2rem 0.4rem;
+  color: var(--ink);
+}
+
+.pane input[type="search"]:focus-visible {
+  border-color: var(--mark);
+  outline: none;
+}
+
 header {
   border-bottom: 1px solid var(--line);
   padding-bottom: 0.5rem;
@@ -30,11 +253,8 @@ header {
 
 h1 {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: 1rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--faint);
 }
 
 .project {
@@ -54,16 +274,10 @@ h1 {
   display: none;
 }
 
-code {
-  font: 0.95em ui-monospace, monospace;
-}
-
 .versions {
   margin: 0.6rem 0 0;
   padding-top: 0.5rem;
   border-top: 1px solid var(--line);
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
 }
 
 .versions:empty {
@@ -86,19 +300,7 @@ body.pane {
 
 .tree-pane input[type="search"] {
   flex: none;
-  min-width: 0;
   margin: 0 0.1rem 0.35rem;
-  padding: 0.25rem 0.4rem;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-}
-
-.tree-pane input[type="search"]:focus-visible {
-  border-color: var(--mark);
-  outline: none;
 }
 
 .tree {
@@ -145,7 +347,7 @@ body.pane {
   min-width: 0;
   overflow: hidden;
   color: var(--faint);
-  font-size: 0.9em;
+  font: 0.88em var(--mono);
   text-overflow: ellipsis;
 }
 
@@ -181,10 +383,11 @@ body.pane {
 
 .tree-pane .versions {
   flex: none;
+  display: flex;
   margin: 0.3rem 0 0;
   padding: 0.3rem 0.4rem 0;
   overflow: hidden;
-  white-space: nowrap;
+  white-space: pre;
   text-overflow: ellipsis;
 }
 
@@ -245,11 +448,107 @@ body.pane {
   fill: var(--faint);
 }
 
-/* The circuit canvas: the drawing fills the pane; everything else floats. */
+/* The circuit canvas: a header, the sheet the drawing is on, and a
+   status line under it. The sheet is a display, darker than the panel;
+   what lies over the drawing takes its background from it. */
 .canvas-pane {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   height: 100%;
+  box-sizing: border-box;
   padding: 0;
+}
+
+.sheet-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--well);
+  --paper: var(--well);
+}
+
+/* The grid: a dot at each step, or each fifth or tenth as the view
+   widens. It says how large things are and takes no pointer. */
+.canvas .grid {
+  pointer-events: none;
+}
+
+.canvas [data-grid-dot] {
+  fill: color-mix(in srgb, var(--faint) 55%, var(--well));
+}
+
+/* Where the pointer is, how large a step is, and what the circuit holds. */
+.canvas-pane .status {
+  flex: none;
+  display: flex;
+  gap: 1.2rem;
+  min-height: 1.45em;
+  margin: 0;
+  padding: 0.1rem 0.5rem;
+  border-top: 1px solid var(--line);
+  color: var(--faint);
+  font: 0.88em/1.45 var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+
+.canvas-pane .status [data-at] {
+  min-width: 17ch;
+}
+
+.canvas-pane .status [data-count] {
+  margin-left: auto;
+}
+
+/* The sheet's corner, as a drawing has one: the circuit's name over
+   lines of a word and what it is. The same words a picture file of the
+   circuit carries. */
+.canvas-pane .sheet {
+  position: absolute;
+  right: 0.6rem;
+  bottom: 0.6rem;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0 0.8rem;
+  max-width: 45%;
+  margin: 0;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--well) 90%, transparent);
+  font: 0.85em/1.4 var(--mono);
+  pointer-events: none;
+}
+
+.canvas-pane .sheet[hidden] {
+  display: none;
+}
+
+.canvas-pane .sheet dt {
+  color: var(--faint);
+}
+
+.canvas-pane .sheet dt.title {
+  grid-column: 1 / -1;
+  margin: 0 -0.5rem 0.2rem;
+  padding: 0 0.5rem 0.2rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font: 600 1.1em var(--sans);
+}
+
+.canvas-pane .sheet dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A narrow pane has room for what is pointed at or for the corner, not
+   both: the header has the project already. */
+@media (max-width: 560px) {
+  .canvas-pane .sheet {
+    display: none;
+  }
 }
 
 .canvas {
@@ -299,37 +598,11 @@ body.pane {
 }
 
 .canvas-top {
-  position: absolute;
-  top: 0.4rem;
-  left: 0.6rem;
-  right: 0.6rem;
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  pointer-events: none;
-}
-
-.canvas-top .project {
-  margin: 0;
-  font-size: 0.95rem;
-  font-weight: 600;
+  background: var(--panel);
 }
 
 .canvas-top .problems {
-  color: var(--changed);
-  pointer-events: auto;
-}
-
-.canvas-top button {
-  margin-left: auto;
-  padding: 0.1rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--paper);
-  color: var(--faint);
-  font: inherit;
-  cursor: pointer;
-  pointer-events: auto;
+  cursor: help;
 }
 
 /* What a run at rest found. A net's voltage shows under the pointer, or
@@ -349,20 +622,7 @@ body.pane {
 }
 
 .canvas-top .results {
-  color: var(--faint);
-}
-
-.canvas-top .results.stale {
-  color: var(--changed);
-}
-
-.canvas-top button[aria-pressed="true"] {
-  border-color: var(--mark, #6cb1ff);
-  color: var(--mark, #6cb1ff);
-}
-
-.canvas-top button[hidden] {
-  display: none;
+  cursor: help;
 }
 
 /* The analysis pane: views of what the runs found, then what the last
@@ -372,17 +632,17 @@ body.pane {
   flex-direction: column;
   box-sizing: border-box;
   min-height: 100vh;
-  padding-bottom: 0.6rem;
+  padding: 0 0 0.6rem;
 }
 
-.analysis-pane .run {
-  margin: 0.5rem 0 0;
-  color: var(--faint);
+.analysis-pane > :not(.bar) {
+  margin-left: 0.6rem;
+  margin-right: 0.6rem;
 }
 
 .analysis-pane .tabs {
   display: flex;
-  gap: 0.3rem;
+  gap: 0;
   margin-top: 0.5rem;
 }
 
@@ -391,16 +651,12 @@ body.pane {
 }
 
 .analysis-pane .tabs button {
-  padding: 0.15rem 0.6rem;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  color: var(--faint);
-  background: none;
-  font: inherit;
-  cursor: pointer;
+  margin-left: -1px;
+  padding: 0.1rem 0.7rem;
 }
 
 .analysis-pane .tabs button[aria-pressed="true"] {
+  position: relative;
   border-color: var(--mark);
   color: var(--ink);
 }
@@ -436,20 +692,8 @@ body.pane {
   flex: 1 1 auto;
 }
 
-.analysis-pane .view-top .from.stale {
-  color: var(--changed);
-}
-
 .analysis-pane .view-top label[hidden] {
   display: none;
-}
-
-.analysis-pane select {
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  color: var(--ink);
-  background: var(--paper);
-  font: inherit;
 }
 
 .analysis-pane canvas {
@@ -469,8 +713,63 @@ body.pane {
 .analysis-pane .readout,
 .analysis-pane .figures {
   min-height: 1.45em;
-  margin: 0.15rem 0 0;
+  margin-top: 0.15rem;
+  margin-bottom: 0;
+  font-family: var(--mono);
+  font-size: 0.94em;
   font-variant-numeric: tabular-nums;
+}
+
+/* What lies between the marker and the cursor, in the marker's colour. */
+.analysis-pane .readout.delta {
+  min-height: 0;
+  color: var(--mark);
+}
+
+.analysis-pane .readout.delta:empty {
+  display: none;
+}
+
+/* The legend: a line in each trace's colour with its name. One that is
+   put out is struck through as well as dimmed. */
+.analysis-pane .legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.4rem;
+  margin-top: 0.3rem;
+}
+
+.analysis-pane .legend[hidden] {
+  display: none;
+}
+
+.analysis-pane .legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0 0.3rem;
+  border-color: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+.analysis-pane .legend .line {
+  width: 1.3rem;
+  border-top: 2px solid currentColor;
+}
+
+.analysis-pane .legend .line.dashed {
+  border-top-style: dashed;
+}
+
+.analysis-pane .legend button[aria-pressed="false"] {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.analysis-pane .legend button[aria-pressed="false"] .line {
+  opacity: 0.35;
 }
 
 .analysis-pane .figures {
@@ -537,8 +836,7 @@ body.pane {
   margin: 0;
   padding: 0.45rem 0.6rem;
   border: 1px solid var(--line);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   pointer-events: none;
 }
 
@@ -558,6 +856,8 @@ body.pane {
 
 .canvas-pane .info dd {
   margin: 0;
+  font-family: var(--mono);
+  font-size: 0.94em;
 }
 
 /* The panel lets the pointer through to the circuit; its links take it. */
@@ -574,25 +874,21 @@ body.pane {
   flex-direction: column;
   height: 100%;
   box-sizing: border-box;
-  padding: 0.4rem 0.6rem 0.5rem;
+  padding: 0 0 0.5rem;
 }
 
-.bom-top,
+.bom-pane > :not(.bar) {
+  margin-left: 0.6rem;
+  margin-right: 0.6rem;
+}
+
 .bom-find {
   flex: none;
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
+  margin-top: 0.4rem;
   margin-bottom: 0.35rem;
-}
-
-.bom-top .project {
-  margin: 0;
-  font-size: 0.95rem;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .bom-top .sum {
@@ -607,38 +903,10 @@ body.pane {
 
 .bom-pane button {
   flex: none;
-  padding: 0.1rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--paper);
-  color: var(--faint);
-  font: inherit;
-  cursor: pointer;
-}
-
-.bom-pane button[hidden] {
-  display: none;
-}
-
-.bom-pane button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.bom-pane button[aria-pressed="true"] {
-  border-color: var(--mark);
-  color: var(--ink);
 }
 
 .bom-find input {
   flex: 1;
-  min-width: 0;
-  padding: 0.2rem 0.4rem;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
 }
 
 .bom-find input:focus-visible,
@@ -720,6 +988,8 @@ body.pane {
 .bom-lines .each,
 .bom-lines th.qty button,
 .bom-lines th.each button {
+  font-family: var(--mono);
+  font-size: 0.94em;
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -727,11 +997,16 @@ body.pane {
 
 .bom-lines td.qty {
   padding-left: 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.94em;
+  font-variant-numeric: tabular-nums;
 }
 
 .bom-lines td.refs {
   max-width: 7.5rem;
   overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 0.94em;
   font-weight: 600;
 }
 
@@ -740,6 +1015,8 @@ body.pane {
 }
 
 .bom-lines td.need {
+  font-family: var(--mono);
+  font-size: 0.94em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -775,7 +1052,7 @@ body.pane {
 }
 
 .mark.bad {
-  color: var(--bad, #ff7b72);
+  color: var(--bad);
 }
 
 .mark.warn {

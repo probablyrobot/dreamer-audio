@@ -7,7 +7,7 @@ use std::fs;
 use common::browser::Browser;
 use common::{Bench, connect, event_where, git, path};
 use daudio_core::circuit::Circuit;
-use daudio_core::scene::{PAPER, Sheet};
+use daudio_core::scene::{DARK, PAPER, Sheet};
 use daudio_core::{Event, ProjectPath};
 use daudio_server::client;
 use daudio_server::projects::{Start, Versions};
@@ -291,6 +291,14 @@ async fn the_projects_pane_draws_searches_and_selects_among_200_projects() {
     assert!(foot.as_str().unwrap().starts_with("main"), "{foot}");
     assert!(foot.as_str().unwrap().contains("changed"), "{foot}");
 
+    shares_the_tokens(&mut page).await;
+    // The line of versions is a lamp, lit amber while something is not
+    // committed.
+    assert_eq!(
+        page.eval("document.querySelector('[data-versions]').dataset.lamp")
+            .await,
+        "warn"
+    );
     page.shot("projects-tree").await;
 
     // A project made elsewhere appears without a reload. The rows that
@@ -947,6 +955,63 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
             .await,
         "true"
     );
+    // The sheet: the drawing in the tokens' colours, a grid behind it,
+    // a status line under it and the title block a picture file has.
+    shares_the_tokens(&mut page).await;
+    let sheet = page
+        .eval(
+            "(() => { const q = (s) => document.querySelector(s); \
+             const hex = (s) => '#' + getComputedStyle(q(s)).color.match(/\\d+/g).slice(0, 3) \
+               .map((v) => Number(v).toString(16).padStart(2, '0')).join(''); \
+             const v = q('[data-canvas]').viewBox.baseVal; const g = q('[data-grid]'); \
+             return { probe: hex(\".canvas [data-key='probe:out']\"), \
+               supply: hex('.canvas .net.supply'), ground: hex('.canvas .net.ground'), \
+               grid: [[g.x, v.x], [g.y, v.y], [g.width, v.width], [g.height, v.height]] \
+                 .every(([a, b]) => Math.abs(a.baseVal.value - b) < 1e-3), \
+               zoom: q('[data-zoom]').textContent, every: q('[data-zoom]').dataset.grid, \
+               lamp: q('[data-results]').dataset.lamp, \
+               block: [...q('[data-sheet]').children].map((n) => n.textContent), \
+               project: q('[data-project]').textContent, count: q('[data-count]').textContent }; })()",
+        )
+        .await;
+    assert_eq!(sheet["probe"], DARK.probes[0], "{sheet}");
+    assert_eq!(sheet["supply"], DARK.supply, "{sheet}");
+    assert_eq!(sheet["ground"], DARK.ground, "{sheet}");
+    assert_eq!(sheet["grid"], true, "{sheet}");
+    assert_eq!(sheet["every"], "1", "{sheet}");
+    assert!(
+        sheet["zoom"].as_str().unwrap().ends_with(" px/step"),
+        "{sheet}"
+    );
+    assert_eq!(sheet["count"], "8 parts, 8 nets", "{sheet}");
+    // A run with a warning lights its lamp amber.
+    assert_eq!(sheet["lamp"], "warn", "{sheet}");
+    let block: Vec<&str> = sheet["block"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|word| word.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        block[..3],
+        ["Booster", "project", sheet["project"].as_str().unwrap()],
+        "{block:?}"
+    );
+    assert_eq!([block[3], block[5]], ["revision", "date"], "{block:?}");
+    assert_eq!(block.len(), 7, "{block:?}");
+    // Seen from further off, the grid thins to every fifth step or tenth.
+    for _ in 0..12 {
+        page.eval(
+            "document.querySelector('[data-canvas]').dispatchEvent(new WheelEvent('wheel', \
+             { deltaY: 400, ctrlKey: true, clientX: 500, clientY: 300, bubbles: true, cancelable: true }))",
+        )
+        .await;
+    }
+    page.wait_for("document.querySelector('[data-zoom]').dataset.grid !== '1'")
+        .await;
+    page.click("[data-fit]").await;
+    page.wait_for("document.querySelector('[data-zoom]').dataset.grid === '1'")
+        .await;
     page.shot("results-all").await;
 
     // A component under the pointer says what it carries and dissipates.
@@ -1093,6 +1158,30 @@ fn dsp_for_pages() -> bool {
 }
 
 /// A column of a report's table, as numbers.
+/// A page has the bench's tokens: the faces, the display's colour and
+/// the probes' colours, which are the drawing's own.
+async fn shares_the_tokens(page: &mut common::browser::Page<'_>) {
+    let tokens = page
+        .eval(
+            "(() => { const of = (name) => \
+             getComputedStyle(document.documentElement).getPropertyValue(name).trim(); \
+             return [of('--well'), of('--probe-0'), of('--probe-5'), of('--supply'), \
+             of('--mono').length > 0, of('--sans').length > 0]; })()",
+        )
+        .await;
+    assert_eq!(
+        tokens,
+        json!([
+            DARK.paper,
+            DARK.probes[0],
+            DARK.probes[5],
+            DARK.supply,
+            true,
+            true
+        ])
+    );
+}
+
 fn column_of(report: &serde_json::Value, table: &str, column: &str) -> Vec<f64> {
     let table = report["tables"]
         .as_array()
@@ -1224,6 +1313,33 @@ async fn the_analysis_pane_draws_each_view_and_reads_out_what_the_dsp_crate_find
             .await,
         2000
     );
+    // A marker at 1 kHz: what lies between it and the cursor is what the
+    // crate finds between those two marks, and the phase's plot has it.
+    page.eval("window.daudioAnalysis.plots.response.setMarker(1000)")
+        .await;
+    let mark = |curve: &[f64]| {
+        response::between(
+            [1000.0, response::at(&frequencies, curve, 1000.0).unwrap()],
+            [2000.0, response::at(&frequencies, curve, 2000.0).unwrap()],
+        )
+    };
+    assert_eq!(
+        page.eval(&text("response", "delta")).await,
+        format!(
+            "Δ from marker at {}: {:+.2} oct · {:+.1} dB, {:+.1}°",
+            eng(1000.0, "Hz"),
+            mark(&gain).octaves,
+            mark(&gain).change,
+            mark(&phase).change
+        )
+        .as_str()
+    );
+    assert_eq!(
+        page.eval("window.daudioAnalysis.plots.phase.marker.x")
+            .await,
+        1000
+    );
+    shares_the_tokens(&mut page).await;
     page.shot("analysis-response").await;
 
     // A sine through it: the scope, the spectrum and the spectrogram,
@@ -1271,6 +1387,83 @@ async fn the_analysis_pane_draws_each_view_and_reads_out_what_the_dsp_crate_find
             eng(probe[sample], "V")
         )
         .as_str()
+    );
+    // A marker 48 samples earlier: the time between, the frequency of
+    // what repeats once in it, and how much each trace changed.
+    let marked = sample - 48;
+    page.eval(&format!(
+        "window.daudioAnalysis.plots.scope.setMarker({})",
+        time[marked]
+    ))
+    .await;
+    let change = |samples: &[f64]| {
+        let found = response::between(
+            [time[marked], samples[marked]],
+            [time[sample], samples[sample]],
+        );
+        format!(
+            "{}{}",
+            if found.change >= 0.0 { "+" } else { "" },
+            eng(found.change, "V")
+        )
+    };
+    let across = response::between([time[marked], 0.0], [time[sample], 0.0]);
+    assert_eq!(
+        page.eval(&text("scope", "delta")).await,
+        format!(
+            "Δ from marker at {}: {} · 1/Δ {} · in {} · out {} · clipped {}",
+            eng(time[marked], "s"),
+            eng(across.across, "s"),
+            eng(across.rate, "Hz"),
+            change(&input),
+            change(&output),
+            change(&probe)
+        )
+        .as_str()
+    );
+    page.eval("window.daudioAnalysis.plots.scope.setMarker(null)")
+        .await;
+    assert_eq!(page.eval(&text("scope", "delta")).await, "");
+    // The legend: the circuit's probes, `clipped` and `out`, in the first
+    // and second probes' colours, as on the drawing, and the input in
+    // the first colour neither has. Pressing one
+    // puts its trace out of the plot and of the readout, and back.
+    let legend = "[...document.querySelectorAll('[data-view=\"scope\"] [data-legend] button')]";
+    assert_eq!(
+        page.eval(&format!(
+            "{legend}.map((b) => [b.dataset.trace, b.getAttribute('aria-pressed')])"
+        ))
+        .await,
+        json!([["in", "true"], ["out", "true"], ["clipped", "true"]])
+    );
+    assert_eq!(
+        page.eval("window.daudioAnalysis.plots.scope.traces.map((trace) => trace.colour)")
+            .await,
+        json!([DARK.probes[2], DARK.probes[1], DARK.probes[0]])
+    );
+    page.click("[data-view='scope'] [data-legend] [data-trace='in']")
+        .await;
+    assert_eq!(
+        page.eval("window.daudioAnalysis.plots.scope.shown().map((trace) => trace.name)")
+            .await,
+        json!(["out", "clipped"])
+    );
+    assert_eq!(
+        page.eval(&text("scope", "readout")).await,
+        format!(
+            "{} · out {} · clipped {}",
+            eng(time[sample], "s"),
+            eng(output[sample], "V"),
+            eng(probe[sample], "V")
+        )
+        .as_str()
+    );
+    page.click("[data-view='scope'] [data-legend] [data-trace='in']")
+        .await;
+    assert_eq!(
+        page.eval("window.daudioAnalysis.plots.scope.shown().length")
+            .await,
+        3
     );
     let figures = page.eval(&text("scope", "figures")).await;
     let said: Vec<String> = [("in", &input), ("out", &output), ("clipped", &probe)]
@@ -1670,6 +1863,7 @@ async fn the_bill_of_materials_pane_draws_a_circuits_list_and_picks_out_its_line
             ]
         ])
     );
+    shares_the_tokens(&mut page).await;
     page.shot("bom-narrow").await;
 
     // The reverse: a component picked on the canvas picks its line here,

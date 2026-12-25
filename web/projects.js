@@ -137,8 +137,10 @@ async function refreshVersions() {
   const parts = [status.branch];
   if (status.distance) parts.push(`↑${status.distance.ahead} ↓${status.distance.behind}`);
   else if (status.remote) parts.push("not pushed yet");
-  if (status.changes.length > 0) parts.push(`● ${status.changes.length} changed`);
+  if (status.changes.length > 0) parts.push(`${status.changes.length} changed`);
   versions.textContent = parts.join("  ");
+  // Lit amber while something is not committed.
+  versions.dataset.lamp = status.changes.length > 0 ? "warn" : "ok";
   versions.title = "Branch, commits ahead of and behind the remote, uncommitted changes";
   draw();
 }

@@ -11,14 +11,10 @@
   </head>
   <body class="pane">
     <main id="page" class="canvas-pane">
-      <svg class="canvas" data-canvas tabindex="0" aria-label="Circuit">
-        <g class="scene" data-scene></g>
-        <g class="scene overlay" data-overlay></g>
-      </svg>
-      <div class="canvas-top">
+      <div class="bar canvas-top">
         <span class="project" data-project></span>
-        <span class="problems" data-problems></span>
-        <span class="results" data-results></span>
+        <span class="problems lamp" data-problems></span>
+        <span class="results lamp" data-results></span>
         <button
           type="button"
           data-voltages
@@ -30,8 +26,26 @@
         </button>
         <button type="button" data-fit title="Fit the whole circuit (F)">Fit</button>
       </div>
-      <p class="state" data-state role="status"></p>
-      <dl class="info" data-info hidden></dl>
+      <div class="sheet-area">
+        <svg class="canvas" data-canvas tabindex="0" aria-label="Circuit">
+          <defs>
+            <pattern id="grid-dots" data-grid-pattern patternUnits="userSpaceOnUse" x="-0.5" y="-0.5" width="1" height="1">
+              <circle data-grid-dot cx="0.5" cy="0.5" r="0.05" />
+            </pattern>
+          </defs>
+          <rect class="grid" data-grid fill="url(#grid-dots)" />
+          <g class="scene" data-scene></g>
+          <g class="scene overlay" data-overlay></g>
+        </svg>
+        <p class="state" data-state role="status"></p>
+        <dl class="info" data-info hidden></dl>
+        <dl class="sheet" data-sheet hidden></dl>
+      </div>
+      <p class="status" data-status>
+        <span data-at title="Where the pointer is, in grid steps"></span>
+        <span data-zoom title="How many pixels a grid step is"></span>
+        <span data-count></span>
+      </p>
     </main>
     <script type="module" src="circuit.js"></script>
   </body>

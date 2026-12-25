@@ -74,6 +74,43 @@ pub fn at(frequencies: &[f64], values: &[f64], frequency: f64) -> Option<f64> {
     Some(values[after - 1] + along * (values[after] - values[after - 1]))
 }
 
+/// What lies between two marks on a curve, each a place along it and
+/// the curve's value there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Between {
+    /// How far apart the marks are along the axis.
+    pub across: f64,
+    /// How much the curve changed from the first to the second.
+    pub change: f64,
+    /// How many octaves apart they are, when the axis is a frequency;
+    /// not a number unless both are above zero.
+    pub octaves: f64,
+    /// One over how far apart they are: the frequency of something that
+    /// repeats once between two marks in time. Not a number for marks
+    /// at the same place.
+    pub rate: f64,
+}
+
+/// What lies between a mark at `from` and one at `to`, each `[place,
+/// value]`.
+pub fn between(from: [f64; 2], to: [f64; 2]) -> Between {
+    let across = to[0] - from[0];
+    Between {
+        across,
+        change: to[1] - from[1],
+        octaves: if from[0] > 0.0 && to[0] > 0.0 {
+            (to[0] / from[0]).log2()
+        } else {
+            f64::NAN
+        },
+        rate: if across == 0.0 {
+            f64::NAN
+        } else {
+            1.0 / across.abs()
+        },
+    }
+}
+
 /// Phases in radians along a sweep, with the whole turns put back: each
 /// is brought to within half a turn of the one before.
 pub fn unwrapped(phases: &[f64]) -> Vec<f64> {
@@ -345,5 +382,38 @@ mod tests {
             );
         }
         assert!((made[1] * rate - 9.0).abs() < 0.05 && made[110] * rate < 6.0);
+    }
+
+    /// Far above its corner a first-order low-pass falls 20 dB a decade,
+    /// which is 20 log10(2) = 6.0206 dB an octave; marks on that slope
+    /// an octave apart must read one octave and that fall. At 100 times
+    /// the corner the slope differs from the limit by 4.3e-4 dB an
+    /// octave, so a thousandth of a decibel is allowed.
+    #[test]
+    fn two_marks_an_octave_apart_on_a_first_order_slope_are_six_decibels_apart() {
+        let corner = 100.0_f64;
+        let gain = |f: f64| -10.0 * (1.0 + (f / corner).powi(2)).log10();
+        let frequencies: Vec<f64> = (0..=400)
+            .map(|n| 10.0 * 10f64.powf(n as f64 / 100.0))
+            .collect();
+        let decibels: Vec<f64> = frequencies.iter().map(|f| gain(*f)).collect();
+        let (low, high) = (10_000.0, 20_000.0);
+        let found = between(
+            [low, at(&frequencies, &decibels, low).unwrap()],
+            [high, at(&frequencies, &decibels, high).unwrap()],
+        );
+        assert!((found.octaves - 1.0).abs() < 1e-12, "{found:?}");
+        assert!((found.across - 10_000.0).abs() < 1e-9, "{found:?}");
+        assert!(
+            (found.change + 20.0 * 2f64.log10()).abs() < 1e-3,
+            "{found:?}"
+        );
+        // Two marks 2 ms apart in time are one period of 500 Hz apart.
+        let timed = between([0.001, 0.2], [0.003, -0.1]);
+        assert!((timed.rate - 500.0).abs() < 1e-9, "{timed:?}");
+        assert!((timed.change + 0.3).abs() < 1e-12, "{timed:?}");
+        assert!(timed.octaves.is_finite());
+        assert!(between([0.0, 1.0], [0.0, 1.0]).rate.is_nan());
+        assert!(between([-1.0, 0.0], [1.0, 0.0]).octaves.is_nan());
     }
 }

@@ -209,6 +209,14 @@ pub fn at(frequencies: &[f64], values: &[f64], frequency: f64) -> f64 {
     response::at(frequencies, values, frequency).unwrap_or(f64::NAN)
 }
 
+/// What lies between two marks on a curve: how far apart, how much the
+/// curve changed, how many octaves, and one over how far apart.
+#[wasm_bindgen]
+pub fn between_marks(from: f64, from_value: f64, to: f64, to_value: f64) -> Vec<f64> {
+    let found = response::between([from, from_value], [to, to_value]);
+    vec![found.across, found.change, found.octaves, found.rate]
+}
+
 /// A phase in degrees along a sweep as one line: the whole turns put
 /// back, through the value it was given at `anchor`.
 #[wasm_bindgen]

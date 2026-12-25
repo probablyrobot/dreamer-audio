@@ -21,6 +21,7 @@ Every number the workbench reports about a signal is worked out in one crate, `c
 - **Headroom** is how far the signal's peak is under the most it can swing, in decibels: negative when it is over.
 - A window widens every tone and all noise by its noise bandwidth; `rms_between` and `density` take that out, so they are right for both.
 - `of_signal` reads each frequency over a band (a twelfth of an octave is usual). A sweep holds more of the lower half of any band than of the upper, so where a response falls 6 dB an octave it reads 0.03 dB high. Its gain is power out over power in: noise the circuit adds reads as gain.
+- `response::between` is what lies between two marks set on a curve: how far apart they are, how much the curve changed, the octaves between two frequencies, and one over the distance, which for two marks in time is the frequency of what repeats once between them.
 
 ## Tests
 

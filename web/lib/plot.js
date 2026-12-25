@@ -1,12 +1,21 @@
-// A plot on a canvas: traces over a linear or logarithmic axis, marks,
-// a cursor with readouts, zoom and pan. No library; nothing fetched.
+// A plot on a canvas, drawn like an instrument's display: a graticule,
+// traces over a linear or logarithmic axis, marks, a cursor that is read
+// out, a marker to read differences from, a legend that puts traces out
+// and back, zoom and pan. No library; nothing fetched. The colours and
+// the face are the stylesheet's tokens.
 
 const css = (name, fallback) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
-// The colours of the first, second, third trace; an overlaid earlier run
-// is drawn in the same colour, dashed and dimmer.
-export const TRACE_COLOURS = ["#6cb1ff", "#e0a458", "#7bd88f", "#d98cd0", "#e06c75", "#56b6c2"];
+// The colour of the first, second, third trace: the tokens' probe
+// colours, so that a probe's trace is the colour of the probe on the
+// drawing. An overlaid earlier run is drawn in the same colour, dashed
+// and dimmer.
+const PROBES = ["#56b4e9", "#cc79a7", "#f0e442", "#009e73", "#d55e00", "#e69f00"];
+export const traceColour = (n) => css(`--probe-${n % PROBES.length}`, PROBES[n % PROBES.length]);
+
+// The face figures are set in.
+const figures = () => `11px ${css("--mono", "ui-monospace, monospace")}`;
 
 function niceStep(span, most) {
   const rough = span / Math.max(1, most);
@@ -60,14 +69,20 @@ export class Plot {
     this.marks = [];
     this.view = null; // { x: [low, high], y: [low, high] } once zoomed
     this.cursor = null;
+    // Where the marker was set: differences are read from it.
+    this.marker = null;
+    // The names of the traces put out at the legend.
+    this.out = new Set();
+    // An element the legend is kept in, if the page gives one.
+    this.legend = null;
     this.onCursor = () => {};
     this.onView = () => {};
-    this.margin = { left: 52, right: 10, top: 8, bottom: 22 };
+    this.margin = { left: 56, right: 20, top: 8, bottom: 22 };
     new ResizeObserver(() => this.draw()).observe(canvas);
     canvas.addEventListener("pointermove", (event) => this.pointer(event));
     canvas.addEventListener("pointerleave", () => this.setCursor(null));
     canvas.addEventListener("pointerdown", (event) => this.press(event));
-    canvas.addEventListener("pointerup", () => (this.dragging = null));
+    canvas.addEventListener("pointerup", (event) => this.release(event));
     canvas.addEventListener("dblclick", () => this.zoomTo(null));
     canvas.addEventListener("wheel", (event) => this.wheel(event), { passive: false });
   }
@@ -76,7 +91,48 @@ export class Plot {
   set(traces, marks = []) {
     this.traces = traces.filter((trace) => trace.x.length > 0);
     this.marks = marks;
+    this.key();
     this.draw();
+  }
+
+  // The traces that are drawn: all but the ones put out at the legend.
+  shown() {
+    return this.traces.filter((trace) => !this.out.has(trace.name));
+  }
+
+  // The legend: one button a trace, with a line in its colour. Pressing
+  // one puts its trace out, and back.
+  key() {
+    const legend = this.legend;
+    if (!legend) return;
+    legend.hidden = this.traces.length < 2;
+    legend.replaceChildren(
+      ...this.traces.map((trace) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.trace = trace.name;
+        button.setAttribute("aria-pressed", String(!this.out.has(trace.name)));
+        button.title = "Show or hide this trace";
+        const line = document.createElement("span");
+        line.className = trace.dashed ? "line dashed" : "line";
+        line.style.color = trace.colour;
+        button.append(line, trace.name);
+        button.addEventListener("click", () => {
+          if (!this.out.delete(trace.name)) this.out.add(trace.name);
+          this.key();
+          this.draw();
+          this.onCursor(this.cursor, this.marker);
+        });
+        return button;
+      }),
+    );
+  }
+
+  // Sets the marker at a value of x; null takes it away.
+  setMarker(x) {
+    this.marker = x === null ? null : { x };
+    this.draw();
+    this.onCursor(this.cursor, this.marker);
   }
 
   // The range of everything drawn, with room above and below.
@@ -184,7 +240,23 @@ export class Plot {
     else if (next[1] > next[0]) this.zoomTo(next);
   }
 
+  // A press that did not travel sets the marker there, or takes away
+  // the one it is on.
+  release(event) {
+    this.dragging = null;
+    const pressed = this.pressed;
+    this.pressed = null;
+    if (pressed === null || pressed === undefined || Math.abs(event.clientX - pressed) > 3) return;
+    const box = this.canvas.getBoundingClientRect();
+    const pixel = event.clientX - box.left;
+    const plot = this.box();
+    if (pixel < plot.left || pixel > plot.left + plot.width) return;
+    if (this.marker && Math.abs(this.px(this.marker.x) - pixel) <= 5) this.setMarker(null);
+    else this.setMarker(this.xAt(pixel));
+  }
+
   press(event) {
+    this.pressed = event.clientX;
     if (!this.view) return;
     this.dragging = { x: event.clientX, view: [...this.view.x] };
     this.canvas.setPointerCapture(event.pointerId);
@@ -223,7 +295,7 @@ export class Plot {
   setCursor(x, y = null) {
     this.cursor = x === null ? null : { x, y };
     this.draw();
-    this.onCursor(this.cursor);
+    this.onCursor(this.cursor, this.marker);
   }
 
   label(axis, value) {
@@ -245,9 +317,12 @@ export class Plot {
     g.clearRect(0, 0, width, height);
     const box = this.box();
     const range = this.range();
-    const [ink, faint, line] = [css("--ink", "#e4e7eb"), css("--faint", "#8d96a1"), css("--line", "#2b3036")];
-    g.font = "11px system-ui, sans-serif";
+    const [ink, faint, line] = [css("--ink", "#dde3e9"), css("--faint", "#8b97a5"), css("--line", "#303843")];
+    g.font = figures();
     g.lineWidth = 1;
+    // The display: darker than the panel it is set in.
+    g.fillStyle = css("--well", "#11151a");
+    g.fillRect(box.left, box.top, box.width, box.height);
 
     // The grid and its labels.
     const xTicks = this.axes.x.log
@@ -318,7 +393,7 @@ export class Plot {
 
     // The traces. One with more points than pixels is drawn as the
     // lowest and highest of each pixel, so that nothing narrow is lost.
-    for (const trace of this.traces) {
+    for (const trace of this.shown()) {
       g.strokeStyle = trace.colour;
       g.globalAlpha = trace.dashed ? 0.6 : 1;
       g.setLineDash(trace.dashed ? [5, 4] : []);
@@ -381,6 +456,24 @@ export class Plot {
     }
     g.setLineDash([]);
     g.globalAlpha = 1;
+    if (this.marker && this.marker.x >= range.x[0] && this.marker.x <= range.x[1]) {
+      // The marker: a line with a flag at its head, in the colour of
+      // what is picked.
+      const x = Math.round(this.px(this.marker.x)) + 0.5;
+      g.strokeStyle = g.fillStyle = css("--mark", "#5cc8ff");
+      g.lineWidth = 1;
+      g.setLineDash([4, 3]);
+      g.beginPath();
+      g.moveTo(x, box.top);
+      g.lineTo(x, box.top + box.height);
+      g.stroke();
+      g.setLineDash([]);
+      g.beginPath();
+      g.moveTo(x, box.top);
+      g.lineTo(x + 7, box.top);
+      g.lineTo(x, box.top + 7);
+      g.fill();
+    }
     if (this.cursor) {
       const x = Math.round(this.px(this.cursor.x)) + 0.5;
       g.strokeStyle = ink;
@@ -506,8 +599,8 @@ export class Picture {
     }
     g.imageSmoothingEnabled = false;
     g.drawImage(this.image, box.left, box.top, box.width, box.height);
-    const [faint, line, ink] = [css("--faint", "#8d96a1"), css("--line", "#2b3036"), css("--ink", "#e4e7eb")];
-    g.font = "11px system-ui, sans-serif";
+    const [faint, line, ink] = [css("--faint", "#8b97a5"), css("--line", "#303843"), css("--ink", "#dde3e9")];
+    g.font = figures();
     g.fillStyle = faint;
     const span = this.span();
     g.textBaseline = "middle";

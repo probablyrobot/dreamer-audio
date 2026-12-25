@@ -23,18 +23,27 @@ const CELL: [i32; 2] = [12, 13];
 /// How the pieces are styled. The colours are custom properties with dark
 /// defaults, so a page can set them and a picture file needs nothing else.
 pub const STYLE: &str = "\
-.scene{color:var(--ink,#e4e7eb);font-family:system-ui,sans-serif}\
+.scene{color:var(--ink,#dde3e9);font-family:system-ui,sans-serif}\
 .scene text{fill:currentColor;stroke:none;dominant-baseline:central}\
+.scene .ref,.scene .val,.scene .net-name,.scene .port-name{\
+font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace}\
 .scene .sym,.scene .wire,.scene .stub{fill:none;stroke:currentColor;stroke-width:0.16;\
 stroke-linecap:round;stroke-linejoin:round}\
 .scene .sym .f,.scene .dot{fill:currentColor}\
 .scene .hit{fill:transparent;stroke:none}\
 .scene .ref{font-size:1.1px}\
-.scene .val,.scene .net-name,.scene .port-name{font-size:0.95px;fill:var(--faint,#8d96a1)}\
-.scene .net.supply,.scene .net.ground{color:var(--faint,#8d96a1)}\
-.scene .stage-frame{fill:none;stroke:var(--line,#2b3036);stroke-width:0.12;stroke-dasharray:0.6 0.5}\
-.scene .stage-name{font-size:1.2px;fill:var(--faint,#8d96a1)}\
-.scene .probe{color:var(--mark,#6cb1ff)}\
+.scene .val,.scene .net-name,.scene .port-name{font-size:0.95px;fill:var(--faint,#8b97a5)}\
+.scene .net.supply{color:var(--supply,#e8a23d)}\
+.scene .net.ground{color:var(--ground,#6fae9b)}\
+.scene .net.supply .net-name,.scene .net.ground .net-name,.scene .probe .net-name{fill:currentColor}\
+.scene .stage-frame{fill:none;stroke:var(--line,#303843);stroke-width:0.12;stroke-dasharray:0.6 0.5}\
+.scene .stage-name{font-size:1.2px;fill:var(--faint,#8b97a5)}\
+.scene .probe{color:var(--probe-0,#56b4e9)}\
+.scene .probe.p1{color:var(--probe-1,#cc79a7)}\
+.scene .probe.p2{color:var(--probe-2,#f0e442)}\
+.scene .probe.p3{color:var(--probe-3,#009e73)}\
+.scene .probe.p4{color:var(--probe-4,#d55e00)}\
+.scene .probe.p5{color:var(--probe-5,#e69f00)}\
 .scene .unknown{stroke-dasharray:0.4 0.3}";
 
 /// One piece of the drawing.
@@ -897,7 +906,9 @@ impl<'a> Builder<'a> {
     fn probes(&mut self) {
         let circuit = self.circuit;
         let symbol = self.symbol("probe").clone();
-        for probe in &circuit.probes {
+        // A probe's colour is its place among the circuit's probes, placed
+        // or not: the same one the analysis pane draws its trace in.
+        for (order, probe) in circuit.probes.iter().enumerate() {
             // A probe that is not placed is in the file but not the picture.
             let Some(at) = probe.at else { continue };
             let pose = Pose {
@@ -914,7 +925,7 @@ impl<'a> Builder<'a> {
             );
             self.push(
                 format!("probe:{}", probe.name),
-                "probe",
+                &format!("probe p{}", order % PROBE_COLOURS),
                 body,
                 pose.bounds(symbol.bounds),
             );
@@ -977,7 +988,7 @@ impl Scene {
         let mut out = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\">\n\
              <style>{STYLE}</style>\n\
-             <rect x=\"{0}\" y=\"{1}\" width=\"{2}\" height=\"{3}\" fill=\"#16181b\"/>\n\
+             <rect x=\"{0}\" y=\"{1}\" width=\"{2}\" height=\"{3}\" fill=\"#11151a\"/>\n\
              <g class=\"scene\">\n",
             n(l),
             n(t),
@@ -1001,10 +1012,11 @@ pub const OVERLAY_STYLE: &str = "\
 .scene .reading path.reach{fill:none;stroke:transparent;stroke-width:0.9;stroke-linecap:round;\
 pointer-events:stroke}\
 .scene .reading rect.reach{fill:transparent;stroke:none}\
-.scene .reading .volts{font-size:0.9px;fill:var(--mark,#6cb1ff);paint-order:stroke;\
-stroke:var(--paper,#16181b);stroke-width:0.3px;stroke-linejoin:round}\
+.scene .reading .volts{font-size:0.9px;fill:var(--mark,#5cc8ff);paint-order:stroke;\
+font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;\
+stroke:var(--paper,#11151a);stroke-width:0.3px;stroke-linejoin:round}\
 .scene .warning .sign{fill:var(--changed,#e0a458);stroke:none}\
-.scene .warning .bang{font-size:0.8px;font-weight:700;fill:var(--paper,#16181b)}";
+.scene .warning .bang{font-size:0.8px;font-weight:700;fill:var(--paper,#11151a)}";
 
 /// What a run at rest found, as pieces to lay over the drawing of the
 /// circuit as it is now: `reading:net:NAME` for the voltage of each net
@@ -1179,6 +1191,9 @@ pub fn overlay(
     items
 }
 
+/// How many colours probes have before they come round again.
+pub const PROBE_COLOURS: usize = 6;
+
 /// The colours of a picture file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
@@ -1187,15 +1202,27 @@ pub struct Palette {
     pub faint: &'static str,
     pub line: &'static str,
     pub mark: &'static str,
+    /// Nets that are a supply, and the ground.
+    pub supply: &'static str,
+    pub ground: &'static str,
+    /// The first probe's, the second's: the colours of their traces.
+    pub probes: [&'static str; PROBE_COLOURS],
 }
 
-/// The canvas's own colours.
+/// The canvas's own colours: the ones `web/style.css` sets. The probes'
+/// are the Okabe-Ito set, which keeps apart for the common colour-vision
+/// deficiencies.
 pub const DARK: Palette = Palette {
-    paper: "#16181b",
-    ink: "#e4e7eb",
-    faint: "#8d96a1",
-    line: "#2b3036",
-    mark: "#6cb1ff",
+    paper: "#11151a",
+    ink: "#dde3e9",
+    faint: "#8b97a5",
+    line: "#303843",
+    mark: "#5cc8ff",
+    supply: "#e8a23d",
+    ground: "#6fae9b",
+    probes: [
+        "#56b4e9", "#cc79a7", "#f0e442", "#009e73", "#d55e00", "#e69f00",
+    ],
 };
 
 /// Dark on white, for paper.
@@ -1205,6 +1232,11 @@ pub const PAPER: Palette = Palette {
     faint: "#5b6570",
     line: "#aab2bc",
     mark: "#1f6fd0",
+    supply: "#9a5600",
+    ground: "#2c6b5b",
+    probes: [
+        "#0072b2", "#a8508a", "#7d6f00", "#00785a", "#b84f00", "#8f6100",
+    ],
 };
 
 /// What a sheet says about itself in its corner: a title, then lines of
@@ -1246,7 +1278,14 @@ fn style_in(palette: &Palette) -> String {
             "faint" => palette.faint,
             "line" => palette.line,
             "mark" => palette.mark,
-            _ => palette.ink,
+            "supply" => palette.supply,
+            "ground" => palette.ground,
+            "paper" => palette.paper,
+            name => name
+                .strip_prefix("probe-")
+                .and_then(|order| order.parse::<usize>().ok())
+                .and_then(|order| palette.probes.get(order).copied())
+                .unwrap_or(palette.ink),
         });
         rest = &rest[end + 1..];
     }

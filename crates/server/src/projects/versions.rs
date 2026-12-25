@@ -126,6 +126,11 @@ impl Versions {
         Self { repository, git }
     }
 
+    /// How git is run on this repository.
+    pub fn runner(&self) -> &Git {
+        &self.git
+    }
+
     fn git<const N: usize>(&self, arguments: [&str; N]) -> Result<String, GitError> {
         self.git.run(self.repository.root(), &arguments)
     }

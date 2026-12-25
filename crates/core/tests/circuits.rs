@@ -954,10 +954,17 @@ fn a_picture_is_the_drawing_with_its_colours_written_out() {
         ">project</text>",
         ">pedals/booster</text>",
         ">1a2b3c4</text>",
-        "fill=\"#16181b\"",
+        // The sheet, a supply net and the first probe, each in the
+        // palette's colour, written out.
+        &format!("fill=\"{}\"", DARK.paper),
+        &format!(".scene .net.supply{{color:{}}}", DARK.supply),
+        &format!(".scene .probe{{color:{}}}", DARK.probes[0]),
+        "class=\"probe p0\"",
     ] {
         assert!(titled.svg.contains(wanted), "{wanted}");
     }
+    // Nothing is left for a reader of the file to look up.
+    assert!(!titled.svg.contains("var(--"));
     // The block is under the drawing, not over it.
     assert_eq!(titled.size[0], whole.size[0]);
     assert!(titled.size[1] > whole.size[1] + 5.0);
@@ -1304,4 +1311,45 @@ fn what_a_run_found_lies_over_the_drawing_where_nothing_else_is() {
     }
     // The same circuit and the same run give the same pieces.
     assert_eq!(items, scene::overlay(&circuit, &point, &warnings));
+}
+
+/// The canvas's palette is the stylesheet's tokens: a picture with the
+/// canvas's colours is the colours the canvas shows, and a probe's trace
+/// in the analysis pane is the colour of the probe.
+#[test]
+fn the_canvas_palette_is_the_stylesheets_tokens() {
+    use daudio_core::scene::{DARK, STYLE};
+    let sheet = include_str!("../../../web/style.css");
+    let token = |name: &str| {
+        let start = sheet
+            .find(&format!("\n  --{name}: "))
+            .unwrap_or_else(|| panic!("no token --{name}"));
+        let rest = &sheet[start + name.len() + 7..];
+        rest[..rest.find(';').unwrap()].to_owned()
+    };
+    let mut pairs = vec![
+        ("well", DARK.paper),
+        ("ink", DARK.ink),
+        ("faint", DARK.faint),
+        ("line", DARK.line),
+        ("mark", DARK.mark),
+        ("supply", DARK.supply),
+        ("ground", DARK.ground),
+    ];
+    let names: Vec<String> = (0..DARK.probes.len())
+        .map(|n| format!("probe-{n}"))
+        .collect();
+    for (name, colour) in names.iter().zip(DARK.probes) {
+        pairs.push((name, colour));
+    }
+    for (name, colour) in pairs {
+        assert_eq!(token(name), colour, "--{name}");
+        // And the drawing's own default, for where no page sets it.
+        if name != "well" && name != "mark" {
+            assert!(
+                STYLE.contains(&format!("var(--{name},{colour})")),
+                "--{name} in STYLE"
+            );
+        }
+    }
 }

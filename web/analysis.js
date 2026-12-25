@@ -9,7 +9,7 @@
 // WebAssembly (web/pkg/, from tools/build-web.sh): the same code the
 // backend runs. Re-windowing, zooming and the cursors need no new run.
 import { events, hasToken, request } from "./lib/bench.js";
-import { Picture, Plot, TRACE_COLOURS, between } from "./lib/plot.js";
+import { Picture, Plot, between, traceColour } from "./lib/plot.js";
 
 const root = document.getElementById("page");
 const projectName = root.querySelector("[data-project]");
@@ -78,8 +78,32 @@ const plots = {
   }),
   spectrogram: new Picture(part("spectrogram", "plot")),
 };
+// A view's legend, where it has one; the phase follows the gain's.
+for (const view of ["scope", "response", "spectrum", "distortion"]) {
+  plots[view].legend = part(view, "legend");
+}
+plots.phase.out = plots.response.out;
 // What each view last drew, for its cursor to read.
 const drawn = {};
+// The circuit's probes by name, in their order: a probe's trace is drawn
+// in the colour the probe has on the drawing.
+let probeOrder = new Map();
+const COLOURS = 6;
+// A colour for each of some traces: a probe's own, and for the others
+// the first that no trace beside them has.
+function colours(names) {
+  const taken = new Set(
+    names.map((name) => probeOrder.get(name)).filter((order) => order !== undefined).map((order) => order % COLOURS),
+  );
+  let next = 0;
+  return names.map((name) => {
+    const own = probeOrder.get(name);
+    if (own !== undefined) return traceColour(own);
+    while (next < COLOURS && taken.has(next)) next += 1;
+    taken.add(next % COLOURS);
+    return traceColour(next);
+  });
+}
 
 function when(at) {
   const date = new Date(at);
@@ -111,6 +135,7 @@ const signed = (value, unit) => `${value >= 0 ? "+" : ""}${value.toFixed(1)} ${u
 
 function fromLine(view, kept, extra = "") {
   const from = part(view, "from");
+  from.dataset.lamp = kept.stale ? "warn" : "ok";
   from.textContent = `from ${kept.report.name}, ${when(kept.at)}${extra}${
     kept.stale ? " · stale: the circuit has changed since" : ""
   }`;
@@ -154,12 +179,13 @@ const VIEWS = {
   scope(kept, other) {
     const sets = variants(kept.report, "waveforms");
     const first = waves(sets[0].table);
+    const tints = colours(first.traces.map((trace) => trace.name));
     const traces = first.traces.map((trace, n) => ({
       name: sets.length > 1 && n === 1 ? `${trace.name}, ${sets[0].at}` : trace.name,
       unit: trace.unit,
       x: first.time,
       y: trace.values,
-      colour: TRACE_COLOURS[n % TRACE_COLOURS.length],
+      colour: tints[n],
     }));
     // The other settings of a sweep: the output at each.
     sets.slice(1).forEach((set, n) => {
@@ -169,7 +195,7 @@ const VIEWS = {
         unit: more.traces[1].unit,
         x: more.time,
         y: more.traces[1].values,
-        colour: TRACE_COLOURS[(first.traces.length + n) % TRACE_COLOURS.length],
+        colour: traceColour((first.traces.length + n)),
       });
     });
     if (other) {
@@ -179,7 +205,7 @@ const VIEWS = {
         unit: earlier.traces[1].unit,
         x: earlier.time,
         y: earlier.traces[1].values,
-        colour: TRACE_COLOURS[1],
+        colour: tints[1],
         dashed: true,
       });
     }
@@ -199,7 +225,7 @@ const VIEWS = {
     const phase = [];
     const add = (set, label, n, dashed) => {
       const x = numbers(column(set.table, "frequency"));
-      const colour = TRACE_COLOURS[n % TRACE_COLOURS.length];
+      const colour = traceColour(n);
       const decibels = numbers(column(set.table, "gain"));
       gain.push({ name: label, x, y: decibels, colour, dashed });
       // The phase as one line, through its value where the gain is
@@ -249,14 +275,17 @@ const VIEWS = {
       };
     };
     const mine = of(kept.report);
-    const traces = [{ name: mine.output.name, x: mine.x, y: mine.y, colour: TRACE_COLOURS[1] }];
+    // The output in its probe's colour, or the second; an earlier run
+    // under it in another.
+    const [tint, under] = colours([mine.output.name, ""]);
+    const traces = [{ name: mine.output.name, x: mine.x, y: mine.y, colour: tint }];
     if (other) {
       const theirs = of(other.report);
       traces.unshift({
         name: `${other.report.name} ${when(other.at)}`,
         x: theirs.x,
         y: theirs.y,
-        colour: TRACE_COLOURS[0],
+        colour: under,
         dashed: true,
       });
       theirs.spectrum.free();
@@ -300,9 +329,9 @@ const VIEWS = {
     };
     const mine = of(kept.report);
     const traces = [
-      { name: "THD", key: "thd", colour: TRACE_COLOURS[0] },
-      { name: "even", key: "even", colour: TRACE_COLOURS[1] },
-      { name: "odd", key: "odd", colour: TRACE_COLOURS[2] },
+      { name: "THD", key: "thd", colour: traceColour(0) },
+      { name: "even", key: "even", colour: traceColour(1) },
+      { name: "odd", key: "odd", colour: traceColour(2) },
     ].map((trace) => ({ ...trace, x: mine.x, y: numbers(column(mine.table, trace.key)) }));
     if (other) {
       const theirs = of(other.report);
@@ -311,7 +340,7 @@ const VIEWS = {
           name: `THD, ${other.report.name} ${when(other.at)}`,
           x: theirs.x,
           y: numbers(column(theirs.table, "thd")),
-          colour: TRACE_COLOURS[0],
+          colour: traceColour(0),
           dashed: true,
         });
       }
@@ -363,42 +392,84 @@ const VIEWS = {
 
 // What each cursor reads out.
 function readouts() {
-  plots.scope.onCursor = (cursor) => {
+  plots.scope.onCursor = (cursor, marker) => {
     const out = part("scope", "readout");
+    const from = part("scope", "delta");
+    from.textContent = "";
     if (!cursor || !drawn.scope) return void (out.textContent = "");
+    const traces = drawn.scope.traces.filter((trace) => !plots.scope.out.has(trace.name));
     out.textContent = [
       dsp.eng(cursor.x, "s"),
-      ...drawn.scope.traces.map((trace) => {
+      ...traces.map((trace) => {
         const value = between(trace.x, trace.y, cursor.x);
         return value === null ? null : `${trace.name} ${dsp.eng(value, trace.unit)}`;
       }),
     ]
       .filter(Boolean)
       .join(" · ");
+    if (!marker) return;
+    // From the marker to the cursor: how long, the frequency of what
+    // repeats once in that time, and how much each trace changed.
+    const changes = traces.map((trace) => {
+      const [was, is] = [between(trace.x, trace.y, marker.x), between(trace.x, trace.y, cursor.x)];
+      if (was === null || is === null) return null;
+      const [, change] = dsp.between_marks(marker.x, was, cursor.x, is);
+      return `${trace.name} ${change >= 0 ? "+" : ""}${dsp.eng(change, trace.unit)}`;
+    });
+    const [across, , , rate] = dsp.between_marks(marker.x, 0, cursor.x, 0);
+    from.textContent = [
+      `Δ from marker at ${dsp.eng(marker.x, "s")}: ${dsp.eng(across, "s")}`,
+      Number.isFinite(rate) ? `1/Δ ${dsp.eng(rate, "Hz")}` : null,
+      ...changes,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   };
-  const response = (cursor) => {
+  const response = (cursor, marker) => {
     const out = part("response", "readout");
+    const from = part("response", "delta");
+    from.textContent = "";
     if (!cursor || !drawn.response) return void (out.textContent = "");
+    const shown = drawn.response.gain
+      .map((trace, n) => ({ trace, turn: drawn.response.phase[n] }))
+      .filter(({ trace }) => !plots.response.out.has(trace.name));
     out.textContent = [
       dsp.eng(cursor.x, "Hz"),
-      ...drawn.response.gain.map((trace, n) => {
+      ...shown.map(({ trace, turn }) => {
         const gain = dsp.at(trace.x, trace.y, cursor.x);
-        const turn = drawn.response.phase[n];
         const phase = dsp.at(turn.x, turn.y, cursor.x);
         const delay = dsp.at(turn.x, dsp.group_delay(turn.x, turn.y), cursor.x);
         const name = trace.name === "gain" ? "" : `${trace.name}: `;
         return `${name}${signed(gain, "dB")}, ${phase.toFixed(1)}°, delay ${dsp.eng(delay, "s")}`;
       }),
     ].join(" · ");
+    if (!marker) return;
+    // From the marker to the cursor: how many octaves, and how much the
+    // gain and the phase changed.
+    const [, , octaves] = dsp.between_marks(marker.x, 0, cursor.x, 0);
+    from.textContent = [
+      `Δ from marker at ${dsp.eng(marker.x, "Hz")}: ${octaves >= 0 ? "+" : ""}${octaves.toFixed(2)} oct`,
+      ...shown.map(({ trace, turn }) => {
+        const of = (curve) =>
+          dsp.between_marks(marker.x, dsp.at(curve.x, curve.y, marker.x), cursor.x, dsp.at(curve.x, curve.y, cursor.x))[1];
+        const name = trace.name === "gain" ? "" : `${trace.name}: `;
+        const turned = of(turn);
+        return `${name}${signed(of(trace), "dB")}, ${turned >= 0 ? "+" : ""}${turned.toFixed(1)}°`;
+      }),
+    ].join(" · ");
   };
-  // One cursor for the gain and the phase.
-  plots.response.onCursor = (cursor) => {
-    if (plots.phase.cursor?.x !== cursor?.x) plots.phase.setCursor(cursor?.x ?? null);
-    response(cursor);
+  // One cursor and one marker for the gain and the phase; a trace put
+  // out of one is out of the other.
+  const together = (one, other) => (cursor, marker) => {
+    if (other.cursor?.x !== cursor?.x) other.setCursor(cursor?.x ?? null);
+    if (other.marker?.x !== marker?.x) other.setMarker(marker?.x ?? null);
+    if (one === plots.response) {
+      other.draw();
+      response(cursor, marker);
+    }
   };
-  plots.phase.onCursor = (cursor) => {
-    if (plots.response.cursor?.x !== cursor?.x) plots.response.setCursor(cursor?.x ?? null);
-  };
+  plots.response.onCursor = together(plots.response, plots.phase);
+  plots.phase.onCursor = together(plots.phase, plots.response);
   plots.response.onView = (view) => {
     plots.phase.view = view ? { x: view.x, y: plots.phase.fit(view.x) } : null;
     plots.phase.draw();
@@ -529,8 +600,10 @@ function say(kept) {
   const report = kept?.report;
   if (!report) {
     runLine.textContent = "";
+    delete runLine.dataset.lamp;
     return;
   }
+  runLine.dataset.lamp = (report.warnings ?? []).length > 0 ? "warn" : "ok";
   runLine.textContent = `${report.name}: ${PHRASES[report.kind] ?? report.kind}${
     report.cached ? " (kept from an earlier run)" : ""
   }`;
@@ -573,8 +646,12 @@ async function load() {
     return;
   }
   try {
-    const answer = await request(`/api/sim/runs?project=${encodeURIComponent(project)}`);
+    const [answer, drawing] = await Promise.all([
+      request(`/api/sim/runs?project=${encodeURIComponent(project)}`),
+      request(`/api/circuit?project=${encodeURIComponent(project)}`).catch(() => null),
+    ]);
     if (mine !== asked) return;
+    probeOrder = new Map((drawing?.circuit?.probes ?? []).map((probe, n) => [probe.name, n]));
     // A run of another kind than the last takes the pane to its own
     // view; the same analysis run again leaves the view chosen.
     const [newest, last] = [answer.runs[0], runs[0]];
