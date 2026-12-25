@@ -1,33 +1,201 @@
 //! `daudio`: the program the user and the agent run.
 
+use std::io;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clap::{Args, Parser, Subcommand};
+use daudio_server::client::{self, Status};
+use daudio_server::{Config, Server, WebSource, runtime};
+use serde_json::json;
+
+/// An analog electronics workbench for Dreamer.
+#[derive(Parser)]
+#[command(
+    name = daudio_core::PROGRAM,
+    version,
+    about = "An analog electronics workbench for Dreamer."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the backend that the panes and the agent talk to.
+    Serve(Serve),
+    /// Say whether the backend is running, on which port, and for which
+    /// projects repository. Exits 1 when it is not running.
+    Status(Status_),
+    /// Stop the running backend.
+    Stop(Where),
+}
+
+/// Which backend: there is one per projects repository.
+#[derive(Args)]
+struct Where {
+    /// The projects repository [default: ~/Devel/dreamer-audio-projects]
+    #[arg(long, env = "DAUDIO_PROJECTS", value_name = "DIR")]
+    projects: Option<PathBuf>,
+}
+
+impl Where {
+    fn projects(&self) -> io::Result<PathBuf> {
+        if let Some(path) = &self.projects {
+            return Ok(path.clone());
+        }
+        let home = std::env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .ok_or_else(|| io::Error::other("HOME is not set; pass --projects"))?;
+        Ok(PathBuf::from(home).join("Devel/dreamer-audio-projects"))
+    }
+}
+
+#[derive(Args)]
+struct Serve {
+    #[command(flatten)]
+    place: Where,
+    /// Listen on this port instead of one the backend chooses.
+    #[arg(long)]
+    port: Option<u16>,
+    /// Serve the pages from this directory instead of the built-in ones.
+    /// A development build serves the source tree's `web/` by itself.
+    #[arg(long, env = "DAUDIO_WEB_DIR", value_name = "DIR")]
+    web_dir: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct Status_ {
+    #[command(flatten)]
+    place: Where,
+    /// Print the answer as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
-        Some("--version" | "-V") => {
-            println!("{} {}", daudio_core::PROGRAM, daudio_server::version());
-            ExitCode::SUCCESS
+    let cli = Cli::parse();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("the async runtime starts");
+    let result = runtime.block_on(async {
+        match cli.command {
+            Command::Serve(args) => serve(args).await,
+            Command::Status(args) => status(args).await,
+            Command::Stop(args) => stop(args).await,
         }
-        Some("--help" | "-h") | None => {
-            println!("{}", usage());
-            ExitCode::SUCCESS
-        }
-        Some(other) => {
-            eprintln!(
-                "{}: unknown command `{other}`\n\n{}",
-                daudio_core::PROGRAM,
-                usage()
-            );
-            ExitCode::from(2)
+    });
+    match result {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("{}: {error}", daudio_core::PROGRAM);
+            ExitCode::FAILURE
         }
     }
 }
 
-fn usage() -> String {
-    format!(
-        "{program} {version}\nAn analog electronics workbench for Dreamer.\n\nUsage: {program} [--version | --help]",
-        program = daudio_core::PROGRAM,
-        version = daudio_server::version(),
-    )
+type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
+
+async fn serve(args: Serve) -> Outcome {
+    let config = Config {
+        projects: args.place.projects()?,
+        runtime_dir: runtime::default_runtime_dir()?,
+        port: args.port,
+        web: match args.web_dir {
+            Some(directory) => WebSource::Directory(directory),
+            None => WebSource::for_this_build(),
+        },
+    };
+    let server = Server::start(config).await?;
+    let info = server.info();
+    println!(
+        "{} serve: {} for {} (process {})",
+        daudio_core::PROGRAM,
+        info.base_url(),
+        info.projects,
+        info.pid
+    );
+
+    let stopper = server.stopper();
+    tokio::spawn(async move {
+        interrupted().await;
+        stopper.stop();
+    });
+    server.wait().await?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Returns when the process is asked to end: Ctrl-C or a `kill`.
+async fn interrupted() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate()).expect("a SIGTERM handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
+}
+
+async fn status(args: Status_) -> Outcome {
+    let projects = args.place.projects()?;
+    let found = client::status(&runtime::default_runtime_dir()?, &projects).await?;
+    let (running, info) = match &found {
+        Status::Running(info) => (true, Some(info)),
+        Status::NotAnswering(info) => (false, Some(info)),
+        Status::NotRunning => (false, None),
+    };
+    if args.json {
+        // The token stays in the runtime file.
+        let answer = json!({
+            "running": running,
+            "answering": matches!(found, Status::Running(_)),
+            "projects": info.map_or_else(|| projects.to_string_lossy().into_owned(), |i| i.projects.clone()),
+            "port": info.map(|i| i.port),
+            "pid": info.map(|i| i.pid),
+            "version": info.map(|i| i.version.clone()),
+            "url": info.map(|i| i.base_url()),
+        });
+        println!("{}", serde_json::to_string_pretty(&answer)?);
+    } else {
+        match &found {
+            Status::Running(info) => println!(
+                "running: {} for {} (process {}, version {})",
+                info.base_url(),
+                info.projects,
+                info.pid,
+                info.version
+            ),
+            Status::NotAnswering(info) => println!(
+                "not answering: process {} holds the lock for {} but port {} is silent",
+                info.pid, info.projects, info.port
+            ),
+            Status::NotRunning => println!("not running for {}", projects.display()),
+        }
+    }
+    Ok(if running {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+async fn stop(args: Where) -> Outcome {
+    let projects = args.projects()?;
+    match client::status(&runtime::default_runtime_dir()?, &projects).await? {
+        Status::Running(info) => {
+            client::post(&info, "/api/shutdown", &json!({})).await?;
+            println!("stopped the backend for {}", info.projects);
+            Ok(ExitCode::SUCCESS)
+        }
+        Status::NotAnswering(info) => Err(format!(
+            "process {} holds the lock for {} but does not answer; end it with `kill {}`",
+            info.pid, info.projects, info.pid
+        )
+        .into()),
+        Status::NotRunning => {
+            println!("not running for {}", projects.display());
+            Ok(ExitCode::SUCCESS)
+        }
+    }
 }
