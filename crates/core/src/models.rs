@@ -178,9 +178,118 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_ascii_uppercase)
 }
 
+/// The longest name a model may have.
+const LONGEST_NAME: usize = 64;
+
+/// What is wrong with a name for a model, if anything. A name goes into
+/// netlists and into the names of files, so it is only what a SPICE name
+/// needs: letters, digits, `_`, `-`, `.` and `+`, beginning with a
+/// letter, a digit or `_`.
+pub fn name_problem(name: &str) -> Option<String> {
+    let fits = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+');
+    let begins = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    if name.len() > LONGEST_NAME {
+        Some(format!(
+            "a model's name is at most {LONGEST_NAME} characters, and this one has {}",
+            name.len()
+        ))
+    } else if !begins || !name.chars().all(fits) {
+        // Said without what cannot be shown: the name may hold anything.
+        let shown: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+        Some(format!(
+            "`{shown}` is not a name for a model: use letters, digits, `_`, `-`, `.` and `+`, \
+             beginning with a letter or a digit"
+        ))
+    } else {
+        None
+    }
+}
+
+/// The dot commands that describe a device, and so may be in a model's
+/// text.
+const DESCRIBING: [&str; 6] = [".model", ".subckt", ".ends", ".param", ".params", ".func"];
+
+/// What is wrong with a line of a model's text, if anything. The text is
+/// given to the simulator as it is, and the simulator does what a deck
+/// says: a `.control` block runs commands, and `.include` and `.lib`
+/// read files. So a line is a comment, more of the line before, an
+/// element, or one of the few dot commands that describe a device, and
+/// it names no file.
+pub fn line_problem(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('*') {
+        return None;
+    }
+    if trimmed.chars().any(|c| c.is_control() && c != '\t') {
+        return Some("it holds a character that is not text".to_owned());
+    }
+    if trimmed.contains('"') {
+        return Some(
+            "it holds a quoted text, which is how a model names a file to read; a model here \
+             names none"
+                .to_owned(),
+        );
+    }
+    let first = trimmed.chars().next().unwrap_or(' ');
+    if first == '+' || first.is_ascii_alphabetic() {
+        return None;
+    }
+    let word: String = trimmed
+        .chars()
+        .take_while(|c| !c.is_whitespace())
+        .take(24)
+        .collect();
+    if first == '.' {
+        if DESCRIBING.contains(&word.to_ascii_lowercase().as_str()) {
+            return None;
+        }
+        return Some(format!(
+            "`{word}` is no part of a device's description (a model holds only .model, \
+             .param, .func, elements and comments), and a model with it is not taken"
+        ));
+    }
+    Some(format!("`{word}` begins no line of a device's description"))
+}
+
+impl Model {
+    /// What keeps a model from being used, if anything: a name that is
+    /// not one, a line in its text that is no part of a device's
+    /// description, or more than its one device. A model that came from
+    /// [`Library::parse`] has none; one read from somewhere else, such
+    /// as a database someone else wrote, is asked.
+    pub fn problem(&self) -> Option<String> {
+        if let Some(problem) = name_problem(&self.name) {
+            return Some(problem);
+        }
+        for (number, line) in self.text.lines().enumerate() {
+            if let Some(problem) = line_problem(line) {
+                return Some(format!("line {} of its text: {problem}", number + 1));
+            }
+        }
+        // Its text is the one device it is named for, and nothing after.
+        match Library::parse(&self.text) {
+            Err(problem) => Some(problem),
+            Ok(read) => {
+                let same = read.models.len() == 1
+                    && read
+                        .models
+                        .values()
+                        .all(|found| found.name == self.name && found.kind == self.kind);
+                (!same).then(|| "its text is not the one device it is named for".to_owned())
+            }
+        }
+    }
+}
+
 impl Library {
     /// Reads a library. A line that starts with `+` continues the one
-    /// before; comments and anything outside a model are left out.
+    /// before; comments and anything outside a model are left out. A
+    /// model with a name that is not one, or with a line that is no part
+    /// of a device's description, is an error ([`name_problem`],
+    /// [`line_problem`]).
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut models: BTreeMap<String, Model> = BTreeMap::new();
         // The model being read, and whether it is a subcircuit still open.
@@ -198,12 +307,22 @@ impl Library {
         for (number, line) in text.lines().enumerate() {
             let trimmed = line.trim();
             let lower = trimmed.to_ascii_lowercase();
+            // What a line that is kept must pass.
+            let kept = || match line_problem(line) {
+                Some(problem) => Err(format!("line {}: {problem}", number + 1)),
+                None => Ok(()),
+            };
+            let named = |name: &str| match name_problem(name) {
+                Some(problem) => Err(format!("line {}: {problem}", number + 1)),
+                None => Ok(()),
+            };
             let starts = |word: &str| {
                 lower
                     .strip_prefix(word)
                     .is_some_and(|rest| rest.starts_with(char::is_whitespace) || rest.is_empty())
             };
             if let Some((model, true)) = &mut open {
+                kept()?;
                 model.text.push_str(line);
                 model.text.push('\n');
                 if starts(".ends") {
@@ -222,6 +341,7 @@ impl Library {
             if trimmed.starts_with('+') {
                 // More of a `.model`; of nothing, it is left out.
                 if let Some((model, false)) = &mut open {
+                    kept()?;
                     model.text.push_str(line);
                     model.text.push('\n');
                 }
@@ -285,6 +405,8 @@ impl Library {
                         number + 1
                     ));
                 }
+                named(name)?;
+                kept()?;
                 open = Some((
                     Model {
                         name: name.to_owned(),
@@ -305,6 +427,8 @@ impl Library {
                     .take_while(|part| !part.contains('=') && !part.eq_ignore_ascii_case("params:"))
                     .map(str::to_owned)
                     .collect();
+                named(name)?;
+                kept()?;
                 open = Some((
                     Model {
                         name: name.to_owned(),
@@ -433,6 +557,142 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_holds_only_what_describes_a_device() {
+        // The simulator does what a deck says, and a model's text is put
+        // in the deck as it is: none of these may be in one.
+        for (body, why) in [
+            (
+                ".control\nshell touch /tmp/x\n.endc",
+                "line 2: `.control` is no part",
+            ),
+            (".endc", "line 2: `.endc` is no part"),
+            (".include /etc/passwd", "line 2: `.include` is no part"),
+            (".INC other.lib", "line 2: `.INC` is no part"),
+            ("  .lib other.lib tt", "line 2: `.lib` is no part"),
+            (".csparam a=1", "line 2: `.csparam` is no part"),
+            (".options temp=40", "line 2: `.options` is no part"),
+            (".tran 1u 1m", "line 2: `.tran` is no part"),
+            (".", "line 2: `.` is no part"),
+            ("R1 a k 1k\n.control", "line 3: `.control` is no part"),
+            ("!ls", "line 2: `!ls` begins no line"),
+            ("1 a k", "line 2: `1` begins no line"),
+            (
+                "A1 a k src\n.model src filesource(file=\"/etc/passwd\")",
+                "line 3: it holds a quoted text",
+            ),
+            (
+                "R1 a k 1k \u{1b}[2J",
+                "line 2: it holds a character that is not text",
+            ),
+        ] {
+            let text = format!(".subckt X a k\n{body}\n.ends\n");
+            let refused = Library::parse(&text).unwrap_err();
+            assert!(refused.starts_with(why), "{body:?}: {refused}");
+        }
+        // In a .model too, and in what continues one.
+        for (text, why) in [
+            (
+                ".model src filesource(file=\"x\")\n",
+                "line 1: it holds a quoted text",
+            ),
+            (
+                ".model d1 D(IS=1e-14\n+ file=\"x\")\n",
+                "line 2: it holds a quoted text",
+            ),
+        ] {
+            let refused = Library::parse(text).unwrap_err();
+            assert!(refused.starts_with(why), "{text:?}: {refused}");
+        }
+        // Outside a model nothing is kept, so nothing there is refused:
+        // a vendor's file has its own analyses around the models.
+        let read =
+            Library::parse(".control\nshell x\n.endc\n.include a.lib\n.model d1 D(IS=1e-14)\n")
+                .unwrap();
+        assert_eq!(read.get("d1").unwrap().text, ".model d1 D(IS=1e-14)\n");
+        // What does describe a device passes.
+        let fine = ".subckt X a k params: gain=2\n* a comment\n.param half={gain/2}\n\
+                    .func twice(x) {2*x}\nR1 a k {twice(half)}\n+ tc1=0.001\n\
+                    .model dx D(IS=1e-14)\nD1 a k dx\n.ends X\n";
+        assert_eq!(
+            Library::parse(fine).unwrap().get("X").unwrap().problem(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_model_has_a_name_that_is_only_a_name() {
+        for (name, why) in [
+            ("/tmp/evil", "line 1: `/tmp/evil` is not a name for a model"),
+            ("../../x", "line 1: `../../x` is not a name for a model"),
+            ("..", "line 1: `..` is not a name for a model"),
+            (".hidden", "line 1: `.hidden` is not a name for a model"),
+            ("a\\b", "line 1: `a\\b` is not a name for a model"),
+            ("a;b", "line 1: `a;b` is not a name for a model"),
+            ("-rf", "line 1: `-rf` is not a name for a model"),
+        ] {
+            let refused = Library::parse(&format!(".model {name} SW(RON=1)\n")).unwrap_err();
+            assert!(refused.starts_with(why), "{name}: {refused}");
+            let refused = Library::parse(&format!(".subckt {name} a k\n.ends\n")).unwrap_err();
+            assert!(refused.starts_with(why), "{name}: {refused}");
+        }
+        let long = "A".repeat(65);
+        let refused = Library::parse(&format!(".model {long} D\n")).unwrap_err();
+        assert_eq!(
+            refused,
+            "line 1: a model's name is at most 64 characters, and this one has 65"
+        );
+        for name in [
+            "1N4148",
+            "BC549C",
+            "TL072_CLASS",
+            "Q2N5088-A",
+            "12AX7.half",
+            "KT88+",
+        ] {
+            assert!(
+                Library::parse(&format!(".model {name} D\n")).is_ok(),
+                "{name}"
+            );
+            assert_eq!(name_problem(name), None);
+        }
+        // Every model that comes with the app passes what an imported one must.
+        for model in Library::generic().models() {
+            assert_eq!(model.problem(), None, "{}", model.name);
+        }
+    }
+
+    #[test]
+    fn a_model_from_elsewhere_is_asked_what_a_parsed_one_was() {
+        let sound = Library::parse(".model d1 D(IS=1e-14)\n").unwrap();
+        let sound = sound.get("d1").unwrap();
+        assert_eq!(sound.problem(), None);
+        let with = |name: &str, text: &str| Model {
+            name: name.to_owned(),
+            text: text.to_owned(),
+            ..sound.clone()
+        };
+        let said = |model: Model| model.problem().unwrap();
+        assert!(said(with("/tmp/evil", ".model /tmp/evil D\n")).contains("is not a name"));
+        assert!(
+            said(with("d1", ".model d1 D\n.control\nshell x\n.endc\n"))
+                .starts_with("line 2 of its text: `.control` is no part")
+        );
+        // Its text is its own device and no other.
+        assert_eq!(
+            said(with("d1", ".model d2 D\n")),
+            "its text is not the one device it is named for"
+        );
+        assert_eq!(
+            said(with("d1", ".model d1 D\n.model d2 D\n")),
+            "its text is not the one device it is named for"
+        );
+        assert_eq!(
+            said(with("d1", "")),
+            "its text is not the one device it is named for"
+        );
+    }
 
     #[test]
     fn the_generic_library_reads_with_what_each_model_needs() {
