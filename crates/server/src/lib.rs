@@ -113,6 +113,9 @@ pub(crate) struct Shared {
     pub web: WebSource,
     pub events: broadcast::Sender<Event>,
     pub selected: Mutex<Option<ProjectPath>>,
+    /// Where the selection is remembered for the next backend: beside the
+    /// lock, never in the projects repository.
+    pub files: RuntimeFiles,
     /// What can be undone in each project's circuit, until the backend stops.
     pub history: Mutex<circuits::History>,
     /// The queue of simulations. Its results are kept in the cache.
@@ -152,6 +155,12 @@ impl Shared {
         if *selected != project {
             selected.clone_from(&project);
             drop(selected);
+            // Not remembering costs the next start its selection and
+            // nothing else.
+            let name = project.as_ref().map(ToString::to_string);
+            if let Err(error) = self.files.write_selected(name.as_deref()) {
+                eprintln!("daudio: the selection was not remembered: {error}");
+            }
             self.emit(Event::ProjectSelected { project });
         }
     }
@@ -256,14 +265,22 @@ impl Server {
                 let _ = events.send(event);
             })
         };
+        let store = Store::new(repository.clone());
+        // What was selected when a backend last ran here is selected
+        // again, if it is still a project.
+        let remembered = files
+            .read_selected()
+            .and_then(|name| ProjectPath::parse(&name).ok())
+            .filter(|project| store.must_be_project(project).is_ok());
         let shared = Arc::new(Shared {
             info: info.clone(),
             versions: projects::Versions::new(repository.clone(), config.git),
-            store: Store::new(repository),
+            store,
             database: Mutex::new(database),
             web: config.web,
             events,
-            selected: Mutex::new(None),
+            selected: Mutex::new(remembered),
+            files: files.clone(),
             history: Mutex::new(circuits::History::default()),
             runner,
             reports: Mutex::new(BTreeMap::new()),

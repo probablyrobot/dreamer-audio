@@ -88,10 +88,16 @@ impl Bench {
 }
 
 pub async fn connect(server: &Server) -> Socket {
+    let mut socket = connect_raw(server).await;
+    assert!(matches!(next_event(&mut socket).await, Event::Hello { .. }));
+    socket
+}
+
+/// A connection whose first event, the hello, is still to be read.
+pub async fn connect_raw(server: &Server) -> Socket {
     let info = server.info();
     let url = format!("ws://localhost:{}/ws?token={}", info.port, info.token);
-    let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-    assert!(matches!(next_event(&mut socket).await, Event::Hello { .. }));
+    let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     socket
 }
 
