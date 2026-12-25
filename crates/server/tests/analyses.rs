@@ -730,3 +730,111 @@ fn a_project_keeps_its_analyses_in_a_file() {
             .starts_with("analysis.json cannot be read: ")
     );
 }
+
+#[tokio::test]
+async fn distortion_against_level_and_against_frequency() {
+    if !ngspice() {
+        return;
+    }
+    // An overdrive distorts once it is driven hard enough.
+    let overdrive = Bench::of("overdrive");
+    let report = overdrive
+        .run(
+            r#"{"name": "thd-level", "kind": "tran",
+                "sweep": {"control": "amplitude", "values": ["3m", "30m", 0.3]}}"#,
+        )
+        .await
+        .unwrap();
+    let table = report.table("distortion").unwrap();
+    assert_eq!(table.rows, ["3m", "30m", "0.3"]);
+    let names: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "input",
+            "frequency",
+            "output",
+            "thd",
+            "even",
+            "odd",
+            "second",
+            "third"
+        ]
+    );
+    assert_eq!(table.column("input").unwrap(), [0.003, 0.03, 0.3]);
+    assert_eq!(table.column("frequency").unwrap(), [1000.0; 3]);
+    let thd = table.column("thd").unwrap();
+    // Under a percent while its diodes are shut; several once they
+    // conduct, and no more for more level: they clip a fixed 0.6 V
+    // either way, on top of the signal the stage passes clean.
+    assert!(thd[0] < 1.0 && thd[1] > 5.0 && thd[2] > 5.0, "{thd:?}");
+    // Its diodes clip both ways alike: the odd harmonics lead.
+    let (even, odd) = (table.column("even").unwrap(), table.column("odd").unwrap());
+    assert!(odd[2] > 3.0 * even[2], "{even:?} {odd:?}");
+    // Even and odd together are all of it.
+    for row in 0..3 {
+        assert!((even[row].hypot(odd[row]) - thd[row]).abs() < 1e-9);
+    }
+    // Each step is a run of its own, with its tables, and a line of the
+    // summary.
+    assert!(report.table("harmonics with amplitude at 30m").is_some());
+    assert!(
+        report.summary[2].starts_with("amplitude at 0.3: THD "),
+        "{}",
+        report.text()
+    );
+    // The row for 30 mV is what a run at 30 mV alone finds.
+    let alone = overdrive
+        .run(
+            r#"{"name": "one", "kind": "tran",
+                "signal": {"kind": "sine", "frequency": "1k", "amplitude": "30m"}}"#,
+        )
+        .await
+        .unwrap();
+    let levels = alone.table("harmonics").unwrap().column("level").unwrap();
+    assert!((table.column("third").unwrap()[1] - levels[2]).abs() < 1e-9);
+
+    // Against frequency: the same tone higher and lower. A low tone is
+    // given the time its cycles need.
+    let report = overdrive
+        .run(
+            r#"{"name": "thd-frequency", "kind": "tran",
+                "signal": {"kind": "sine", "frequency": "1k", "amplitude": "100m"},
+                "sweep": {"control": "frequency", "values": [100, "1k", "5k"]}}"#,
+        )
+        .await
+        .unwrap();
+    let table = report.table("distortion").unwrap();
+    assert_eq!(table.column("frequency").unwrap(), [100.0, 1000.0, 5000.0]);
+    assert_eq!(table.column("input").unwrap(), [0.1; 3]);
+    let thd = table.column("thd").unwrap();
+    assert!(
+        thd.iter().all(|thd| thd.is_finite() && *thd > 0.1),
+        "{thd:?}"
+    );
+    // The pedal's gain falls above its corner, so it clips less up there.
+    assert!(thd[2] < thd[1], "{thd:?}");
+
+    // What cannot be swept says why.
+    let said = |settings: &'static str| {
+        let overdrive = &overdrive;
+        async move { overdrive.run(settings).await.unwrap_err().to_string() }
+    };
+    assert!(
+        said(r#"{"name": "x", "kind": "tran", "sweep": {"control": "amplitude"}}"#)
+            .await
+            .contains("a sweep of `amplitude` needs its `values`"),
+    );
+    assert!(
+        said(r#"{"name": "x", "kind": "ac", "sweep": {"control": "frequency", "values": [1]}}"#)
+            .await
+            .contains("`frequency` sweeps the sine of a `tran`; this is frequency response"),
+    );
+    assert!(
+        said(
+            r#"{"name": "x", "kind": "tran", "sweep": {"control": "amplitude", "values": ["loud"]}}"#
+        )
+        .await
+        .contains("`loud` is not an amplitude to sweep to"),
+    );
+}

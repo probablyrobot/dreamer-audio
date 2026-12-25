@@ -31,7 +31,9 @@ pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` an
     driven), `output` (an output port, a probe or a net; the first output port if not said), \
     `controls` to hold for this analysis ({\"RV1\": 0.8, \"SW1\": \"2\"}), `sweep` to run it at \
     several settings of one control ({\"control\": \"RV1\", \"steps\": 5} or {\"control\": \
-    \"SW1\"} or with `values`), `reltol` (1e-5 or less for distortion far below a percent), \
+    \"SW1\"} or with `values`; a `tran` with a sine can sweep the signal too, {\"control\": \
+    \"amplitude\", \"values\": [\"10m\", \"100m\", \"1\"]} or \"frequency\", for distortion \
+    against level or frequency), `reltol` (1e-5 or less for distortion far below a percent), \
     `limit` (seconds a run may take). Signals: {\"kind\": \"sine\", \"frequency\", \
     \"amplitude\"}, {\"kind\": \"two_tone\", \"frequencies\": [f1, f2], \"amplitude\"}, \
     {\"kind\": \"step\", \"from\", \"to\"}, {\"kind\": \"burst\", \"frequency\", \"amplitude\", \

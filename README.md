@@ -11,7 +11,10 @@ The Rust toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it on f
 ```sh
 cargo build --locked
 cargo test --locked
+tools/build-web.sh
 ```
+
+The last builds the analysis code for the pages (`crates/dsp-wasm` to `web/pkg/`, which is not in the repository). It needs the `wasm32-unknown-unknown` target and the `wasm-bindgen` of the version in `Cargo.lock`, and says how to get either if it is missing. Without it the analysis pane says that it is not built; everything else works.
 
 ## Running
 

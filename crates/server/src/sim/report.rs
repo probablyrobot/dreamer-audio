@@ -252,6 +252,26 @@ impl Report {
     }
 }
 
+/// A report the backend keeps for the analysis pane, until it stops or
+/// newer ones push it out.
+#[derive(Debug, Clone)]
+pub struct Kept {
+    /// Counted from one since the backend started.
+    pub id: u64,
+    /// When it ran, in milliseconds since 1970.
+    pub at: u64,
+    /// The hash of the netlist of the circuit it ran on; none when the
+    /// circuit had no netlist to speak of.
+    pub stamp: Option<String>,
+    /// The sine it drove the circuit with, where it drove it with one:
+    /// its frequency in hertz and its amplitude in volts.
+    pub sine: Option<(f64, f64)>,
+    pub report: Report,
+}
+
+/// How many reports are kept for a project.
+pub const KEPT: usize = 16;
+
 /// What a run found of a project's circuit at rest, kept for the drawing
 /// until the backend stops or another run finds it again.
 #[derive(Debug, Clone)]

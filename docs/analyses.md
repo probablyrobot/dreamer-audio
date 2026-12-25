@@ -18,7 +18,7 @@ Every kind also takes:
 - `input`: the input port that is driven; the first if not said. Other inputs are held at nothing.
 - `output`: an output port, a probe or a net; the first output port if not said.
 - `controls`: potentiometers and switches held somewhere else than the circuit has them, for this analysis only: `{"RV1": 0.8, "SW1": "on"}`.
-- `sweep`: the same analysis at several settings of one control: `{"control": "RV1", "steps": 5}`, `{"control": "RV1", "values": [0, 0.3, 1]}`, or `{"control": "SW1"}` for every position. The answer has a line and a set of tables for each setting.
+- `sweep`: the same analysis at several settings of one control: `{"control": "RV1", "steps": 5}`, `{"control": "RV1", "values": [0, 0.3, 1]}`, or `{"control": "SW1"}` for every position. The answer has a line and a set of tables for each setting. A `tran` with a sine can also sweep the signal itself, `{"control": "amplitude", "values": ["10m", "100m", "1"]}` or `{"control": "frequency", "values": ["100", "1k", "10k"]}`: that gives distortion against level or against frequency, as one more table, `distortion` (the input, the frequency, the output, THD and its even and odd parts in percent, the second and the third harmonic in dB). `amplitude` and `frequency` are therefore not names for a control of the circuit to be swept by.
 - `reltol`: the simulator's relative tolerance. Its usual 0.001 is too coarse for distortion far below a percent; give 1e-5 or less.
 - `limit`: how long a run may take, a minute if not said.
 
@@ -85,5 +85,21 @@ An analysis says only what differs from its kind's usual settings. One of each k
 - **Distortion** is measured over whole cycles in the second half of the run, so that what the start stirred up has settled. Lengthen `time` if the circuit settles slowly.
 - **A transfer curve** is the sixth cycle of the sine, a thousand points. If the output leads or lags the input the curve is a loop, and the answer says so instead of reading a slope from it.
 - **Noise** includes the source's own resistance, as it does on the bench.
+
+## In the analysis pane
+
+The analysis pane draws what the selected project's runs found. The backend keeps the last sixteen reports of each project, in memory only, and the pane shows for each view the newest run that has what the view draws:
+
+| View | From | What it shows |
+| --- | --- | --- |
+| Scope | a `tran` | The input, the output and the probes over time; every setting of a sweep. |
+| Response | an `ac` | Gain, and under it the phase as one line. The −3 dB points, and at the cursor the gain, the phase and the group delay. |
+| Spectrum | a `tran` | The output's spectrum through the window chosen, in dBV or dBu. For a sine, its harmonics are marked, with THD, THD+N, and the even and odd parts. |
+| Distortion | a `tran` sweeping `amplitude` or `frequency` | THD and its even and odd parts against what was swept. |
+| Spectrogram | a `tran` | The output's level over time and frequency. |
+
+A pane tall enough shows them under one another; a shorter one has a tab for each. A run of another kind than the last takes the pane to its own view. **against** lays an earlier run of the same kind under the newest, dashed: run, change the circuit, run again, and both are there. A view of a run made before the circuit last changed says it is stale.
+
+The wheel zooms about the pointer, a drag moves, a double click shows everything again; the pointer is a cursor with a readout under the plot. Choosing another window, unit or block size, zooming, and reading at the cursor run nothing again: the pane works those out itself from the run's samples, with the DSP crate built to WebAssembly ([dsp.md](dsp.md)), the same code that made the report's own numbers.
 
 Signal measurements (level, harmonics, the band of a response, resampling, reading WAV; all of them in [dsp.md](dsp.md)) are in `crates/dsp`, which the analysis pane will use as WebAssembly for the same numbers.

@@ -27,6 +27,17 @@ pub fn decibels(ratio: f64) -> f64 {
     20.0 * ratio.abs().log10()
 }
 
+/// A root-mean-square voltage in dBV: decibels above one volt.
+pub fn dbv(rms: f64) -> f64 {
+    decibels(rms)
+}
+
+/// A root-mean-square voltage in dBu: decibels above 0.7746 V, the voltage
+/// that gives a milliwatt to 600 Ω.
+pub fn dbu(rms: f64) -> f64 {
+    decibels(rms / 0.6f64.sqrt())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,5 +57,12 @@ mod tests {
     fn ten_times_is_twenty_decibels() {
         assert!((decibels(10.0) - 20.0).abs() < 1e-12);
         assert!((decibels(-0.5) + 6.0206).abs() < 1e-4);
+        // A volt is 0 dBV and +2.22 dBu; 0.7746 V is 0 dBu; line level,
+        // +4 dBu, is 1.228 V.
+        assert_eq!(dbv(1.0), 0.0);
+        assert!((dbu(1.0) - 2.218).abs() < 1e-3);
+        assert!(dbu(0.774_596_669_241_483_4).abs() < 1e-12);
+        assert!((dbu(1.228) - 4.0).abs() < 5e-3);
+        assert!((dbv(0.316) + 10.0).abs() < 0.01);
     }
 }

@@ -12,6 +12,7 @@ dreamer-audio is an analog electronics workbench that runs inside Dreamer: desig
 | `crates/server` (`daudio-server`) | The backend every pane and the agent talk to. |
 | `crates/cli` (`daudio-cli`) | The `daudio` program. |
 | `crates/dsp` (`daudio-dsp`) | Analysis. Builds natively and for `wasm32-unknown-unknown`. |
+| `crates/dsp-wasm` (`daudio-dsp-wasm`) | What the pages call of `daudio-dsp`. `tools/build-web.sh` builds it into `web/pkg/`. |
 | `web/` | The pages: `projects`, `bom`, `circuit`, `analysis`, and what they share in `web/lib/`. Plain ES modules the backend serves as they are: no bundler, no build step, nothing fetched from the network. |
 
 ## Where the plan lives
@@ -42,6 +43,7 @@ dreamer-audio is an analog electronics workbench that runs inside Dreamer: desig
 - **Layout works on the drawing's geometry.** `crates/core/src/layout/` (the linter, `place`, the router, `tidy`) reads the boxes and pins `Scene::with_geometry` gives, so what is checked is what is drawn; it has no geometry of its own. `overdrive`, `tube-amp` and `power-amp` in `fixtures/circuits/` are exactly what `tidy` gives, and a test holds them to that: after changing the layout or a symbol, store them and their pictures again (`DAUDIO_UPDATE_PICTURES=1 cargo test -p daudio-core --test circuits`) and look at the pictures. All four fixtures must lint clean.
 - **Nothing in a projects repository is unlinked.** Deleting moves to its `.trash/`.
 - **Tests never touch the user's projects repository or their Dreamer.** A test that needs a projects repository makes one in a temporary directory; a test that starts the backend gives it private runtime and state directories. No test runs `dream` against the user's session, opens a window, or reads or writes `dreamer.yaml`.
+- **A page works nothing out about a signal itself.** A number a page reads out comes from the report or from `daudio-dsp` through `crates/dsp-wasm`, which only passes things across and has no measure of its own; `web/lib/plot.js` draws and knows nothing of what it draws. `web/pkg/` is built, never committed: after a change to either crate run `tools/build-web.sh`, and the page test refuses a build older than the crates. The analysis pane's test holds each readout to what the crate gives natively for the same report.
 - `daudio-core` does no I/O. `daudio-dsp` has no threads, files, clocks or dependencies, so it keeps building for WebAssembly, and its tests pass there: `cargo test -p daudio-dsp --target wasm32-unknown-unknown` runs them in Node (`crates/dsp/wasm-test.mjs`). A new measure goes in that crate (`docs/dsp.md`) with a test on a signal made to hold a known amount of what it measures.
 - The backend listens on loopback only. Every request is checked for host and origin, and everything except the pages needs the token (`crates/server/src/guard.rs`). A new route goes behind the same guards.
 - Only `crates/server/src/git.rs` runs git, and only on a projects repository. A test passes `Git::with_env` (or sets `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` for a `daudio` it starts), so the user's git configuration is never read.

@@ -411,6 +411,15 @@ name = "daudio-dsp"
 version = "0.1.0"
 
 [[package]]
+name = "daudio-dsp-wasm"
+version = "0.1.0"
+dependencies = [
+ "daudio-core",
+ "daudio-dsp",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "daudio-server"
 version = "0.1.0"
 dependencies = [

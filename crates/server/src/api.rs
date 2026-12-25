@@ -35,7 +35,8 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/circuit/redo", post(redo_circuit))
         .route("/api/circuit/summary", get(circuit_summary))
         .route("/api/sim/run", post(sim_run))
-        .route("/api/sim/last", get(sim_last))
+        .route("/api/sim/runs", get(sim_runs))
+        .route("/api/sim/report", get(sim_report))
         .route("/api/models", get(models_list))
         .route("/api/models/import", post(models_import))
         .route("/api/models/remove", post(models_remove))
@@ -355,10 +356,10 @@ async fn sim_run(
     .await
     .map_err(|error| refused(&error))?;
     // What it found at rest goes on the drawing, until another does.
-    if let (Some(point), Some(stamp)) = (report.at_rest(), stamp) {
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
+    if let (Some(point), Some(stamp)) = (report.at_rest(), stamp.clone()) {
         let found = crate::sim::AtRest {
             name: report.name.clone(),
             with: analysis
@@ -377,29 +378,114 @@ async fn sim_run(
             .expect("results lock")
             .insert(project.clone(), found);
     }
-    shared
-        .reports
-        .lock()
-        .expect("reports lock")
-        .insert(project.clone(), report.clone());
+    {
+        let mut reports = shared.reports.lock().expect("reports lock");
+        let kept = reports.entry(project.clone()).or_default();
+        kept.push(crate::sim::Kept {
+            id: shared.reported.fetch_add(1, Ordering::Relaxed) + 1,
+            at,
+            stamp,
+            sine: sine_of(&analysis),
+            report: report.clone(),
+        });
+        if kept.len() > crate::sim::KEPT {
+            kept.remove(0);
+        }
+    }
     shared.emit(Event::ResultsChanged { project });
     Ok(Json(json!(report)))
 }
 
-/// What the last run of a project reported, or null when none has run
-/// since the backend started.
-async fn sim_last(
+/// The sine a transient run drives the circuit with, when it is one and
+/// is not swept: the pane marks its harmonics.
+fn sine_of(analysis: &daudio_core::analysis::Analysis) -> Option<(f64, f64)> {
+    use daudio_core::analysis::{Kind, Signal};
+    use daudio_core::circuit::{Unit, parse_quantity};
+    if analysis.kind != Kind::Tran {
+        return None;
+    }
+    let swept = analysis
+        .sweep
+        .as_ref()
+        .is_some_and(|sweep| matches!(sweep.control.as_str(), "amplitude" | "frequency"));
+    match &analysis.signal {
+        _ if swept => None,
+        // What a `tran` drives with when it is not told.
+        None => Some((1000.0, 0.1)),
+        Some(Signal::Sine {
+            frequency,
+            amplitude,
+        }) => Some((
+            parse_quantity(&frequency.0, Unit::Hertz)?,
+            parse_quantity(&amplitude.0, Unit::Volt)?,
+        )),
+        Some(_) => None,
+    }
+}
+
+/// The reports kept of a project's runs, newest first, without their
+/// tables: which analysis, when, and whether the circuit has changed
+/// since.
+async fn sim_runs(
     State(shared): State<Arc<Shared>>,
     Query(of): Query<OfProject>,
 ) -> Result<Json<Value>, Response> {
-    let (project, _) = read_circuit(&shared, of.project)?;
-    let report = shared
-        .reports
-        .lock()
-        .expect("reports lock")
+    let (project, circuit) = read_circuit(&shared, of.project)?;
+    let now = circuit.ok().and_then(|circuit| stamp(&shared, &circuit));
+    let reports = shared.reports.lock().expect("reports lock");
+    let runs: Vec<Value> = reports
         .get(&project)
-        .cloned();
-    Ok(Json(json!({ "project": project, "report": report })))
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .map(|kept| {
+            json!({
+                "id": kept.id,
+                "name": kept.report.name,
+                "kind": kept.report.kind,
+                "at": kept.at,
+                "stale": kept.stamp.is_none() || kept.stamp != now,
+                "says": kept.report.summary.first(),
+                "tables": kept.report.tables.iter().map(|table| &table.name).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "project": project, "runs": runs })))
+}
+
+#[derive(Deserialize)]
+struct OfRun {
+    project: Option<ProjectPath>,
+    /// The report's number; without one, the newest.
+    id: Option<u64>,
+}
+
+/// One kept report in full, or null when there is none.
+async fn sim_report(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfRun>,
+) -> Result<Json<Value>, Response> {
+    let (project, circuit) = read_circuit(&shared, of.project)?;
+    let now = circuit.ok().and_then(|circuit| stamp(&shared, &circuit));
+    let reports = shared.reports.lock().expect("reports lock");
+    let kept = reports.get(&project).and_then(|kept| match of.id {
+        Some(id) => kept.iter().find(|kept| kept.id == id),
+        None => kept.last(),
+    });
+    Ok(Json(match kept {
+        Some(kept) => json!({
+            "project": project,
+            "id": kept.id,
+            "at": kept.at,
+            "stale": kept.stamp.is_none() || kept.stamp != now,
+            "sine": kept.sine.map(|(frequency, amplitude)| {
+                json!({ "frequency": frequency, "amplitude": amplitude })
+            }),
+            "report": kept.report,
+        }),
+        None => json!({ "project": project, "report": null }),
+    }))
 }
 
 fn import_error(error: &crate::models::ImportError) -> Response {

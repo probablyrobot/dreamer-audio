@@ -114,10 +114,13 @@ pub(crate) struct Shared {
     pub history: Mutex<circuits::History>,
     /// The queue of simulations. Its results are kept in the cache.
     pub runner: sim::Runner,
-    /// What the last run of each project reported, and what the last one
-    /// at rest found, until the backend stops. In memory only: the
-    /// database stays quiet, and the cache has the runs themselves.
-    pub reports: Mutex<BTreeMap<ProjectPath, sim::Report>>,
+    /// What the last runs of each project reported, newest last, and
+    /// what the last one at rest found, until the backend stops. In
+    /// memory only: the database stays quiet, and the cache has the runs
+    /// themselves.
+    pub reports: Mutex<BTreeMap<ProjectPath, Vec<sim::Kept>>>,
+    /// How many reports have been kept, for numbering them.
+    pub reported: std::sync::atomic::AtomicU64,
     pub at_rest: Mutex<BTreeMap<ProjectPath, sim::AtRest>>,
     pub stop: watch::Sender<bool>,
     /// How many WebSocket connections are open.
@@ -261,6 +264,7 @@ impl Server {
             history: Mutex::new(circuits::History::default()),
             runner,
             reports: Mutex::new(BTreeMap::new()),
+            reported: std::sync::atomic::AtomicU64::new(0),
             at_rest: Mutex::new(BTreeMap::new()),
             stop,
             connections: AtomicUsize::new(0),

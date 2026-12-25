@@ -1,16 +1,23 @@
-// The analysis pane: what the last run of the selected project said, and
-// what its probes read. The plots are not built yet.
+// The analysis pane: what the selected project's runs found, drawn.
+//
+// Each view shows the newest run that has what it draws: the scope, the
+// spectrum and the spectrogram a transient's waveforms, the response a
+// frequency sweep, distortion a sweep of level or frequency. A swept run
+// draws every setting; an earlier run can be laid under the newest.
+//
+// Every number read out here is worked out by the DSP crate, built to
+// WebAssembly (web/pkg/, from tools/build-web.sh): the same code the
+// backend runs. Re-windowing, zooming and the cursors need no new run.
 import { events, hasToken, request } from "./lib/bench.js";
+import { Picture, Plot, TRACE_COLOURS, between } from "./lib/plot.js";
 
 const root = document.getElementById("page");
 const projectName = root.querySelector("[data-project]");
 const state = root.querySelector("[data-state]");
-const run = root.querySelector("[data-run]");
+const runLine = root.querySelector("[data-run]");
 const lines = root.querySelector("[data-report]");
 const probes = root.querySelector("[data-probes]");
-
-let project = null;
-let asked = 0;
+const tabs = root.querySelector("[data-tabs]");
 
 const PHRASES = {
   op: "operating point",
@@ -21,15 +28,490 @@ const PHRASES = {
   noise: "noise",
 };
 
-function eng(value, unit) {
-  if (!Number.isFinite(value)) return "";
-  if (Math.abs(value) < 5e-15) return `0 ${unit}`;
-  const prefixes = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"], [1e-9, "n"], [1e-12, "p"]];
-  const [scale, prefix] =
-    prefixes.find(([size]) => Math.abs(value) >= size * 0.9995) ?? prefixes.at(-1);
-  const scaled = value / scale;
-  const digits = Math.abs(scaled) < 9.995 ? 2 : Math.abs(scaled) < 99.95 ? 1 : 0;
-  return `${scaled.toFixed(digits)} ${prefix}${unit}`;
+// The table each view draws.
+const NEEDS = {
+  scope: "waveforms",
+  response: "response",
+  spectrum: "waveforms",
+  distortion: "distortion",
+  spectrogram: "waveforms",
+};
+const TITLES = {
+  scope: "Scope",
+  response: "Response",
+  spectrum: "Spectrum",
+  distortion: "Distortion",
+  spectrogram: "Spectrogram",
+};
+
+let dsp = null;
+// What to say when it could not be loaded.
+let unbuilt = "";
+let project = null;
+let runs = [];
+// id -> what /api/sim/report gave.
+const reports = new Map();
+let asked = 0;
+// The view the user chose, or null to follow the newest run.
+let chosen = null;
+
+const section = (view) => root.querySelector(`[data-view="${view}"]`);
+const part = (view, name) => section(view).querySelector(`[data-${name}]`);
+
+const plots = {
+  scope: new Plot(part("scope", "plot"), { x: { unit: "s" }, y: { unit: "V" } }),
+  response: new Plot(part("response", "plot"), {
+    x: { log: true, unit: "Hz" },
+    y: { unit: "dB", plain: true },
+  }),
+  phase: new Plot(section("response").querySelector('[data-plot="phase"]'), {
+    x: { log: true, unit: "Hz" },
+    y: { unit: "°", plain: true },
+  }),
+  spectrum: new Plot(part("spectrum", "plot"), {
+    x: { log: true, unit: "Hz" },
+    y: { unit: "dBV", plain: true, floor: 150 },
+  }),
+  distortion: new Plot(part("distortion", "plot"), {
+    x: { log: true, unit: "V" },
+    y: { unit: "%", plain: true },
+  }),
+  spectrogram: new Picture(part("spectrogram", "plot")),
+};
+// What each view last drew, for its cursor to read.
+const drawn = {};
+
+function when(at) {
+  const date = new Date(at);
+  const today = new Date().toDateString() === date.toDateString();
+  return today
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+const numbers = (column) => Float64Array.from(column.values, (value) => value ?? NaN);
+
+// The tables of a report that are `base`, or `base with SETTING` for each
+// setting of a sweep: [{ at, table }].
+function variants(report, base) {
+  return report.tables
+    .filter((table) => table.name === base || table.name.startsWith(`${base} with `))
+    .map((table) => ({ at: table.name.slice(base.length + 6), table }));
+}
+
+const column = (table, name) => table.columns.find((candidate) => candidate.name === name);
+
+// A percentage as it is said: 0.012 %, 2.31 %.
+function percent(ratio) {
+  const value = ratio * 100;
+  return `${value < 0.1 ? value.toFixed(3) : value < 10 ? value.toFixed(2) : value.toFixed(1)} %`;
+}
+
+const signed = (value, unit) => `${value >= 0 ? "+" : ""}${value.toFixed(1)} ${unit}`;
+
+function fromLine(view, kept, extra = "") {
+  const from = part(view, "from");
+  from.textContent = `from ${kept.report.name}, ${when(kept.at)}${extra}${
+    kept.stale ? " · stale: the circuit has changed since" : ""
+  }`;
+  from.classList.toggle("stale", kept.stale);
+}
+
+// The earlier runs a view can lay under its newest.
+function offer(view, source) {
+  const select = part(view, "compare");
+  if (!select) return null;
+  const was = select.value;
+  const others = runs.filter((run) => run.id !== source.id && feeds(run, view));
+  select.replaceChildren(
+    new Option("nothing", ""),
+    ...others.map((run) => new Option(`${run.name}, ${when(run.at)}${run.stale ? " (stale)" : ""}`, String(run.id))),
+  );
+  select.value = others.some((run) => String(run.id) === was) ? was : "";
+  select.closest("label").hidden = others.length === 0;
+  return select.value === "" ? null : Number(select.value);
+}
+
+async function reportOf(id) {
+  if (!reports.has(id)) {
+    reports.set(id, await request(`/api/sim/report?project=${encodeURIComponent(project)}&id=${id}`));
+  }
+  return reports.get(id);
+}
+
+// The samples of a transient: their rate, and each trace by name.
+function waves(table) {
+  const time = numbers(table.columns[0]);
+  const rate = (time.length - 1) / (time[time.length - 1] - time[0]);
+  return {
+    time,
+    rate,
+    traces: table.columns.slice(1).map((trace) => ({ name: trace.name, unit: trace.unit, values: numbers(trace) })),
+  };
+}
+
+const VIEWS = {
+  scope(kept, other) {
+    const sets = variants(kept.report, "waveforms");
+    const first = waves(sets[0].table);
+    const traces = first.traces.map((trace, n) => ({
+      name: sets.length > 1 && n === 1 ? `${trace.name}, ${sets[0].at}` : trace.name,
+      unit: trace.unit,
+      x: first.time,
+      y: trace.values,
+      colour: TRACE_COLOURS[n % TRACE_COLOURS.length],
+    }));
+    // The other settings of a sweep: the output at each.
+    sets.slice(1).forEach((set, n) => {
+      const more = waves(set.table);
+      traces.push({
+        name: `${more.traces[1].name}, ${set.at}`,
+        unit: more.traces[1].unit,
+        x: more.time,
+        y: more.traces[1].values,
+        colour: TRACE_COLOURS[(first.traces.length + n) % TRACE_COLOURS.length],
+      });
+    });
+    if (other) {
+      const earlier = waves(variants(other.report, "waveforms")[0].table);
+      traces.push({
+        name: `${earlier.traces[1].name}, ${other.report.name} ${when(other.at)}`,
+        unit: earlier.traces[1].unit,
+        x: earlier.time,
+        y: earlier.traces[1].values,
+        colour: TRACE_COLOURS[1],
+        dashed: true,
+      });
+    }
+    plots.scope.set(traces);
+    drawn.scope = { traces };
+    part("scope", "figures").textContent = traces
+      .filter((trace) => !trace.dashed)
+      .map((trace) => {
+        const [, , , , acRms, peak, crest] = dsp.level_of(trace.y);
+        return `${trace.name}: ${dsp.eng(acRms, trace.unit)} rms, ${dsp.eng(peak, trace.unit)} peak, crest ${crest.toFixed(2)}`;
+      })
+      .join(" · ");
+  },
+
+  response(kept, other) {
+    const gain = [];
+    const phase = [];
+    const add = (set, label, n, dashed) => {
+      const x = numbers(column(set.table, "frequency"));
+      const colour = TRACE_COLOURS[n % TRACE_COLOURS.length];
+      const decibels = numbers(column(set.table, "gain"));
+      gain.push({ name: label, x, y: decibels, colour, dashed });
+      // The phase as one line, through its value where the gain is
+      // largest: a sweep gives it wrapped at half a turn.
+      const largest = decibels.indexOf(Math.max(...decibels));
+      const turned = dsp.phase_as_a_line(numbers(column(set.table, "phase")), largest);
+      phase.push({ name: label, x, y: turned, colour, dashed });
+    };
+    variants(kept.report, "response").forEach((set, n) => add(set, set.at || "gain", n, false));
+    if (other) {
+      add(variants(other.report, "response")[0], `${other.report.name} ${when(other.at)}`, 0, true);
+    }
+    plots.response.set(gain);
+    plots.phase.set(phase);
+    drawn.response = { gain, phase };
+    part("response", "figures").textContent = gain
+      .filter((trace) => !trace.dashed)
+      .map((trace) => {
+        const [peak, at, low, high] = dsp.band(trace.x, trace.y, 3);
+        const corners = [low, high].filter(Number.isFinite).map((f) => dsp.eng(f, "Hz"));
+        const within =
+          corners.length === 0
+            ? "no −3 dB point in the sweep"
+            : `−3 dB at ${corners.join(" and ")}`;
+        const name = trace.name === "gain" ? "" : `${trace.name}: `;
+        return `${name}${signed(peak, "dB")} at ${dsp.eng(at, "Hz")}, ${within}`;
+      })
+      .join(" · ");
+  },
+
+  spectrum(kept, other) {
+    const window = part("spectrum", "window").value;
+    const unit = part("spectrum", "unit").value;
+    const of = (report) => {
+      const set = variants(report, "waveforms")[0];
+      const found = waves(set.table);
+      const output = found.traces[1];
+      const spectrum = dsp.spectrum(output.values, found.rate, window, 0);
+      // Without the mean, which a logarithmic axis has no place for.
+      return {
+        found,
+        output,
+        at: set.at,
+        spectrum,
+        x: spectrum.frequencies().subarray(1),
+        y: spectrum.levels(unit).subarray(1),
+      };
+    };
+    const mine = of(kept.report);
+    const traces = [{ name: mine.output.name, x: mine.x, y: mine.y, colour: TRACE_COLOURS[1] }];
+    if (other) {
+      const theirs = of(other.report);
+      traces.unshift({
+        name: `${other.report.name} ${when(other.at)}`,
+        x: theirs.x,
+        y: theirs.y,
+        colour: TRACE_COLOURS[0],
+        dashed: true,
+      });
+      theirs.spectrum.free();
+    }
+    plots.spectrum.axes.y.unit = unit;
+    // The harmonics of the tone the run drove the circuit with, marked
+    // and measured as the backend measures them.
+    const marks = [];
+    let figures = "";
+    const tone = kept.sine ? dsp.measure(mine.output.values, mine.found.rate, kept.sine.frequency, 9) : null;
+    if (tone) {
+      const f = kept.sine.frequency;
+      marks.push({ x: f, label: "1" });
+      const levels = tone.levels();
+      tone.harmonics.forEach((_, n) => marks.push({ x: f * (n + 2), label: String(n + 2) }));
+      figures =
+        `${dsp.eng(f, "Hz")}: ${dsp.eng(tone.fundamental, mine.output.unit)} peak, ` +
+        `${signed(dsp.level_of_tone(tone.fundamental, unit), unit)} · ` +
+        `THD ${percent(tone.thd)} · THD+N ${percent(tone.thd_and_noise)} · ` +
+        `even ${percent(tone.even)} · odd ${percent(tone.odd)} · ` +
+        Array.from(levels.slice(0, 4), (level, n) => `H${n + 2} ${signed(level, "dB")}`).join(", ");
+      tone.free();
+    } else {
+      const [at, amplitude] = mine.spectrum.peak();
+      figures = `largest at ${dsp.eng(at, "Hz")}: ${signed(dsp.level_of_tone(amplitude, unit), unit)}`;
+    }
+    drawn.spectrum?.spectrum.free();
+    drawn.spectrum = { traces, unit, spectrum: mine.spectrum };
+    plots.spectrum.set(traces, marks);
+    part("spectrum", "figures").textContent = figures;
+    return mine.at ? `, ${mine.at}` : "";
+  },
+
+  distortion(kept, other) {
+    const of = (report) => {
+      const table = variants(report, "distortion")[0].table;
+      const frequency = numbers(column(table, "frequency"));
+      // Against whichever was swept.
+      const swept = frequency.some((value) => value !== frequency[0]) ? "frequency" : "input";
+      return { table, swept, x: numbers(column(table, swept)) };
+    };
+    const mine = of(kept.report);
+    const traces = [
+      { name: "THD", key: "thd", colour: TRACE_COLOURS[0] },
+      { name: "even", key: "even", colour: TRACE_COLOURS[1] },
+      { name: "odd", key: "odd", colour: TRACE_COLOURS[2] },
+    ].map((trace) => ({ ...trace, x: mine.x, y: numbers(column(mine.table, trace.key)) }));
+    if (other) {
+      const theirs = of(other.report);
+      if (theirs.swept === mine.swept) {
+        traces.push({
+          name: `THD, ${other.report.name} ${when(other.at)}`,
+          x: theirs.x,
+          y: numbers(column(theirs.table, "thd")),
+          colour: TRACE_COLOURS[0],
+          dashed: true,
+        });
+      }
+    }
+    plots.distortion.axes.x.unit = mine.swept === "frequency" ? "Hz" : "V";
+    plots.distortion.axes.x.label = mine.swept === "frequency" ? "Hz" : "V in, peak";
+    plots.distortion.set(traces);
+    drawn.distortion = { traces, table: mine.table, swept: mine.swept, x: mine.x };
+    const thd = traces[0].y;
+    const worst = thd.indexOf(Math.max(...thd));
+    const unit = mine.swept === "frequency" ? "Hz" : "V";
+    part("distortion", "figures").textContent =
+      `most at ${dsp.eng(mine.x[worst], unit)}: ${percent(thd[worst] / 100)} · ` +
+      `least ${percent(Math.min(...thd) / 100)}`;
+    return `, against ${mine.swept === "frequency" ? "frequency" : "level"}`;
+  },
+
+  spectrogram(kept) {
+    const set = variants(kept.report, "waveforms")[0];
+    const found = waves(set.table);
+    const output = found.traces[1];
+    const block = Math.min(Number(part("spectrogram", "block").value), 2 ** Math.floor(Math.log2(output.values.length)));
+    const gram = dsp.spectrogram(output.values, found.rate, block, Math.max(1, block / 4), "hann");
+    const levels = gram.levels("dBV");
+    let loudest = -Infinity;
+    for (const level of levels) if (level > loudest) loudest = level;
+    // Under the loudest by so much is black.
+    const floor = 100;
+    const under = Float64Array.from(levels, (level) => Math.min(0, level - loudest));
+    drawn.spectrogram?.gram.free();
+    drawn.spectrogram = { gram };
+    plots.spectrogram.set({
+      columns: gram.columns,
+      bins: gram.bins,
+      start: gram.start,
+      step: gram.step,
+      bin: gram.bin,
+      levels: under,
+      floor,
+      top: Math.min(found.rate / 2, 20_000),
+    });
+    part("spectrogram", "figures").textContent =
+      gram.columns === 0
+        ? "the run is shorter than one block"
+        : `${output.name}: ${gram.columns} blocks of ${block} samples, ${dsp.eng(gram.bin, "Hz")} a bin; loudest ${signed(loudest, "dBV")}, black ${floor} dB under it`;
+    return set.at ? `, ${set.at}` : "";
+  },
+};
+
+// What each cursor reads out.
+function readouts() {
+  plots.scope.onCursor = (cursor) => {
+    const out = part("scope", "readout");
+    if (!cursor || !drawn.scope) return void (out.textContent = "");
+    out.textContent = [
+      dsp.eng(cursor.x, "s"),
+      ...drawn.scope.traces.map((trace) => {
+        const value = between(trace.x, trace.y, cursor.x);
+        return value === null ? null : `${trace.name} ${dsp.eng(value, trace.unit)}`;
+      }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  };
+  const response = (cursor) => {
+    const out = part("response", "readout");
+    if (!cursor || !drawn.response) return void (out.textContent = "");
+    out.textContent = [
+      dsp.eng(cursor.x, "Hz"),
+      ...drawn.response.gain.map((trace, n) => {
+        const gain = dsp.at(trace.x, trace.y, cursor.x);
+        const turn = drawn.response.phase[n];
+        const phase = dsp.at(turn.x, turn.y, cursor.x);
+        const delay = dsp.at(turn.x, dsp.group_delay(turn.x, turn.y), cursor.x);
+        const name = trace.name === "gain" ? "" : `${trace.name}: `;
+        return `${name}${signed(gain, "dB")}, ${phase.toFixed(1)}°, delay ${dsp.eng(delay, "s")}`;
+      }),
+    ].join(" · ");
+  };
+  // One cursor for the gain and the phase.
+  plots.response.onCursor = (cursor) => {
+    if (plots.phase.cursor?.x !== cursor?.x) plots.phase.setCursor(cursor?.x ?? null);
+    response(cursor);
+  };
+  plots.phase.onCursor = (cursor) => {
+    if (plots.response.cursor?.x !== cursor?.x) plots.response.setCursor(cursor?.x ?? null);
+  };
+  plots.response.onView = (view) => {
+    plots.phase.view = view ? { x: view.x, y: plots.phase.fit(view.x) } : null;
+    plots.phase.draw();
+  };
+  plots.spectrum.onCursor = (cursor) => {
+    const out = part("spectrum", "readout");
+    if (!cursor || !drawn.spectrum) return void (out.textContent = "");
+    const { spectrum, unit } = drawn.spectrum;
+    // The bin under the cursor, not a point between two.
+    out.textContent = `${dsp.eng(spectrum.bin_at(cursor.x), "Hz")} · ${signed(
+      dsp.level_of_tone(spectrum.at(cursor.x), unit),
+      unit,
+    )}`;
+  };
+  plots.distortion.onCursor = (cursor) => {
+    const out = part("distortion", "readout");
+    if (!cursor || !drawn.distortion) return void (out.textContent = "");
+    const { table, swept, x } = drawn.distortion;
+    // The step nearest the cursor, on the logarithmic axis.
+    let row = 0;
+    for (let n = 1; n < x.length; n += 1) {
+      if (Math.abs(Math.log(x[n] / cursor.x)) < Math.abs(Math.log(x[row] / cursor.x))) row = n;
+    }
+    const of = (name) => column(table, name).values[row];
+    out.textContent =
+      `${dsp.eng(x[row], swept === "frequency" ? "Hz" : "V")} in: ` +
+      `${dsp.eng(of("output"), column(table, "output").unit)} out · THD ${percent(of("thd") / 100)} · ` +
+      `even ${percent(of("even") / 100)} · odd ${percent(of("odd") / 100)} · ` +
+      `H2 ${signed(of("second"), "dB")}, H3 ${signed(of("third"), "dB")}`;
+  };
+  plots.spectrogram.onCursor = (cursor) => {
+    const out = part("spectrogram", "readout");
+    if (!cursor || !drawn.spectrogram) return void (out.textContent = "");
+    const amplitude = drawn.spectrogram.gram.at(cursor.time, cursor.frequency);
+    out.textContent = `${dsp.eng(cursor.time, "s")} · ${dsp.eng(cursor.frequency, "Hz")} · ${signed(
+      dsp.level_of_tone(amplitude, "dBV"),
+      "dBV",
+    )}`;
+  };
+}
+
+// Whether a run has what a view draws.
+const feeds = (run, view) =>
+  run.tables.some((name) => name === NEEDS[view] || name.startsWith(`${NEEDS[view]} with `));
+
+// The view a run is first looked at in: what it was run for.
+const firstView = (run) =>
+  ["distortion", "response", "scope"].find((view) => feeds(run, view)) ?? null;
+
+// What a run holds, whatever it is called: two runs of one shape are
+// looked at the same way.
+const shape = (run) => [...new Set(run.tables.map((name) => name.split(" with ")[0]))].sort().join();
+
+// The views that have a run to draw, each with the newest run that feeds
+// it, in the order they always stand in.
+function available() {
+  return Object.keys(NEEDS)
+    .map((view) => ({ view, run: runs.find((run) => feeds(run, view)) }))
+    .filter((entry) => entry.run !== undefined);
+}
+
+// Tabs when the pane is short, every view under the last when it is
+// tall enough for them.
+function layout(views) {
+  const height = root.getBoundingClientRect().height;
+  const stacked = views.length > 1 && height >= 150 + 250 * views.length;
+  root.classList.toggle("stacked", stacked);
+  const newest = runs[0] ? firstView(runs[0]) : null;
+  const active = [chosen, newest, views[0]?.view].find((view) =>
+    views.some((entry) => entry.view === view),
+  );
+  tabs.hidden = stacked || views.length < 2;
+  tabs.replaceChildren(
+    ...views.map(({ view }) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = TITLES[view];
+      button.dataset.tab = view;
+      button.setAttribute("aria-pressed", String(view === active));
+      button.addEventListener("click", () => {
+        chosen = view;
+        draw();
+      });
+      return button;
+    }),
+  );
+  for (const view of Object.keys(NEEDS)) {
+    const shown = views.some((entry) => entry.view === view) && (stacked || view === active);
+    section(view).hidden = !shown;
+  }
+  return views.filter(({ view }) => stacked || view === active);
+}
+
+async function draw() {
+  const mine = ++asked;
+  const views = dsp ? available() : [];
+  const shown = layout(views);
+  for (const { view, run } of shown) {
+    const kept = await reportOf(run.id);
+    const against = offer(view, run);
+    const other = against === null ? null : await reportOf(against);
+    if (mine !== asked) return;
+    // What the list says of staleness is newer than a report held.
+    kept.stale = run.stale;
+    try {
+      const extra = VIEWS[view](kept, other) ?? "";
+      fromLine(view, kept, extra);
+    } catch (error) {
+      // A view that cannot be drawn says why and leaves the others be.
+      part(view, "figures").textContent = `This cannot be drawn: ${error.message}`;
+      console.error(error);
+    }
+  }
 }
 
 function line(text, kind) {
@@ -39,17 +521,17 @@ function line(text, kind) {
   return item;
 }
 
-function show(report) {
+// What the newest run said, and what the probes read at rest.
+function say(kept) {
   lines.replaceChildren();
   probes.replaceChildren();
   probes.hidden = true;
+  const report = kept?.report;
   if (!report) {
-    run.textContent = "";
-    state.textContent = project === null ? "" : "Nothing has run yet. Try `daudio sim run op`.";
+    runLine.textContent = "";
     return;
   }
-  state.textContent = "";
-  run.textContent = `${report.name}: ${PHRASES[report.kind] ?? report.kind}${
+  runLine.textContent = `${report.name}: ${PHRASES[report.kind] ?? report.kind}${
     report.cached ? " (kept from an earlier run)" : ""
   }`;
   lines.replaceChildren(
@@ -57,9 +539,8 @@ function show(report) {
     ...(report.warnings ?? []).map((warning) => line(warning.message, "warning")),
     ...(report.notes ?? []).map((note) => line(note, "note")),
   );
-  // What each probe read, where the run was one that reads them at rest.
   const table = report.tables.find((candidate) => candidate.name === "probes");
-  if (!table) return;
+  if (!table || !dsp) return;
   const caption = document.createElement("caption");
   caption.textContent = "Probes";
   probes.append(caption);
@@ -70,8 +551,8 @@ function show(report) {
     th.textContent = name;
     const td = document.createElement("td");
     td.textContent = table.columns
-      .map((column) => eng(column.values[row], column.unit))
-      .filter((text) => text !== "")
+      .filter((candidate) => Number.isFinite(candidate.values[row]))
+      .map((candidate) => dsp.eng(candidate.values[row], candidate.unit))
       .join(", ");
     tr.append(th, td);
     probes.append(tr);
@@ -83,30 +564,78 @@ async function load() {
   const mine = ++asked;
   projectName.textContent = project ?? "No project selected";
   projectName.classList.toggle("none", project === null);
+  reports.clear();
   if (project === null) {
-    show(null);
+    runs = [];
+    say(null);
+    layout([]);
+    state.textContent = "";
     return;
   }
   try {
-    const answer = await request(`/api/sim/last?project=${encodeURIComponent(project)}`);
-    if (mine === asked) show(answer.report);
+    const answer = await request(`/api/sim/runs?project=${encodeURIComponent(project)}`);
+    if (mine !== asked) return;
+    // A run of another kind than the last takes the pane to its own
+    // view; the same analysis run again leaves the view chosen.
+    const [newest, last] = [answer.runs[0], runs[0]];
+    if (newest && last && newest.id !== last.id && shape(newest) !== shape(last)) chosen = null;
+    runs = answer.runs;
+    state.textContent = runs.length === 0 ? "Nothing has run yet. Try `daudio sim run op`." : unbuilt;
+    say(runs.length === 0 ? null : await reportOf(runs[0].id));
+    if (mine !== asked) return;
+    await draw();
   } catch (error) {
-    if (mine === asked) {
-      show(null);
-      state.textContent = error.message;
-    }
+    if (mine !== asked) return;
+    runs = [];
+    say(null);
+    layout([]);
+    state.textContent = error.message;
   }
 }
 
-if (!hasToken()) {
-  state.textContent = "Opened without a token. Run `daudio up`.";
-} else {
+async function start() {
+  if (!hasToken()) {
+    state.textContent = "Opened without a token. Run `daudio up`.";
+    return;
+  }
+  try {
+    const module = await import("./pkg/daudio_dsp_wasm.js");
+    await module.default();
+    dsp = module;
+  } catch {
+    // What the runs said is still shown; nothing is drawn or measured.
+    unbuilt = "The analysis code is not built, so nothing is drawn: run tools/build-web.sh in the source tree, then reload.";
+    state.textContent = unbuilt;
+  }
+  if (dsp) readouts();
+  for (const view of Object.keys(NEEDS)) {
+    for (const select of section(view).querySelectorAll("select")) {
+      select.addEventListener("change", () => draw());
+    }
+  }
+  // Taller or shorter may mean stacked or tabbed: other views to draw.
+  let stacked = false;
+  new ResizeObserver(() => {
+    layout(dsp ? available() : []);
+    if (root.classList.contains("stacked") !== stacked) {
+      stacked = !stacked;
+      draw();
+    }
+  }).observe(root);
+  // For looking in from outside: a test, or the console.
+  window.daudioAnalysis = { plots, drawn, dsp };
   events(
     (event) => {
       if (event.type === "hello" || event.type === "project.selected") {
-        project = event.data.project ?? null;
+        const next = event.data.project ?? null;
+        if (next !== project) chosen = null;
+        project = next;
         load();
-      } else if (event.type === "results.changed" && event.data.project === project) {
+      } else if (
+        (event.type === "results.changed" || event.type === "circuit.changed") &&
+        event.data.project === project
+      ) {
+        // A new run, or a change that makes the ones shown stale.
         load();
       }
     },
@@ -115,3 +644,5 @@ if (!hasToken()) {
     },
   );
 }
+
+start();

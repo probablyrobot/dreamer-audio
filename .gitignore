@@ -1,2 +1,4 @@
 /target
 .DS_Store
+# Built by tools/build-web.sh.
+/web/pkg

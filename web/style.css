@@ -357,7 +357,118 @@ body.pane {
   display: none;
 }
 
-/* The analysis pane: what the last run said. */
+/* The analysis pane: views of what the runs found, then what the last
+   one said. */
+.analysis-pane {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding-bottom: 0.6rem;
+}
+
+.analysis-pane .run {
+  margin: 0.5rem 0 0;
+  color: var(--faint);
+}
+
+.analysis-pane .tabs {
+  display: flex;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+}
+
+.analysis-pane .tabs[hidden] {
+  display: none;
+}
+
+.analysis-pane .tabs button {
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--faint);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.analysis-pane .tabs button[aria-pressed="true"] {
+  border-color: var(--mark);
+  color: var(--ink);
+}
+
+.analysis-pane .view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 14rem;
+  min-height: 13rem;
+  margin-top: 0.6rem;
+}
+
+.analysis-pane .view[hidden] {
+  display: none;
+}
+
+.analysis-pane .view-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.8rem;
+  color: var(--faint);
+}
+
+.analysis-pane .view-top h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.analysis-pane .view-top .from {
+  flex: 1 1 auto;
+}
+
+.analysis-pane .view-top .from.stale {
+  color: var(--changed);
+}
+
+.analysis-pane .view-top label[hidden] {
+  display: none;
+}
+
+.analysis-pane select {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+}
+
+.analysis-pane canvas {
+  display: block;
+  flex: 3 1 6rem;
+  width: 100%;
+  min-height: 6rem;
+  margin-top: 0.3rem;
+  cursor: crosshair;
+}
+
+.analysis-pane canvas.lesser {
+  flex: 1 1 4rem;
+  min-height: 4rem;
+}
+
+.analysis-pane .readout,
+.analysis-pane .figures {
+  min-height: 1.45em;
+  margin: 0.15rem 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-pane .figures {
+  color: var(--faint);
+}
+
 .report {
   margin: 0.6rem 0 0;
   padding: 0;
