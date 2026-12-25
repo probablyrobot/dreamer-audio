@@ -496,7 +496,10 @@ fn git_diff_shows_the_database_as_text() {
     let before = fs::read(root.join("bench.sqlite")).unwrap();
     let dump = home.projects(&["dump"]).unwrap();
     assert!(
-        dump.starts_with("-- dreamer-audio database, schema 3"),
+        dump.starts_with(&format!(
+            "-- dreamer-audio database, schema {}\n",
+            daudio_server::db::Database::SCHEMA
+        )),
         "{dump}"
     );
     assert_eq!(fs::read(root.join("bench.sqlite")).unwrap(), before);

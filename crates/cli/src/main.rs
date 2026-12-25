@@ -7,6 +7,7 @@ mod mcp;
 mod models;
 mod parts;
 mod projects;
+mod refs;
 mod settings;
 mod sim;
 mod up;
@@ -112,6 +113,16 @@ enum Command {
         json: bool,
         #[command(subcommand)]
         command: parts::PartsCommand,
+    },
+    /// References: where a part's ratings, a model or a circuit came
+    /// from, recorded with what was fetched.
+    Ref {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        whose: refs::Whose,
+        #[command(subcommand)]
+        command: refs::RefCommand,
     },
     /// Say what is missing on this machine, each with the command that
     /// fixes it. Exits 1 when something needed is missing.
@@ -224,6 +235,11 @@ fn main() -> ExitCode {
                 json,
                 command,
             } => parts::run(command, place.projects(), json).await,
+            Command::Ref {
+                place,
+                whose,
+                command,
+            } => refs::run(command, whose, place.projects()).await,
             Command::Mcp { place } => {
                 // Started in a projects repository, it serves that one.
                 let here = match &place.projects {

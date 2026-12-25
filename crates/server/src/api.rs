@@ -45,6 +45,9 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/parts/add", post(parts_add))
         .route("/api/parts/edit", post(parts_edit))
         .route("/api/parts/remove", post(parts_remove))
+        .route("/api/refs", get(refs_linked))
+        .route("/api/refs/add", post(refs_add))
+        .route("/api/refs/remove", post(refs_remove))
         .route("/api/search", get(search))
         .route("/api/symbols", get(symbols))
         .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
@@ -555,6 +558,90 @@ async fn models_remove(
     let mut database = shared.database.lock().expect("database lock");
     let removed = crate::models::remove(&mut database, shared.store.repository(), &body.name)
         .map_err(|error| import_error(&error))?;
+    Ok(Json(json!({ "removed": removed })))
+}
+
+fn ref_error(error: &crate::refs::RefError) -> Response {
+    use crate::refs::RefError;
+    let status = match error {
+        RefError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        RefError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    refuse(status, error.code(), &error.to_string())
+}
+
+/// What there is to read about a project: its own references, and for
+/// each component with a part, the part's datasheet and references.
+async fn refs_linked(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, circuit) = read_circuit(&shared, of.project)?;
+    let own = crate::refs::of_project(&shared.store.directory(&project))
+        .map_err(|error| ref_error(&error))?;
+    let (catalogue, library, notes) = {
+        let database = shared.database.lock().expect("database lock");
+        let catalogue = crate::parts::all(&database).map_err(|error| part_error(&error))?;
+        let (library, notes) =
+            crate::refs::library(&database).map_err(|error| ref_error(&error))?;
+        (catalogue, library, notes)
+    };
+    let linked = match &circuit {
+        Ok(circuit) => crate::refs::linked(&catalogue, &library, &own, circuit),
+        Err(_) => crate::refs::Linked {
+            project: own.references,
+            ..crate::refs::Linked::default()
+        },
+    };
+    Ok(Json(json!({
+        "project": project,
+        "references": linked.project,
+        "components": linked.components,
+        "notes": notes,
+    })))
+}
+
+/// Records a reference about a part. A project's own are written in its
+/// folder by whoever records them, and the tree's watcher says so.
+async fn refs_add(
+    State(shared): State<Arc<Shared>>,
+    Json(new): Json<crate::refs::New>,
+) -> Result<Json<Value>, Response> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let added = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::refs::add_to_library(&mut database, shared.store.repository(), &new, &today)
+            .map_err(|error| ref_error(&error))?
+    };
+    shared.emit(Event::RefsChanged { project: None });
+    shared.emit(Event::PartsChanged);
+    Ok(Json(json!(added)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RefId {
+    id: String,
+    #[serde(default)]
+    part: Option<String>,
+}
+
+/// Takes a reference about a part out; its record goes to the trash.
+async fn refs_remove(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<RefId>,
+) -> Result<Json<Value>, Response> {
+    let removed = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::refs::remove_from_library(
+            &mut database,
+            shared.store.repository(),
+            &body.id,
+            body.part.as_deref(),
+        )
+        .map_err(|error| ref_error(&error))?
+    };
+    shared.emit(Event::RefsChanged { project: None });
     Ok(Json(json!({ "removed": removed })))
 }
 

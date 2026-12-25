@@ -26,6 +26,11 @@ const drawn = new Map();
 const laid = new Map();
 // What the last run at rest found, or null.
 let results = null;
+// What there is to read about each component's part: its datasheet and
+// its references, by component.
+let reading = {};
+// The key the panel describes, if it describes one.
+let shown = null;
 let view = { x: 0, y: 0, w: 100, h: 100 };
 // Whether the user has moved the view since it was last fitted.
 let moved = false;
@@ -177,6 +182,42 @@ async function load(announce) {
   describe(pinned);
 }
 
+// Asks what there is to read about the parts of the project's circuit.
+async function loadReading() {
+  const of = project;
+  let answer = null;
+  if (of !== null) {
+    try {
+      answer = await request(`/api/refs?project=${encodeURIComponent(of)}`);
+    } catch {
+      // The panel only goes without its links.
+    }
+  }
+  if (of !== project) return;
+  reading = answer?.components ?? {};
+  // Whatever the panel shows, pinned or only pointed at, is shown again.
+  describe(shown);
+}
+
+// The rows of a component's part: its datasheet, and whatever else is
+// recorded for it.
+function readingRows(reference) {
+  const of = reading[reference];
+  if (!of) return [];
+  const host = (address) => {
+    try {
+      return new URL(address).host;
+    } catch {
+      return address;
+    }
+  };
+  const others = of.references.filter((one) => one.address !== of.datasheet);
+  return [
+    ["datasheet", of.datasheet ? { href: of.datasheet, text: host(of.datasheet) } : undefined],
+    ...others.map((one) => [one.what, { href: one.address, text: one.title }]),
+  ];
+}
+
 // A number as an engineer writes it: 4.50 V, 1.20 mW.
 function eng(value, unit) {
   if (!Number.isFinite(value)) return undefined;
@@ -196,7 +237,19 @@ function rows(pairs) {
       const dt = document.createElement("dt");
       dt.textContent = term;
       const dd = document.createElement("dd");
-      dd.textContent = value;
+      // A value with an address is a link to it. Only the web's: the
+      // backend takes no other, and neither does the page.
+      if (typeof value === "object" && /^https?:\/\//.test(value.href)) {
+        const link = document.createElement("a");
+        link.href = value.href;
+        link.textContent = value.text;
+        link.title = value.href;
+        link.target = "_blank";
+        link.rel = "noreferrer noopener";
+        dd.append(link);
+      } else {
+        dd.textContent = typeof value === "object" ? value.text : value;
+      }
       return [dt, dd];
     }),
   );
@@ -206,6 +259,7 @@ function rows(pairs) {
 // What is known about a component or, where a run measured it, a net, for
 // the panel.
 function describe(key) {
+  shown = key ?? null;
   for (const node of sceneGroup.querySelectorAll(".selected")) node.classList.remove("selected");
   const old = results?.stale ? " (stale)" : "";
   if (key?.startsWith("reading:net:")) {
@@ -239,6 +293,7 @@ function describe(key) {
     ["value", component.value],
     ["model", component.model],
     ["part", component.part],
+    ...readingRows(reference),
     ["stage", stage?.name],
     [control?.name, control === undefined ? undefined : String(control.setting)],
     ...Object.entries(component.pins).map(([pin, net]) => {
@@ -373,11 +428,16 @@ if (!hasToken()) {
         const next = event.data.project ?? null;
         if (next !== project || event.type === "hello") {
           project = next;
+          reading = {};
           clear("");
           load(false);
+          loadReading();
         }
       } else if (event.type === "circuit.changed" && event.data.project === project) {
         load(true);
+        loadReading();
+      } else if (event.type === "parts.changed" || event.type === "refs.changed") {
+        loadReading();
       } else if (event.type === "results.changed" && event.data.project === project) {
         load(false);
       } else if (event.type === "circuit.show") {

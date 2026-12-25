@@ -179,7 +179,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         assert_eq!(
             names,
             [
-                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_picture", "sim_netlist", "sim_list", "sim_run", "sim_set", "sim_remove", "models_list", "models_show", "models_import", "models_jfet", "models_remove", "parts_search", "parts_show", "parts_add", "parts_edit", "parts_remove", "circuit_kinds",
+                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_picture", "sim_netlist", "sim_list", "sim_run", "sim_set", "sim_remove", "models_list", "models_show", "models_import", "models_jfet", "models_remove", "parts_search", "parts_show", "parts_add", "parts_edit", "parts_remove", "ref_add", "ref_list", "ref_show", "ref_remove", "circuit_kinds",
                 "circuit_edit", "circuit_undo", "circuit_redo", "circuit_show"
             ]
         );

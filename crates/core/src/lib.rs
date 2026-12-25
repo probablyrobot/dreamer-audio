@@ -8,6 +8,7 @@ pub mod models;
 pub mod netlist;
 pub mod parts;
 mod project;
+pub mod reference;
 pub mod results;
 pub mod scene;
 mod server_info;

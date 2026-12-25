@@ -1,0 +1,14 @@
+SMALL-SIGNAL NPN TRANSISTOR, HIGH GAIN, LOW NOISE
+A stand-in for a datasheet's first page, written for dreamer-audio's tests.
+
+ABSOLUTE MAXIMUM RATINGS
+  Collector-emitter voltage   VCEO   30 V
+  Collector-base voltage      VCBO   35 V
+  Collector current           IC     50 mA
+  Total dissipation, 25 C     PD     625 mW
+
+CHARACTERISTICS
+  DC current gain, IC = 100 uA, VCE = 5 V   hFE   300 min, 900 max
+
+PACKAGE
+  TO-92, flat side facing, leads down: emitter, base, collector

@@ -19,6 +19,7 @@ use crate::circuit;
 use crate::models;
 use crate::parts;
 use crate::projects::{Backend, backend, without_status};
+use crate::refs;
 use crate::sim;
 
 type Failure = Box<dyn std::error::Error>;
@@ -44,7 +45,7 @@ pub fn tools() -> Value {
         "properties": { "project": project },
         "additionalProperties": false,
     });
-    json!([
+    let mut tools = json!([
         {
             "name": "projects_list",
             "description": "List the projects as a tree, and say which one is selected.",
@@ -264,6 +265,71 @@ pub fn tools() -> Value {
             },
         },
         {
+            "name": "circuit_kinds",
+            "description": "List the kinds of component there are, with their pins in order; \
+                pins in brackets are optional.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        },
+        {
+            "name": "circuit_edit",
+            "description": "Change a circuit with a list of operations, applied all or none \
+                and undone as one step. Answers with what each did and what the checks now \
+                find. An operation that cannot be carried out refuses the whole list and \
+                changes nothing. Send one stage, or one idea, as one list.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "ops": { "type": "array", "minItems": 1, "items": {
+                        "description": op["description"],
+                        "oneOf": op["oneOf"],
+                    } },
+                    "strict": { "type": "boolean", "description":
+                        "Also refuse a list that would add a problem to the circuit." },
+                },
+                "required": ["ops"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "circuit_undo",
+            "description": "Take back the last change made to a circuit. Needs the running window.",
+            "inputSchema": only_project,
+        },
+        {
+            "name": "circuit_redo",
+            "description": "Make again the change last taken back.",
+            "inputSchema": only_project,
+        },
+        {
+            "name": "circuit_show",
+            "description": "Bring a component, stage, net, port or probe of the selected \
+                project into view on the user's canvas, lit for a moment. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "target": { "type": "string", "description":
+                    "A reference (Q3), a stage's id or name, or the name of a net, port or probe." } },
+                "required": ["target"],
+                "additionalProperties": false,
+            },
+        },
+    ]);
+    // In two lists: one is more than the macro that makes them will nest.
+    if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), catalogue_tools()) {
+        let at = all
+            .iter()
+            .position(|tool| tool["name"] == "circuit_kinds")
+            .unwrap_or(all.len());
+        all.splice(at..at, more);
+    }
+    tools
+}
+
+/// The tools of the parts catalogue and its references.
+fn catalogue_tools() -> Value {
+    let project = json!({ "type": "string", "description": PROJECT });
+    json!([
+        {
             "name": "parts_search",
             "description": format!("Find real parts in the catalogue: by words, by kind, and \
                 by what their parameters are. {}", parts::ASKING),
@@ -380,54 +446,78 @@ pub fn tools() -> Value {
             },
         },
         {
-            "name": "circuit_kinds",
-            "description": "List the kinds of component there are, with their pins in order; \
-                pins in brackets are optional.",
-            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-        },
-        {
-            "name": "circuit_edit",
-            "description": "Change a circuit with a list of operations, applied all or none \
-                and undone as one step. Answers with what each did and what the checks now \
-                find. An operation that cannot be carried out refuses the whole list and \
-                changes nothing. Send one stage, or one idea, as one list.",
+            "name": "ref_add",
+            "description": format!("Record a reference: where a part's ratings, a model or a \
+                circuit came from. {}", refs::ABOUT),
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "address": { "type": "string", "description":
+                        "Where it was fetched from: https://..." },
+                    "what": { "type": "string",
+                        "enum": ["datasheet", "model", "schematic", "article"] },
+                    "title": { "type": "string", "description":
+                        "What the page or the file calls itself." },
+                    "taken": { "type": "string", "description":
+                        "What was taken from it: \"ratings and pinout\"." },
+                    "part": { "type": "string", "description":
+                        "The id of the part it is about: it is then the catalogue's." },
                     "project": project,
-                    "ops": { "type": "array", "minItems": 1, "items": {
-                        "description": op["description"],
-                        "oneOf": op["oneOf"],
-                    } },
-                    "strict": { "type": "boolean", "description":
-                        "Also refuse a list that would add a problem to the circuit." },
+                    "file": { "type": "string", "description":
+                        "The file that was fetched, to hash and to keep: its whole path, or \
+                         one from the projects repository." },
+                    "fetched": { "type": "string", "description":
+                        "The day it was fetched, if not today: 2027-01-31." },
                 },
-                "required": ["ops"],
+                "required": ["address", "what", "title"],
                 "additionalProperties": false,
             },
         },
         {
-            "name": "circuit_undo",
-            "description": "Take back the last change made to a circuit. Needs the running window.",
-            "inputSchema": only_project,
-        },
-        {
-            "name": "circuit_redo",
-            "description": "Make again the change last taken back.",
-            "inputSchema": only_project,
-        },
-        {
-            "name": "circuit_show",
-            "description": "Bring a component, stage, net, port or probe of the selected \
-                project into view on the user's canvas, lit for a moment. Needs the running window.",
+            "name": "ref_list",
+            "description": "List the references: a part's with `part`, or else the project's \
+                own and those of the parts its circuit uses, with the components that use each.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "target": { "type": "string", "description":
-                    "A reference (Q3), a stage's id or name, or the name of a net, port or probe." } },
-                "required": ["target"],
+                "properties": {
+                    "part": { "type": "string" },
+                    "project": project,
+                },
                 "additionalProperties": false,
             },
         },
+        {
+            "name": "ref_show",
+            "description": "Everything known of a reference, by the id ref_list gives: its \
+                address, the day it was fetched, its hash, what was taken from it, and its \
+                text if that is kept in the database or where its file is.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "part": { "type": "string" },
+                    "project": project,
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "ref_remove",
+            "description": "Take a reference out. Its record, and its file if nothing else \
+                keeps it, go to the projects repository's trash. A part's needs the backend.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "part": { "type": "string", "description":
+                        "Which part's, when the address is recorded for several." },
+                    "project": project,
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+            },
+        }
     ])
 }
 
@@ -741,6 +831,47 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             "parts_remove" => {
                 let id = arguments["id"].as_str().ok_or("`id` is missing")?;
                 parts::removed_text(&parts::remove(projects, id).await?)
+            }
+            "ref_add" => {
+                let project = project_of(arguments)?;
+                let mut rest = arguments.clone();
+                if let Some(fields) = rest.as_object_mut() {
+                    fields.remove("project");
+                }
+                let mut new: daudio_server::refs::New = serde_json::from_value(rest)
+                    .map_err(|error| format!("that is not a reference to record: {error}"))?;
+                if new.part.is_some() && project.is_some() {
+                    return Err(
+                        "give `part` or `project`, not both: a part's reference is the \
+                                catalogue's"
+                            .into(),
+                    );
+                }
+                // A file is named from the projects repository, or whole.
+                new.file = new.file.map(|file| projects.join(file));
+                let (project, added) = refs::add(projects, project.as_ref(), &new).await?;
+                refs::headed(project.as_ref(), &added.text())
+            }
+            "ref_list" => {
+                let project = project_of(arguments)?;
+                let listed =
+                    refs::listed(projects, project.as_ref(), arguments["part"].as_str()).await?;
+                refs::headed(listed.project.as_ref(), &listed.text())
+            }
+            "ref_show" => {
+                let project = project_of(arguments)?;
+                let id = arguments["id"].as_str().ok_or("`id` is missing")?;
+                let shown =
+                    refs::shown(projects, project.as_ref(), arguments["part"].as_str(), id).await?;
+                refs::headed(shown.project.as_ref(), &shown.text())
+            }
+            "ref_remove" => {
+                let project = project_of(arguments)?;
+                let id = arguments["id"].as_str().ok_or("`id` is missing")?;
+                let (project, removed) =
+                    refs::remove(projects, project.as_ref(), arguments["part"].as_str(), id)
+                        .await?;
+                refs::headed(project.as_ref(), &refs::removed_text(&removed))
             }
             "circuit_kinds" => circuit::kinds_text(),
             "circuit_edit" => {
