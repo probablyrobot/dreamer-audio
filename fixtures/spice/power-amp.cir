@@ -1,0 +1,207 @@
+* Hi-fi power amplifier: complementary differential inputs with cascodes,
+* buffered and cascoded voltage amplifier stage, triple emitter follower with
+* 14 pairs of output transistors, current limiting, +/-80 V rails. In the
+* style of the fully complementary designs of W. Marshall Leach and Douglas
+* Self; 55 transistors.
+* Nodes: in (driven by the test bench), spk (the 8 ohm load).
+* See README.md for sources.
+
+* --- Supply -----------------------------------------------------------------
+VPOS vpr 0 DC 80
+RPS1 vpr vpp 0.05
+CPS1 vpp 0 10000u
+VNEG vnr 0 DC -80
+RPS2 vnr vnn 0.05
+CPS2 vnn 0 10000u
+* Capacitance multipliers for the input and voltage amplifier stages
+RCM1 vpp cm1 1k
+CCM1 cm1 0 100u
+QCM1 vpp cm1 vpf QN_HV
+RCM2 vnn cm2 1k
+CCM2 cm2 0 100u
+QCM2 vnn cm2 vnf QP_HV
+* Cascode references
+RZ1 vpf zp 33k
+DZ1 0 zp D_Z12
+CZ1 zp 0 10u
+RZ2 vnf zn 33k
+DZ2 zn 0 D_Z12
+CZ2 zn 0 10u
+DZ3 cz1 vpf D_Z5
+RZ3 cz1 0 39k
+CZ3 cz1 vpf 1u
+DZ4 vnf cz2 D_Z5
+RZ4 cz2 0 39k
+CZ4 cz2 vnf 1u
+
+* --- Input ------------------------------------------------------------------
+RIN0 in 0 100k
+CIN1 in i1 4.7u
+RIN1 i1 inp 1k
+RIN2 inp 0 22k
+CIN2 inp 0 470p
+
+* --- NPN differential pair, cascodes, tail current source -------------------
+Q1 c1 inp e1 QN_SMALL
+Q2 c2 fbn e2 QN_SMALL
+RE1 e1 tn 100
+RE2 e2 tn 100
+Q3 ld1 zp c1 QN_HV
+Q4 ld2 zp c2 QN_HV
+RL1 vpf ld1 1.5k
+RL2 vpf ld2 1.5k
+Q5 tn cb5 ce5 QN_HV
+Q5B cb5 ce5 vnf QN_SMALL
+RT1 ce5 vnf 220
+RT2 0 cb5 39k
+
+* --- PNP differential pair, cascodes, tail current source -------------------
+Q6 c6 inp e6 QP_SMALL
+Q7 c7 fbn e7 QP_SMALL
+RE6 e6 tp 100
+RE7 e7 tp 100
+Q8 ld3 zn c6 QP_HV
+Q9 ld4 zn c7 QP_HV
+RL3 ld3 vnf 1.5k
+RL4 ld4 vnf 1.5k
+Q10 tp cb10 ce10 QP_HV
+Q10B cb10 ce10 vpf QP_SMALL
+RT3 vpf ce10 220
+RT4 cb10 0 39k
+
+* --- Voltage amplifier stage: followers, amplifiers, cascodes ---------------
+Q11 0 ld1 vb1 QP_HV
+R11 vpf vb1 1.5k
+Q13 vc1 vb1 ve13 QP_HV
+R13 vpf ve13 100
+Q15 vat cz1 vc1 QP_HV
+Q12 0 ld3 vb2 QN_HV
+R12 vb2 vnf 1.5k
+Q14 vc2 vb2 ve14 QN_HV
+R14 ve14 vnf 100
+Q16 vab cz2 vc2 QN_HV
+CM1 vat ld1 33p
+CM2 vab ld3 33p
+
+* --- Bias spreader ----------------------------------------------------------
+Q17 vat vbm vab QN_HV
+R17A vat vbm 4k
+R17B vbm vab 1k
+C17 vat vab 1u
+
+* --- Pre-drivers and drivers ------------------------------------------------
+Q18 vpp vat pd1 QN_HV
+Q19 vnn vab pd2 QP_HV
+R18 pd1 pd2 680
+Q20 vpp pd1 dr1 QN_DRIVER
+Q21 vnn pd2 dr2 QP_DRIVER
+R20 dr1 dr2 47
+C20 dr1 dr2 1u
+
+* --- Current limiting -------------------------------------------------------
+R22A en1 sn 220
+R22B sn out 1k
+Q22 pc1 sn out QN_SMALL
+D22 vat pc1 D_SIGNAL
+R23A ep1 sp 220
+R23B sp out 1k
+Q23 pc2 sp out QP_SMALL
+D23 pc2 vab D_SIGNAL
+
+* --- Output transistors -----------------------------------------------------
+QN1 vpp bn1 en1 QN_POWER
+RBN1 dr1 bn1 2.2
+REN1 en1 out 0.22
+QP1 vnn bp1 ep1 QP_POWER
+RBP1 dr2 bp1 2.2
+REP1 ep1 out 0.22
+QN2 vpp bn2 en2 QN_POWER
+RBN2 dr1 bn2 2.2
+REN2 en2 out 0.22
+QP2 vnn bp2 ep2 QP_POWER
+RBP2 dr2 bp2 2.2
+REP2 ep2 out 0.22
+QN3 vpp bn3 en3 QN_POWER
+RBN3 dr1 bn3 2.2
+REN3 en3 out 0.22
+QP3 vnn bp3 ep3 QP_POWER
+RBP3 dr2 bp3 2.2
+REP3 ep3 out 0.22
+QN4 vpp bn4 en4 QN_POWER
+RBN4 dr1 bn4 2.2
+REN4 en4 out 0.22
+QP4 vnn bp4 ep4 QP_POWER
+RBP4 dr2 bp4 2.2
+REP4 ep4 out 0.22
+QN5 vpp bn5 en5 QN_POWER
+RBN5 dr1 bn5 2.2
+REN5 en5 out 0.22
+QP5 vnn bp5 ep5 QP_POWER
+RBP5 dr2 bp5 2.2
+REP5 ep5 out 0.22
+QN6 vpp bn6 en6 QN_POWER
+RBN6 dr1 bn6 2.2
+REN6 en6 out 0.22
+QP6 vnn bp6 ep6 QP_POWER
+RBP6 dr2 bp6 2.2
+REP6 ep6 out 0.22
+QN7 vpp bn7 en7 QN_POWER
+RBN7 dr1 bn7 2.2
+REN7 en7 out 0.22
+QP7 vnn bp7 ep7 QP_POWER
+RBP7 dr2 bp7 2.2
+REP7 ep7 out 0.22
+QN8 vpp bn8 en8 QN_POWER
+RBN8 dr1 bn8 2.2
+REN8 en8 out 0.22
+QP8 vnn bp8 ep8 QP_POWER
+RBP8 dr2 bp8 2.2
+REP8 ep8 out 0.22
+QN9 vpp bn9 en9 QN_POWER
+RBN9 dr1 bn9 2.2
+REN9 en9 out 0.22
+QP9 vnn bp9 ep9 QP_POWER
+RBP9 dr2 bp9 2.2
+REP9 ep9 out 0.22
+QN10 vpp bn10 en10 QN_POWER
+RBN10 dr1 bn10 2.2
+REN10 en10 out 0.22
+QP10 vnn bp10 ep10 QP_POWER
+RBP10 dr2 bp10 2.2
+REP10 ep10 out 0.22
+QN11 vpp bn11 en11 QN_POWER
+RBN11 dr1 bn11 2.2
+REN11 en11 out 0.22
+QP11 vnn bp11 ep11 QP_POWER
+RBP11 dr2 bp11 2.2
+REP11 ep11 out 0.22
+QN12 vpp bn12 en12 QN_POWER
+RBN12 dr1 bn12 2.2
+REN12 en12 out 0.22
+QP12 vnn bp12 ep12 QP_POWER
+RBP12 dr2 bp12 2.2
+REP12 ep12 out 0.22
+QN13 vpp bn13 en13 QN_POWER
+RBN13 dr1 bn13 2.2
+REN13 en13 out 0.22
+QP13 vnn bp13 ep13 QP_POWER
+RBP13 dr2 bp13 2.2
+REP13 ep13 out 0.22
+QN14 vpp bn14 en14 QN_POWER
+RBN14 dr1 bn14 2.2
+REN14 en14 out 0.22
+QP14 vnn bp14 ep14 QP_POWER
+RBP14 dr2 bp14 2.2
+REP14 ep14 out 0.22
+
+* --- Feedback: gain 23 ------------------------------------------------------
+RF1 out fbn 22k
+RG1 fbn fg 1k
+CG1 fg 0 220u
+
+* --- Output network and load ------------------------------------------------
+RZB out zb 10
+CZB zb 0 100n
+LO1 out spk 2u
+RLO out spk 4.7
+RLOAD spk 0 8

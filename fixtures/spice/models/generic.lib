@@ -1,0 +1,95 @@
+* Generic device models for the reference circuits.
+*
+* These are parameter sets written for this repository, in the range of the
+* named part families. They are not vendor models and make no claim to match
+* a datasheet; they exist so the reference circuits load a simulator the way
+* real ones do. Sources for the equations are in ../README.md.
+
+* --- Diodes -----------------------------------------------------------------
+* Small-signal silicon switching diode (1N914 / 1N4148 family).
+.model D_SIGNAL D(IS=2.5n N=1.75 RS=0.6 BV=100 IBV=100u CJO=4p M=0.33 VJ=0.5 TT=6n)
+* 1 A rectifier (1N4007 family).
+.model D_RECT D(IS=7n N=1.8 RS=0.04 BV=1000 IBV=5u CJO=20p M=0.4 VJ=0.6 TT=4u)
+* Red LED.
+.model D_LED D(IS=1e-18 N=1.9 RS=2.5 BV=5 IBV=10u CJO=20p)
+* Ideal-ish clamp used inside the macro-models.
+.model D_CLAMP D(IS=1n N=1 RS=1 CJO=1p)
+
+* --- Bipolar transistors ----------------------------------------------------
+* Small-signal, high gain, low noise (BC550C / 2N5088, BC560C / 2N5087 families).
+.model QN_SMALL NPN(IS=20f BF=450 NF=1 VAF=100 IKF=0.1 ISE=50f NE=1.5 BR=6 VAR=30
++ RB=120 RE=0.5 RC=1 CJE=11p VJE=0.7 MJE=0.33 CJC=4p VJC=0.55 MJC=0.33 TF=450p TR=50n XTB=1.5)
+.model QP_SMALL PNP(IS=25f BF=380 NF=1 VAF=70 IKF=0.1 ISE=60f NE=1.5 BR=6 VAR=25
++ RB=150 RE=0.5 RC=1.2 CJE=13p VJE=0.7 MJE=0.33 CJC=6p VJC=0.55 MJC=0.33 TF=550p TR=60n XTB=1.5)
+* High-voltage small-signal (2N5551 / 2N5401, KSC1845 / KSA992 families).
+.model QN_HV NPN(IS=10f BF=160 NF=1 VAF=260 IKF=0.3 ISE=20f NE=1.5 BR=4 VAR=40
++ RB=60 RE=0.3 RC=1.5 CJE=18p VJE=0.7 MJE=0.33 CJC=3.5p VJC=0.6 MJC=0.33 TF=650p TR=100n XTB=1.5)
+.model QP_HV PNP(IS=12f BF=140 NF=1 VAF=180 IKF=0.3 ISE=25f NE=1.5 BR=4 VAR=35
++ RB=70 RE=0.3 RC=1.8 CJE=20p VJE=0.7 MJE=0.33 CJC=5p VJC=0.6 MJC=0.33 TF=750p TR=120n XTB=1.5)
+* Drivers, 8 A / 250 V (MJE15032 / MJE15033 families).
+.model QN_DRIVER NPN(IS=1p BF=150 NF=1 VAF=250 IKF=4 ISE=5p NE=1.6 BR=5 VAR=40
++ RB=5 RE=0.05 RC=0.08 CJE=900p VJE=0.7 MJE=0.35 CJC=120p VJC=0.6 MJC=0.4 TF=4n TR=400n XTB=1.6)
+.model QP_DRIVER PNP(IS=1.2p BF=140 NF=1 VAF=200 IKF=4 ISE=6p NE=1.6 BR=5 VAR=35
++ RB=5 RE=0.05 RC=0.09 CJE=1n VJE=0.7 MJE=0.35 CJC=200p VJC=0.6 MJC=0.4 TF=5n TR=450n XTB=1.6)
+* Outputs, 15 A / 260 V (MJL3281A / MJL1302A families).
+.model QN_POWER NPN(IS=6p BF=120 NF=1 VAF=300 IKF=18 ISE=30p NE=1.6 BR=4 VAR=40
++ RB=3 RE=0.012 RC=0.03 CJE=9n VJE=0.7 MJE=0.35 CJC=600p VJC=0.6 MJC=0.42 TF=5n TR=600n XTB=1.6)
+.model QP_POWER PNP(IS=7p BF=110 NF=1 VAF=250 IKF=18 ISE=35p NE=1.6 BR=4 VAR=35
++ RB=3 RE=0.012 RC=0.035 CJE=10n VJE=0.7 MJE=0.35 CJC=1n VJC=0.6 MJC=0.42 TF=6n TR=650n XTB=1.6)
+
+* --- Op-amp -----------------------------------------------------------------
+* A single-pole macro-model in the range of a JRC4558 / TL072 half:
+* 100 dB open-loop gain, 3 MHz gain-bandwidth, output that stops about
+* 1.3 V short of each rail, 60 ohm output resistance.
+* Pins: non-inverting input, inverting input, V+, V-, output.
+.subckt OPAMP_AUDIO inp inn vp vn out
+Rid inp inn 5Meg
+Cid inp inn 2p
+Bmid mid 0 V=(V(vp)+V(vn))/2
+G1 mid x inp inn 1m
+Rp x mid 100Meg
+Cp x mid 53p
+Vhi vp chi 1.9
+Dhi x chi D_CLAMP
+Vlo clo vn 1.9
+Dlo clo x D_CLAMP
+E1 xo 0 x 0 1
+Ro xo out 60
+.ends OPAMP_AUDIO
+
+* --- Vacuum tubes -----------------------------------------------------------
+* Norman Koren's triode and pentode equations, with his parameter sets.
+* Pins: plate, grid, cathode (triode); plate, screen, grid, cathode (pentode).
+.subckt TRIODE_12AX7 p g k
+.param mu=100 ex=1.4 kg1=1060 kp=600 kvb=300
+Be1 e1 0 V=V(p,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(p,k)*V(p,k)))))
+Re1 e1 0 1G
+Bg1 p k I=2*uramp(V(e1))**ex/kg1
+Rpk p k 1G
+Cgk g k 1.6p
+Cgp g p 1.7p
+Cpk p k 0.46p
+Rgi g gi 2k
+Dgi gi k D_GRID
+.ends TRIODE_12AX7
+
+.subckt PENTODE_EL34 p g2 g k
+.param mu=11 ex=1.35 kg1=650 kp=60 kvb=24 kg2=4200
+Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))
+Re1 e1 0 1G
+Bg1 p k I=2*uramp(V(e1))**ex/kg1*atan(V(p,k)/kvb)
+Bg2 g2 k I=uramp(V(g2,k)/mu+V(g,k))**ex/kg2
+Rpk p k 1G
+Cgk g k 15p
+Cgp g p 1p
+Cpk p k 8p
+Rgi g gi 1k
+Dgi gi k D_GRID
+.ends PENTODE_EL34
+
+* Grid conduction when the grid goes positive of the cathode.
+.model D_GRID D(IS=1n RS=1 CJO=10p TT=1n)
+
+* --- Zener diodes -----------------------------------------------------------
+.model D_Z12 D(IS=1n N=1.2 RS=4 BV=12 IBV=5m CJO=60p)
+.model D_Z5 D(IS=1n N=1.2 RS=6 BV=5.1 IBV=5m CJO=120p)
