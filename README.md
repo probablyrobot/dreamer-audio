@@ -15,6 +15,17 @@ cargo test --locked
 
 ## Running
 
+```sh
+daudio up
+```
+
+opens the workbench in Dreamer: the projects, a terminal running your harness over the bill of materials, the circuit, and the analysis, as one tmux session named `audio`. It starts the backend if it is not running. Run again, it selects the open window, and if the backend has restarted since, loads the pages again from where it now listens.
+
+- `--harness "COMMAND"` (or `DAUDIO_HARNESS`) names the harness to run in the terminal pane; the default is `claude`.
+- It writes `workspaces/audio.yaml` in Dreamer's configuration directory, for your eyes only, since the page addresses carry the backend's token. It replaces only a file it wrote, and never touches `dreamer.yaml`.
+- It needs Dreamer 0.18.2 or later, and says so when `dream` is missing or older.
+- The session appears in the strip at the bottom of Dreamer's window; click it to show it.
+
 The program is `daudio`. Its backend is one long-running process per projects repository, which every pane and the agent talk to:
 
 ```sh

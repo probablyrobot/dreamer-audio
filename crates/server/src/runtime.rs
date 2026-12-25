@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use daudio_core::{ServerInfo, path_key};
 
 /// Where runtime files go when nothing says otherwise:
-/// `$DAUDIO_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/daudio`, else
-/// `~/.local/state/daudio/run`.
+/// `$DAUDIO_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/daudio`, else `run` in the
+/// state directory.
 pub fn default_runtime_dir() -> io::Result<PathBuf> {
     if let Some(dir) = non_empty_env("DAUDIO_RUNTIME_DIR") {
         return Ok(PathBuf::from(dir));
@@ -18,9 +18,21 @@ pub fn default_runtime_dir() -> io::Result<PathBuf> {
     if let Some(dir) = non_empty_env("XDG_RUNTIME_DIR") {
         return Ok(PathBuf::from(dir).join("daudio"));
     }
+    Ok(default_state_dir()?.join("run"))
+}
+
+/// Where the backend's log goes: `$DAUDIO_STATE_DIR`, else
+/// `$XDG_STATE_HOME/daudio`, else `~/.local/state/daudio`.
+pub fn default_state_dir() -> io::Result<PathBuf> {
+    if let Some(dir) = non_empty_env("DAUDIO_STATE_DIR") {
+        return Ok(PathBuf::from(dir));
+    }
+    if let Some(dir) = non_empty_env("XDG_STATE_HOME") {
+        return Ok(PathBuf::from(dir).join("daudio"));
+    }
     let home = non_empty_env("HOME")
-        .ok_or_else(|| io::Error::other("HOME is not set; set DAUDIO_RUNTIME_DIR"))?;
-    Ok(PathBuf::from(home).join(".local/state/daudio/run"))
+        .ok_or_else(|| io::Error::other("HOME is not set; set DAUDIO_STATE_DIR"))?;
+    Ok(PathBuf::from(home).join(".local/state/daudio"))
 }
 
 fn non_empty_env(name: &str) -> Option<std::ffi::OsString> {

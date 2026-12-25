@@ -281,6 +281,7 @@ dependencies = [
  "daudio-core",
  "daudio-server",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

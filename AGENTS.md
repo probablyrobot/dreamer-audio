@@ -12,7 +12,7 @@ dreamer-audio is an analog electronics workbench that runs inside Dreamer: desig
 | `crates/server` (`daudio-server`) | The backend every pane and the agent talk to. |
 | `crates/cli` (`daudio-cli`) | The `daudio` program. |
 | `crates/dsp` (`daudio-dsp`) | Analysis. Builds natively and for `wasm32-unknown-unknown`. |
-| `web/` | The pages. Plain ES modules the backend serves as they are: no bundler, no build step, nothing fetched from the network. |
+| `web/` | The pages: `projects`, `bom`, `circuit`, `analysis`, and what they share in `web/lib/`. Plain ES modules the backend serves as they are: no bundler, no build step, nothing fetched from the network. |
 
 ## Where the plan lives
 
@@ -26,6 +26,7 @@ dreamer-audio is an analog electronics workbench that runs inside Dreamer: desig
 - **Tests never touch the user's projects repository or their Dreamer.** A test that needs a projects repository makes one in a temporary directory; a test that starts the backend gives it private runtime and state directories. No test runs `dream` against the user's session, opens a window, or reads or writes `dreamer.yaml`.
 - `daudio-core` does no I/O. `daudio-dsp` has no threads, files or clocks, so it keeps building for WebAssembly.
 - The backend listens on loopback only. Every request is checked for host and origin, and everything except the pages needs the token (`crates/server/src/guard.rs`). A new route goes behind the same guards.
+- Only `crates/cli/src/dream.rs` runs Dreamer's `dream`. Tests put a stand-in script in `DAUDIO_DREAM` (`crates/cli/tests/up.rs`) and never run the real one.
 - A test that starts the backend passes its own `runtime_dir` and `projects` in `Config`; see `crates/server/tests/serve.rs`.
 - `unsafe` is forbidden workspace-wide. Lifting it for one crate needs a reason written in that crate.
 - The Rust toolchain is pinned in `rust-toolchain.toml`. Builds use `--locked`; commit `Cargo.lock` with any dependency change.

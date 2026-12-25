@@ -2,9 +2,11 @@
 
 mod event;
 mod server_info;
+mod workspace;
 
 pub use event::Event;
 pub use server_info::{ServerInfo, path_key};
+pub use workspace::{Page, WORKSPACE_MARKER, WorkspaceSpec};
 
 /// The name of the program, as the user types it.
 pub const PROGRAM: &str = "daudio";
