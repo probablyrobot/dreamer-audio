@@ -1,0 +1,57 @@
+* Overdrive pedal: an op-amp overdrive in the style of the Ibanez TS808.
+* Input buffer, clipping amplifier with diodes in the feedback loop, active
+* tone control, volume, output buffer. 9 V supply, 4.5 V reference.
+* Nodes: in (driven by the test bench), out. See README.md for sources.
+
+.param drive=0.5 tone=0.5 level=0.8
+
+* Supply and reference
+VCC vcc 0 DC 9
+RB1 vcc vref 10k
+RB2 vref 0 10k
+CB1 vref 0 47u
+CS1 vcc 0 100u
+
+* Input buffer
+RIN in 0 1Meg
+C1 in b1 20n
+R1 b1 vref 510k
+Q1 vcc b1 e1 QN_SMALL
+R2 e1 0 10k
+
+* Clipping amplifier
+C2 e1 p1 1u
+R3 p1 vref 10k
+XU1A p1 m1 vcc 0 o1 OPAMP_AUDIO
+R4 m1 f1 4.7k
+C3 f1 vref 47n
+R5 m1 d1 51k
+RDRIVE d1 o1 {drive*500k+1}
+C4 m1 o1 51p
+D1 m1 o1 D_SIGNAL
+D2 o1 m1 D_SIGNAL
+
+* Tone control and volume
+R6 o1 t1 1k
+C5 t1 vref 220n
+XU1B t1 m2 vcc 0 o2 OPAMP_AUDIO
+R7 m2 o2 1k
+RTONEA t1 tw {(1-tone)*20k+1}
+RTONEB tw m2 {tone*20k+1}
+R8 tw t2 220
+C6 t2 vref 220n
+C7 o2 v1 1u
+R9 v1 v2 1k
+RLEVELA v2 vw {(1-level)*100k+1}
+RLEVELB vw vref {level*100k+1}
+
+* Output buffer
+C8 vw b2 100n
+R10 b2 vref 510k
+Q2 vcc b2 e2 QN_SMALL
+R11 e2 0 10k
+R12 e2 o3 100
+C9 o3 out 10u
+R13 out 0 10k
+RLOAD out 0 500k
+CLOAD out 0 470p
