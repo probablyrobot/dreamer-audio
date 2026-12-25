@@ -182,6 +182,13 @@ async fn the_projects_pane_draws_searches_and_selects_among_200_projects() {
         selected(event, "amps/drafts/amps drafts 08")
     })
     .await;
+    // The page hears of the selection on its own connection, and moves
+    // the keyboard's row to it: a key pressed before that is undone.
+    page.wait_for(
+        "document.querySelector('[aria-current=true]').dataset.path === \
+         'amps/drafts/amps drafts 08'",
+    )
+    .await;
     page.press("ArrowUp").await;
     page.press("ArrowUp").await;
     assert_eq!(
