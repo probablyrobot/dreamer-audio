@@ -288,6 +288,12 @@ pub async fn run(
             } else {
                 print!("{}", list_text(&models));
             }
+            // What the database holds that is not in the list, and why.
+            if let Some(repository) = Repository::open(&projects)? {
+                for note in models::left_out_of(&repository)? {
+                    eprintln!("note: {note}");
+                }
+            }
         }
         ModelsCommand::Show { name } => {
             let model = shown(&projects, &name)?;
