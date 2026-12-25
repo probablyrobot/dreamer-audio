@@ -9,6 +9,15 @@ fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_owned).collect()
 }
 
+/// A row of the models that is not a model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub name: String,
+    pub text: String,
+    /// Why it is not one.
+    pub problem: String,
+}
+
 impl Database {
     /// Whether this file has the table yet: one opened to be read only
     /// may be from before it.
@@ -22,8 +31,17 @@ impl Database {
 
     /// Every model that was brought in, by name.
     pub fn models(&self) -> Result<Vec<Model>, DbError> {
+        Ok(self.models_read()?.0)
+    }
+
+    /// Every model that was brought in, by name, and every row that is
+    /// not one. A database may be someone else's writing, and a model's
+    /// text is given to the simulator: a row is a model only if its text
+    /// reads as exactly the one device it is named for, with nothing
+    /// before, between or after.
+    pub fn models_read(&self) -> Result<(Vec<Model>, Vec<Unread>), DbError> {
         if !self.has_models()? {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         let mut rows = self.connection.prepare(
             "SELECT name, kinds, pins, trust, what, like, source, license, imported, note, text \
@@ -49,20 +67,33 @@ impl Database {
             ))
         })?;
         let mut models = Vec::new();
+        let mut unread = Vec::new();
         for row in rows {
             let (name, about, pins, text) = row?;
             // The text is one model; what it is comes from reading it.
-            let Some(mut model) = Library::parse(&text)
-                .ok()
-                .and_then(|library| library.get(&name).cloned())
-            else {
-                continue;
-            };
-            model.about = about;
-            model.pins = (!pins.is_empty()).then_some(pins);
-            models.push(model);
+            let read = Library::parse(&text).and_then(|library| {
+                let only = library.models().count() == 1;
+                match library.get(&name) {
+                    Some(model) if only && model.name == name && model.text == text => {
+                        Ok(model.clone())
+                    }
+                    _ => Err("its text is not the one device it is named for".to_owned()),
+                }
+            });
+            match read {
+                Ok(mut model) => {
+                    model.about = about;
+                    model.pins = (!pins.is_empty()).then_some(pins);
+                    models.push(model);
+                }
+                Err(problem) => unread.push(Unread {
+                    name,
+                    text,
+                    problem,
+                }),
+            }
         }
-        Ok(models)
+        Ok((models, unread))
     }
 
     /// Writes these models, all or none. One that is there already is

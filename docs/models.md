@@ -85,6 +85,16 @@ Before anything is kept, each model is run in a small circuit of its kind, throu
 
 The P kinds are run upside down. A wrong pin order shows here: an op-amp with its inputs exchanged does not follow. The answer for a good model is a sentence to read against the datasheet: "a current gain of 382 at 3.18 mA, with 669 mV from base to emitter", "breaks down at 5.05 V the other way". The check says the model loads and is the kind of device it was said to be. It does not say the model is accurate.
 
+### What a model may hold
+
+A model's text is given to ngspice as it is, and ngspice does what a deck says: a `.control` block runs commands, and `.include` and `.lib` read files. Models come from the web. So only what describes a device is taken (`crates/core/src/models.rs`, `line_problem` and `name_problem`):
+
+- A line of a model is a comment, more of the line before (`+`), an element, or one of `.model`, `.subckt`, `.ends`, `.param` and `.func`. Any other dot command in a `.subckt` (`.control`, `.endc`, `.include`, `.lib`, `.csparam`, `.options`, an analysis) refuses the import, with its line. Outside a model nothing is kept, so a vendor's file may have what it likes around its models.
+- No line holds a quoted text: that is how a code model names a file to read.
+- A name is letters, digits, `_`, `-`, `.` and `+`, begins with a letter, a digit or `_`, and is at most 64 characters. It goes into netlists and into the name of a file in the trash.
+
+The same holds for what is read back from `bench.sqlite`, which may be someone else's writing in a repository that was synced: a row is a model only if its text reads as exactly the one device it is named for. A row that is not is left out of the library and said (`daudio models list` notes it), and `remove` takes it out, its text kept in the trash as comments.
+
 A name that a model of the app has is refused. One that was imported before is refused unless `--replace` is given.
 
 ## A measured JFET
@@ -99,6 +109,6 @@ Imported models are rows of the table `model` in the projects repository's `benc
 
 The backend is the database's one writer, so `import`, `jfet` and `remove` need it running; `list`, `show` and every simulation read the database without it.
 
-`remove` takes an imported model out and writes its text, with what was known of it, to `.trash/models/`.
+`remove` takes an imported model out and writes its text, with what was known of it, to `.trash/models/`. The file is named for the model with anything that is not a letter, a digit, `_`, `-`, `+` or `.` replaced, and is written only if it lies in that directory.
 
 `fixtures/models/` has three models in the forms they come in from outside, written for this repository, which the tests import.

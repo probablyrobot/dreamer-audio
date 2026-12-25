@@ -518,3 +518,149 @@ fn what_cannot_be_taken_is_refused_with_what_to_say() {
     zener.replace = true;
     assert!(daudio_server::models::chosen(&had, &zener, TODAY).is_ok());
 }
+
+#[test]
+fn text_that_would_run_a_command_or_read_a_file_is_not_taken() {
+    // The simulator does what a deck says, and a model is tried in one
+    // as soon as it is brought in: these stop before that.
+    let library = Library::generic();
+    for (text, why) in [
+        (
+            ".subckt X a k\n.control\nshell touch /tmp/daudio-test-never\n.endc\n.ends\n",
+            "the text is not SPICE models: line 2: `.control` is no part of a device's \
+             description (a model holds only .model, .param, .func, elements and comments), \
+             and a model with it is not taken",
+        ),
+        (
+            ".subckt X a k\n.include /etc/passwd\n.ends\n",
+            "the text is not SPICE models: line 2: `.include` is no part of a device's \
+             description (a model holds only .model, .param, .func, elements and comments), \
+             and a model with it is not taken",
+        ),
+        (
+            ".subckt X a k\n.lib /etc/hosts tt\n.ends\n",
+            "the text is not SPICE models: line 2: `.lib` is no part of a device's \
+             description (a model holds only .model, .param, .func, elements and comments), \
+             and a model with it is not taken",
+        ),
+        (
+            ".model /tmp/evil SW(RON=1)\n",
+            "the text is not SPICE models: line 1: `/tmp/evil` is not a name for a model: use \
+             letters, digits, `_`, `-`, `.` and `+`, beginning with a letter or a digit",
+        ),
+        (
+            ".model ../../x SW(RON=1)\n",
+            "the text is not SPICE models: line 1: `../../x` is not a name for a model: use \
+             letters, digits, `_`, `-`, `.` and `+`, beginning with a letter or a digit",
+        ),
+    ] {
+        let import = Import {
+            text: text.to_owned(),
+            kind: Some("diode".to_owned()),
+            pins: Some(["a", "k"].map(str::to_owned).to_vec()),
+            ..Import::default()
+        };
+        assert_eq!(refusal(chosen(library, &import, TODAY)), why);
+    }
+}
+
+#[test]
+fn a_database_from_elsewhere_cannot_carry_a_command_or_a_path() {
+    // A synced repository's database is someone else's writing. Models
+    // are put in it here as they could be there: past the import.
+    let directory = TempDir::new().unwrap();
+    let git = Git::with_env(&[
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ]);
+    let (Initialized::Created(repository) | Initialized::AlreadyThere(repository)) =
+        Repository::init(&directory.path().join("projects"), &git).unwrap();
+    let mut database = Database::open(&repository.database()).unwrap();
+    let sound = Library::parse(".model D_OWN D(IS=1e-14)\n").unwrap();
+    let sound = sound.get("D_OWN").unwrap().clone();
+    let outside = directory.path().join("evil");
+    let absolute = outside.display().to_string();
+    let with = |name: &str, text: String| daudio_core::models::Model {
+        name: name.to_owned(),
+        text,
+        ..sound.clone()
+    };
+    database
+        .put_models(&[
+            sound.clone(),
+            with(
+                "D_SHELL",
+                ".model D_SHELL D(IS=1e-14)\n.control\nshell touch x\n.endc\n".to_owned(),
+            ),
+            with(
+                "D_READS",
+                ".model D_READS D(IS=1e-14)\n.include /etc/passwd\n".to_owned(),
+            ),
+            with(&absolute, format!(".model {absolute} SW(RON=1)\n")),
+            with("../../climbs", ".model ../../climbs SW(RON=1)\n".to_owned()),
+        ])
+        .unwrap();
+
+    // Read back, only the sound one is a model; the others are said.
+    let (read, notes) = library(&database).unwrap();
+    assert!(read.get("D_OWN").is_some());
+    for name in ["D_SHELL", "D_READS", absolute.as_str(), "../../climbs"] {
+        assert!(read.get(name).is_none(), "{name}");
+    }
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    for name in ["D_SHELL", "D_READS"] {
+        let said = format!(
+            "an imported model is left out: {name}: its text is not the one device it is \
+             named for"
+        );
+        assert!(notes.contains(&said), "{notes:?}");
+    }
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|note| note.contains("is not a name for a model"))
+            .count(),
+        2
+    );
+    // No netlist is given them either.
+    let text: String = read.models().map(|model| model.text.as_str()).collect();
+    assert!(!text.contains(".control") && !text.contains(".include"));
+
+    // Taken out, each goes into the trash and nowhere else, whatever
+    // its name says.
+    let trash = repository.trash_dir().join("models");
+    for name in [absolute.as_str(), "../../climbs"] {
+        remove(&mut database, &repository, name).unwrap();
+    }
+    assert!(!outside.with_extension("lib").exists());
+    assert!(!directory.path().join("evil.lib").exists());
+    assert!(!repository.trash_dir().join("../climbs.lib").exists());
+    assert!(!repository.trash_dir().join("../../climbs.lib").exists());
+    let mut kept: Vec<String> = fs::read_dir(&trash)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    kept.sort();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(
+        kept.iter()
+            .all(|file| file.ends_with(".lib") && !file.contains('/'))
+    );
+    assert!(
+        kept.contains(&"model.._.._climbs.lib".to_owned()),
+        "{kept:?}"
+    );
+    // What is kept of a row that was no model is comments, all of it.
+    let text = fs::read_to_string(trash.join("model.._.._climbs.lib")).unwrap();
+    assert!(text.lines().all(|line| line.starts_with('*')), "{text}");
+    assert!(text.contains("* .model ../../climbs SW(RON=1)"), "{text}");
+    // Nothing was written anywhere above the trash but the trash.
+    let above: Vec<String> = fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(above, ["projects"], "{above:?}");
+    let (now, notes) = library(&database).unwrap();
+    assert!(now.get("D_OWN").is_some());
+    assert_eq!(notes.len(), 2);
+}

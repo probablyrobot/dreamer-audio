@@ -25,15 +25,38 @@ use crate::sim::{RunError, Runner};
 
 /// The models of a repository: the ones that come with the app, and the
 /// ones in its database. A model that was brought in under a name the app
-/// has since taken is left out, and said in the second part.
+/// has since taken is left out, and said in the second part. So is one
+/// whose name or text is not a model's: the database may have come from
+/// someone else's repository, and what is in it is given to the
+/// simulator, which does what a deck says.
 pub fn library(database: &Database) -> Result<(Library, Vec<String>), String> {
     let mut library = Library::generic().clone();
     let mut notes = Vec::new();
-    let brought = database
-        .models()
+    let (brought, unread) = database
+        .models_read()
         .map_err(|error| format!("the models cannot be read from the database: {error}"))?;
+    let mut left_out = |name: &str, problem: String| {
+        notes.push(format!(
+            "an imported model is left out: {}",
+            match daudio_core::models::name_problem(name) {
+                // Its name is not fit to be said either.
+                Some(_) => problem,
+                None => format!("{name}: {problem}"),
+            }
+        ));
+    };
+    for row in unread {
+        left_out(&row.name, row.problem);
+    }
+    let mut sound = Vec::new();
+    for model in brought {
+        match model.problem() {
+            None => sound.push(model),
+            Some(problem) => left_out(&model.name, problem),
+        }
+    }
     // All at once, so that one finds the others it needs.
-    let (own, taken): (Vec<Model>, Vec<Model>) = brought
+    let (own, taken): (Vec<Model>, Vec<Model>) = sound
         .into_iter()
         .partition(|model| library.get(&model.name).is_none());
     for model in taken {
@@ -56,6 +79,18 @@ pub fn library_of(repository: &Repository) -> Result<Library, String> {
     let database = Database::open_read_only(&file)
         .map_err(|error| format!("the database cannot be read: {error}"))?;
     Ok(library(&database)?.0)
+}
+
+/// What [`library_of`] left out of a repository's models, a line for
+/// each: a name the app has since taken, a row that is no model.
+pub fn left_out_of(repository: &Repository) -> Result<Vec<String>, String> {
+    let file = repository.database();
+    if !file.exists() {
+        return Ok(Vec::new());
+    }
+    let database = Database::open_read_only(&file)
+        .map_err(|error| format!("the database cannot be read: {error}"))?;
+    Ok(library(&database)?.1)
 }
 
 /// A model as it is listed.
@@ -969,7 +1004,9 @@ pub async fn prepare(
 /// comments, then its lines.
 pub fn kept_text(model: &Model) -> String {
     let about = &model.about;
-    let mut text = format!("* {}, as it was in the model library\n", model.name);
+    // A name is whatever the database held: on one line, whatever it is.
+    let name = model.name.replace(|c: char| c.is_control(), " ");
+    let mut text = format!("* {name}, as it was in the model library\n");
     let mut say = |name: &str, value: &str| {
         if !value.is_empty() {
             text.push_str(&format!("* {name}: {value}\n"));
@@ -1001,20 +1038,70 @@ pub fn remove(
         )));
     }
     let io = |error: &dyn fmt::Display| ImportError::Io(error.to_string());
-    let models = database.models().map_err(|error| io(&error))?;
+    let (models, unread) = database.models_read().map_err(|error| io(&error))?;
+    // A row that is not a model can be taken out too: as a model in
+    // name only, with its text kept as comments, so that what goes to
+    // the trash can do nothing wherever it is read.
+    let not_one = unread
+        .iter()
+        .find(|row| row.name.eq_ignore_ascii_case(name))
+        .map(|row| {
+            let text: String = row
+                .text
+                .lines()
+                .map(|line| format!("* {}\n", line.replace(|c: char| c.is_control(), " ")))
+                .collect();
+            Model {
+                name: row.name.clone(),
+                kind: ModelKind::Device(String::new()),
+                text: format!("* not a model: {}\n{text}", row.problem),
+                needs: Vec::new(),
+                pins: None,
+                about: daudio_core::models::About::default(),
+            }
+        });
     let Some(model) = models
         .iter()
         .find(|model| model.name.eq_ignore_ascii_case(name))
+        .or(not_one.as_ref())
     else {
         return Err(refused(format!("there is no imported model named {name}")));
     };
     let trash = repository.trash_dir().join("models");
     fs::create_dir_all(&trash).map_err(|error| io(&error))?;
-    let mut file = trash.join(format!("{}.lib", model.name));
+    // The file is named for the model, and a name is whatever the
+    // database holds: only what a file's name can safely be is kept of
+    // it, so that the file is in the trash and nowhere else.
+    let mut stem: String = model
+        .name
+        .chars()
+        .map(|c| match c {
+            c if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+') => c,
+            '.' => '.',
+            _ => '_',
+        })
+        .take(64)
+        .collect();
+    if stem.is_empty() || stem.starts_with('.') {
+        stem.insert_str(0, "model");
+    }
+    let inside = |file: &Path| {
+        file.parent() == Some(trash.as_path())
+            && file.file_name().is_some_and(|name| {
+                Path::new(name).components().count() == 1 && name != ".." && name != "."
+            })
+    };
+    let mut file = trash.join(format!("{stem}.lib"));
     let mut count = 1;
     while file.exists() {
         count += 1;
-        file = trash.join(format!("{}-{count}.lib", model.name));
+        file = trash.join(format!("{stem}-{count}.lib"));
+    }
+    if !inside(&file) {
+        return Err(io(&format!(
+            "{} would not be in the trash; nothing was removed",
+            file.display()
+        )));
     }
     fs::write(&file, kept_text(model)).map_err(|error| io(&error))?;
     database
