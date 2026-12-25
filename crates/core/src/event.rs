@@ -32,6 +32,29 @@ pub enum Event {
     /// canvas brings it into view. `key` is a scene key, `component:Q3`.
     #[serde(rename = "circuit.show")]
     Show { key: String },
+    /// A simulation left the queue and is running. `name` is the
+    /// analysis's own.
+    #[serde(rename = "run.started")]
+    RunStarted {
+        id: u64,
+        project: Option<ProjectPath>,
+        name: String,
+    },
+    /// How far a running simulation is, in thousandths of its sweep.
+    #[serde(rename = "run.progress")]
+    RunProgress { id: u64, thousandths: u16 },
+    /// A simulation ended: with results (`ok`), possibly from the cache
+    /// without running, or with `error` saying why not.
+    #[serde(rename = "run.finished")]
+    RunFinished {
+        id: u64,
+        project: Option<ProjectPath>,
+        name: String,
+        ok: bool,
+        cached: bool,
+        milliseconds: u64,
+        error: Option<String>,
+    },
 }
 
 #[cfg(test)]

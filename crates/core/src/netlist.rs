@@ -67,6 +67,8 @@ pub struct NameMap {
     pub inputs: BTreeMap<String, String>,
     /// Output port to its node.
     pub outputs: BTreeMap<String, String>,
+    /// Net to the components on it, in the circuit's order.
+    pub on: BTreeMap<String, Vec<String>>,
 }
 
 impl NameMap {
@@ -112,17 +114,22 @@ pub struct Netlist {
     pub map: NameMap,
 }
 
+/// 32 hexadecimal digits that are the same for the same text, here and on
+/// any other computer (FNV-1a, 128 bits). It is a name for a cache, not a
+/// seal.
+pub fn hash_of(text: &str) -> String {
+    let mut hash: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    for byte in text.bytes() {
+        hash ^= u128::from(byte);
+        hash = hash.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+    }
+    format!("{hash:032x}")
+}
+
 impl Netlist {
-    /// 32 hexadecimal digits that are the same for the same text, here
-    /// and on any other computer (FNV-1a, 128 bits). It is a name for a
-    /// cache, not a seal.
+    /// The hash of its text: what its runs are kept under.
     pub fn hash(&self) -> String {
-        let mut hash: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
-        for byte in self.text.bytes() {
-            hash ^= u128::from(byte);
-            hash = hash.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
-        }
-        format!("{hash:032x}")
+        hash_of(&self.text)
     }
 }
 
@@ -883,6 +890,14 @@ pub fn netlist(
             node
         };
         writer.nodes.insert(net, node);
+    }
+    for component in &circuit.components {
+        for net in component.pins.values().flatten() {
+            let on = writer.map.on.entry(net.clone()).or_default();
+            if on.last() != Some(&component.reference) {
+                on.push(component.reference.clone());
+            }
+        }
     }
     writer.floating();
 
