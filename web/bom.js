@@ -380,12 +380,14 @@ run.addEventListener("click", async () => {
   if (project === null) return;
   run.disabled = true;
   state.textContent = "Running the circuit at rest…";
+  state.dataset.lamp = "run";
   try {
     // The answer comes as `results.changed`, which loads the list again.
     await request("/api/sim/run", { project, name: "op" });
     state.textContent = "";
   } catch (error) {
     state.textContent = error instanceof RequestError ? error.message : "The run failed.";
+    state.dataset.lamp = "bad";
   } finally {
     run.disabled = false;
   }
@@ -411,6 +413,7 @@ for (const button of root.querySelectorAll("[data-export]")) {
       if (format === "csv") {
         save(exported.name, exported.text, "text/csv");
         state.textContent = `Saved ${exported.name}.`;
+        state.dataset.lamp = "ok";
         return;
       }
       // A table is for pasting into the notes; where the clipboard is
@@ -418,12 +421,15 @@ for (const button of root.querySelectorAll("[data-export]")) {
       try {
         await navigator.clipboard.writeText(exported.text);
         state.textContent = "Copied the table.";
+        state.dataset.lamp = "ok";
       } catch {
         save(exported.name, exported.text, "text/markdown");
         state.textContent = `Saved ${exported.name}.`;
+        state.dataset.lamp = "ok";
       }
     } catch (error) {
       state.textContent = error instanceof RequestError ? error.message : "The export failed.";
+      state.dataset.lamp = "bad";
     }
   });
 }

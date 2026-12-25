@@ -9,41 +9,44 @@
   </head>
   <body class="pane">
     <main id="page" class="analysis-pane">
-      <header>
-        <h1>Analysis</h1>
-        <p class="project" data-project></p>
-      </header>
-      <p class="run" data-run></p>
+      <div class="bar">
+        <span class="project" data-project></span>
+        <span class="run lamp" data-run></span>
+      </div>
       <p class="state" data-state role="status"></p>
       <nav class="tabs" data-tabs aria-label="Views"></nav>
 
       <section class="view" data-view="scope" hidden>
         <div class="view-top">
           <h2>Scope</h2>
-          <span class="from" data-from></span>
+          <span class="from lamp" data-from></span>
           <label>against <select data-compare></select></label>
         </div>
+        <div class="legend" data-legend hidden></div>
         <canvas data-plot aria-label="Signals over time"></canvas>
         <p class="readout" data-readout></p>
+        <p class="readout delta" data-delta></p>
         <p class="figures" data-figures></p>
       </section>
 
       <section class="view" data-view="response" hidden>
         <div class="view-top">
           <h2>Response</h2>
-          <span class="from" data-from></span>
+          <span class="from lamp" data-from></span>
           <label>against <select data-compare></select></label>
         </div>
+        <div class="legend" data-legend hidden></div>
         <canvas data-plot aria-label="Gain over frequency"></canvas>
         <canvas data-plot="phase" class="lesser" aria-label="Phase over frequency"></canvas>
         <p class="readout" data-readout></p>
+        <p class="readout delta" data-delta></p>
         <p class="figures" data-figures></p>
       </section>
 
       <section class="view" data-view="spectrum" hidden>
         <div class="view-top">
           <h2>Spectrum</h2>
-          <span class="from" data-from></span>
+          <span class="from lamp" data-from></span>
           <label>
             window
             <select data-window>
@@ -63,6 +66,7 @@
           </label>
           <label>against <select data-compare></select></label>
         </div>
+        <div class="legend" data-legend hidden></div>
         <canvas data-plot aria-label="Level over frequency"></canvas>
         <p class="readout" data-readout></p>
         <p class="figures" data-figures></p>
@@ -71,9 +75,10 @@
       <section class="view" data-view="distortion" hidden>
         <div class="view-top">
           <h2>Distortion</h2>
-          <span class="from" data-from></span>
+          <span class="from lamp" data-from></span>
           <label>against <select data-compare></select></label>
         </div>
+        <div class="legend" data-legend hidden></div>
         <canvas data-plot aria-label="Distortion over level or frequency"></canvas>
         <p class="readout" data-readout></p>
         <p class="figures" data-figures></p>
@@ -82,7 +87,7 @@
       <section class="view" data-view="spectrogram" hidden>
         <div class="view-top">
           <h2>Spectrogram</h2>
-          <span class="from" data-from></span>
+          <span class="from lamp" data-from></span>
           <label>
             block
             <select data-block>

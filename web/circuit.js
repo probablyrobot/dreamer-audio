@@ -17,6 +17,13 @@ const problems = root.querySelector("[data-problems]");
 const state = root.querySelector("[data-state]");
 const info = root.querySelector("[data-info]");
 const sceneStyle = document.querySelector("[data-scene-style]");
+const grid = root.querySelector("[data-grid]");
+const gridPattern = root.querySelector("[data-grid-pattern]");
+const gridDot = root.querySelector("[data-grid-dot]");
+const sheet = root.querySelector("[data-sheet]");
+const pointerAt = root.querySelector("[data-at]");
+const zoomLevel = root.querySelector("[data-zoom]");
+const counts = root.querySelector("[data-count]");
 
 let project = null;
 let circuit = null;
@@ -48,6 +55,26 @@ function pane() {
 function show(next) {
   view = next;
   canvas.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
+  rule();
+}
+
+// The grid behind the drawing: a dot at every step, or at every fifth or
+// tenth when steps are too small to tell apart, so that it thins out as
+// the view widens. And how large a step is, for the status line.
+function rule() {
+  const pixels = pane().width / view.w;
+  const every = pixels >= 9 ? 1 : pixels >= 2.5 ? 5 : 10;
+  for (const name of ["width", "height"]) gridPattern.setAttribute(name, every);
+  for (const name of ["x", "y"]) gridPattern.setAttribute(name, -every / 2);
+  for (const name of ["cx", "cy"]) gridDot.setAttribute(name, every / 2);
+  // A dot is about a pixel, whatever the zoom.
+  gridDot.setAttribute("r", Math.min(0.7 / pixels, every / 4));
+  grid.setAttribute("x", view.x);
+  grid.setAttribute("y", view.y);
+  grid.setAttribute("width", view.w);
+  grid.setAttribute("height", view.h);
+  zoomLevel.textContent = Number.isFinite(pixels) ? `${pixels.toFixed(1)} px/step` : "";
+  zoomLevel.dataset.grid = String(every);
 }
 
 function limits() {
@@ -123,8 +150,10 @@ function lay(found) {
   if (results === null) {
     resultsLine.textContent = "";
     resultsLine.title = "";
+    delete resultsLine.dataset.lamp;
     return;
   }
+  resultsLine.dataset.lamp = results.stale || results.warnings.length > 0 ? "warn" : "ok";
   const held = results.with.length === 0 ? "" : ` with ${results.with.join(", ")}`;
   const count = results.warnings.length;
   const warned = count === 0 ? "" : ` · ${count} warning${count === 1 ? "" : "s"}`;
@@ -133,6 +162,30 @@ function lay(found) {
     : `from ${results.name}${held}, ${when(results.at)}${warned}`;
   resultsLine.classList.toggle("stale", results.stale);
   resultsLine.title = results.warnings.map((warning) => warning.message).join("\n");
+}
+
+// The sheet's corner: what a picture file of this circuit says in its
+// title block, word for word.
+function titleBlock(block) {
+  if (!block) {
+    sheet.hidden = true;
+    sheet.replaceChildren();
+    return;
+  }
+  const title = document.createElement("dt");
+  title.className = "title";
+  title.textContent = block.title;
+  sheet.replaceChildren(
+    title,
+    ...block.lines.flatMap(([name, value]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = name;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      return [dt, dd];
+    }),
+  );
+  sheet.hidden = false;
 }
 
 function clear(message) {
@@ -144,6 +197,8 @@ function clear(message) {
   pinned = null;
   picked = [];
   describe(null);
+  titleBlock(null);
+  counts.textContent = "";
   problems.textContent = "";
   state.textContent = message;
 }
@@ -180,6 +235,10 @@ async function load(announce) {
   state.textContent = circuit.components.length === 0 ? "Nothing in this circuit yet." : "";
   const count = answer.problems.length;
   problems.textContent = count === 0 ? "" : `${count} problem${count === 1 ? "" : "s"}`;
+  problems.dataset.lamp = "bad";
+  titleBlock(answer.sheet);
+  const parts = circuit.components.length;
+  counts.textContent = `${parts} part${parts === 1 ? "" : "s"}, ${circuit.nets.length} net${circuit.nets.length === 1 ? "" : "s"}`;
   problems.title = answer.problems.map((problem) => `${problem.at}: ${problem.message}`).join("\n");
   if (first || !moved) fitAll();
   if (pinned && !drawn.has(pinned) && !laid.has(pinned)) pinned = null;
@@ -393,7 +452,13 @@ canvas.addEventListener("pointerdown", (event) => {
   drag = { x: event.clientX, y: event.clientY, travelled: 0, key: keyOf(event.target) };
   canvas.setPointerCapture(event.pointerId);
 });
+canvas.addEventListener("pointerleave", () => {
+  pointerAt.textContent = "";
+});
 canvas.addEventListener("pointermove", (event) => {
+  const box = canvas.getBoundingClientRect();
+  const at = pointAt(view, event.clientX - box.left, event.clientY - box.top, pane());
+  pointerAt.textContent = `x ${at.x.toFixed(1)}  y ${at.y.toFixed(1)}`;
   if (!drag) return;
   const dx = event.clientX - drag.x;
   const dy = event.clientY - drag.y;

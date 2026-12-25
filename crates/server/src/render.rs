@@ -30,6 +30,18 @@ const FACES: [&str; 8] = [
     "FreeSans",
 ];
 
+/// The fixed-width faces looked for, in order: the first that this
+/// computer has sets the drawing's figures.
+const MONO_FACES: [&str; 7] = [
+    "Menlo",
+    "SF Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Consolas",
+    "Noto Sans Mono",
+    "Courier New",
+];
+
 fn fonts() -> Arc<usvg::fontdb::Database> {
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     FONTS
@@ -53,6 +65,10 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
                 });
             if let Some(face) = face {
                 fonts.set_sans_serif_family(face);
+            }
+            // Figures, references and names are set in a fixed-width face.
+            if let Some(face) = MONO_FACES.iter().find(|name| has(&fonts, name)) {
+                fonts.set_monospace_family(*face);
             }
             Arc::new(fonts)
         })

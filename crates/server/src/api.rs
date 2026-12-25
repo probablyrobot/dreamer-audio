@@ -201,6 +201,7 @@ async fn circuit(
         Ok(circuit) => json!({
             "project": project,
             "error": null,
+            "sheet": sheet(&shared, &project, &circuit),
             "circuit": circuit,
             "problems": circuit.problems(),
             "lint": daudio_core::layout::lint(&circuit),
@@ -211,6 +212,22 @@ async fn circuit(
         }),
         Err(error) => json!({ "project": project, "error": error }),
     }))
+}
+
+/// What the drawing's sheet says in its corner: the same title block a
+/// picture file of the circuit carries.
+fn sheet(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
+    let block = crate::render::title_block(
+        shared.versions.runner(),
+        &shared.store,
+        project,
+        circuit,
+        None,
+    );
+    json!({
+        "title": block.title,
+        "lines": block.lines,
+    })
 }
 
 /// What the last run at rest found of a project's circuit, laid over the
