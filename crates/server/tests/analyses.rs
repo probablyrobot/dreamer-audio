@@ -232,11 +232,11 @@ async fn the_frequency_response_gives_gain_corners_and_impedances() {
         3.0,
     )
     .unwrap();
-    assert!((band.peak - 26.5).abs() < 0.3, "{band:?}");
+    assert!((band.peak - 27.6).abs() < 0.3, "{band:?}");
     assert!((280.0..330.0).contains(&band.low.unwrap()), "{band:?}");
-    assert!((1.9e3..2.2e3).contains(&band.high.unwrap()), "{band:?}");
+    assert!((1.7e3..1.9e3).contains(&band.high.unwrap()), "{band:?}");
     assert!(
-        report.text().contains("within 3 dB of that from 30"),
+        report.text().contains("within 3 dB of that from 31"),
         "{}",
         report.text()
     );
@@ -521,7 +521,7 @@ async fn noise_is_given_at_the_output_and_at_the_input() {
         "{text}"
     );
     assert!(
-        text.contains("referred to the input in: 39.4 µV rms"),
+        text.contains("referred to the input in: 39.6 µV rms"),
         "{text}"
     );
     let table = report.table("noise").unwrap();

@@ -94,6 +94,7 @@ Rgi g gi 2k
 Dgi gi k D_GRID
 .ends TRIODE_12AX7
 
+*> note: its screen takes no more current as the plate swings low and its knee is sharper than the tube's, so an output stage clips later than a real one: the reference amplifier gives 90 W where its kind is rated 50 W. Trust its bias point and its small-signal gain, not its power
 *> for: pentode; what: power pentode, 25 W; like: EL34, 6CA7; source: equations and parameters of Norman Koren, "Improved vacuum tube models for SPICE simulations", Glass Audio 8(5), 1996
 .subckt PENTODE_EL34 p g2 g k
 .param mu=11 ex=1.35 kg1=650 kp=60 kvb=24 kg2=4200
@@ -236,6 +237,7 @@ Rgi g gi 2k
 Dgi gi k D_GRID
 .ends TRIODE_12AT7
 
+*> note: as PENTODE_EL34: an output stage of these clips later, and gives more power, than a real one
 *> for: pentode; what: beam power tetrode, 30 W; like: 6L6GC, 5881, KT66
 .subckt PENTODE_6L6 p g2 g k
 .param mu=8.7 ex=1.35 kg1=1460 kp=48 kvb=12 kg2=4500

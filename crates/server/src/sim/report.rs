@@ -292,7 +292,9 @@ pub fn eng(value: f64, unit: &str) -> String {
         return format!("? {unit}");
     }
     let size = value.abs();
-    if size < 1e-18 {
+    // Less than half a hundredth of the smallest prefix would be written
+    // `0.00 f`, and with a sign when a solver left a negative nothing.
+    if size < 5e-18 {
         return format!("0 {unit}");
     }
     let (scale, prefix) = PREFIXES
@@ -351,6 +353,8 @@ mod tests {
         assert_eq!(eng(470_000.0, "Ω"), "470 kΩ");
         assert_eq!(eng(0.0, "V"), "0 V");
         assert_eq!(eng(3e-17, "A"), "0.03 fA");
+        // What a solver leaves of nothing is nothing, and has no sign.
+        assert_eq!(eng(-2e-18, "V"), "0 V");
         assert_eq!(eng(f64::NAN, "V"), "? V");
         assert_eq!(db(20.06), "+20.1 dB");
         assert_eq!(db(-3.0), "-3.0 dB");

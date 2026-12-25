@@ -33,13 +33,13 @@ D2 o1 m1 D_SIGNAL
 
 * Tone control and volume
 R6 o1 t1 1k
-C5 t1 vref 220n
+C5 t1 0 220n
 XU1B t1 m2 vcc 0 o2 OPAMP_AUDIO
 R7 m2 o2 1k
 RTONEA t1 tw {(1-tone)*20k+1}
 RTONEB tw m2 {tone*20k+1}
 R8 tw t2 220
-C6 t2 vref 220n
+C6 t2 0 220n
 C7 o2 v1 1u
 R9 v1 v2 1k
 RLEVELA v2 vw {(1-level)*100k+1}

@@ -39,3 +39,38 @@ jobs:
         env:
           # The page tests drive the runner's Chrome, headless.
           DAUDIO_PAGE_TESTS: required
+
+  # The tests that run a simulation, against the ngspice the workbench is
+  # measured against. The job above has no ngspice, and skips them with a
+  # note.
+  sim:
+    name: simulations (pinned ngspice)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Restore the pinned ngspice
+        id: ngspice
+        uses: actions/cache@v4
+        with:
+          path: ~/ngspice
+          key: ngspice-${{ runner.os }}-${{ hashFiles('tools/build-ngspice.sh') }}
+      - name: Build the pinned ngspice
+        if: steps.ngspice.outputs.cache-hit != 'true'
+        run: tools/build-ngspice.sh "$HOME/ngspice"
+      - name: Put it on the path
+        run: |
+          echo "$HOME/ngspice/bin" >> "$GITHUB_PATH"
+          "$HOME/ngspice/bin/ngspice" --version | sed -n '1,3p'
+      - name: test
+        run: >
+          cargo test --locked --no-fail-fast
+          -p daudio-server --test fixtures --test netlist --test sim --test analyses
+          --test models --test known_answers
+          -p daudio-cli --test sim --test models
+        env:
+          # No ngspice, or one that is not found, fails here.
+          DAUDIO_SIM_TESTS: required

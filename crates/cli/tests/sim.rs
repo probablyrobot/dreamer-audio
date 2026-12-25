@@ -559,7 +559,7 @@ fn every_analysis_runs_on_a_reference_circuit() {
         (
             "ac",
             "frequency response",
-            "gain from in to out: +26.3 dB at 1.00 kHz",
+            "gain from in to out: +27.3 dB at 1.00 kHz",
             "response",
         ),
         ("tran", "transient", "distortion: THD 10.", "harmonics"),
@@ -605,7 +605,7 @@ fn every_analysis_runs_on_a_reference_circuit() {
         )]);
         let said = both(&said[0]).unwrap();
         assert!(
-            said.contains("\nRV1 at 0.5: +26.3 dB at 1.00 kHz"),
+            said.contains("\nRV1 at 0.5: +27.3 dB at 1.00 kHz"),
             "{said}"
         );
         assert!(

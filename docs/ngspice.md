@@ -44,6 +44,25 @@ As a subprocess in batch mode, one process per run: `ngspice -n -b -r out.raw de
 
 **The version is checked** when the first run is made. An ngspice other than 47 runs, and every result carries a note that it may differ.
 
+## Checked against known answers
+
+`crates/server/tests/known_answers.rs` holds what the workbench reports to answers worked out without a simulator, each with its tolerance and the reason for it written beside it. The answer is computed in the test from the circuit's values, by the formula a designer would use, so what is under test is the netlist, ngspice, the reading of its results and the analysis that reports them.
+
+| Circuit | Held to | Within |
+| --- | --- | --- |
+| RC low-pass and high-pass | the divider they are, at every frequency; the corner; the impedances | 0.01 dB, 0.1°; 0.02 dB at the corner; 0.1 % |
+| Loaded voltage divider | voltage, supply current, dissipation | one part in a million |
+| Inverting and non-inverting op-amp stage | −Rf/Rin and 1 + Rf/Rg; the band's end at the gain-bandwidth over the gain | 0.01 dB, 0.1°; 0.5 dB at the corner |
+| Common-emitter stage | bias from the divider with 0.65 V and the model's current gain; gain of Rc over Re and 26 mV/Ic | 3 % (the 0.65 V); 0.2 dB |
+| Diode clipper | the diode equation solved at the top of the wave | 0.5 % |
+| Tone stack | its node equations solved at every frequency | 0.01 dB, 0.1° |
+| Cathode-biased triode | Koren's equation on the load line | 0.5 % |
+| Overdrive (`fixtures/circuits/overdrive.json`) | the published gain of the clipping amplifier, 21.5 dB to 41.4 dB, and its corners at 720 Hz and 5.7 kHz (R.G. Keen, geofex.com; ElectroSmash), with the diodes at rest and the op-amp's own gain | 0.3 dB across the audio band |
+| Tube amplifier | the 50 W its kind is rated for | not met: held between 50 W and 100 W. It gives about 90 W; see `docs/models.md` on the pentodes |
+| Power amplifier | nothing is published of it: its own design's gain of 23, flat over the audio band, output at rest | 0.5 dB; 20 mV |
+
+They need ngspice. CI builds the pinned one (`tools/build-ngspice.sh`, which checks the source against a hash) in a job of its own and runs every test that makes a simulation there with `DAUDIO_SIM_TESTS=required`. The main job has no ngspice and skips them with a note.
+
 ## Measuring it
 
 `tools/ngspice-bench.py` runs the reference circuits in `fixtures/spice/`: operating point, AC sweep, and a transient run of audio at 48 kHz times an oversampling factor, and prints a table.
