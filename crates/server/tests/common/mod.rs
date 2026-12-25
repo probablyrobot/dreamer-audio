@@ -66,6 +66,7 @@ impl Bench {
             runtime_dir: self.runtime.path().to_owned(),
             port: None,
             web: WebSource::Embedded,
+            git: git(),
         }
     }
 

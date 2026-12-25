@@ -9,7 +9,7 @@ use clap::Subcommand;
 use daudio_core::{Node, NodeKind, ProjectOp, ProjectOpResult, ProjectPath};
 use daudio_server::client::{self, Status};
 use daudio_server::git::Git;
-use daudio_server::projects::{Initialized, Repository, Store};
+use daudio_server::projects::{Change, Committed, Initialized, Repository, Store, Versions};
 use daudio_server::runtime;
 use serde_json::{Value, json};
 
@@ -61,6 +61,26 @@ pub enum Projects {
     },
     /// Move a project or folder to `.trash/` in the repository.
     Delete { path: ProjectPath },
+    /// Show what changed since the last commit, by project, and how far
+    /// this repository and its remote are apart.
+    Status {
+        /// Print the status as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Commit a project's (or folder's) files and the database, or with no
+    /// project, everything that changed.
+    Commit {
+        /// The commit message [default: written from what changed]
+        #[arg(short, long)]
+        message: Option<String>,
+        project: Option<ProjectPath>,
+    },
+    /// Set the remote to exchange commits with, or show it.
+    Remote { url: Option<String> },
+    /// Fetch, then fast-forward or push. Stops, changing nothing, when
+    /// both sides have new commits.
+    Sync,
     /// Select a project for every pane. Needs the backend running.
     Select {
         /// The project, or nothing with --none.
@@ -92,6 +112,12 @@ pub async fn run(command: Projects, projects: &Path) -> Result<(), Failure> {
         Projects::Init { directory } => return init(directory),
         Projects::List { json } => return list(projects, json).await,
         Projects::Select { path, .. } => return select(projects, path).await,
+        Projects::Status { json } => return status(projects, json),
+        Projects::Commit { message, project } => {
+            return commit(projects, project.as_ref(), message.as_deref()).await;
+        }
+        Projects::Remote { url } => return remote(projects, url.as_deref()).await,
+        Projects::Sync => return sync(projects).await,
         Projects::New {
             name,
             folder,
@@ -204,6 +230,116 @@ fn print_tree(nodes: &[Node], depth: usize, selected: Option<&ProjectPath>) {
         println!("{mark} {}{}{slash}", "  ".repeat(depth), node.name);
         print_tree(&node.children, depth + 1, selected);
     }
+}
+
+fn versions(projects: &Path) -> Result<Versions, Failure> {
+    match Repository::open(projects)? {
+        Some(repository) => Ok(Versions::new(repository, Git::new())),
+        None => Err(format!(
+            "{0} is not a projects repository; make one with `daudio projects init {0}`",
+            projects.display()
+        )
+        .into()),
+    }
+}
+
+/// Tells a running backend that the versions changed, so its pages follow.
+async fn versions_changed(projects: &Path) {
+    if let Ok(Status::Running(info)) = client::status(
+        &runtime::default_runtime_dir().unwrap_or_default(),
+        projects,
+    )
+    .await
+    {
+        let _ = client::post(&info, "/api/versions/refresh", &json!({})).await;
+    }
+}
+
+fn status(projects: &Path, as_json: bool) -> Result<(), Failure> {
+    let status = versions(projects)?.status()?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&status)?);
+        return Ok(());
+    }
+    match (&status.remote, status.distance) {
+        (None, _) => println!("on {}, no remote set", status.branch),
+        (Some(remote), None) => println!("on {}, not yet on {remote}", status.branch),
+        (Some(remote), Some(distance)) => println!(
+            "on {}, {} ahead and {} behind {remote} (as of the last sync)",
+            status.branch, distance.ahead, distance.behind
+        ),
+    }
+    if status.changes.is_empty() {
+        println!("nothing changed since the last commit");
+    }
+    for group in &status.changes {
+        let word = |change| match change {
+            Change::Added => "new",
+            Change::Modified => "changed",
+            Change::Deleted => "deleted",
+        };
+        match &group.project {
+            Some(project) => println!("{project}: {}", word(group.change)),
+            None => println!("outside the projects:"),
+        }
+        let prefix = match &group.project {
+            Some(project) => format!("projects/{project}/"),
+            None => String::new(),
+        };
+        for file in &group.files {
+            let name = file.path.strip_prefix(&prefix).unwrap_or(&file.path);
+            println!("  {:<8} {name}", word(file.change));
+        }
+    }
+    Ok(())
+}
+
+async fn commit(
+    projects: &Path,
+    project: Option<&ProjectPath>,
+    message: Option<&str>,
+) -> Result<(), Failure> {
+    match versions(projects)?.commit(project, message)? {
+        Committed::Nothing => println!("nothing to commit"),
+        Committed::Commit { id, message } => {
+            println!("{id} {}", message.lines().next().unwrap_or_default());
+            versions_changed(projects).await;
+        }
+    }
+    Ok(())
+}
+
+async fn remote(projects: &Path, url: Option<&str>) -> Result<(), Failure> {
+    let versions = versions(projects)?;
+    match url {
+        Some(url) => {
+            versions.set_remote(url)?;
+            println!("the remote is {url}");
+            versions_changed(projects).await;
+        }
+        None => match versions.remote() {
+            Some(url) => println!("{url}"),
+            None => println!("no remote set; set one with `daudio projects remote URL`"),
+        },
+    }
+    Ok(())
+}
+
+async fn sync(projects: &Path) -> Result<(), Failure> {
+    let versions = versions(projects)?;
+    let synced = versions.sync()?;
+    match (synced.pulled, synced.pushed) {
+        (0, 0) => println!("already in step with the remote"),
+        (pulled, 0) => println!("took {pulled} commit(s) from the remote"),
+        (0, pushed) => println!("gave {pushed} commit(s) to the remote"),
+        (pulled, pushed) => println!("took {pulled} and gave {pushed} commit(s)"),
+    }
+    let left = versions.status()?.changes.len();
+    if left > 0 {
+        println!("{left} project(s) or files have changes that are not committed");
+    }
+    versions_changed(projects).await;
+    Ok(())
 }
 
 async fn select(projects: &Path, path: Option<ProjectPath>) -> Result<(), Failure> {

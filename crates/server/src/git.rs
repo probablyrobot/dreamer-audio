@@ -97,6 +97,17 @@ impl Git {
     /// Commits what is staged. Uses the user's identity; where git has
     /// none, the commit is made as `daudio` instead of failing.
     pub fn commit(&self, directory: &Path, message: &str) -> Result<(), GitError> {
+        self.commit_paths(directory, message, &[])
+    }
+
+    /// Commits `paths` (`--`, then files) as they are in the working tree,
+    /// or with no paths, what is staged.
+    pub fn commit_paths(
+        &self,
+        directory: &Path,
+        message: &str,
+        paths: &[&str],
+    ) -> Result<(), GitError> {
         let has = |key: &str| self.succeeds(directory, &["config", "--get", key]);
         let mut arguments: Vec<&str> = Vec::new();
         if !has("user.name") {
@@ -106,6 +117,7 @@ impl Git {
             arguments.extend(["-c", "user.email=daudio@localhost"]);
         }
         arguments.extend(["commit", "--quiet", "--message", message]);
+        arguments.extend(paths);
         self.run(directory, &arguments).map(drop)
     }
 }

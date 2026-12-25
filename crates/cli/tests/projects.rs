@@ -291,3 +291,80 @@ fn the_commands_need_a_projects_repository() {
     assert!(error.contains("is not a projects repository"), "{error}");
     assert!(error.contains("daudio projects init"), "{error}");
 }
+
+#[test]
+fn status_commit_remote_and_sync_from_the_command_line() {
+    let home = Home::new();
+    home.projects(&["init"]).unwrap();
+    let remote = home.path("remote.git");
+    fs::create_dir(&remote).unwrap();
+    let made = Command::new("git")
+        .args(["init", "--quiet", "--bare", "--initial-branch=main"])
+        .arg(&remote)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    assert_eq!(
+        home.projects(&["status"]).unwrap(),
+        "on main, no remote set\nnothing changed since the last commit"
+    );
+    assert!(
+        home.projects(&["sync"])
+            .unwrap_err()
+            .contains("no remote is set")
+    );
+    assert!(
+        home.projects(&["remote"])
+            .unwrap()
+            .contains("no remote set")
+    );
+    home.projects(&["remote", remote.to_str().unwrap()])
+        .unwrap();
+    assert_eq!(
+        home.projects(&["remote"]).unwrap(),
+        remote.to_str().unwrap()
+    );
+    assert_eq!(
+        home.projects(&["sync"]).unwrap(),
+        "gave 1 commit(s) to the remote"
+    );
+
+    home.projects(&["new", "fuzz", "--folder", "pedals"])
+        .unwrap();
+    home.projects(&["new", "amp"]).unwrap();
+    let status = home.projects(&["status"]).unwrap();
+    assert!(
+        status.starts_with("on main, 0 ahead and 0 behind"),
+        "{status}"
+    );
+    assert!(
+        status.contains("amp: new\n  new      analysis.json"),
+        "{status}"
+    );
+    assert!(status.contains("pedals/fuzz: new"), "{status}");
+
+    let committed = home.projects(&["commit", "pedals/fuzz"]).unwrap();
+    assert!(committed.ends_with(" Add pedals/fuzz"), "{committed}");
+    let committed = home.projects(&["commit", "-m", "The amp"]).unwrap();
+    assert!(committed.ends_with(" The amp"), "{committed}");
+    assert_eq!(home.projects(&["commit"]).unwrap(), "nothing to commit");
+    assert_eq!(
+        home.projects(&["sync"]).unwrap(),
+        "gave 2 commit(s) to the remote"
+    );
+    assert_eq!(
+        home.projects(&["sync"]).unwrap(),
+        "already in step with the remote"
+    );
+
+    let status: serde_json::Value =
+        serde_json::from_str(&home.projects(&["status", "--json"]).unwrap()).unwrap();
+    assert_eq!(
+        status["distance"],
+        serde_json::json!({ "ahead": 0, "behind": 0 })
+    );
+    assert_eq!(status["changes"], serde_json::json!([]));
+}

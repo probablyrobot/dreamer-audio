@@ -522,3 +522,35 @@ async fn a_rename_behind_the_backends_back_is_picked_up() {
 
     server.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn the_versions_status_is_served_and_a_refresh_is_announced() {
+    let bench = Bench::new();
+    let server = bench.start().await;
+    let info = server.info().clone();
+    let mut socket = connect(&server).await;
+
+    let status = client::get(&info, "/api/versions").await.unwrap();
+    assert_eq!(status["branch"], "main");
+    assert_eq!(status["remote"], Value::Null);
+    assert_eq!(status["distance"], Value::Null);
+    let changed: Vec<&str> = status["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["project"].as_str().unwrap())
+        .collect();
+    assert_eq!(changed, ["amp", "pedals/fuzz"]);
+    assert_eq!(status["changes"][0]["change"], "added");
+    assert_eq!(
+        status["changes"][0]["files"][1],
+        json!({ "path": "projects/amp/circuit.json", "change": "added" })
+    );
+
+    // The backend never commits; when the command line has, it says so.
+    client::post(&info, "/api/versions/refresh", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(next_event(&mut socket).await, Event::VersionsChanged);
+    server.shutdown().await.unwrap();
+}

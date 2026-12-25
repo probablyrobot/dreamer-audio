@@ -35,6 +35,15 @@ daudio projects list
 A project is a folder with a `circuit.json`; folders nest to group projects. `daudio projects` also has `mkdir`, `rename`, `move`, `duplicate`, `delete` and `select`. `delete` moves to `.trash/` in the repository and never unlinks anything. With the backend running the commands go through it, so the panes follow; without it they work on disk. A project renamed, added or removed by hand or by git is picked up by the running backend as well.
 
 ```sh
+daudio projects status
+daudio projects commit pedals/"fuzz face"
+daudio projects remote git@github.com:you/audio-projects.git
+daudio projects sync
+```
+
+The projects repository is an ordinary git repository, and these are the commands for it. `status` shows what changed since the last commit, by project. `commit` takes one project (or folder) with the database, or everything; without `-m` its message is written from what changed. `sync` fetches, then fast-forwards or pushes; when both sides have new commits it stops, changes nothing, and says what to do. Nothing is committed or pushed unless you run these.
+
+```sh
 daudio up
 ```
 

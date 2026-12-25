@@ -6,6 +6,7 @@ const root = document.getElementById("page");
 const list = root.querySelector("[data-list]");
 const current = root.querySelector("[data-project]");
 const state = root.querySelector("[data-state]");
+const versions = root.querySelector("[data-versions]");
 let selected = null;
 
 function mark() {
@@ -43,6 +44,16 @@ async function refresh() {
   mark();
 }
 
+// The branch and, when a remote is set, how far ahead and behind it is.
+async function refreshVersions() {
+  const status = await request("/api/versions");
+  const parts = [status.branch];
+  if (status.distance) parts.push(`↑${status.distance.ahead} ↓${status.distance.behind}`);
+  else if (status.remote) parts.push("not pushed yet");
+  if (status.changes.length > 0) parts.push(`${status.changes.length} changed`);
+  versions.textContent = parts.join("  ");
+}
+
 async function select(name) {
   try {
     await request("/api/project/select", { project: name });
@@ -54,16 +65,20 @@ async function select(name) {
 if (!hasToken()) {
   state.textContent = "Opened without a token. Run `daudio up`.";
 } else {
-  const reload = () =>
+  const reload = () => {
     refresh().catch((error) => {
       state.textContent = error.message;
     });
+    refreshVersions().catch(() => {
+      versions.textContent = "";
+    });
+  };
   events(
     (event) => {
       if (event.type === "hello" || event.type === "project.selected") {
         selected = event.data.project ?? null;
         mark();
-      } else if (event.type === "projects.changed") {
+      } else if (event.type === "projects.changed" || event.type === "versions.changed") {
         reload();
       }
     },

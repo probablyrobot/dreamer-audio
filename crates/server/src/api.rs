@@ -25,6 +25,8 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/projects", get(projects))
         .route("/api/projects/op", post(project_op))
         .route("/api/project/select", post(select_project))
+        .route("/api/versions", get(versions))
+        .route("/api/versions/refresh", post(versions_refresh))
         .route("/api/shutdown", post(shutdown))
         .route("/ws", get(events))
         .route_layer(middleware::from_fn_with_state(shared.clone(), guard::token));
@@ -122,6 +124,24 @@ async fn select_project(
     }
     shared.select(body.project.clone());
     Ok(Json(json!({ "project": body.project })))
+}
+
+/// The branch, the remote and how far apart they are, and what changed
+/// since the last commit, by project.
+async fn versions(State(shared): State<Arc<Shared>>) -> Result<Json<Value>, Response> {
+    let versions = shared.versions.clone();
+    let status = tokio::task::spawn_blocking(move || versions.status())
+        .await
+        .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &error.to_string()))?
+        .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "git", &error.to_string()))?;
+    Ok(Json(json!(status)))
+}
+
+/// Something outside the backend made a commit or exchanged commits: the
+/// command line does, the backend itself never.
+async fn versions_refresh(State(shared): State<Arc<Shared>>) -> Json<Value> {
+    shared.emit(Event::VersionsChanged);
+    Json(json!({ "ok": true }))
 }
 
 async fn shutdown(State(shared): State<Arc<Shared>>) -> Json<Value> {
