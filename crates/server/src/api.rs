@@ -9,12 +9,13 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
-use daudio_core::Event;
+use daudio_core::{Event, ProjectOp, ProjectOpResult, ProjectPath};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::guard::{self, refuse};
+use crate::projects::{self, ProjectError};
 use crate::{Shared, wait_for_stop};
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
@@ -22,6 +23,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/health", get(health))
         .route("/api/state", get(state))
         .route("/api/projects", get(projects))
+        .route("/api/projects/op", post(project_op))
         .route("/api/project/select", post(select_project))
         .route("/api/shutdown", post(shutdown))
         .route("/ws", get(events))
@@ -62,58 +64,63 @@ async fn state(State(shared): State<Arc<Shared>>) -> Json<Value> {
     }))
 }
 
-/// The projects: for now, the folders of the projects repository.
+/// The projects as a tree, the selected one, and the templates a new one
+/// can start from.
 async fn projects(State(shared): State<Arc<Shared>>) -> Result<Json<Value>, Response> {
-    let names = project_names(&shared).map_err(|error| {
+    let tree = shared.store.tree().map_err(|error| {
         refuse(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "unreadable",
-            &format!("cannot read the projects repository: {error}"),
+            "io",
+            &format!("cannot read the projects: {error}"),
         )
     })?;
     Ok(Json(json!({
-        "projects": names.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
+        "tree": tree,
         "selected": shared.selected(),
+        "templates": projects::templates(),
     })))
 }
 
-fn project_names(shared: &Shared) -> std::io::Result<Vec<String>> {
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(&shared.projects)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if entry.file_type()?.is_dir() && !name.starts_with('.') {
-            names.push(name);
-        }
-    }
-    names.sort();
-    Ok(names)
+fn project_error(error: &ProjectError) -> Response {
+    let status = match error {
+        ProjectError::NotFound(_) => StatusCode::NOT_FOUND,
+        ProjectError::Exists(_) => StatusCode::CONFLICT,
+        ProjectError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    refuse(status, error.code(), &error.to_string())
+}
+
+/// One change to the tree: see `ProjectOp`.
+async fn project_op(
+    State(shared): State<Arc<Shared>>,
+    Json(op): Json<ProjectOp>,
+) -> Result<Json<ProjectOpResult>, Response> {
+    let (result, effect) = shared
+        .store
+        .apply(&op)
+        .map_err(|error| project_error(&error))?;
+    shared.tree_changed(&effect);
+    Ok(Json(result))
 }
 
 #[derive(Deserialize)]
 struct Select {
     /// The project to select, or `null` for none.
-    project: Option<String>,
+    project: Option<ProjectPath>,
 }
 
 async fn select_project(
     State(shared): State<Arc<Shared>>,
     Json(body): Json<Select>,
 ) -> Result<Json<Value>, Response> {
-    if let Some(name) = &body.project {
-        let known = project_names(&shared).is_ok_and(|names| names.contains(name));
-        if !known {
-            return Err(refuse(
-                StatusCode::NOT_FOUND,
-                "no_such_project",
-                &format!("there is no project named {name:?}"),
-            ));
-        }
+    if let Some(path) = &body.project {
+        shared
+            .store
+            .must_be_project(path)
+            .map_err(|error| project_error(&error))?;
     }
-    *shared.selected.lock().expect("selection lock") = body.project.clone();
-    shared.emit(Event::ProjectSelected {
-        project: body.project.clone(),
-    });
+    shared.select(body.project.clone());
     Ok(Json(json!({ "project": body.project })))
 }
 

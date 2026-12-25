@@ -56,6 +56,12 @@ h1 {
   padding: 0;
 }
 
+.projects .folder {
+  padding: 0.3rem 0.5rem;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+
 .projects button {
   display: block;
   width: 100%;

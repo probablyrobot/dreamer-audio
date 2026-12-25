@@ -74,6 +74,14 @@ fn init_makes_a_clean_git_repository_with_one_commit() {
     fs::write(repository.cache_dir().join("render.wav"), "x").unwrap();
     fs::write(root.join("bench.sqlite-wal"), "x").unwrap();
     fs::write(root.join("bench.sqlite-shm"), "x").unwrap();
+    fs::create_dir_all(repository.trash_dir().join("20261225-104512 fuzz")).unwrap();
+    fs::write(
+        repository
+            .trash_dir()
+            .join("20261225-104512 fuzz/circuit.json"),
+        "{}",
+    )
+    .unwrap();
     assert_eq!(git.run(&root, &["status", "--porcelain"]).unwrap(), "");
     fs::write(repository.database(), "x").unwrap();
     assert_eq!(

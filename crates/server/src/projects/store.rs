@@ -1,0 +1,535 @@
+//! Projects on disk: the tree, and every way to change it.
+//!
+//! A project is a directory with a `circuit.json`; every other directory
+//! below `projects/` is a folder. Nothing here is ever unlinked: deleting
+//! moves to `.trash/` in the repository.
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use daudio_core::{NameError, Node, NodeKind, ProjectOp, ProjectOpResult, ProjectPath};
+
+use super::Repository;
+
+/// The file that makes a directory a project.
+pub const CIRCUIT_FILE: &str = "circuit.json";
+
+/// What a new project starts from.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Start {
+    /// A circuit with nothing in it.
+    #[default]
+    Empty,
+    /// One of the built-in templates, by name.
+    Template(String),
+    /// A copy of another project.
+    Project(ProjectPath),
+}
+
+/// The built-in templates: a name and the files it writes. `{name}` in a
+/// file is replaced by the project's name.
+const TEMPLATES: [(&str, &[(&str, &str)]); 1] = [(
+    "empty",
+    &[
+        (
+            CIRCUIT_FILE,
+            "{\n  \"format\": 1,\n  \"parts\": [],\n  \"nets\": []\n}\n",
+        ),
+        ("notes.md", "# {name}\n"),
+        (
+            "analysis.json",
+            "{\n  \"format\": 1,\n  \"analyses\": []\n}\n",
+        ),
+    ],
+)];
+
+/// The names of the built-in templates.
+pub fn templates() -> Vec<&'static str> {
+    TEMPLATES.iter().map(|(name, _)| *name).collect()
+}
+
+#[derive(Debug)]
+pub enum ProjectError {
+    Name(NameError),
+    /// Nothing is at this path.
+    NotFound(ProjectPath),
+    /// Something is, but it is a folder where a project was meant.
+    NotAProject(ProjectPath),
+    /// A project where a folder was meant: projects do not nest.
+    NotAFolder(ProjectPath),
+    /// The name is taken in that folder.
+    Exists(ProjectPath),
+    /// A folder cannot be moved into itself.
+    IntoItself(ProjectPath),
+    /// The projects directory itself cannot be renamed, moved or deleted.
+    Root,
+    NoTemplate(String),
+    /// A new project starts from a template or from a project, not both.
+    TwoStarts,
+    Io(io::Error),
+}
+
+impl ProjectError {
+    /// A short, stable name for the kind of error.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Name(_) => "bad_name",
+            Self::NotFound(_) => "not_found",
+            Self::NotAProject(_) => "not_a_project",
+            Self::NotAFolder(_) => "not_a_folder",
+            Self::Exists(_) => "exists",
+            Self::IntoItself(_) => "into_itself",
+            Self::Root => "root",
+            Self::NoTemplate(_) => "no_template",
+            Self::TwoStarts => "two_starts",
+            Self::Io(_) => "io",
+        }
+    }
+}
+
+impl fmt::Display for ProjectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Name(error) => write!(f, "{error}"),
+            Self::NotFound(path) => write!(f, "there is nothing at `{path}`"),
+            Self::NotAProject(path) => write!(f, "`{path}` is a folder, not a project"),
+            Self::NotAFolder(path) => {
+                write!(f, "`{path}` is a project, and projects do not hold others")
+            }
+            Self::Exists(path) => write!(f, "`{path}` already exists"),
+            Self::IntoItself(path) => write!(f, "`{path}` cannot be moved into itself"),
+            Self::Root => write!(f, "the projects directory itself cannot be changed"),
+            Self::NoTemplate(name) => write!(
+                f,
+                "there is no template named `{name}`; there are: {}",
+                templates().join(", ")
+            ),
+            Self::TwoStarts => write!(
+                f,
+                "a new project starts from a template or from another project, not both"
+            ),
+            Self::Io(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for ProjectError {}
+
+impl From<io::Error> for ProjectError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<NameError> for ProjectError {
+    fn from(error: NameError) -> Self {
+        Self::Name(error)
+    }
+}
+
+/// What an operation did to what was there before, for whoever holds a
+/// path to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// Something new; nothing that existed changed.
+    Added,
+    /// What was at the first path, and everything below it, is at the second.
+    Relocated(ProjectPath, ProjectPath),
+    /// What was at this path, and everything below it, is gone.
+    Removed(ProjectPath),
+}
+
+/// The projects of one repository.
+#[derive(Debug, Clone)]
+pub struct Store {
+    repository: Repository,
+}
+
+impl Store {
+    pub fn new(repository: Repository) -> Self {
+        Self { repository }
+    }
+
+    pub fn repository(&self) -> &Repository {
+        &self.repository
+    }
+
+    /// The directory of a project or folder.
+    pub fn directory(&self, path: &ProjectPath) -> PathBuf {
+        let mut directory = self.repository.projects_dir();
+        directory.extend(path.steps());
+        directory
+    }
+
+    /// What is at `path`, if anything. The root is a folder.
+    pub fn kind(&self, path: &ProjectPath) -> Option<NodeKind> {
+        // A step that is a project hides whatever is inside it.
+        let mut step = ProjectPath::root();
+        for name in path.steps() {
+            if self.directory(&step).join(CIRCUIT_FILE).is_file() {
+                return None;
+            }
+            step = step.child(name).ok()?;
+        }
+        let directory = self.directory(path);
+        if !directory.is_dir() {
+            None
+        } else if directory.join(CIRCUIT_FILE).is_file() {
+            Some(NodeKind::Project)
+        } else {
+            Some(NodeKind::Folder)
+        }
+    }
+
+    /// Everything, as a tree: folders first, then projects, each by name.
+    pub fn tree(&self) -> io::Result<Vec<Node>> {
+        if !self.repository.projects_dir().is_dir() {
+            return Ok(Vec::new());
+        }
+        self.children(&ProjectPath::root())
+    }
+
+    fn children(&self, folder: &ProjectPath) -> io::Result<Vec<Node>> {
+        let mut nodes = Vec::new();
+        for entry in fs::read_dir(self.directory(folder))? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // Names that could not have been made here are not shown: a
+            // hidden directory, or one whose name is not valid.
+            let Ok(path) = folder.child(&name) else {
+                continue;
+            };
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let project = entry.path().join(CIRCUIT_FILE).is_file();
+            nodes.push(Node {
+                name,
+                children: if project {
+                    Vec::new()
+                } else {
+                    self.children(&path)?
+                },
+                kind: if project {
+                    NodeKind::Project
+                } else {
+                    NodeKind::Folder
+                },
+                path,
+            });
+        }
+        nodes.sort_by(|a, b| {
+            let key = |node: &Node| (node.kind == NodeKind::Project, node.name.to_lowercase());
+            key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
+        });
+        Ok(nodes)
+    }
+
+    /// Does one operation, and says what it did.
+    pub fn apply(&self, op: &ProjectOp) -> Result<(ProjectOpResult, Effect), ProjectError> {
+        let at = |path: ProjectPath| ProjectOpResult {
+            path: Some(path),
+            trash: None,
+        };
+        Ok(match op {
+            ProjectOp::Create {
+                name,
+                folder,
+                template,
+                from,
+            } => {
+                let start = match (template, from) {
+                    (Some(_), Some(_)) => return Err(ProjectError::TwoStarts),
+                    (Some(template), None) => Start::Template(template.clone()),
+                    (None, Some(from)) => Start::Project(from.clone()),
+                    (None, None) => Start::Empty,
+                };
+                (at(self.create(folder, name, &start)?), Effect::Added)
+            }
+            ProjectOp::CreateFolder { path } => {
+                self.create_folder(path)?;
+                (at(path.clone()), Effect::Added)
+            }
+            ProjectOp::Rename { path, name } => {
+                let place = self.rename(path, name)?;
+                (at(place.clone()), Effect::Relocated(path.clone(), place))
+            }
+            ProjectOp::Move { path, folder } => {
+                let place = self.move_to(path, folder)?;
+                (at(place.clone()), Effect::Relocated(path.clone(), place))
+            }
+            ProjectOp::Duplicate { path, folder, name } => {
+                let place = self.duplicate(path, folder.as_ref(), name.as_deref())?;
+                (at(place), Effect::Added)
+            }
+            ProjectOp::Delete { path } => {
+                let trash = self.delete(path)?;
+                let result = ProjectOpResult {
+                    path: None,
+                    trash: Some(trash.to_string_lossy().into_owned()),
+                };
+                (result, Effect::Removed(path.clone()))
+            }
+        })
+    }
+
+    /// Checks that `folder` can take a new entry called `name`, and returns
+    /// where that entry would be.
+    fn free_place(&self, folder: &ProjectPath, name: &str) -> Result<ProjectPath, ProjectError> {
+        match self.kind(folder) {
+            Some(NodeKind::Folder) => {}
+            Some(NodeKind::Project) => return Err(ProjectError::NotAFolder(folder.clone())),
+            None => {
+                // Inside a project, or not there at all.
+                let mut above = folder.clone();
+                while let Some(parent) = above.parent() {
+                    if self.directory(&parent).join(CIRCUIT_FILE).is_file() {
+                        return Err(ProjectError::NotAFolder(parent));
+                    }
+                    above = parent;
+                }
+                return Err(ProjectError::NotFound(folder.clone()));
+            }
+        }
+        let place = folder.child(name)?;
+        // Anything in the way counts, whatever it is: names are unique in
+        // their folder, and on a file system that ignores case, in any case.
+        if self.directory(&place).symlink_metadata().is_ok() {
+            return Err(ProjectError::Exists(place));
+        }
+        Ok(place)
+    }
+
+    /// Makes a folder, and any folders above it that are missing.
+    pub fn create_folder(&self, path: &ProjectPath) -> Result<(), ProjectError> {
+        let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
+            return Err(ProjectError::Root);
+        };
+        if self.kind(&parent).is_none() && !parent.is_root() {
+            self.create_folder(&parent)?;
+        }
+        if !self.repository.projects_dir().is_dir() {
+            fs::create_dir_all(self.repository.projects_dir())?;
+        }
+        let place = self.free_place(&parent, name)?;
+        fs::create_dir(self.directory(&place))?;
+        Ok(())
+    }
+
+    /// Makes a project called `name` in `folder`.
+    pub fn create(
+        &self,
+        folder: &ProjectPath,
+        name: &str,
+        start: &Start,
+    ) -> Result<ProjectPath, ProjectError> {
+        if !folder.is_root() && self.kind(folder).is_none() {
+            self.create_folder(folder)?;
+        }
+        if !self.repository.projects_dir().is_dir() {
+            fs::create_dir_all(self.repository.projects_dir())?;
+        }
+        let place = self.free_place(folder, name)?;
+        match start {
+            Start::Project(source) => {
+                self.must_be_project(source)?;
+                copy_directory(&self.directory(source), &self.directory(&place))?;
+            }
+            Start::Empty => self.write_template("empty", &place, name)?,
+            Start::Template(template) => self.write_template(template, &place, name)?,
+        }
+        Ok(place)
+    }
+
+    fn write_template(
+        &self,
+        template: &str,
+        place: &ProjectPath,
+        name: &str,
+    ) -> Result<(), ProjectError> {
+        let (_, files) = TEMPLATES
+            .iter()
+            .find(|(known, _)| *known == template)
+            .ok_or_else(|| ProjectError::NoTemplate(template.to_owned()))?;
+        let directory = self.directory(place);
+        fs::create_dir(&directory)?;
+        for (file, text) in *files {
+            fs::write(directory.join(file), text.replace("{name}", name))?;
+        }
+        Ok(())
+    }
+
+    fn must_exist(&self, path: &ProjectPath) -> Result<NodeKind, ProjectError> {
+        if path.is_root() {
+            return Err(ProjectError::Root);
+        }
+        self.kind(path)
+            .ok_or_else(|| ProjectError::NotFound(path.clone()))
+    }
+
+    /// Errors unless `path` is a project.
+    pub fn must_be_project(&self, path: &ProjectPath) -> Result<(), ProjectError> {
+        match self.kind(path) {
+            Some(NodeKind::Project) => Ok(()),
+            Some(NodeKind::Folder) => Err(ProjectError::NotAProject(path.clone())),
+            None => Err(ProjectError::NotFound(path.clone())),
+        }
+    }
+
+    /// Gives a project or folder another name, in the folder it is in.
+    pub fn rename(&self, path: &ProjectPath, name: &str) -> Result<ProjectPath, ProjectError> {
+        self.must_exist(path)?;
+        let folder = path.parent().ok_or(ProjectError::Root)?;
+        self.relocate(path, &folder, name)
+    }
+
+    /// Moves a project or folder into another folder, keeping its name.
+    pub fn move_to(
+        &self,
+        path: &ProjectPath,
+        folder: &ProjectPath,
+    ) -> Result<ProjectPath, ProjectError> {
+        self.must_exist(path)?;
+        if folder.starts_with(path) {
+            return Err(ProjectError::IntoItself(path.clone()));
+        }
+        let name = path.name().ok_or(ProjectError::Root)?.to_owned();
+        self.relocate(path, folder, &name)
+    }
+
+    fn relocate(
+        &self,
+        path: &ProjectPath,
+        folder: &ProjectPath,
+        name: &str,
+    ) -> Result<ProjectPath, ProjectError> {
+        let from = self.directory(path);
+        let unchanged = path.parent().as_ref() == Some(folder);
+        // A change of case only is a rename of the same entry on a file
+        // system that ignores case, so the name is not "taken" by itself.
+        let same_entry = unchanged
+            && path
+                .name()
+                .is_some_and(|old| old != name && old.to_lowercase() == name.to_lowercase());
+        let place = if same_entry {
+            folder.child(name)?
+        } else {
+            self.free_place(folder, name)?
+        };
+        fs::rename(from, self.directory(&place))?;
+        Ok(place)
+    }
+
+    /// Copies a project, into `folder` (default: beside it) as `name`
+    /// (default: its name with "copy", numbered if that is taken).
+    pub fn duplicate(
+        &self,
+        path: &ProjectPath,
+        folder: Option<&ProjectPath>,
+        name: Option<&str>,
+    ) -> Result<ProjectPath, ProjectError> {
+        self.must_be_project(path)?;
+        let beside = path.parent().ok_or(ProjectError::Root)?;
+        let folder = folder.unwrap_or(&beside);
+        let place = match name {
+            Some(name) => self.free_place(folder, name)?,
+            None => {
+                let base = path.name().ok_or(ProjectError::Root)?;
+                let mut number = 1;
+                loop {
+                    let candidate = match number {
+                        1 => format!("{base} copy"),
+                        n => format!("{base} copy {n}"),
+                    };
+                    match self.free_place(folder, &candidate) {
+                        Ok(place) => break place,
+                        Err(ProjectError::Exists(_)) => number += 1,
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+        };
+        copy_directory(&self.directory(path), &self.directory(&place))?;
+        Ok(place)
+    }
+
+    /// Moves a project or folder to `.trash/` in the repository and returns
+    /// where it went. Nothing is unlinked.
+    pub fn delete(&self, path: &ProjectPath) -> Result<PathBuf, ProjectError> {
+        self.must_exist(path)?;
+        let name = path.name().ok_or(ProjectError::Root)?;
+        let trash = self.repository.trash_dir();
+        fs::create_dir_all(&trash)?;
+        let stamp = timestamp(SystemTime::now());
+        let mut place = trash.join(format!("{stamp} {name}"));
+        let mut number = 2;
+        while place.symlink_metadata().is_ok() {
+            place = trash.join(format!("{stamp} {name} {number}"));
+            number += 1;
+        }
+        fs::rename(self.directory(path), &place)?;
+        Ok(place)
+    }
+}
+
+/// Copies a directory and everything in it. `to` must not exist.
+fn copy_directory(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_directory(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// `20261225-104512`, in UTC.
+fn timestamp(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    // Days since 1970-01-01 to a date, after Howard Hinnant's
+    // `civil_from_days`.
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
+        rest / 3_600,
+        rest % 3_600 / 60,
+        rest % 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn timestamps_are_dates() {
+        let at = |seconds| timestamp(UNIX_EPOCH + Duration::from_secs(seconds));
+        assert_eq!(at(0), "19700101-000000");
+        assert_eq!(at(951_782_400), "20000229-000000");
+        assert_eq!(at(1_798_195_512), "20261225-104512");
+    }
+}

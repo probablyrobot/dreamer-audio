@@ -2,6 +2,7 @@
 
 mod doctor;
 mod dream;
+mod projects;
 mod settings;
 mod up;
 
@@ -11,8 +12,6 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use daudio_server::client::{self, Status};
-use daudio_server::git::Git;
-use daudio_server::projects::{Initialized, Repository};
 use daudio_server::{Config, Server, WebSource, runtime};
 use serde_json::json;
 
@@ -42,8 +41,10 @@ enum Command {
     Up(Up),
     /// The projects repository: your circuits, apart from the app.
     Projects {
+        #[command(flatten)]
+        place: Where,
         #[command(subcommand)]
-        command: Projects,
+        command: projects::Projects,
     },
     /// Say what is missing on this machine, each with the command that
     /// fixes it. Exits 1 when something needed is missing.
@@ -94,17 +95,6 @@ struct Up {
     harness: String,
 }
 
-#[derive(Subcommand)]
-enum Projects {
-    /// Make a projects repository: the directory, a git repository, and
-    /// the files every one starts with. A directory with anything else in
-    /// it is never changed.
-    Init {
-        /// Where to make it [default: as for --projects]
-        directory: Option<PathBuf>,
-    },
-}
-
 #[derive(Args)]
 struct Doctor {
     #[command(flatten)]
@@ -147,8 +137,11 @@ fn main() -> ExitCode {
             Command::Status(args) => status(args).await,
             Command::Stop(args) => stop(args).await,
             Command::Doctor(_) => unreachable!("handled before the runtime starts"),
-            Command::Projects { command } => match command {
-                Projects::Init { directory } => projects_init(directory),
+            Command::Projects { place, command } => match place.projects() {
+                Ok(directory) => projects::run(command, &directory)
+                    .await
+                    .map(|()| ExitCode::SUCCESS),
+                Err(error) => Err(error.into()),
             },
             Command::Up(args) => match args.place.projects() {
                 Ok(projects) => up::up(&projects, &args.harness)
@@ -190,44 +183,6 @@ fn doctor(args: &Doctor) -> ExitCode {
 }
 
 type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
-
-fn projects_init(directory: Option<PathBuf>) -> Outcome {
-    // `DAUDIO_PROJECTS` and the settings file apply when no directory is
-    // named, as for every other command.
-    let from_env = std::env::var_os("DAUDIO_PROJECTS")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
-    let named = directory.is_some();
-    let root = match directory.or(from_env) {
-        Some(path) => std::path::absolute(path)?,
-        None => settings::projects(None)?,
-    };
-    match Repository::init(&root, &Git::new())? {
-        Initialized::Created(repository) => {
-            println!(
-                "made the projects repository {}",
-                repository.root().display()
-            );
-            // A repository made somewhere else is found again only if
-            // something says where it is.
-            if named && settings::projects(None)? != root {
-                if settings::remember_projects(&root)? {
-                    println!("recorded it in {}", settings::file()?.display());
-                } else {
-                    println!(
-                        "to use it, set `projects` in {} or DAUDIO_PROJECTS",
-                        settings::file()?.display()
-                    );
-                }
-            }
-        }
-        Initialized::AlreadyThere(repository) => println!(
-            "{} is a projects repository already; nothing was changed",
-            repository.root().display()
-        ),
-    }
-    Ok(ExitCode::SUCCESS)
-}
 
 async fn serve(args: Serve) -> Outcome {
     let config = Config {

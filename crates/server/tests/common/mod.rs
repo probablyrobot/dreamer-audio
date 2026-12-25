@@ -1,0 +1,101 @@
+//! What the backend's tests share: a projects repository and a backend on
+//! temporary directories, with git kept away from the user's configuration.
+#![allow(dead_code)]
+
+use std::time::Duration;
+
+use daudio_core::{Event, ProjectPath};
+use daudio_server::git::Git;
+use daudio_server::projects::{Initialized, Repository, Start, Store};
+use daudio_server::{Config, Server, WebSource};
+use futures_util::StreamExt;
+use tempfile::TempDir;
+use tokio_tungstenite::tungstenite::Message;
+
+pub type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+pub fn git() -> Git {
+    Git::with_env(&[
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ])
+}
+
+pub fn path(text: &str) -> ProjectPath {
+    ProjectPath::parse(text).unwrap()
+}
+
+pub struct Bench {
+    pub projects: TempDir,
+    pub runtime: TempDir,
+}
+
+impl Bench {
+    /// A projects repository with two projects, `amp` and `pedals/fuzz`.
+    pub fn new() -> Self {
+        let bench = Self::empty();
+        let store = bench.store();
+        store
+            .create(&ProjectPath::root(), "amp", &Start::Empty)
+            .unwrap();
+        store
+            .create(&path("pedals"), "fuzz", &Start::Empty)
+            .unwrap();
+        bench
+    }
+
+    /// A projects repository with no projects.
+    pub fn empty() -> Self {
+        let projects = TempDir::new().unwrap();
+        let made = Repository::init(projects.path(), &git()).unwrap();
+        assert!(matches!(made, Initialized::Created(_)));
+        Self {
+            projects,
+            runtime: TempDir::new().unwrap(),
+        }
+    }
+
+    pub fn store(&self) -> Store {
+        Store::new(Repository::open(self.projects.path()).unwrap().unwrap())
+    }
+
+    pub fn config(&self) -> Config {
+        Config {
+            projects: self.projects.path().to_owned(),
+            runtime_dir: self.runtime.path().to_owned(),
+            port: None,
+            web: WebSource::Embedded,
+        }
+    }
+
+    pub async fn start(&self) -> Server {
+        Server::start(self.config()).await.unwrap()
+    }
+}
+
+pub async fn connect(server: &Server) -> Socket {
+    let info = server.info();
+    let url = format!("ws://localhost:{}/ws?token={}", info.port, info.token);
+    let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    assert!(matches!(next_event(&mut socket).await, Event::Hello { .. }));
+    socket
+}
+
+pub async fn next_event(socket: &mut Socket) -> Event {
+    let wait = tokio::time::timeout(Duration::from_secs(10), socket.next());
+    match wait.await.expect("an event in time") {
+        Some(Ok(Message::Text(text))) => serde_json::from_str(&text).unwrap(),
+        other => panic!("expected an event, got {other:?}"),
+    }
+}
+
+/// Reads events until one matches, and returns it.
+pub async fn event_where(socket: &mut Socket, wanted: impl Fn(&Event) -> bool) -> Event {
+    loop {
+        let event = next_event(socket).await;
+        if wanted(&event) {
+            return event;
+        }
+    }
+}

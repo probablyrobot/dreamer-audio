@@ -1,6 +1,6 @@
-// The projects pane, for now: the folders of the projects repository.
-// Clicking one selects it for every pane.
-import { RequestError, hasToken, request, selectedProject } from "./lib/bench.js";
+// The projects pane, for now: the tree of folders and projects.
+// Clicking a project selects it for every pane.
+import { RequestError, events, hasToken, request } from "./lib/bench.js";
 
 const root = document.getElementById("page");
 const list = root.querySelector("[data-list]");
@@ -16,23 +16,30 @@ function mark() {
   }
 }
 
-async function refresh() {
-  const { projects } = await request("/api/projects");
-  list.replaceChildren(
-    ...projects.map(({ name }) => {
-      const item = document.createElement("li");
+// One row per folder and project, indented by depth.
+function rows(nodes, depth = 0) {
+  return nodes.flatMap((node) => {
+    const item = document.createElement("li");
+    item.style.paddingLeft = `${depth * 0.9}rem`;
+    if (node.kind === "project") {
       const button = document.createElement("button");
       button.type = "button";
-      button.dataset.name = name;
-      button.textContent = name;
-      button.addEventListener("click", () => select(name));
+      button.dataset.name = node.path;
+      button.textContent = node.name;
+      button.addEventListener("click", () => select(node.path));
       item.append(button);
-      return item;
-    }),
-  );
-  if (projects.length === 0) {
-    state.textContent = "No projects yet.";
-  }
+    } else {
+      item.className = "folder";
+      item.textContent = node.name;
+    }
+    return [item, ...rows(node.children ?? [], depth + 1)];
+  });
+}
+
+async function refresh() {
+  const { tree } = await request("/api/projects");
+  list.replaceChildren(...rows(tree));
+  state.textContent = tree.length === 0 ? "No projects yet." : "";
   mark();
 }
 
@@ -47,18 +54,22 @@ async function select(name) {
 if (!hasToken()) {
   state.textContent = "Opened without a token. Run `daudio up`.";
 } else {
-  selectedProject(
-    (name) => {
-      selected = name;
-      mark();
+  const reload = () =>
+    refresh().catch((error) => {
+      state.textContent = error.message;
+    });
+  events(
+    (event) => {
+      if (event.type === "hello" || event.type === "project.selected") {
+        selected = event.data.project ?? null;
+        mark();
+      } else if (event.type === "projects.changed") {
+        reload();
+      }
     },
     (connected) => {
-      state.textContent = connected ? "" : "Waiting for the backend…";
-      if (connected) {
-        refresh().catch((error) => {
-          state.textContent = error.message;
-        });
-      }
+      if (connected) reload();
+      else state.textContent = "Waiting for the backend…";
     },
   );
 }

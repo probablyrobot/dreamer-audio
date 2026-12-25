@@ -1,0 +1,524 @@
+//! Projects: each operation on disk, the same over HTTP with its events,
+//! and a change made behind the backend's back.
+
+mod common;
+
+use std::fs;
+
+use common::{Bench, connect, event_where, git, next_event, path};
+use daudio_core::{Event, Node, NodeKind, ProjectOp, ProjectPath};
+use daudio_server::client;
+use daudio_server::projects::{ProjectError, Start};
+use serde_json::{Value, json};
+
+/// The tree as indented lines: `pedals/`, `  fuzz`.
+fn outline(nodes: &[Node]) -> Vec<String> {
+    fn walk(nodes: &[Node], depth: usize, out: &mut Vec<String>) {
+        for node in nodes {
+            let mark = if node.kind == NodeKind::Folder {
+                "/"
+            } else {
+                ""
+            };
+            out.push(format!("{}{}{mark}", "  ".repeat(depth), node.name));
+            walk(&node.children, depth + 1, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(nodes, 0, &mut out);
+    out
+}
+
+#[test]
+fn the_tree_is_folders_then_projects_by_name() {
+    let bench = Bench::empty();
+    let store = bench.store();
+    assert_eq!(store.tree().unwrap(), []);
+
+    for (folder, name) in [
+        ("", "zener test"),
+        ("", "Amp"),
+        ("pedals", "fuzz"),
+        ("pedals", "Big Muff"),
+        ("pedals/modulation", "phaser"),
+        ("amps/tube", "5F2-A"),
+    ] {
+        store.create(&path(folder), name, &Start::Empty).unwrap();
+    }
+    store.create_folder(&path("empty folder")).unwrap();
+    // What is not a project or folder made here is not shown.
+    fs::create_dir(store.directory(&ProjectPath::root()).join(".hidden")).unwrap();
+    fs::write(store.directory(&ProjectPath::root()).join("stray.txt"), "x").unwrap();
+    // A directory inside a project belongs to the project.
+    fs::create_dir(store.directory(&path("pedals/fuzz")).join("audio")).unwrap();
+
+    assert_eq!(
+        outline(&store.tree().unwrap()),
+        [
+            "amps/",
+            "  tube/",
+            "    5F2-A",
+            "empty folder/",
+            "pedals/",
+            "  modulation/",
+            "    phaser",
+            "  Big Muff",
+            "  fuzz",
+            "Amp",
+            "zener test",
+        ]
+    );
+    let tree = store.tree().unwrap();
+    assert_eq!(tree[2].children[2].path, path("pedals/fuzz"));
+    assert_eq!(tree[2].projects().len(), 3);
+    assert_eq!(store.kind(&path("pedals")), Some(NodeKind::Folder));
+    assert_eq!(store.kind(&path("pedals/fuzz")), Some(NodeKind::Project));
+    assert_eq!(store.kind(&path("pedals/fuzz/audio")), None);
+    assert_eq!(store.kind(&path("nope")), None);
+    assert_eq!(store.kind(&ProjectPath::root()), Some(NodeKind::Folder));
+}
+
+#[test]
+fn create_writes_a_project_and_checks_its_name() {
+    let bench = Bench::empty();
+    let store = bench.store();
+
+    let made = store
+        .create(&path("pedals/dirt"), "fuzz face", &Start::Empty)
+        .unwrap();
+    assert_eq!(made, path("pedals/dirt/fuzz face"));
+    let directory = store.directory(&made);
+    let circuit: Value =
+        serde_json::from_str(&fs::read_to_string(directory.join("circuit.json")).unwrap()).unwrap();
+    assert_eq!(circuit, json!({ "format": 1, "parts": [], "nets": [] }));
+    assert_eq!(
+        fs::read_to_string(directory.join("notes.md")).unwrap(),
+        "# fuzz face\n"
+    );
+    assert!(directory.join("analysis.json").is_file());
+
+    let same = store.create(&path("pedals/dirt"), "fuzz face", &Start::Empty);
+    assert!(matches!(same, Err(ProjectError::Exists(_))));
+    for bad in ["", "a/b", ".hidden", "..", " padded", "new\nline"] {
+        let result = store.create(&ProjectPath::root(), bad, &Start::Empty);
+        assert!(matches!(result, Err(ProjectError::Name(_))), "{bad:?}");
+    }
+    // A project does not hold other projects.
+    let inside = store.create(&made, "inner", &Start::Empty);
+    assert!(
+        matches!(inside, Err(ProjectError::NotAFolder(_))),
+        "{inside:?}"
+    );
+    let deeper = store.create(&path("pedals/dirt/fuzz face/audio"), "inner", &Start::Empty);
+    assert!(
+        matches!(deeper, Err(ProjectError::NotAFolder(_))),
+        "{deeper:?}"
+    );
+
+    let template = store.create(&ProjectPath::root(), "t", &Start::Template("empty".into()));
+    assert_eq!(template.unwrap(), path("t"));
+    let unknown = store.create(&ProjectPath::root(), "u", &Start::Template("nope".into()));
+    let message = unknown.unwrap_err().to_string();
+    assert!(message.contains("no template named `nope`"), "{message}");
+    assert!(message.contains("empty"), "{message}");
+    assert_eq!(store.kind(&path("u")), None);
+}
+
+#[test]
+fn create_from_another_project_and_duplicate_copy_everything() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let fuzz = store.directory(&path("pedals/fuzz"));
+    fs::write(fuzz.join("notes.md"), "# Fuzz\nGermanium.\n").unwrap();
+    fs::create_dir(fuzz.join("audio")).unwrap();
+    fs::write(fuzz.join("audio/riff.wav"), [1u8, 2, 3]).unwrap();
+
+    let from = Start::Project(path("pedals/fuzz"));
+    let made = store.create(&path("amps"), "fuzz v2", &from).unwrap();
+    assert_eq!(made, path("amps/fuzz v2"));
+    let copy = store.directory(&made);
+    assert_eq!(
+        fs::read_to_string(copy.join("notes.md")).unwrap(),
+        "# Fuzz\nGermanium.\n"
+    );
+    assert_eq!(fs::read(copy.join("audio/riff.wav")).unwrap(), [1, 2, 3]);
+    assert!(fuzz.join("audio/riff.wav").is_file());
+
+    assert_eq!(
+        store.duplicate(&path("pedals/fuzz"), None, None).unwrap(),
+        path("pedals/fuzz copy")
+    );
+    assert_eq!(
+        store.duplicate(&path("pedals/fuzz"), None, None).unwrap(),
+        path("pedals/fuzz copy 2")
+    );
+    assert_eq!(
+        store
+            .duplicate(
+                &path("pedals/fuzz"),
+                Some(&ProjectPath::root()),
+                Some("octave fuzz")
+            )
+            .unwrap(),
+        path("octave fuzz")
+    );
+    let taken = store.duplicate(
+        &path("pedals/fuzz"),
+        Some(&ProjectPath::root()),
+        Some("amp"),
+    );
+    assert!(matches!(taken, Err(ProjectError::Exists(_))));
+    let folder = store.duplicate(&path("pedals"), None, None);
+    assert!(matches!(folder, Err(ProjectError::NotAProject(_))));
+    let missing = store.create(&ProjectPath::root(), "x", &Start::Project(path("nope")));
+    assert!(matches!(missing, Err(ProjectError::NotFound(_))));
+}
+
+#[test]
+fn rename_and_move_keep_the_contents_and_refuse_what_is_taken() {
+    let bench = Bench::new();
+    let store = bench.store();
+    fs::write(
+        store.directory(&path("pedals/fuzz")).join("notes.md"),
+        "kept",
+    )
+    .unwrap();
+
+    let renamed = store.rename(&path("pedals/fuzz"), "Fuzz Face").unwrap();
+    assert_eq!(renamed, path("pedals/Fuzz Face"));
+    assert_eq!(store.kind(&path("pedals/fuzz")), None);
+    assert_eq!(
+        fs::read_to_string(store.directory(&renamed).join("notes.md")).unwrap(),
+        "kept"
+    );
+    // A change of case alone is a rename, not a clash with itself.
+    let recased = store.rename(&renamed, "fuzz face").unwrap();
+    assert_eq!(recased, path("pedals/fuzz face"));
+    let names: Vec<String> = fs::read_dir(store.directory(&path("pedals")))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["fuzz face"]);
+
+    let moved = store.move_to(&recased, &ProjectPath::root()).unwrap();
+    assert_eq!(moved, path("fuzz face"));
+    // Into a folder that is made on the way.
+    let deep = store.move_to(&moved, &path("pedals")).unwrap();
+    assert_eq!(deep, path("pedals/fuzz face"));
+
+    // A whole folder moves with what is in it.
+    store.create_folder(&path("archive")).unwrap();
+    assert_eq!(
+        store.move_to(&path("pedals"), &path("archive")).unwrap(),
+        path("archive/pedals")
+    );
+    assert_eq!(
+        store.kind(&path("archive/pedals/fuzz face")),
+        Some(NodeKind::Project)
+    );
+
+    store
+        .create(&ProjectPath::root(), "preamp", &Start::Empty)
+        .unwrap();
+    assert!(matches!(
+        store.rename(&path("amp"), "preamp"),
+        Err(ProjectError::Exists(_))
+    ));
+    assert!(matches!(
+        store.rename(&path("amp"), "a/b"),
+        Err(ProjectError::Name(_))
+    ));
+    assert!(matches!(
+        store.rename(&path("nope"), "x"),
+        Err(ProjectError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.move_to(&path("archive"), &path("archive/pedals")),
+        Err(ProjectError::IntoItself(_))
+    ));
+    assert!(matches!(
+        store.move_to(&path("amp"), &path("preamp")),
+        Err(ProjectError::NotAFolder(_))
+    ));
+    assert!(matches!(
+        store.move_to(&path("amp"), &path("no such folder")),
+        Err(ProjectError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.rename(&ProjectPath::root(), "x"),
+        Err(ProjectError::Root)
+    ));
+}
+
+#[test]
+fn delete_moves_to_the_trash_and_unlinks_nothing() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let git = git();
+    let root = bench.projects.path();
+    git.run(root, &["add", "--all"]).unwrap();
+    git.commit(root, "Add two projects").unwrap();
+    fs::write(
+        store.directory(&path("pedals/fuzz")).join("notes.md"),
+        "precious",
+    )
+    .unwrap();
+
+    let trash = store.delete(&path("pedals/fuzz")).unwrap();
+    assert_eq!(store.kind(&path("pedals/fuzz")), None);
+    assert!(trash.starts_with(root.join(".trash")));
+    let name = trash.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.ends_with(" fuzz"), "{name}");
+    assert_eq!(name.len(), "20261225-104512 fuzz".len());
+    assert_eq!(
+        fs::read_to_string(trash.join("notes.md")).unwrap(),
+        "precious"
+    );
+    assert!(trash.join("circuit.json").is_file());
+
+    // The same name deleted in the same second gets its own place.
+    store
+        .create(&path("pedals"), "fuzz", &Start::Empty)
+        .unwrap();
+    let second = store.delete(&path("pedals/fuzz")).unwrap();
+    assert_ne!(second, trash);
+    assert!(trash.join("notes.md").is_file());
+
+    // git sees a deletion, and the trash is not versioned.
+    let status = git.run(root, &["status", "--porcelain"]).unwrap();
+    let changed: Vec<&str> = status.lines().collect();
+    assert_eq!(
+        changed,
+        [
+            " D projects/pedals/fuzz/analysis.json",
+            " D projects/pedals/fuzz/circuit.json",
+            " D projects/pedals/fuzz/notes.md",
+        ]
+    );
+
+    // A folder goes with everything in it.
+    let folder = store.delete(&path("pedals")).unwrap();
+    assert!(folder.is_dir());
+    assert!(matches!(
+        store.delete(&path("pedals")),
+        Err(ProjectError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.delete(&ProjectPath::root()),
+        Err(ProjectError::Root)
+    ));
+}
+
+#[tokio::test]
+async fn every_operation_works_over_http_and_is_announced() {
+    let bench = Bench::new();
+    let server = bench.start().await;
+    let info = server.info().clone();
+    let mut socket = connect(&server).await;
+    let op = |op: ProjectOp| {
+        let info = info.clone();
+        async move {
+            let body = serde_json::to_value(&op).unwrap();
+            client::post(&info, "/api/projects/op", &body).await
+        }
+    };
+
+    let listed = client::get(&info, "/api/projects").await.unwrap();
+    assert_eq!(listed["selected"], Value::Null);
+    assert_eq!(listed["templates"], json!(["empty"]));
+    assert_eq!(
+        listed["tree"],
+        json!([
+            { "name": "pedals", "path": "pedals", "kind": "folder", "children": [
+                { "name": "fuzz", "path": "pedals/fuzz", "kind": "project" },
+            ]},
+            { "name": "amp", "path": "amp", "kind": "project" },
+        ])
+    );
+
+    // Create, and select what was made.
+    let made = op(ProjectOp::Create {
+        name: "tremolo".into(),
+        folder: path("pedals"),
+        template: None,
+        from: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(made, json!({ "path": "pedals/tremolo" }));
+    assert_eq!(next_event(&mut socket).await, Event::ProjectsChanged);
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "pedals/tremolo" }),
+    )
+    .await
+    .unwrap();
+    let selected = |event: &Event| matches!(event, Event::ProjectSelected { .. });
+    assert_eq!(
+        event_where(&mut socket, selected).await,
+        Event::ProjectSelected {
+            project: Some(path("pedals/tremolo"))
+        }
+    );
+
+    // The selection follows a rename of the project, and of a folder above it.
+    let renamed = op(ProjectOp::Rename {
+        path: path("pedals/tremolo"),
+        name: "optical tremolo".into(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed, json!({ "path": "pedals/optical tremolo" }));
+    assert_eq!(
+        event_where(&mut socket, selected).await,
+        Event::ProjectSelected {
+            project: Some(path("pedals/optical tremolo"))
+        }
+    );
+    op(ProjectOp::Rename {
+        path: path("pedals"),
+        name: "stompboxes".into(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        event_where(&mut socket, selected).await,
+        Event::ProjectSelected {
+            project: Some(path("stompboxes/optical tremolo"))
+        }
+    );
+
+    // Move, duplicate, folder.
+    let moved = op(ProjectOp::Move {
+        path: path("amp"),
+        folder: path("stompboxes"),
+    })
+    .await
+    .unwrap();
+    assert_eq!(moved, json!({ "path": "stompboxes/amp" }));
+    let copied = op(ProjectOp::Duplicate {
+        path: path("stompboxes/amp"),
+        folder: None,
+        name: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(copied, json!({ "path": "stompboxes/amp copy" }));
+    let folder = op(ProjectOp::CreateFolder {
+        path: path("amps/tube"),
+    })
+    .await
+    .unwrap();
+    assert_eq!(folder, json!({ "path": "amps/tube" }));
+
+    // Errors keep their kind.
+    let taken = op(ProjectOp::Rename {
+        path: path("stompboxes/amp"),
+        name: "fuzz".into(),
+    })
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        taken.contains("already exists") && taken.contains("409"),
+        "{taken}"
+    );
+    let missing = op(ProjectOp::Delete { path: path("nope") })
+        .await
+        .unwrap_err();
+    assert!(missing.to_string().contains("404"), "{missing}");
+    let bad = client::post(
+        &info,
+        "/api/projects/op",
+        &json!({ "op": "create", "name": "x", "folder": "../outside" }),
+    )
+    .await;
+    assert!(bad.is_err());
+    let select = json!({ "project": "stompboxes" });
+    let folder = client::post(&info, "/api/project/select", &select).await;
+    assert!(folder.unwrap_err().to_string().contains("is a folder"));
+
+    // Deleting the selected project's folder selects nothing.
+    let deleted = op(ProjectOp::Delete {
+        path: path("stompboxes"),
+    })
+    .await
+    .unwrap();
+    let trash = deleted["trash"].as_str().unwrap();
+    assert!(
+        std::path::Path::new(trash)
+            .join("fuzz/circuit.json")
+            .is_file()
+    );
+    assert_eq!(
+        event_where(&mut socket, selected).await,
+        Event::ProjectSelected { project: None }
+    );
+
+    let listed = client::get(&info, "/api/projects").await.unwrap();
+    assert_eq!(
+        listed["tree"],
+        json!([{ "name": "amps", "path": "amps", "kind": "folder", "children": [
+            { "name": "tube", "path": "amps/tube", "kind": "folder" },
+        ]}])
+    );
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_rename_behind_the_backends_back_is_picked_up() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let server = bench.start().await;
+    let info = server.info().clone();
+    let mut socket = connect(&server).await;
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "pedals/fuzz" }),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        next_event(&mut socket).await,
+        Event::ProjectSelected { .. }
+    ));
+
+    // By hand, or by `git checkout`: the backend is not asked.
+    fs::rename(
+        store.directory(&path("pedals/fuzz")),
+        store.directory(&path("pedals/fuzz face")),
+    )
+    .unwrap();
+
+    // Every page is told to read the tree again, and the selected project,
+    // which is no longer there, is no longer selected.
+    let changed = |event: &Event| *event == Event::ProjectsChanged;
+    event_where(&mut socket, changed).await;
+    assert_eq!(
+        next_event(&mut socket).await,
+        Event::ProjectSelected { project: None }
+    );
+    let listed = client::get(&info, "/api/projects").await.unwrap();
+    assert_eq!(listed["selected"], Value::Null);
+    assert_eq!(
+        listed["tree"][0]["children"],
+        json!([{ "name": "fuzz face", "path": "pedals/fuzz face", "kind": "project" }])
+    );
+
+    // A project made by hand is picked up the same way, and one whose
+    // contents change keeps its selection.
+    client::post(&info, "/api/project/select", &json!({ "project": "amp" }))
+        .await
+        .unwrap();
+    let by_hand = store.directory(&path("by hand"));
+    fs::create_dir(&by_hand).unwrap();
+    fs::write(by_hand.join("circuit.json"), "{}").unwrap();
+    event_where(&mut socket, changed).await;
+    let listed = client::get(&info, "/api/projects").await.unwrap();
+    assert_eq!(listed["tree"][2]["path"], "by hand");
+    assert_eq!(listed["selected"], "amp");
+
+    server.shutdown().await.unwrap();
+}

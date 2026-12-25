@@ -28,6 +28,13 @@ daudio projects init
 makes the projects repository, where your circuits live apart from the app: a directory under git with one commit, laid out as its own `README.md` describes. It is `~/Devel/dreamer-audio-projects` unless you name a directory, set `DAUDIO_PROJECTS`, or set `projects` in `~/.config/daudio/settings.toml`. A directory with anything else in it is never changed.
 
 ```sh
+daudio projects new "fuzz face" --folder pedals
+daudio projects list
+```
+
+A project is a folder with a `circuit.json`; folders nest to group projects. `daudio projects` also has `mkdir`, `rename`, `move`, `duplicate`, `delete` and `select`. `delete` moves to `.trash/` in the repository and never unlinks anything. With the backend running the commands go through it, so the panes follow; without it they work on disk. A project renamed, added or removed by hand or by git is picked up by the running backend as well.
+
+```sh
 daudio up
 ```
 

@@ -5,57 +5,18 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
+mod common;
+
+use common::{Bench, next_event, path};
 use daudio_core::Event;
 use daudio_server::client::{self, Status};
 use daudio_server::runtime::RuntimeFiles;
-use daudio_server::{Config, ServeError, Server, WebSource};
+use daudio_server::{ServeError, Server, WebSource};
 use futures_util::StreamExt;
 use serde_json::json;
 use tempfile::TempDir;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-
-struct Bench {
-    projects: TempDir,
-    runtime: TempDir,
-}
-
-impl Bench {
-    fn new() -> Self {
-        let projects = TempDir::new().unwrap();
-        std::fs::create_dir(projects.path().join("fuzz")).unwrap();
-        std::fs::create_dir(projects.path().join("amp")).unwrap();
-        std::fs::create_dir(projects.path().join(".git")).unwrap();
-        Self {
-            projects,
-            runtime: TempDir::new().unwrap(),
-        }
-    }
-
-    fn config(&self) -> Config {
-        Config {
-            projects: self.projects.path().to_owned(),
-            runtime_dir: self.runtime.path().to_owned(),
-            port: None,
-            web: WebSource::Embedded,
-        }
-    }
-
-    async fn start(&self) -> Server {
-        Server::start(self.config()).await.unwrap()
-    }
-}
-
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-async fn next_event(socket: &mut Socket) -> Event {
-    let wait = tokio::time::timeout(Duration::from_secs(5), socket.next());
-    match wait.await.expect("an event in time") {
-        Some(Ok(Message::Text(text))) => serde_json::from_str(&text).unwrap(),
-        other => panic!("expected an event, got {other:?}"),
-    }
-}
 
 fn plain() -> reqwest::Client {
     reqwest::Client::builder().no_proxy().build().unwrap()
@@ -77,32 +38,27 @@ async fn a_request_is_seen_as_an_event_on_the_websocket() {
         }
     );
 
-    let listed = client::get(&info, "/api/projects").await.unwrap();
-    assert_eq!(
-        listed["projects"],
-        json!([{ "name": "amp" }, { "name": "fuzz" }])
-    );
-
-    let answer = client::post(&info, "/api/project/select", &json!({ "project": "fuzz" }))
+    let select = json!({ "project": "pedals/fuzz" });
+    let answer = client::post(&info, "/api/project/select", &select)
         .await
         .unwrap();
-    assert_eq!(answer, json!({ "project": "fuzz" }));
+    assert_eq!(answer, select);
     assert_eq!(
         next_event(&mut socket).await,
         Event::ProjectSelected {
-            project: Some("fuzz".into())
+            project: Some(path("pedals/fuzz"))
         }
     );
 
     let state = client::get(&info, "/api/state").await.unwrap();
-    assert_eq!(state["project"], "fuzz");
+    assert_eq!(state["project"], "pedals/fuzz");
 
     // A connection made later starts from what is true now.
     let url = format!("ws://localhost:{}/ws?token={}", info.port, info.token);
     let (mut late, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     assert!(matches!(
         next_event(&mut late).await,
-        Event::Hello { project: Some(name), .. } if name == "fuzz"
+        Event::Hello { project: Some(name), .. } if name == path("pedals/fuzz")
     ));
 
     let missing = client::post(&info, "/api/project/select", &json!({ "project": "nope" })).await;
@@ -110,7 +66,7 @@ async fn a_request_is_seen_as_an_event_on_the_websocket() {
         missing
             .unwrap_err()
             .to_string()
-            .contains("no project named")
+            .contains("nothing at `nope`")
     );
 
     server.shutdown().await.unwrap();
@@ -221,7 +177,7 @@ async fn requests_without_the_token_or_from_elsewhere_are_refused() {
         .post(format!("{base}/api/project/select"))
         .bearer_auth(&info.token)
         .header("Origin", "https://example.com")
-        .json(&json!({ "project": "fuzz" }))
+        .json(&json!({ "project": "amp" }))
         .send()
         .await
         .unwrap();
@@ -348,14 +304,21 @@ async fn a_shutdown_request_stops_the_backend_and_closes_connections() {
 }
 
 #[tokio::test]
-async fn serve_needs_a_projects_directory() {
+async fn serve_needs_a_projects_repository() {
     let bench = Bench::new();
-    let mut config = bench.config();
-    config.projects = bench.projects.path().join("missing");
-    let Err(error) = Server::start(config).await else {
-        panic!("served a directory that is not there");
-    };
-    assert!(matches!(error, ServeError::NoProjects(_)));
+    for directory in [
+        bench.projects.path().join("missing"),
+        // A directory that is there but is not a projects repository.
+        bench.runtime.path().to_owned(),
+    ] {
+        let mut config = bench.config();
+        config.projects = directory;
+        let Err(error) = Server::start(config).await else {
+            panic!("served a directory that is not a projects repository");
+        };
+        assert!(matches!(error, ServeError::NoProjects(_)), "{error}");
+        assert!(error.to_string().contains("daudio projects init"));
+    }
 }
 
 fn write(directory: &Path, name: &str, text: &str) {

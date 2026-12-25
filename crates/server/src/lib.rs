@@ -11,6 +11,7 @@ pub mod git;
 mod guard;
 pub mod projects;
 pub mod runtime;
+mod tree_watch;
 
 use std::fmt;
 use std::io;
@@ -19,12 +20,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
-use daudio_core::{Event, ServerInfo};
+use daudio_core::{Event, ProjectPath, ServerInfo};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 pub use assets::WebSource;
+use projects::{Effect, InitError, Repository, Store};
 use runtime::{RuntimeFiles, ServeLock};
 
 /// The version of the backend, which is the version of the workspace.
@@ -35,7 +37,7 @@ pub fn version() -> &'static str {
 /// What `serve` needs to know.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// The projects repository. It must exist.
+    /// The projects repository. It must be one: see `projects::Repository`.
     pub projects: PathBuf,
     /// Where the lock and the information file go.
     pub runtime_dir: PathBuf,
@@ -46,8 +48,10 @@ pub struct Config {
 
 #[derive(Debug)]
 pub enum ServeError {
-    /// The projects repository is not a directory.
+    /// There is no projects repository there.
     NoProjects(PathBuf),
+    /// There is one, but this build cannot use it.
+    Projects(InitError),
     /// Another backend already serves this projects repository.
     AlreadyRunning {
         projects: PathBuf,
@@ -61,9 +65,10 @@ impl fmt::Display for ServeError {
         match self {
             Self::NoProjects(path) => write!(
                 f,
-                "the projects repository {} does not exist or is not a directory",
+                "{0} is not a projects repository; make one with `daudio projects init {0}`",
                 path.display()
             ),
+            Self::Projects(error) => write!(f, "{error}"),
             Self::AlreadyRunning { projects, first } => {
                 write!(f, "already serving {}", projects.display())?;
                 match first {
@@ -87,10 +92,10 @@ impl From<io::Error> for ServeError {
 /// What every request handler shares.
 pub(crate) struct Shared {
     pub info: ServerInfo,
-    pub projects: PathBuf,
+    pub store: Store,
     pub web: WebSource,
     pub events: broadcast::Sender<Event>,
-    pub selected: Mutex<Option<String>>,
+    pub selected: Mutex<Option<ProjectPath>>,
     pub stop: watch::Sender<bool>,
     /// How many WebSocket connections are open.
     pub connections: AtomicUsize,
@@ -102,8 +107,43 @@ impl Shared {
         let _ = self.events.send(event);
     }
 
-    pub fn selected(&self) -> Option<String> {
+    pub fn selected(&self) -> Option<ProjectPath> {
         self.selected.lock().expect("selection lock").clone()
+    }
+
+    /// Selects a project, or none, and tells every page if that is a change.
+    pub fn select(&self, project: Option<ProjectPath>) {
+        let mut selected = self.selected.lock().expect("selection lock");
+        if *selected != project {
+            selected.clone_from(&project);
+            drop(selected);
+            self.emit(Event::ProjectSelected { project });
+        }
+    }
+
+    /// After the tree changed: the selection follows what it pointed at,
+    /// and every page is told to read the tree again.
+    pub fn tree_changed(&self, effect: &Effect) {
+        let selected = self.selected();
+        let follows = match (&selected, effect) {
+            (Some(selected), Effect::Relocated(from, to)) => selected.rebased(from, to),
+            (Some(selected), Effect::Removed(path)) if selected.starts_with(path) => None,
+            _ => selected.clone(),
+        };
+        self.emit(Event::ProjectsChanged);
+        self.select(follows);
+    }
+
+    /// After the tree changed behind the backend's back: a selected project
+    /// that is no longer there is no longer selected.
+    pub fn tree_changed_outside(&self) {
+        let gone = self
+            .selected()
+            .is_some_and(|selected| self.store.must_be_project(&selected).is_err());
+        self.emit(Event::ProjectsChanged);
+        if gone {
+            self.select(None);
+        }
     }
 }
 
@@ -114,6 +154,7 @@ pub struct Server {
     task: JoinHandle<io::Result<()>>,
     files: RuntimeFiles,
     _lock: ServeLock,
+    _watcher: tree_watch::Watcher,
 }
 
 impl Server {
@@ -121,6 +162,11 @@ impl Server {
     /// backend answers requests.
     pub async fn start(config: Config) -> Result<Self, ServeError> {
         let projects = canonical_projects(&config.projects)?;
+        let repository = match Repository::open(&projects) {
+            Ok(Some(repository)) => repository,
+            Ok(None) => return Err(ServeError::NoProjects(projects)),
+            Err(error) => return Err(ServeError::Projects(error)),
+        };
         let files = RuntimeFiles::new(&config.runtime_dir, &projects);
         let Some(lock) = files.try_lock()? else {
             return Err(ServeError::AlreadyRunning {
@@ -147,7 +193,7 @@ impl Server {
         let (stop, stopped) = watch::channel(false);
         let shared = Arc::new(Shared {
             info: info.clone(),
-            projects,
+            store: Store::new(repository),
             web: config.web,
             events,
             selected: Mutex::new(None),
@@ -155,6 +201,7 @@ impl Server {
             connections: AtomicUsize::new(0),
         });
 
+        let watcher = tree_watch::start(shared.clone())?;
         files.write_info(&info)?;
         let app = api::router(shared.clone());
         let task = tokio::spawn(async move {
@@ -169,6 +216,7 @@ impl Server {
             task,
             files,
             _lock: lock,
+            _watcher: watcher,
         })
     }
 

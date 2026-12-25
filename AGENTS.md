@@ -23,6 +23,8 @@ dreamer-audio is an analog electronics workbench that runs inside Dreamer: desig
 ## Rules
 
 - **Two repositories.** This one is the app. The user's circuits live in a separate projects repository (default `~/Devel/dreamer-audio-projects`). The app never writes into its own repository at run time, and the projects repository holds no code.
+- **One set of operations.** A change to the projects tree is a `ProjectOp` (`crates/core/src/project.rs`), applied by `Store::apply`. The pages, the command line and the agent all send that; do not add a second way to do the same thing.
+- **Nothing in a projects repository is unlinked.** Deleting moves to its `.trash/`.
 - **Tests never touch the user's projects repository or their Dreamer.** A test that needs a projects repository makes one in a temporary directory; a test that starts the backend gives it private runtime and state directories. No test runs `dream` against the user's session, opens a window, or reads or writes `dreamer.yaml`.
 - `daudio-core` does no I/O. `daudio-dsp` has no threads, files or clocks, so it keeps building for WebAssembly.
 - The backend listens on loopback only. Every request is checked for host and origin, and everything except the pages needs the token (`crates/server/src/guard.rs`). A new route goes behind the same guards.
