@@ -32,7 +32,7 @@ The agent's tools are the same: `models_list`, `models_show`, `models_import`, `
 
 A line that starts `*>` before a model in that file says what is known of it: the kinds of component it is `for`, `what` it is, the parts it is `like`. A circuit that names a part as its model (`"model": "2N5088"`) is refused with the model of its class: "QN_SMALL is a generic model of its class, or import the part's own".
 
-What the generic models leave out is said in their notes. The op-amps have one pole and a slew limit (`OPAMP_AUDIO` has none), no noise of their own, and take no current from their supplies. A JFET's is the middle of its type; see below.
+What the generic models leave out is said in their notes. The pentodes are Koren's, whose screen takes no more current as the plate swings low and whose knee is sharper than a tube's: an output stage of them clips later than a real one. The reference tube amplifier gives about 90 W at 5 % distortion where its kind is rated 50 W, and a test holds that bound (`crates/server/tests/known_answers.rs`). Trust their bias point and small-signal gain, not their power. The op-amps have one pole and a slew limit (`OPAMP_AUDIO` has none), no noise of their own, and take no current from their supplies. A JFET's is the middle of its type; see below.
 
 A transformer is not a model: its value gives its impedances and, where it is known, its primary inductance (`3.4k:8 40H`). Without one, the inductance puts the low corner at 17 Hz.
 

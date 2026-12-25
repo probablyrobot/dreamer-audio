@@ -12,7 +12,7 @@ Each file is the circuit alone: no source, no analysis and no `.end`. A test ben
 
 ## Sources
 
-**Overdrive.** The topology and values follow the Ibanez TS808 as published and analysed in R.G. Keen, "The Technology of the Tube Screamer" (geofex.com) and ElectroSmash, "Tube Screamer Analysis" (electrosmash.com). The transistors, diodes and op-amp are this repository's generic models, and the pots are parameters (`drive`, `tone`, `level`).
+**Overdrive.** The topology and values follow the Ibanez TS808 as published and analysed in R.G. Keen, "The Technology of the Tube Screamer" (geofex.com) and ElectroSmash, "Tube Screamer Analysis" (electrosmash.com). The transistors, diodes and op-amp are this repository's generic models, and the pots are parameters (`drive`, `tone`, `level`). The tone control's two 220n return to the ground, as published; a test holds the clipping amplifier to the published gain and corners (`crates/server/tests/known_answers.rs`).
 
 **Tube amplifier.** The topology and values follow the Marshall JTM45 and 1987 as in their widely published factory schematics, with both channels driven together. Simplifications: the rectified supply is a DC source behind its resistance (so the rails sag under load without a mains-frequency source in every run), the output transformer is three coupled inductors with winding resistance, and the loudspeaker is a voice coil with one resonance. The tubes use the equations and parameter sets of Norman Koren, "Improved vacuum tube models for SPICE simulations", Glass Audio 8(5), 1996 (normankoren.com).
 
