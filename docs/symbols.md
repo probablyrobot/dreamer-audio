@@ -34,8 +34,7 @@ Not components, so with no kind: DPDT switch and 3PDT footswitch drawn whole wit
 `/symbols` on the backend draws every symbol in every rotation on the grid, with pins marked and named and sample labels in place:
 
 ```sh
-daudio status --json   # port and token
-open "http://127.0.0.1:PORT/symbols#token=TOKEN"
+open "$(daudio url symbols)"
 ```
 
 `DAUDIO_PAGE_SHOTS=DIR cargo test -p daudio-server --test pages the_symbol` saves a picture of that page.

@@ -95,6 +95,18 @@ daudio circuit format circuit.json    # written the one way: one component per l
 
 Components are drawn from one symbol library ([docs/symbols.md](docs/symbols.md)); `/symbols` on the backend shows every symbol in every rotation.
 
+## The circuit pane
+
+The circuit pane draws the selected project's circuit and redraws when its file changes, whoever changed it; what changed is lit for a moment. It only shows: nothing is edited there.
+
+- Drag or scroll to move, pinch or Ctrl-scroll to zoom, `F` to fit the whole circuit, `+` `-` and the arrows from the keyboard.
+- Point at a component to see its value, model, stage and nets; click to keep that open, `Esc` to let go.
+- `daudio show Q3` brings a component into view from anywhere; a stage (`daudio show "tone stack"`), a net, a port or a probe works the same way.
+
+A component with no position in the file is still drawn, in a plain grid by stage, and each of its pins names its net. Wires, dots where they meet, ground and supply symbols come from the file ([docs/circuit-file.md](docs/circuit-file.md)).
+
+`daudio url circuit` prints the page's address, to open it in a browser.
+
 ## The projects pane
 
 The narrow pane on the left is the tree of folders and projects, one line each. The selected project is highlighted; `●` marks a project with changes that are not committed, and the folders it is in. The last line is the branch and how far it is ahead of (`↑`) and behind (`↓`) its remote.

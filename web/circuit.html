@@ -6,15 +6,21 @@
     <title>Circuit</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
+    <style data-scene-style></style>
   </head>
-  <body>
-    <main id="page">
-      <header>
-        <h1>Circuit</h1>
-        <p class="project" data-project></p>
-      </header>
-      <p class="state" data-state></p>
+  <body class="pane">
+    <main id="page" class="canvas-pane">
+      <svg class="canvas" data-canvas tabindex="0" aria-label="Circuit">
+        <g class="scene" data-scene></g>
+      </svg>
+      <div class="canvas-top">
+        <span class="project" data-project></span>
+        <span class="problems" data-problems></span>
+        <button type="button" data-fit title="Fit the whole circuit (F)">Fit</button>
+      </div>
+      <p class="state" data-state role="status"></p>
+      <dl class="info" data-info hidden></dl>
     </main>
-    <script type="module" src="placeholder-page.js"></script>
+    <script type="module" src="circuit.js"></script>
   </body>
 </html>

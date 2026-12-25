@@ -47,6 +47,20 @@ enum Command {
         #[command(subcommand)]
         command: projects::Projects,
     },
+    /// Bring a piece of the selected project's circuit into view on the
+    /// canvas: a component (`Q3`), a stage, a net, a port or a probe.
+    Show {
+        #[command(flatten)]
+        place: Where,
+        target: String,
+    },
+    /// Print the address of one of the backend's pages, with its token:
+    /// `projects`, `circuit`, `symbols`.
+    Url {
+        #[command(flatten)]
+        place: Where,
+        page: String,
+    },
     /// Circuit files: check them and write them tidily.
     Circuit {
         #[command(subcommand)]
@@ -144,6 +158,8 @@ fn main() -> ExitCode {
             Command::Stop(args) => stop(args).await,
             Command::Doctor(_) => unreachable!("handled before the runtime starts"),
             Command::Circuit { command } => Ok(circuit::run(command)),
+            Command::Show { place, target } => show(&place, Some(&target), "").await,
+            Command::Url { place, page } => show(&place, None, &page).await,
             Command::Projects { place, command } => match place.projects() {
                 Ok(directory) => projects::run(command, &directory)
                     .await
@@ -229,6 +245,33 @@ async fn interrupted() {
         _ = tokio::signal::ctrl_c() => {}
         _ = terminate.recv() => {}
     }
+}
+
+/// `daudio show TARGET`, or with no target `daudio url PAGE`: both need
+/// the running backend.
+async fn show(place: &Where, target: Option<&str>, page: &str) -> Outcome {
+    let projects = place.projects()?;
+    let Status::Running(info) = client::status(&runtime::default_runtime_dir()?, &projects).await?
+    else {
+        return Err("the backend is not running; start it with `daudio up`".into());
+    };
+    match target {
+        Some(target) => {
+            let shown = client::post(&info, "/api/circuit/show", &json!({ "target": target }))
+                .await
+                .map_err(|error| {
+                    let text = error.to_string();
+                    match text.rfind(" (") {
+                        Some(at) if text.ends_with(')') => text[..at].to_owned(),
+                        _ => text,
+                    }
+                })?;
+            let key = shown["key"].as_str().unwrap_or_default();
+            println!("showing {}", key.replacen(':', " ", 1));
+        }
+        None => println!("{}/{page}#token={}", info.base_url(), info.token),
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 async fn status(args: Status_) -> Outcome {

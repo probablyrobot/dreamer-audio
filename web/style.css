@@ -244,3 +244,126 @@ body.pane {
 .symbols .labels .value {
   fill: var(--faint);
 }
+
+/* The circuit canvas: the drawing fills the pane; everything else floats. */
+.canvas-pane {
+  position: relative;
+  height: 100%;
+  padding: 0;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.canvas:active {
+  cursor: grabbing;
+}
+
+.canvas .component .hit {
+  pointer-events: all;
+}
+
+.canvas .component:hover .hit,
+.canvas .component.selected .hit {
+  fill: color-mix(in srgb, var(--mark) 14%, transparent);
+}
+
+/* What just changed, or was pointed at, glows for a moment. */
+.canvas .changed {
+  color: var(--mark);
+  animation: changed 2.5s ease-out;
+}
+
+@keyframes changed {
+  from {
+    filter: drop-shadow(0 0 0.5px var(--mark)) drop-shadow(0 0 1.5px var(--mark));
+  }
+  to {
+    filter: none;
+  }
+}
+
+.canvas-top {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.6rem;
+  right: 0.6rem;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  pointer-events: none;
+}
+
+.canvas-top .project {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.canvas-top .problems {
+  color: var(--changed);
+  pointer-events: auto;
+}
+
+.canvas-top button {
+  margin-left: auto;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--faint);
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.canvas-pane .state {
+  position: absolute;
+  top: 40%;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 0 1rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+.canvas-pane .info {
+  position: absolute;
+  left: 0.6rem;
+  bottom: 0.6rem;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.05rem 0.8rem;
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  pointer-events: none;
+}
+
+.canvas-pane .info[hidden] {
+  display: none;
+}
+
+.canvas-pane .info dt {
+  color: var(--faint);
+}
+
+.canvas-pane .info dt:first-child,
+.canvas-pane .info dt:first-child + dd {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.canvas-pane .info dd {
+  margin: 0;
+}
