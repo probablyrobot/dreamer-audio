@@ -3,12 +3,17 @@
 //!
 //! `raw` reads what ngspice writes, `ngspice` writes what it reads and
 //! says in our words what it complained about, and `runner` queues runs,
-//! cancels them, limits their time and keeps their results.
+//! cancels them, limits their time and keeps their results. `analyses`
+//! are what a designer asks for, each made of such runs, and `report` is
+//! what they answer with.
 
+pub mod analyses;
 pub mod ngspice;
 pub mod raw;
+pub mod report;
 pub mod runner;
 
 pub use ngspice::{Analysis, Ngspice, PINNED, SimError, Tran, Trouble};
 pub use raw::{Plot, Vector};
+pub use report::{Column, Report, RunError, Table};
 pub use runner::{Outcome, Request, Runner, State, Status};

@@ -49,6 +49,20 @@ pub async fn post(info: &ServerInfo, path: &str, body: &Value) -> io::Result<Val
     finish(info, request).await
 }
 
+/// A request whose answer may take as long as `within`: a simulation.
+pub async fn post_within(
+    info: &ServerInfo,
+    path: &str,
+    body: &Value,
+    within: Duration,
+) -> io::Result<Value> {
+    let request = client()?
+        .post(format!("{}{path}", info.base_url()))
+        .timeout(within)
+        .json(body);
+    finish(info, request).await
+}
+
 fn client() -> io::Result<reqwest::Client> {
     reqwest::Client::builder()
         .no_proxy()

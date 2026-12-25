@@ -5,7 +5,7 @@
 
 This is a dreamer-audio projects repository: analog circuits, one folder per project under `projects/`. See `README.md` for what is where.
 
-- Change circuits through the workbench, never by editing `circuit.json` by hand, so the window's panes follow, the change can be undone and the file stays valid.
+- Change circuits through the workbench, never by editing `circuit.json` by hand, so the window's panes follow, the change can be undone and the file stays valid. The same for `analysis.json`.
 - This repository holds no code. Do not add scripts or programs to it.
 - Never commit or push unless the user asks. No AI attribution in commit messages.
 - `.cache/` can be deleted at any time; never put anything there that cannot be made again.
@@ -26,6 +26,9 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | lay it out, or one stage of it | `circuit_edit` with `tidy` | `daudio circuit tidy [STAGE]` |
 | put a part beside another | `circuit_edit` with `place` | `daudio circuit place R4 right-of R3` |
 | read the netlist the simulator is given, or why there is none | `sim_netlist` | `daudio sim netlist` |
+| see the analyses there are, and the controls they can hold or sweep | `sim_list` | `daudio sim list` |
+| simulate: run an analysis and read what it found | `sim_run` | `daudio sim run NAME`, or `--settings JSON` |
+| keep an analysis to run by name again, or take one out | `sim_set`, `sim_remove` | `daudio sim set JSON`, `daudio sim remove NAME` |
 | list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
 | take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |

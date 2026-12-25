@@ -48,6 +48,11 @@ You do not work out coordinates. Place when the circuit is electrically right.
 
 - `circuit_check` after the last change of a stage, and again when you think you are done. Done means it says no problems, `circuit_lint` says the drawing reads well, and you have looked at `circuit_picture`.
 - `circuit_read` once more at the end and compare it with what was asked for: every stage present, every control named, the ports in place.
+- Then simulate it. `sim_run` with `op` first: it gives every voltage and what each part dissipates, and a circuit whose operating point is wrong has nothing else worth measuring. A transistor with next to no voltage across it, an op-amp output at a supply, a part dissipating more than it is rated for: fix those before going on.
+- `ac` for the gain, the band and the impedances; `tran` for distortion with a sine at the level the circuit will see (a guitar is some 100 mV peak, a line source a volt or two); `transfer` for where a clipping stage bends; `noise` when it matters. Say what you measured, with the numbers, not that it "works".
+- To see what a control does, give `sweep` with it. To measure with a control somewhere else than the circuit has it, give `controls`; do not change the circuit for a measurement.
+- An analysis worth repeating after each change is worth keeping: `sim_set` it under a name, and run it by that name.
+- If a run fails, the answer names the net or the part. A net with "no defined voltage" has no path for direct current to the rest of the circuit: give it one.
 - You cannot see the canvas. To have the user look at something, `circuit_show` it and ask what they see.
 
 ## Where things came from

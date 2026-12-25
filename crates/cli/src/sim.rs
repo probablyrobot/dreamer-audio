@@ -1,17 +1,42 @@
-//! `daudio sim`: what the simulator is given.
+//! `daudio sim`: what the simulator is given, the analyses a project
+//! keeps, and running them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::Subcommand;
 use daudio_core::ProjectPath;
+use daudio_core::analysis::{Analyses, Analysis};
 use daudio_core::models::Library;
 use daudio_core::netlist::{Netlist, Options, netlist};
+use daudio_server::client;
+use daudio_server::sim::{Report, Runner, analyses};
 use serde_json::json;
 
 use crate::circuit;
+use crate::projects::{Backend, backend, without_status};
 
 type Failure = Box<dyn std::error::Error>;
+
+/// How an analysis is written, for the command's help and the tool's.
+pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` and a `kind`, and \
+    only the settings that differ from the kind's usual ones. Kinds: `op` (operating point: every \
+    voltage, current and dissipation), `ac` (gain and phase from `reference` to `output`, and the \
+    input and output impedance, from `start` to `stop` with `points` in a decade), `tran` (a \
+    `signal` at the input for `time`, sampled at `rate`), `dc` (the direct voltage of `source`, \
+    an input or supply port, swept from `start` to `stop` in `points`), `transfer` (the output \
+    against the input over one cycle of a sine `signal`: where a stage clips), `noise` (at the \
+    output and referred to the input, from `start` to `stop`). Any kind: `input` (the port \
+    driven), `output` (an output port, a probe or a net; the first output port if not said), \
+    `controls` to hold for this analysis ({\"RV1\": 0.8, \"SW1\": \"2\"}), `sweep` to run it at \
+    several settings of one control ({\"control\": \"RV1\", \"steps\": 5} or {\"control\": \
+    \"SW1\"} or with `values`), `reltol` (1e-5 or less for distortion far below a percent), \
+    `limit` (seconds a run may take). Signals: {\"kind\": \"sine\", \"frequency\", \
+    \"amplitude\"}, {\"kind\": \"two_tone\", \"frequencies\": [f1, f2], \"amplitude\"}, \
+    {\"kind\": \"step\", \"from\", \"to\"}, {\"kind\": \"burst\", \"frequency\", \"amplitude\", \
+    \"cycles\"}, {\"kind\": \"clip\", \"file\" (a WAV in the project's audio/), \"full_scale\"}. \
+    Quantities are written as on a schematic: \"1kHz\", \"100mV\", \"20ms\"; amplitudes are peak.";
 
 #[derive(Subcommand)]
 pub enum SimCommand {
@@ -24,18 +49,211 @@ pub enum SimCommand {
         #[arg(long)]
         hash: bool,
     },
+    /// List the project's analyses: those in its analysis.json, and the
+    /// usual one of each kind (op, ac, tran, dc, transfer, noise), which
+    /// are there without being written down. Also the controls an
+    /// analysis can hold or sweep.
+    List,
+    /// Keep an analysis in the project's analysis.json, replacing the one
+    /// of its name.
+    #[command(after_help = SETTINGS)]
+    Set {
+        /// The analysis as JSON: '{"name": "response", "kind": "ac", "stop": "1MHz"}'
+        #[arg(required_unless_present = "file", conflicts_with = "file")]
+        settings: Option<String>,
+        /// Read the JSON from a file.
+        #[arg(long, value_name = "FILE")]
+        file: Option<PathBuf>,
+    },
+    /// Take an analysis out of the project's analysis.json.
+    Remove { name: String },
+    /// Run an analysis on the circuit and print what it found. Exits 1,
+    /// saying why, if it cannot be run. The same run of the same circuit
+    /// is kept and not made twice.
+    #[command(after_help = SETTINGS)]
+    Run {
+        /// One of the project's analyses (see `daudio sim list`).
+        #[arg(required_unless_present = "settings", conflicts_with = "settings")]
+        name: Option<String>,
+        /// Run settings given here as JSON, without keeping them.
+        #[arg(long, value_name = "JSON")]
+        settings: Option<String>,
+        /// Also print the numbers: up to this many rows of each table.
+        #[arg(long, value_name = "N")]
+        rows: Option<usize>,
+        /// Also write every table in full as a CSV file in this directory.
+        #[arg(long, value_name = "DIR")]
+        csv: Option<PathBuf>,
+    },
 }
 
 /// The netlist of a project's circuit, or what keeps it from being
 /// simulated, a line for each.
 pub(crate) async fn netlist_of(
-    projects: &std::path::Path,
+    projects: &Path,
     chosen: Option<&ProjectPath>,
 ) -> Result<(ProjectPath, Result<Netlist, Vec<String>>), Failure> {
     let (_, project, circuit) = circuit::on_disk(projects, chosen).await?;
     let made = netlist(&circuit, Library::generic(), Options::default())
         .map_err(|problems| problems.iter().map(ToString::to_string).collect());
     Ok((project, made))
+}
+
+/// An analysis from the JSON someone wrote, or what is wrong with it.
+pub(crate) fn parsed(settings: &str) -> Result<Analysis, Failure> {
+    let analysis: Analysis = serde_json::from_str(settings)
+        .map_err(|error| format!("that is not an analysis: {error}"))?;
+    let problems = analysis.problems();
+    if problems.is_empty() {
+        Ok(analysis)
+    } else {
+        Err(problems.join("\n").into())
+    }
+}
+
+/// A project's analyses and its controls, as lines to read.
+pub(crate) async fn listed(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+) -> Result<(ProjectPath, Analyses, String), Failure> {
+    let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
+    let kept = analyses::settings(&store.directory(&project))?;
+    let mut text = String::new();
+    for analysis in kept.all() {
+        let usual = !kept.analyses.iter().any(|own| own.name == analysis.name);
+        text.push_str(&format!(
+            "{}: {}{}\n",
+            analysis.name,
+            analysis.brief(),
+            if usual { " (usual settings)" } else { "" }
+        ));
+    }
+    let controls = analyses::controls(&circuit);
+    if !controls.is_empty() {
+        let said: Vec<String> = controls
+            .iter()
+            .map(|(control, how)| format!("{control} ({how})"))
+            .collect();
+        text.push_str(&format!("controls to hold or sweep: {}\n", said.join(", ")));
+    }
+    Ok((project, kept, text))
+}
+
+/// Keeps an analysis in a project. Answers with the project and what
+/// happened.
+pub(crate) async fn set(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    analysis: Analysis,
+) -> Result<(ProjectPath, String), Failure> {
+    let (store, project, _) = circuit::on_disk(projects, chosen).await?;
+    let directory = store.directory(&project);
+    let mut kept = analyses::settings(&directory)?;
+    let (name, brief) = (analysis.name.clone(), analysis.brief());
+    let said = if kept.set(analysis) {
+        analyses::write_settings(&directory, &kept)?;
+        format!("kept the analysis `{name}`: {brief}")
+    } else {
+        format!("the analysis `{name}` is already kept as that: {brief}")
+    };
+    Ok((project, said))
+}
+
+/// Takes an analysis out of a project.
+pub(crate) async fn remove(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    name: &str,
+) -> Result<(ProjectPath, String), Failure> {
+    let (store, project, _) = circuit::on_disk(projects, chosen).await?;
+    let directory = store.directory(&project);
+    let mut kept = analyses::settings(&directory)?;
+    if !kept.remove(name) {
+        let own: Vec<&str> = kept.analyses.iter().map(|a| a.name.as_str()).collect();
+        return Err(format!(
+            "`{project}` keeps no analysis `{name}` (it keeps: {})",
+            if own.is_empty() {
+                "none".to_owned()
+            } else {
+                own.join(", ")
+            }
+        )
+        .into());
+    }
+    analyses::write_settings(&directory, &kept)?;
+    Ok((project, format!("took out the analysis `{name}`")))
+}
+
+/// What to run: one of the project's analyses, or settings as given.
+pub(crate) enum Which {
+    Named(String),
+    Settings(Box<Analysis>),
+}
+
+/// Runs an analysis: in the running backend, so that the window follows,
+/// or here when there is none.
+pub(crate) async fn analysed(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    which: Which,
+) -> Result<Report, Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let mut body = json!({});
+            if let Some(project) = chosen {
+                body["project"] = json!(project);
+            }
+            match which {
+                Which::Named(name) => body["name"] = json!(name),
+                Which::Settings(settings) => body["settings"] = json!(settings),
+            }
+            let answer =
+                client::post_within(&info, "/api/sim/run", &body, Duration::from_secs(3 * 3600))
+                    .await
+                    .map_err(without_status)?;
+            Ok(serde_json::from_value(answer)?)
+        }
+        Backend::None(store) => {
+            let Some(project) = chosen else {
+                return Err(
+                    "no backend is running to say which project is selected; name one with \
+                     --project"
+                        .into(),
+                );
+            };
+            store.must_be_project(project)?;
+            let directory = store.directory(project);
+            let analysis = match which {
+                Which::Named(name) => analyses::named(&directory, &name)?,
+                Which::Settings(settings) => *settings,
+            };
+            let runner = Runner::new(store.repository().cache_dir().join("sim"), |_| {});
+            Ok(analyses::run(&runner, &directory, project, &analysis).await?)
+        }
+    }
+}
+
+/// A report as text: what it found, and up to `rows` rows of each table.
+pub(crate) fn report_text(report: &Report, rows: Option<usize>) -> String {
+    let mut text = report.text();
+    if let Some(rows) = rows {
+        for table in &report.tables {
+            text.push('\n');
+            text.push_str(&table.text(rows));
+        }
+    } else if !report.tables.is_empty() {
+        let names: Vec<&str> = report.tables.iter().map(|t| t.name.as_str()).collect();
+        text.push_str(&format!("tables: {}\n", names.join(", ")));
+    }
+    text
+}
+
+fn answer(target: &circuit::Target, project: &ProjectPath, said: &str) {
+    if target.json() {
+        println!("{:#}", json!({ "project": project, "result": said }));
+    } else {
+        println!("{project}: {said}");
+    }
 }
 
 pub async fn run(
@@ -64,6 +282,66 @@ pub async fn run(
                         }
                     }
                     return Ok(ExitCode::FAILURE);
+                }
+            }
+        }
+        SimCommand::List => {
+            let (project, kept, text) = listed(&projects, target.project()).await?;
+            if target.json() {
+                println!(
+                    "{:#}",
+                    json!({ "project": project, "analyses": kept.all(), "kept": kept.analyses })
+                );
+            } else {
+                print!("{project}:\n{text}");
+            }
+        }
+        SimCommand::Set { settings, file } => {
+            let settings = match (settings, file) {
+                (Some(settings), _) => settings,
+                (None, Some(file)) => std::fs::read_to_string(&file)
+                    .map_err(|error| format!("{}: {error}", file.display()))?,
+                (None, None) => return Err("give the analysis as JSON".into()),
+            };
+            let (project, said) = set(&projects, target.project(), parsed(&settings)?).await?;
+            answer(&target, &project, &said);
+        }
+        SimCommand::Remove { name } => {
+            let (project, said) = remove(&projects, target.project(), &name).await?;
+            answer(&target, &project, &said);
+        }
+        SimCommand::Run {
+            name,
+            settings,
+            rows,
+            csv,
+        } => {
+            let which = match (settings, name) {
+                (Some(settings), _) => Which::Settings(Box::new(parsed(&settings)?)),
+                (None, Some(name)) => Which::Named(name),
+                (None, None) => return Err("name an analysis, or give --settings".into()),
+            };
+            let report = analysed(&projects, target.project(), which).await?;
+            if let Some(directory) = &csv {
+                std::fs::create_dir_all(directory)
+                    .map_err(|error| format!("{}: {error}", directory.display()))?;
+                for table in &report.tables {
+                    let file =
+                        directory.join(format!("{}.csv", table.name.replace(['/', ' '], "-")));
+                    std::fs::write(&file, table.csv())
+                        .map_err(|error| format!("{}: {error}", file.display()))?;
+                }
+            }
+            if target.json() {
+                println!("{:#}", json!(report));
+            } else {
+                print!("{}", report_text(&report, rows));
+                if let Some(directory) = &csv {
+                    println!(
+                        "wrote {} tables to {}",
+                        report.tables.len(),
+                        directory.display()
+                    );
                 }
             }
         }
