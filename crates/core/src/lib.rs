@@ -4,6 +4,7 @@ pub mod circuit;
 mod event;
 mod project;
 mod server_info;
+pub mod symbol;
 mod workspace;
 
 pub use event::Event;
