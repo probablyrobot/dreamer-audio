@@ -1,0 +1,798 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/probablyrobot/dreamer-audio/schema/circuit-op.schema.json",
+  "title": "A change to a circuit",
+  "description": "One operation of `POST /api/circuit/edit`, `daudio circuit apply` and the `circuit_edit` tool. The types are in crates/core/src/circuit/op.rs.",
+  "oneOf": [
+    {
+      "type": "object",
+      "description": "Set the circuit's own name and description.",
+      "properties": {
+        "op": {
+          "const": "describe"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Add a component. Pins not named start unconnected.",
+      "properties": {
+        "op": {
+          "const": "add"
+        },
+        "ref": {
+          "type": "string",
+          "description": "A component's reference: R1, RV2, V1a."
+        },
+        "kind": {
+          "type": "string",
+          "description": "A kind of component, as circuit_kinds lists them."
+        },
+        "value": {
+          "type": "string",
+          "description": "As written on a schematic: 10k, 100n, 100k log."
+        },
+        "model": {
+          "type": "string",
+          "description": "The device model it is simulated with."
+        },
+        "part": {
+          "type": "string",
+          "description": "The real part's number."
+        },
+        "pins": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "Pin name to net name; null leaves a pin open."
+        },
+        "stage": {
+          "type": "string",
+          "description": "A stage's id."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[x, y] in grid steps; y grows downward."
+        },
+        "rot": {
+          "type": "integer",
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "description": "Counter-clockwise, in degrees."
+        },
+        "mirror": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "ref",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Remove a component, with its control and any probe through it.",
+      "properties": {
+        "op": {
+          "const": "remove"
+        },
+        "ref": {
+          "type": "string",
+          "description": "A component's reference: R1, RV2, V1a."
+        }
+      },
+      "required": [
+        "op",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Make a component another kind, keeping its name, place and the nets of pins with the same name. Value, model and part become those given.",
+      "properties": {
+        "op": {
+          "const": "replace"
+        },
+        "ref": {
+          "type": "string",
+          "description": "A component's reference: R1, RV2, V1a."
+        },
+        "kind": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "part": {
+          "type": "string"
+        },
+        "pins": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Old pin name to new pin name, for pins whose name changes."
+        }
+      },
+      "required": [
+        "op",
+        "ref",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Set a component's value, model, part or stage. Without a value, clear it.",
+      "properties": {
+        "op": {
+          "const": "set"
+        },
+        "ref": {
+          "type": "string",
+          "description": "A component's reference: R1, RV2, V1a."
+        },
+        "field": {
+          "enum": [
+            "value",
+            "model",
+            "part",
+            "stage"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "ref",
+        "field"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Put a pin on a net. The net is made if it does not exist.",
+      "properties": {
+        "op": {
+          "const": "connect"
+        },
+        "ref": {
+          "type": "string",
+          "description": "A component's reference: R1, RV2, V1a."
+        },
+        "pin": {
+          "type": "string"
+        },
+        "net": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        }
+      },
+      "required": [
+        "op",
+        "ref",
+        "pin",
+        "net"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Take a pin off its net.",
+      "properties": {
+        "op": {
+          "const": "disconnect"
+        },
+        "ref": {
+          "type": "string",
+          "description": "A component's reference: R1, RV2, V1a."
+        },
+        "pin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "ref",
+        "pin"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Rename a net everywhere. Onto a net that exists only with merge, which joins the two.",
+      "properties": {
+        "op": {
+          "const": "rename_net"
+        },
+        "from": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "to": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "merge": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Say what a net is.",
+      "properties": {
+        "op": {
+          "const": "net_class"
+        },
+        "net": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "class": {
+          "enum": [
+            "signal",
+            "supply",
+            "ground"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "net",
+        "class"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Set a potentiometer's, trimmer's or switch's control, making it if there is none.",
+      "properties": {
+        "op": {
+          "const": "control"
+        },
+        "ref": {
+          "type": "string",
+          "description": "The device: RV1, SW1."
+        },
+        "name": {
+          "type": "string",
+          "description": "What the user calls it: Volume."
+        },
+        "setting": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "description": "A rotation from 0 to 1, or a switch's position."
+        }
+      },
+      "required": [
+        "op",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Remove a control.",
+      "properties": {
+        "op": {
+          "const": "remove_control"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Add a probe: on a net, between net and minus, or through a component for its current.",
+      "properties": {
+        "op": {
+          "const": "add_probe"
+        },
+        "name": {
+          "type": "string"
+        },
+        "net": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "minus": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "through": {
+          "type": "string",
+          "description": "A component's reference: R1, RV2, V1a."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[x, y] in grid steps; y grows downward."
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Remove a probe.",
+      "properties": {
+        "op": {
+          "const": "remove_probe"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Add an input (with a source), an output (with a load) or a supply (with a voltage).",
+      "properties": {
+        "op": {
+          "const": "add_port"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "input",
+            "output",
+            "supply"
+          ]
+        },
+        "net": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "resistance": {
+              "type": "string"
+            },
+            "inductance": {
+              "type": "string"
+            },
+            "capacitance": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "description": "What drives an input: kind is pickup, line or ideal."
+        },
+        "load": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "resistance": {
+              "type": "string"
+            },
+            "inductance": {
+              "type": "string"
+            },
+            "capacitance": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "description": "What an output drives: kind is resistive or speaker."
+        },
+        "voltage": {
+          "type": "string",
+          "description": "A supply's voltage."
+        },
+        "resistance": {
+          "type": "string",
+          "description": "A supply's own resistance."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[x, y] in grid steps; y grows downward."
+        },
+        "rot": {
+          "type": "integer",
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "description": "Counter-clockwise, in degrees."
+        }
+      },
+      "required": [
+        "op",
+        "name",
+        "kind",
+        "net"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Remove a port.",
+      "properties": {
+        "op": {
+          "const": "remove_port"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Add a stage, last or before another.",
+      "properties": {
+        "op": {
+          "const": "add_stage"
+        },
+        "id": {
+          "type": "string",
+          "description": "Short, no spaces: gain."
+        },
+        "name": {
+          "type": "string",
+          "description": "As shown: Gain stage."
+        },
+        "before": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Change a stage's shown name.",
+      "properties": {
+        "op": {
+          "const": "rename_stage"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Put the stages in this order; name every stage once.",
+      "properties": {
+        "op": {
+          "const": "order_stages"
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "op",
+        "ids"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Remove a stage; its components stay, in no stage.",
+      "properties": {
+        "op": {
+          "const": "remove_stage"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Place a component (R1), a port (port:in) or a probe (probe:out). Without a point, take its place away.",
+      "properties": {
+        "op": {
+          "const": "move"
+        },
+        "item": {
+          "type": "string"
+        },
+        "at": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[x, y] in grid steps; y grows downward."
+        }
+      },
+      "required": [
+        "op",
+        "item"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Turn a component or a port.",
+      "properties": {
+        "op": {
+          "const": "rotate"
+        },
+        "item": {
+          "type": "string"
+        },
+        "rot": {
+          "type": "integer",
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "description": "Counter-clockwise, in degrees."
+        }
+      },
+      "required": [
+        "op",
+        "item",
+        "rot"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Mirror a component left to right, or not.",
+      "properties": {
+        "op": {
+          "const": "mirror"
+        },
+        "ref": {
+          "type": "string",
+          "description": "A component's reference: R1, RV2, V1a."
+        },
+        "mirror": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "ref",
+        "mirror"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Draw wires of a net.",
+      "properties": {
+        "op": {
+          "const": "wire"
+        },
+        "net": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "wires": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "[x1, y1, x2, y2] in grid steps."
+          }
+        }
+      },
+      "required": [
+        "op",
+        "net",
+        "wires"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Take wires of a net away.",
+      "properties": {
+        "op": {
+          "const": "unwire"
+        },
+        "net": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "wires": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "[x1, y1, x2, y2] in grid steps."
+          }
+        }
+      },
+      "required": [
+        "op",
+        "net",
+        "wires"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Draw the net's symbol (ground, rail or its name) at a point, instead of a long wire.",
+      "properties": {
+        "op": {
+          "const": "flag"
+        },
+        "net": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[x, y] in grid steps; y grows downward."
+        },
+        "rot": {
+          "type": "integer",
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "description": "Counter-clockwise, in degrees."
+        }
+      },
+      "required": [
+        "op",
+        "net",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Take a net's symbol at a point away.",
+      "properties": {
+        "op": {
+          "const": "unflag"
+        },
+        "net": {
+          "type": "string",
+          "description": "A net's name: letters, digits and _ - + ."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[x, y] in grid steps; y grows downward."
+        }
+      },
+      "required": [
+        "op",
+        "net",
+        "at"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

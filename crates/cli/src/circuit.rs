@@ -72,10 +72,10 @@ fn numbers(text: &str) -> Result<Vec<i32>, String> {
 
 #[derive(Subcommand)]
 pub enum CircuitCommand {
-    /// Say what is wrong with circuit files, naming the component and the
-    /// field. Exits 1 if anything is.
+    /// Say what is wrong with the project's circuit, or with circuit
+    /// files, naming the component and the field. Exits 1 if anything is.
     Check {
-        #[arg(required = true, value_name = "FILE")]
+        #[arg(value_name = "FILE")]
         files: Vec<PathBuf>,
     },
     /// Rewrite circuit files in the one way they are written: keys in
@@ -639,56 +639,184 @@ fn report(answer: &Value, as_json: bool) {
     }
 }
 
+/// A project's circuit as text: briefly, or one component or net in full.
+/// Answers with the project it read.
+pub(crate) async fn read_text(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    item: Option<&str>,
+) -> Result<(String, String), Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let mut query = Vec::new();
+            if let Some(project) = chosen {
+                query.push(format!("project={}", url_encoded(&project.to_string())));
+            }
+            if let Some(item) = item {
+                query.push(format!("item={}", url_encoded(item)));
+            }
+            let path = format!("/api/circuit/summary?{}", query.join("&"));
+            let answer = client::get(&info, &path).await.map_err(without_status)?;
+            Ok((
+                answer["project"].as_str().unwrap_or_default().to_owned(),
+                answer["text"].as_str().unwrap_or_default().to_owned(),
+            ))
+        }
+        Backend::None(store) => {
+            let (project, file) = file_on_disk(&store, chosen)?;
+            let (_, circuit) = circuits::read(&file)?;
+            let text = match item {
+                None => circuit.summary(),
+                Some(item) => circuit.detail(item).ok_or_else(|| {
+                    format!("there is no component or net `{item}` in `{project}`")
+                })?,
+            };
+            Ok((project.to_string(), text))
+        }
+    }
+}
+
+/// What the checks find in a project's circuit: the project, and a line
+/// for each problem.
+pub(crate) async fn problems(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+) -> Result<(String, Vec<String>), Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let query = chosen.map_or_else(String::new, |project| {
+                format!("?project={}", url_encoded(&project.to_string()))
+            });
+            let answer = client::get(&info, &format!("/api/circuit{query}"))
+                .await
+                .map_err(without_status)?;
+            if let Some(error) = answer["error"].as_str() {
+                return Err(format!("the circuit cannot be read: {error}").into());
+            }
+            let found = answer["problems"].as_array().into_iter().flatten();
+            Ok((
+                answer["project"].as_str().unwrap_or_default().to_owned(),
+                found
+                    .map(|problem| {
+                        format!(
+                            "{}: {}",
+                            problem["at"].as_str().unwrap_or_default(),
+                            problem["message"].as_str().unwrap_or_default()
+                        )
+                    })
+                    .collect(),
+            ))
+        }
+        Backend::None(store) => {
+            let (project, file) = file_on_disk(&store, chosen)?;
+            let (_, circuit) = circuits::read(&file)?;
+            let found = circuit.problems().iter().map(ToString::to_string).collect();
+            Ok((project.to_string(), found))
+        }
+    }
+}
+
+/// Makes changes to a project's circuit, all or none: through the backend
+/// if one runs, else on disk. Answers as the backend does.
+pub(crate) async fn change(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    ops: &[CircuitOp],
+    strict: bool,
+) -> Result<Value, Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let body = json!({ "project": chosen, "ops": ops, "strict": strict });
+            Ok(client::post(&info, "/api/circuit/edit", &body)
+                .await
+                .map_err(without_status)?)
+        }
+        Backend::None(store) => {
+            let (project, file) = file_on_disk(&store, chosen)?;
+            let made = circuits::edit(&file, ops, strict)?;
+            Ok(json!({
+                "project": project,
+                "changes": made.changes,
+                "problems": made.problems,
+                "changed": made.before != made.after,
+            }))
+        }
+    }
+}
+
+/// Takes the last change back, or with `again` makes it again.
+pub(crate) async fn step(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    again: bool,
+) -> Result<Value, Failure> {
+    let word = if again { "redo" } else { "undo" };
+    let Backend::Running(info) = backend(projects).await? else {
+        return Err(format!(
+            "{word} needs the running backend, which remembers the changes made through it; \
+             `git diff` shows what changed since the last commit"
+        )
+        .into());
+    };
+    client::post(
+        &info,
+        &format!("/api/circuit/{word}"),
+        &json!({ "project": chosen }),
+    )
+    .await
+    .map_err(without_status)
+}
+
+/// The kinds of component, one a line, with their pins.
+pub(crate) fn kinds_text() -> String {
+    let mut text = String::new();
+    for kind in &KINDS {
+        let mut pins = kind.pins.join(" ");
+        if !kind.optional_pins.is_empty() {
+            pins.push_str(&format!(" [{}]", kind.optional_pins.join(" ")));
+        }
+        text.push_str(&format!("{:<16} {pins}\n", kind.name));
+    }
+    text
+}
+
 pub async fn run(
     command: CircuitCommand,
     target: Target,
     projects: std::io::Result<PathBuf>,
 ) -> Result<ExitCode, Failure> {
-    if matches!(
-        command,
-        CircuitCommand::Check { .. } | CircuitCommand::Format { .. }
-    ) {
+    let of_files = match &command {
+        CircuitCommand::Check { files } => !files.is_empty(),
+        CircuitCommand::Format { .. } => true,
+        _ => false,
+    };
+    if of_files {
         return Ok(run_files(command));
     }
     if matches!(command, CircuitCommand::Kinds) {
-        for kind in &KINDS {
-            let mut pins = kind.pins.join(" ");
-            if !kind.optional_pins.is_empty() {
-                pins.push_str(&format!(" [{}]", kind.optional_pins.join(" ")));
-            }
-            println!("{:<16} {pins}", kind.name);
-        }
+        print!("{}", kinds_text());
         return Ok(ExitCode::SUCCESS);
     }
     let projects = projects?;
     let chosen = target.project.as_ref();
-    let named = || chosen.map(|project| json!(project)).unwrap_or(Value::Null);
     match command {
+        CircuitCommand::Check { .. } => {
+            let (project, found) = problems(&projects, chosen).await?;
+            if target.json {
+                println!("{:#}", json!({ "project": project, "problems": found }));
+            } else if found.is_empty() {
+                println!("{project}: ok");
+            } else {
+                for problem in &found {
+                    println!("{project}: {problem}");
+                }
+            }
+            if !found.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         CircuitCommand::Read { item } => {
-            let text = match backend(&projects).await? {
-                Backend::Running(info) => {
-                    let mut query = Vec::new();
-                    if let Some(project) = chosen {
-                        query.push(format!("project={}", url_encoded(&project.to_string())));
-                    }
-                    if let Some(item) = &item {
-                        query.push(format!("item={}", url_encoded(item)));
-                    }
-                    let path = format!("/api/circuit/summary?{}", query.join("&"));
-                    let answer = client::get(&info, &path).await.map_err(without_status)?;
-                    answer["text"].as_str().unwrap_or_default().to_owned()
-                }
-                Backend::None(store) => {
-                    let (project, file) = file_on_disk(&store, chosen)?;
-                    let (_, circuit) = circuits::read(&file)?;
-                    match &item {
-                        None => circuit.summary(),
-                        Some(item) => circuit.detail(item).ok_or_else(|| {
-                            format!("there is no component or net `{item}` in `{project}`")
-                        })?,
-                    }
-                }
-            };
+            let (_, text) = read_text(&projects, chosen, item.as_deref()).await?;
             if target.json {
                 println!("{:#}", json!({ "text": text }));
             } else {
@@ -696,57 +824,16 @@ pub async fn run(
             }
         }
         CircuitCommand::Undo | CircuitCommand::Redo => {
-            let word = if matches!(command, CircuitCommand::Undo) {
-                "undo"
-            } else {
-                "redo"
-            };
-            let Backend::Running(info) = backend(&projects).await? else {
-                return Err(format!(
-                    "{word} needs the running backend, which remembers the changes made \
-                     through it; `git diff` shows what changed since the last commit"
-                )
-                .into());
-            };
-            let answer = client::post(
-                &info,
-                &format!("/api/circuit/{word}"),
-                &json!({ "project": named() }),
-            )
-            .await
-            .map_err(without_status)?;
+            let again = matches!(command, CircuitCommand::Redo);
+            let answer = step(&projects, chosen, again).await?;
             if !target.json {
-                println!(
-                    "{}:",
-                    if word == "undo" {
-                        "took back"
-                    } else {
-                        "made again"
-                    }
-                );
+                println!("{}:", if again { "made again" } else { "took back" });
             }
             report(&answer, target.json);
         }
         command => {
             let ops = operations(command)?;
-            let answer = match backend(&projects).await? {
-                Backend::Running(info) => {
-                    let body = json!({ "project": named(), "ops": ops, "strict": target.strict });
-                    client::post(&info, "/api/circuit/edit", &body)
-                        .await
-                        .map_err(without_status)?
-                }
-                Backend::None(store) => {
-                    let (project, file) = file_on_disk(&store, chosen)?;
-                    let made = circuits::edit(&file, &ops, target.strict)?;
-                    json!({
-                        "project": project,
-                        "changes": made.changes,
-                        "problems": made.problems,
-                        "changed": made.before != made.after,
-                    })
-                }
-            };
+            let answer = change(&projects, chosen, &ops, target.strict).await?;
             report(&answer, target.json);
         }
     }

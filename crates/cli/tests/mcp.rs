@@ -1,0 +1,405 @@
+//! `daudio mcp` driven as a harness drives it: started in a fresh projects
+//! repository, spoken to in JSON-RPC lines. Everything is in a temporary
+//! home; no harness is run.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct Home {
+    dir: TempDir,
+}
+
+impl Home {
+    fn new() -> Self {
+        let home = Self {
+            dir: TempDir::new().unwrap(),
+        };
+        home.run(&["projects", "init"]).unwrap();
+        home
+    }
+
+    fn repository(&self) -> PathBuf {
+        self.dir.path().join("Devel/dreamer-audio-projects")
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_daudio"));
+        command
+            .env("HOME", self.dir.path())
+            .env("DAUDIO_CONFIG_DIR", self.dir.path().join("config"))
+            .env("DAUDIO_RUNTIME_DIR", self.dir.path().join("run"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("DAUDIO_PROJECTS")
+            .env_remove("XDG_CONFIG_HOME");
+        command
+    }
+
+    fn run(&self, arguments: &[&str]) -> Result<String, String> {
+        let output = self.command().args(arguments).output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+        if output.status.success() {
+            Ok(text(&output.stdout))
+        } else {
+            Err(text(&output.stderr))
+        }
+    }
+
+    fn with_backend(&self, check: impl FnOnce()) {
+        let mut serve = self
+            .command()
+            .arg("serve")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let ready = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.run(&["status"]).is_ok()
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert!(ready, "the backend did not start");
+            check();
+        }));
+        let _ = self.run(&["stop"]);
+        serve.wait().unwrap();
+        result.unwrap();
+    }
+
+    /// Starts the server as `.mcp.json` says to, in the repository.
+    fn mcp(&self) -> Mcp {
+        let settings: Value =
+            serde_json::from_str(&fs::read_to_string(self.repository().join(".mcp.json")).unwrap())
+                .unwrap();
+        let server = &settings["mcpServers"]["daudio"];
+        assert_eq!(server["command"], "daudio");
+        let arguments: Vec<&str> = server["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut child = self
+            .command()
+            .args(arguments)
+            .current_dir(self.repository())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut mcp = Mcp {
+            child,
+            stdin,
+            stdout,
+            next: 0,
+        };
+        let hello = mcp.request(
+            "initialize",
+            json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0" } }),
+        );
+        assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(hello["result"]["serverInfo"]["name"], "daudio");
+        assert_eq!(hello["result"]["capabilities"], json!({ "tools": {} }));
+        mcp.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        mcp
+    }
+}
+
+struct Mcp {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next: u64,
+}
+
+impl Mcp {
+    fn send(&mut self, message: &Value) {
+        writeln!(self.stdin, "{message}").unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    /// Sends a request and returns its answer, which is the next line: a
+    /// notification gets none, so nothing else is ever in the way.
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        let mut line = String::new();
+        self.stdout.read_line(&mut line).unwrap();
+        let answer: Value =
+            serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line}"));
+        assert_eq!(answer["jsonrpc"], "2.0");
+        assert_eq!(answer["id"], id);
+        answer
+    }
+
+    /// Calls a tool: what it said, or what it said when it failed.
+    fn call(&mut self, name: &str, arguments: Value) -> Result<String, String> {
+        let answer = self.request(
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        );
+        let result = &answer["result"];
+        assert_eq!(result["content"][0]["type"], "text", "{answer}");
+        let text = result["content"][0]["text"].as_str().unwrap().to_owned();
+        if result["isError"] == true {
+            Err(text)
+        } else {
+            Ok(text)
+        }
+    }
+
+    /// Ends standard input, at which the server stops.
+    fn close(mut self) {
+        drop(self.stdin);
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn an_agent_builds_a_small_circuit_through_the_tools() {
+    let home = Home::new();
+    home.run(&["projects", "new", "buffer", "--folder", "pedals"])
+        .unwrap();
+    home.with_backend(|| {
+        let mut mcp = home.mcp();
+
+        // The tools, each with a schema of what it takes.
+        let listed = mcp.request("tools/list", json!({}));
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            [
+                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_kinds",
+                "circuit_edit", "circuit_undo", "circuit_redo", "circuit_show"
+            ]
+        );
+        for tool in tools {
+            assert_eq!(tool["inputSchema"]["type"], "object", "{}", tool["name"]);
+            assert!(tool["description"].as_str().unwrap().len() > 20);
+        }
+        let edit = tools.iter().find(|tool| tool["name"] == "circuit_edit").unwrap();
+        assert_eq!(edit["inputSchema"]["properties"]["ops"]["items"]["oneOf"].as_array().unwrap().len(), 26);
+
+        // Nothing is selected yet, and a tool that needs a project says so.
+        assert_eq!(mcp.call("projects_list", json!({})).unwrap(), "pedals/\n  buffer\nno project is selected\n");
+        assert_eq!(mcp.call("circuit_read", json!({})).unwrap_err(), "no project is selected");
+        assert_eq!(mcp.call("project_select", json!({ "project": "pedals/buffer" })).unwrap(), "selected pedals/buffer\n");
+        assert_eq!(mcp.call("projects_list", json!({})).unwrap(), "pedals/\n  buffer  (selected)\n");
+        assert!(mcp.call("circuit_kinds", json!({})).unwrap().contains("jfet_n           d g s\n"));
+
+        // The plan first: the stages, in signal order.
+        let planned = mcp
+            .call(
+                "circuit_edit",
+                json!({ "ops": [
+                    { "op": "describe", "name": "Buffer", "description": "A JFET source follower." },
+                    { "op": "add_stage", "id": "buffer", "name": "Buffer" },
+                    { "op": "add_stage", "id": "supply", "name": "Supply" },
+                ] }),
+            )
+            .unwrap();
+        assert_eq!(
+            planned,
+            "pedals/buffer:\ndescribed the circuit\nadded the stage Buffer\nadded the stage Supply\nno problems\n"
+        );
+
+        // A stage as one list. The first try has a pin the part does not
+        // have: the whole list is refused and nothing is changed.
+        let stage = |gate: &str| {
+            json!({ "ops": [
+                { "op": "add", "ref": "C1", "kind": "capacitor", "value": "100n", "stage": "buffer", "pins": { "1": "in", "2": "g" } },
+                { "op": "add", "ref": "R1", "kind": "resistor", "value": "1M", "stage": "buffer", "pins": { "1": "g", "2": "vref" } },
+                { "op": "add", "ref": "Q1", "kind": "jfet_n", "model": "J201", "stage": "buffer", "pins": { "d": "vcc", gate: "g", "s": "s" } },
+                { "op": "add", "ref": "R2", "kind": "resistor", "value": "10k", "stage": "buffer", "pins": { "1": "s", "2": "gnd" } },
+                { "op": "add", "ref": "C2", "kind": "capacitor", "value": "1u", "stage": "buffer", "pins": { "1": "s", "2": "out" } },
+                { "op": "add", "ref": "R3", "kind": "resistor", "value": "100k", "stage": "buffer", "pins": { "1": "out", "2": "gnd" } },
+            ] })
+        };
+        assert_eq!(
+            mcp.call("circuit_edit", stage("b")).unwrap_err(),
+            "change 3 of 6 (add): an N-channel JFET has no pin \"b\"; its pins are d, g, s; nothing was changed"
+        );
+        assert!(mcp.call("circuit_read", json!({})).unwrap().contains("0 components"));
+        let built = mcp.call("circuit_edit", stage("g")).unwrap();
+        assert!(built.starts_with("pedals/buffer:\nadded C1 (capacitor 100n)\n"), "{built}");
+        // It is not finished, and the answer says what is missing.
+        assert!(built.contains("\nproblem: "), "{built}");
+
+        // The supply, the reference and the ports finish it.
+        let finished = mcp
+            .call(
+                "circuit_edit",
+                json!({ "ops": [
+                    { "op": "add", "ref": "R4", "kind": "resistor", "value": "10k", "stage": "supply", "pins": { "1": "vcc", "2": "vref" } },
+                    { "op": "add", "ref": "R5", "kind": "resistor", "value": "10k", "stage": "supply", "pins": { "1": "vref", "2": "gnd" } },
+                    { "op": "add", "ref": "C3", "kind": "capacitor_polarized", "value": "47u", "stage": "supply", "pins": { "+": "vref", "-": "gnd" } },
+                    { "op": "net_class", "net": "vcc", "class": "supply" },
+                    { "op": "add_port", "name": "in", "kind": "input", "net": "in", "source": { "kind": "pickup", "resistance": "6k", "inductance": "2.5", "capacitance": "500p" } },
+                    { "op": "add_port", "name": "out", "kind": "output", "net": "out", "load": { "kind": "resistive", "resistance": "1M" } },
+                    { "op": "add_port", "name": "9V", "kind": "supply", "net": "vcc", "voltage": "9" },
+                    { "op": "add_probe", "name": "out", "net": "out" },
+                ] }),
+            )
+            .unwrap();
+        assert!(finished.ends_with("added the probe out on out\nno problems\n"), "{finished}");
+        assert_eq!(mcp.call("circuit_check", json!({})).unwrap(), "pedals/buffer: no problems\n");
+
+        // Read back, whole and in part; by name as well as by selection.
+        let read = mcp.call("circuit_read", json!({ "project": "pedals/buffer" })).unwrap();
+        assert!(read.starts_with("pedals/buffer:\nBuffer: A JFET source follower.\n9 components, 7 nets, 0 controls, 3 ports, 1 probe\n"), "{read}");
+        assert!(read.contains("\nStage buffer: Buffer\n  C1 capacitor 100n  1=in 2=g\n"));
+        assert!(read.contains("  Q1 jfet_n J201  d=vcc g=g s=s\n"));
+        let q1 = mcp.call("circuit_read", json!({ "item": "Q1" })).unwrap();
+        assert!(q1.contains("  pin s: s, with C2.1 R2.1\n"), "{q1}");
+
+        // A change, taken back and made again.
+        assert_eq!(
+            mcp.call("circuit_edit", json!({ "ops": [{ "op": "set", "ref": "R2", "field": "value", "value": "4.7k" }] })).unwrap(),
+            "pedals/buffer:\nR2: value is 4.7k\nno problems\n"
+        );
+        assert_eq!(mcp.call("circuit_undo", json!({})).unwrap(), "pedals/buffer: took back\nR2: value is 4.7k\nno problems\n");
+        assert!(mcp.call("circuit_read", json!({ "item": "R2" })).unwrap().contains("  value: 10k\n"));
+        assert_eq!(mcp.call("circuit_redo", json!({})).unwrap(), "pedals/buffer: made again\nR2: value is 4.7k\nno problems\n");
+        assert_eq!(mcp.call("circuit_show", json!({ "target": "Q1" })).unwrap(), "pedals/buffer: showing component Q1\n");
+
+        // The file is the circuit, written the one way it is written.
+        let file = home.repository().join("projects/pedals/buffer/circuit.json");
+        let text = fs::read_to_string(file).unwrap();
+        let circuit = daudio_core::circuit::Circuit::from_json(&text).unwrap();
+        assert_eq!(circuit.to_json(), text);
+        assert_eq!(circuit.components.len(), 9);
+        assert!(circuit.problems().is_empty());
+
+        // What is not the protocol is answered as the protocol says.
+        assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
+        assert_eq!(mcp.request("resources/list", json!({}))["error"]["code"], -32601);
+        let unknown = mcp.request("tools/call", json!({ "name": "explode", "arguments": {} }));
+        assert_eq!(unknown["error"]["code"], -32602);
+        assert_eq!(
+            mcp.call("circuit_edit", json!({ "ops": [{ "op": "explode" }] })).unwrap_err().split(':').next(),
+            Some("`ops` is not a list of operations")
+        );
+        mcp.send(&json!("not a request"));
+        let mut line = String::new();
+        mcp.stdout.read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["error"]["code"], -32600);
+        mcp.close();
+    });
+}
+
+#[test]
+fn without_the_window_the_tools_work_on_a_named_project() {
+    let home = Home::new();
+    home.run(&["projects", "new", "buffer"]).unwrap();
+    let mut mcp = home.mcp();
+    assert_eq!(
+        mcp.call("projects_list", json!({})).unwrap(),
+        "buffer\nno project is selected\n"
+    );
+    let made = mcp
+        .call(
+            "circuit_edit",
+            json!({ "project": "buffer", "ops": [{ "op": "add", "ref": "R1", "kind": "resistor", "value": "10k" }] }),
+        )
+        .unwrap();
+    assert!(
+        made.starts_with("buffer:\nadded R1 (resistor 10k)\n"),
+        "{made}"
+    );
+    assert!(
+        mcp.call("circuit_read", json!({ "project": "buffer" }))
+            .unwrap()
+            .contains("  R1 resistor 10k  1=- 2=-\n")
+    );
+    // What needs the window says so, and how the user starts it.
+    for (tool, arguments) in [
+        ("project_select", json!({ "project": "buffer" })),
+        ("circuit_show", json!({ "target": "R1" })),
+    ] {
+        let refused = mcp.call(tool, arguments).unwrap_err();
+        assert_eq!(
+            refused,
+            format!(
+                "{tool} needs the window, which is not running; the user starts it with `daudio up`"
+            )
+        );
+    }
+    assert!(
+        mcp.call("circuit_undo", json!({ "project": "buffer" }))
+            .unwrap_err()
+            .starts_with("undo needs the running backend")
+    );
+    assert!(
+        mcp.call(
+            "circuit_edit",
+            json!({ "ops": [{ "op": "remove", "ref": "R1" }] })
+        )
+        .unwrap_err()
+        .contains("name one with --project")
+    );
+    mcp.close();
+}
+
+#[test]
+fn a_projects_repository_carries_the_instructions_and_keeps_what_the_user_wrote() {
+    let home = Home::new();
+    let root = home.repository();
+    let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    // A new repository has them all, committed with the rest.
+    assert!(read("AGENTS.md").contains("| change it, several changes as one | `circuit_edit` |"));
+    assert_eq!(read("CLAUDE.md"), "@AGENTS.md\n");
+    assert!(
+        read(".claude/skills/circuit-design/SKILL.md")
+            .starts_with("---\nname: circuit-design\ndescription: ")
+    );
+    assert!(read(".mcp.json").contains("\"daudio\""));
+    assert_eq!(
+        home.run(&["projects", "status"])
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("AGENTS") || line.contains(".mcp"))
+            .count(),
+        0
+    );
+    assert_eq!(
+        home.run(&["projects", "update-instructions"]).unwrap(),
+        "the instructions are current"
+    );
+
+    // The user adds their own, and an older build's block is in the file.
+    let mine = read("AGENTS.md").replace("## The workbench", "## An older heading")
+        + "\n## Mine\n\nUse 1% resistors.\n";
+    fs::write(root.join("AGENTS.md"), &mine).unwrap();
+    fs::write(
+        root.join(".mcp.json"),
+        r#"{"mcpServers": {"other": {"command": "x"}}}"#,
+    )
+    .unwrap();
+    fs::remove_file(root.join(".claude/skills/circuit-design/SKILL.md")).unwrap();
+    assert_eq!(
+        home.run(&["projects", "update-instructions"]).unwrap(),
+        "wrote AGENTS.md\nwrote .claude/skills/circuit-design/SKILL.md\nwrote .mcp.json"
+    );
+    let updated = read("AGENTS.md");
+    assert!(updated.contains("## The workbench") && !updated.contains("## An older heading"));
+    assert!(updated.ends_with("\n## Mine\n\nUse 1% resistors.\n"));
+    let settings: Value = serde_json::from_str(&read(".mcp.json")).unwrap();
+    assert_eq!(settings["mcpServers"]["other"]["command"], "x");
+    assert_eq!(
+        settings["mcpServers"]["daudio"],
+        json!({ "command": "daudio", "args": ["mcp"] })
+    );
+    assert_eq!(
+        home.run(&["projects", "update-instructions"]).unwrap(),
+        "the instructions are current"
+    );
+}

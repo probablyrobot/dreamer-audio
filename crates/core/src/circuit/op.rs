@@ -274,6 +274,36 @@ fn point(at: Point) -> String {
     format!("{}, {}", at[0], at[1])
 }
 
+/// Every operation, as written in `"op"`.
+pub const OP_NAMES: [&str; 26] = [
+    "describe",
+    "add",
+    "remove",
+    "replace",
+    "set",
+    "connect",
+    "disconnect",
+    "rename_net",
+    "net_class",
+    "control",
+    "remove_control",
+    "add_probe",
+    "remove_probe",
+    "add_port",
+    "remove_port",
+    "add_stage",
+    "rename_stage",
+    "order_stages",
+    "remove_stage",
+    "move",
+    "rotate",
+    "mirror",
+    "wire",
+    "unwire",
+    "flag",
+    "unflag",
+];
+
 impl CircuitOp {
     /// As written in `"op"`.
     pub fn name(&self) -> &'static str {

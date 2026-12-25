@@ -3,12 +3,13 @@
 mod circuit;
 mod doctor;
 mod dream;
+mod mcp;
 mod projects;
 mod settings;
 mod up;
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
@@ -60,6 +61,13 @@ enum Command {
         #[command(flatten)]
         place: Where,
         page: String,
+    },
+    /// Serve the workbench to an agent as tools, over standard input and
+    /// output (the Model Context Protocol). A harness starts this from
+    /// the projects repository's `.mcp.json`; it is not run by hand.
+    Mcp {
+        #[command(flatten)]
+        place: Where,
     },
     /// Read and change a project's circuit, one typed change at a time;
     /// check and tidy circuit files.
@@ -167,6 +175,23 @@ fn main() -> ExitCode {
                 target,
                 command,
             } => circuit::run(command, target, place.projects()).await,
+            Command::Mcp { place } => {
+                // Started in a projects repository, it serves that one.
+                let here = match &place.projects {
+                    Some(_) => None,
+                    None => std::env::current_dir().ok().and_then(|directory| {
+                        directory
+                            .ancestors()
+                            .find(|at| at.join("daudio.toml").is_file())
+                            .map(Path::to_owned)
+                    }),
+                };
+                let projects = match here {
+                    Some(here) => here,
+                    None => place.projects()?,
+                };
+                mcp::run(&projects).await.map(|()| ExitCode::SUCCESS)
+            }
             Command::Show { place, target } => show(&place, Some(&target), "").await,
             Command::Url { place, page } => show(&place, None, &page).await,
             Command::Projects { place, command } => match place.projects() {

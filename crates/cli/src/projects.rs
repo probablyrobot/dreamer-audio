@@ -27,6 +27,10 @@ pub enum Projects {
         /// Where to make it [default: as for --projects]
         directory: Option<PathBuf>,
     },
+    /// Bring the instructions for agents in the projects repository up to
+    /// this build's: `AGENTS.md`, the skill and `.mcp.json`. What you
+    /// wrote in them is kept.
+    UpdateInstructions,
     /// Show the projects as a tree. The selected one is marked `*`.
     List {
         /// Print the tree as JSON.
@@ -126,6 +130,23 @@ impl std::str::FromStr for Folder {
 pub async fn run(command: Projects, projects: &Path) -> Result<(), Failure> {
     let op = match command {
         Projects::Init { directory } => return init(directory),
+        Projects::UpdateInstructions => {
+            let Some(repository) = Repository::open(projects)? else {
+                return Err(format!(
+                    "{0} is not a projects repository; make one with `daudio projects init {0}`",
+                    projects.display()
+                )
+                .into());
+            };
+            let written = repository.update_instructions()?;
+            if written.is_empty() {
+                println!("the instructions are current");
+            }
+            for name in written {
+                println!("wrote {name}");
+            }
+            return Ok(());
+        }
         Projects::List { json } => return list(projects, json).await,
         Projects::Select { path, .. } => return select(projects, path).await,
         Projects::Status { json } => return status(projects, json),

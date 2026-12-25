@@ -1,28 +1,31 @@
 # Instructions for agents
 
+<!-- daudio:begin -->
+<!-- `daudio projects update-instructions` rewrites everything down to daudio:end. Write your own instructions below that line. -->
+
 This is a dreamer-audio projects repository: analog circuits, one folder per project under `projects/`. See `README.md` for what is where.
 
-- Change circuits through `daudio`, not by editing `circuit.json` by hand, so the workbench's panes follow and the file stays valid.
+- Change circuits through the workbench, never by editing `circuit.json` by hand, so the window's panes follow, the change can be undone and the file stays valid.
 - This repository holds no code. Do not add scripts or programs to it.
 - Never commit or push unless the user asks. No AI attribution in commit messages.
 - `.cache/` can be deleted at any time; never put anything there that cannot be made again.
 
-## Working on a circuit
+## The workbench
 
-Read before changing, and change with commands. They act on the selected project, or on `--project PATH`.
+The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and the `daudio` program, which do the same things. Use the tools when you have them.
 
-```sh
-daudio circuit read              # the whole circuit: components by stage, nets, controls
-daudio circuit read Q1           # one component, or one net, in full
-daudio circuit kinds             # the kinds of component and their pins
+| To | Tool | Command |
+| --- | --- | --- |
+| see the projects and which is selected | `projects_list` | `daudio projects list` |
+| select the project the window shows | `project_select` | `daudio projects select PATH` |
+| read a circuit, or one part or net of it | `circuit_read` | `daudio circuit read [ITEM]` |
+| see what is wrong with it | `circuit_check` | `daudio circuit check` |
+| list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |
+| change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
+| take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |
+| show the user a part on the canvas | `circuit_show` | `daudio show Q1` |
 
-daudio circuit add R3 resistor 10k 1=vcc 2=out --stage gain
-daudio circuit set R3 value 22k
-daudio circuit connect out R3.2 C2.1
-daudio circuit control RV1 0.7
-daudio circuit remove R3
-daudio circuit apply changes.json   # several as one, all or none
-daudio circuit undo
-```
+Everything acts on the selected project unless you name one, and says which project it acted on. A change that cannot be carried out changes nothing and says why. One that leaves the circuit unfinished is made, and the answer lists each `problem`.
 
-`daudio circuit --help` lists the rest: stages, ports, probes, renaming a net, placing, wires. Each command says what it did and lists any `problem:` the circuit now has; a command that cannot be carried out changes nothing and says why. `daudio show Q1` brings a part into view on the canvas for the user.
+How to design a circuit with these is in the skill `circuit-design` (`.claude/skills/circuit-design/SKILL.md`). Read it before building or reworking a circuit.
+<!-- daudio:end -->

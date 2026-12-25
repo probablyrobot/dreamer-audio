@@ -137,6 +137,7 @@ impl Repository {
         for (name, text) in STARTING_FILES {
             fs::write(root.join(name), text)?;
         }
+        repository.update_instructions()?;
 
         git.run(root, &["init", "--quiet", "--initial-branch=main"])?;
         repository.configure_diff(git)?;
@@ -187,7 +188,7 @@ impl Repository {
     }
 }
 
-const STARTING_FILES: [(&str, &str); 7] = [
+const STARTING_FILES: [(&str, &str); 5] = [
     (
         MARKER,
         "# A dreamer-audio projects repository. See README.md.\nformat = 1\n",
@@ -218,7 +219,4 @@ const STARTING_FILES: [(&str, &str); 7] = [
     ),
     ("projects/.gitkeep", ""),
     ("README.md", include_str!("starting/README.md")),
-    ("AGENTS.md", include_str!("starting/AGENTS.md")),
-    // Claude Code reads CLAUDE.md; it holds only the import.
-    ("CLAUDE.md", "@AGENTS.md\n"),
 ];

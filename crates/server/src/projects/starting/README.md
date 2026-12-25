@@ -18,6 +18,7 @@ Open the workbench with `daudio up`.
 | `.cache/` | Rendered audio and waveforms. Not versioned: it is made again when needed. |
 | `.trash/` | Deleted projects, each with the time it was deleted. Not versioned. Nothing empties it but you. |
 | `daudio.toml` | Marks this directory as a projects repository. |
+| `AGENTS.md`, `CLAUDE.md`, `.claude/skills/`, `.mcp.json` | How an agent works here, and the tools it has. `daudio projects update-instructions` keeps them current and keeps what you add. |
 
 ## Versions
 
