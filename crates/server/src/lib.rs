@@ -110,6 +110,8 @@ pub(crate) struct Shared {
     pub selected: Mutex<Option<ProjectPath>>,
     /// What can be undone in each project's circuit, until the backend stops.
     pub history: Mutex<circuits::History>,
+    /// The queue of simulations. Its results are kept in the cache.
+    pub runner: sim::Runner,
     pub stop: watch::Sender<bool>,
     /// How many WebSocket connections are open.
     pub connections: AtomicUsize,
@@ -229,6 +231,12 @@ impl Server {
         let database = db::Database::open(&repository.database()).map_err(ServeError::Database)?;
         let (events, _) = broadcast::channel(256);
         let (stop, stopped) = watch::channel(false);
+        let runner = {
+            let events = events.clone();
+            sim::Runner::new(repository.cache_dir().join("sim"), move |event| {
+                let _ = events.send(event);
+            })
+        };
         let shared = Arc::new(Shared {
             info: info.clone(),
             versions: projects::Versions::new(repository.clone(), config.git),
@@ -238,6 +246,7 @@ impl Server {
             events,
             selected: Mutex::new(None),
             history: Mutex::new(circuits::History::default()),
+            runner,
             stop,
             connections: AtomicUsize::new(0),
         });

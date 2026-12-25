@@ -149,7 +149,23 @@ The models that come with the app are `crates/core/models/generic.lib`. The netl
 
 ## Running ngspice
 
-`crates/server/src/sim/` runs a netlist in ngspice as a job: queued, watched, cancellable, stopped at a time limit, and with its results kept under the hash of what was run, so the same run is never made twice. What ngspice complains about is said about the circuit's parts: "the net mid (on it: C8 and C9) has no defined voltage". `docs/ngspice.md` has the details. The commands that ask for runs come with the analyses.
+`crates/server/src/sim/` runs a netlist in ngspice as a job: queued, watched, cancellable, stopped at a time limit, and with its results kept under the hash of what was run, so the same run is never made twice. What ngspice complains about is said about the circuit's parts: "the net mid (on it: C8 and C9) has no defined voltage". `docs/ngspice.md` has the details. 
+
+## Analyses
+
+```sh
+daudio sim list               # the project's analyses, and the controls they can hold or sweep
+daudio sim run op             # the operating point: voltages, currents, dissipation
+daudio sim run ac --rows 20   # frequency response, with 20 rows of its table
+daudio sim run tran --csv out/        # a sine through the circuit; every table as CSV
+daudio sim run --settings '{"name": "drive", "kind": "ac", "sweep": {"control": "RV1", "steps": 5}}'
+daudio sim set '{"name": "hot", "kind": "tran", "controls": {"RV1": 1}}'   # keep one in analysis.json
+daudio sim remove hot
+```
+
+Six kinds: `op`, `ac`, `tran` (a sine, two tones, a step, a burst or an audio clip at the input), `dc`, `transfer` (the output against the input: where a stage clips) and `noise`. Any of them can hold controls somewhere else than the circuit has them, or be run over a potentiometer's travel or a switch's positions. Each answers with a few lines and tables of numbers; `--json` gives all of it. One of each kind with its usual settings is there in every project without being written down. `docs/analyses.md` has the settings and how each number is made.
+
+With the backend running, it makes the runs, so the window hears of them; without it, the command makes them itself. Either way a run that was made before is read from the repository's `.cache/sim/`.
 
 ## Pictures
 
@@ -166,7 +182,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_set`, `sim_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 

@@ -34,6 +34,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/circuit/undo", post(undo_circuit))
         .route("/api/circuit/redo", post(redo_circuit))
         .route("/api/circuit/summary", get(circuit_summary))
+        .route("/api/sim/run", post(sim_run))
         .route("/api/search", get(search))
         .route("/api/symbols", get(symbols))
         .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
@@ -254,6 +255,51 @@ fn circuit_file(
         .directory(&project)
         .join(projects::CIRCUIT_FILE);
     Ok((project, file))
+}
+
+#[derive(Deserialize)]
+struct SimRun {
+    #[serde(default)]
+    project: Option<ProjectPath>,
+    /// One of the project's analyses, by name.
+    #[serde(default)]
+    name: Option<String>,
+    /// Or settings to run as they are, without keeping them.
+    #[serde(default)]
+    settings: Option<daudio_core::analysis::Analysis>,
+}
+
+/// Runs an analysis on a project's circuit and answers with its report.
+async fn sim_run(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<SimRun>,
+) -> Result<Json<Value>, Response> {
+    use crate::sim::{RunError, analyses};
+    let refused = |error: &RunError| {
+        let status = match error {
+            RunError::Unknown(_) => StatusCode::NOT_FOUND,
+            RunError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            _ => StatusCode::UNPROCESSABLE_ENTITY,
+        };
+        refuse(status, error.code(), &error.to_string())
+    };
+    let (project, file) = circuit_file(&shared, body.project)?;
+    let directory = file.parent().unwrap_or(&file).to_owned();
+    let analysis = match (body.settings, body.name) {
+        (Some(settings), _) => settings,
+        (None, Some(name)) => analyses::named(&directory, &name).map_err(|e| refused(&e))?,
+        (None, None) => {
+            return Err(refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "settings",
+                "give the `name` of an analysis, or `settings` to run",
+            ));
+        }
+    };
+    let report = analyses::run(&shared.runner, &directory, &project, &analysis)
+        .await
+        .map_err(|error| refused(&error))?;
+    Ok(Json(json!(report)))
 }
 
 fn edit_error(error: &EditError) -> Response {

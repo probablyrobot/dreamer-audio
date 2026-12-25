@@ -69,6 +69,12 @@ pub struct NameMap {
     pub outputs: BTreeMap<String, String>,
     /// Net to the components on it, in the circuit's order.
     pub on: BTreeMap<String, Vec<String>>,
+    /// Supply port to its source.
+    pub supplies: BTreeMap<String, String>,
+    /// Where the current into a component's pins was asked for: the
+    /// component to each pin, the node outside it, and the source whose
+    /// current is the current into the pin.
+    pub pins: BTreeMap<String, Vec<(String, String, String)>>,
 }
 
 impl NameMap {
@@ -136,17 +142,82 @@ impl Netlist {
 /// How the netlist is wanted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options<'a> {
-    /// What the first input's source does, as SPICE writes it after the
-    /// source's nodes.
+    /// What the driven input's source does, as SPICE writes it after the
+    /// source's nodes. One that begins `V=` is an expression of `time`,
+    /// and makes the source a behavioural one (`B`).
     pub stimulus: &'a str,
+    /// The input port that is driven; the first if none is named. The
+    /// others are held at nothing.
+    pub input: Option<&'a str>,
+    /// Whether the current into every pin of a component that is a
+    /// subcircuit is to be readable, which is what its dissipation is
+    /// worked out from. It puts a source of no voltage at each pin.
+    pub pin_currents: bool,
 }
 
 impl Default for Options<'_> {
     fn default() -> Self {
         Self {
             stimulus: "DC 0 AC 1",
+            input: None,
+            pin_currents: false,
         }
     }
+}
+
+/// A speaker as it is simulated: a voice coil's resistance and
+/// inductance, then the cone's resonance as a resistor, an inductor and a
+/// capacitor side by side.
+struct Speaker {
+    coil_ohms: f64,
+    coil_henries: f64,
+    cone_ohms: f64,
+    cone_henries: f64,
+    cone_farads: f64,
+}
+
+impl Speaker {
+    /// An 8 ohm driver, scaled to this impedance.
+    fn of(ohms: f64) -> Self {
+        let scale = ohms / 8.0;
+        Self {
+            coil_ohms: 6.4 * scale,
+            coil_henries: 0.6e-3 * scale,
+            cone_ohms: 40.0 * scale,
+            cone_henries: 18e-3 * scale,
+            cone_farads: 350e-6 / scale,
+        }
+    }
+}
+
+/// The impedance of a load as the netlist has it, at a frequency: its
+/// real and imaginary parts in ohms. `None` for a load with no
+/// resistance written.
+pub fn load_impedance(load: &crate::circuit::Termination, frequency: f64) -> Option<(f64, f64)> {
+    let ohms = parse_quantity(load.resistance.as_deref()?, Unit::Ohm)?;
+    let omega = TAU * frequency;
+    // One over a complex number.
+    let over = |(re, im): (f64, f64)| {
+        let size = re * re + im * im;
+        (re / size, -im / size)
+    };
+    if load.kind == "speaker" {
+        let speaker = Speaker::of(ohms);
+        let cone = over((
+            1.0 / speaker.cone_ohms,
+            omega * speaker.cone_farads - 1.0 / (omega * speaker.cone_henries),
+        ));
+        return Some((
+            speaker.coil_ohms + cone.0,
+            omega * speaker.coil_henries + cone.1,
+        ));
+    }
+    let farads = load
+        .capacitance
+        .as_deref()
+        .and_then(|text| parse_quantity(text, Unit::Farad))
+        .unwrap_or(0.0);
+    Some(over((1.0 / ohms, omega * farads)))
 }
 
 /// A number as SPICE reads it, to nine digits: the same on every
@@ -321,6 +392,7 @@ impl<'a> Writer<'a> {
                         .and_then(|text| parse_quantity(text, Unit::Volt))
                         .unwrap_or(0.0);
                     let name = self.element('V', &format!("V_{}", port.name), origin.clone());
+                    self.map.supplies.insert(port.name.clone(), name.clone());
                     match ohms(&port.resistance).filter(|ohms| *ohms > 0.0) {
                         None => self
                             .lines
@@ -337,12 +409,18 @@ impl<'a> Writer<'a> {
                 }
                 "input" => {
                     let Some(source) = &port.source else { continue };
-                    let stimulus = if std::mem::take(&mut first_input) {
+                    let driven = match self.options.input {
+                        Some(input) => input == port.name,
+                        None => std::mem::take(&mut first_input),
+                    };
+                    let stimulus = if driven {
                         self.options.stimulus
                     } else {
                         "DC 0"
                     };
-                    let name = self.element('V', &format!("V_{}", port.name), origin.clone());
+                    let letter = if stimulus.starts_with("V=") { 'B' } else { 'V' };
+                    let name =
+                        self.element(letter, &format!("{letter}_{}", port.name), origin.clone());
                     self.map.inputs.insert(port.name.clone(), name.clone());
                     let resistance = ohms(&source.resistance).filter(|ohms| *ohms > 0.0);
                     let inductance = source
@@ -398,15 +476,15 @@ impl<'a> Writer<'a> {
                     if load.kind == "speaker" {
                         // A voice coil and the cone's resonance, scaled
                         // from an 8 ohm driver to this impedance.
-                        let scale = ohms / 8.0;
+                        let speaker = Speaker::of(ohms);
                         let coil = self.inner(&format!("{}_coil", port.name), origin.clone());
                         let cone = self.inner(&format!("{}_cone", port.name), origin.clone());
                         for (letter, what, from, to, value) in [
-                            ('R', "coil", &node, &coil, 6.4 * scale),
-                            ('L', "coil", &coil, &cone, 0.6e-3 * scale),
-                            ('R', "cone", &cone, &"0".to_owned(), 40.0 * scale),
-                            ('L', "cone", &cone, &"0".to_owned(), 18e-3 * scale),
-                            ('C', "cone", &cone, &"0".to_owned(), 350e-6 / scale),
+                            ('R', "coil", &node, &coil, speaker.coil_ohms),
+                            ('L', "coil", &coil, &cone, speaker.coil_henries),
+                            ('R', "cone", &cone, &"0".to_owned(), speaker.cone_ohms),
+                            ('L', "cone", &cone, &"0".to_owned(), speaker.cone_henries),
+                            ('C', "cone", &cone, &"0".to_owned(), speaker.cone_farads),
                         ] {
                             let part = self.element(
                                 letter,
@@ -546,6 +624,20 @@ impl<'a> Writer<'a> {
             };
             let model = component.model.as_deref().unwrap_or_default();
             let letter = if subcircuit { 'X' } else { letter };
+            if subcircuit && writer.options.pin_currents {
+                // The pins in the order of the nodes.
+                let pins = listed.iter().copied().chain(["v+", "v-", "out"]);
+                let mut read = Vec::new();
+                for (node, pin) in nodes.iter_mut().zip(pins) {
+                    let inside = writer.inner(&format!("{reference}_{pin}_in"), origin.clone());
+                    let source =
+                        writer.element('V', &format!("V_pin_{reference}_{pin}"), origin.clone());
+                    writer.lines.push(format!("{source} {node} {inside} DC 0"));
+                    let outside = std::mem::replace(node, inside);
+                    read.push((pin.to_owned(), outside, source.to_ascii_lowercase()));
+                }
+                writer.map.pins.insert(reference.to_owned(), read);
+            }
             if letter == 'M' {
                 // The body is on the source.
                 nodes.push(nodes[2].clone());

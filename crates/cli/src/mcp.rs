@@ -114,6 +114,61 @@ pub fn tools() -> Value {
             "inputSchema": only_project,
         },
         {
+            "name": "sim_list",
+            "description": "List a project's analyses: those it keeps, and the usual one of \
+                each kind (op, ac, tran, dc, transfer, noise), which are there without being \
+                kept. Also the controls an analysis can hold or sweep.",
+            "inputSchema": only_project,
+        },
+        {
+            "name": "sim_run",
+            "description": format!("Run an analysis on a circuit and read what it found: a few \
+                lines, and the numbers behind them in tables. Give the `name` of one of the \
+                project's analyses (`op` after any change that could move the operating point), \
+                or `settings` to run without keeping them. The same run of the same circuit is \
+                kept and not made twice. If the circuit cannot be simulated or the run fails, \
+                the answer says which part or net is the reason. {}", sim::SETTINGS),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "name": { "type": "string", "description": "One of the project's analyses." },
+                    "settings": { "type": "object", "description":
+                        "An analysis to run as it is given here." },
+                    "rows": { "type": "integer", "minimum": 2, "maximum": 2000, "description":
+                        "How many rows of each table to give, evenly spread [default: 12]." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sim_set",
+            "description": format!("Keep an analysis in the project, replacing the one of its \
+                name, so that it can be run by name again after each change. {}", sim::SETTINGS),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "settings": { "type": "object", "description": "The analysis." },
+                },
+                "required": ["settings"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sim_remove",
+            "description": "Take an analysis out of those the project keeps.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "name": { "type": "string" },
+                },
+                "required": ["name"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "circuit_kinds",
             "description": "List the kinds of component there are, with their pins in order; \
                 pins in brackets are optional.",
@@ -355,6 +410,38 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                         .into());
                     }
                 }
+            }
+            "sim_list" => {
+                let project = project_of(arguments)?;
+                let (project, _, text) = sim::listed(projects, project.as_ref()).await?;
+                format!("{project}:\n{text}")
+            }
+            "sim_run" => {
+                let project = project_of(arguments)?;
+                let which = match (&arguments["settings"], arguments["name"].as_str()) {
+                    (Value::Null, Some(name)) => sim::Which::Named(name.to_owned()),
+                    (Value::Null, None) => {
+                        return Err("give the `name` of an analysis, or `settings`".into());
+                    }
+                    (settings, _) => {
+                        sim::Which::Settings(Box::new(sim::parsed(&settings.to_string())?))
+                    }
+                };
+                let rows = arguments["rows"].as_u64().map_or(12, |rows| rows as usize);
+                let report = sim::analysed(projects, project.as_ref(), which).await?;
+                sim::report_text(&report, Some(rows.clamp(2, 2000)))
+            }
+            "sim_set" => {
+                let project = project_of(arguments)?;
+                let analysis = sim::parsed(&arguments["settings"].to_string())?;
+                let (project, said) = sim::set(projects, project.as_ref(), analysis).await?;
+                format!("{project}: {said}\n")
+            }
+            "sim_remove" => {
+                let project = project_of(arguments)?;
+                let name = arguments["name"].as_str().ok_or("`name` is missing")?;
+                let (project, said) = sim::remove(projects, project.as_ref(), name).await?;
+                format!("{project}: {said}\n")
             }
             "circuit_kinds" => circuit::kinds_text(),
             "circuit_edit" => {

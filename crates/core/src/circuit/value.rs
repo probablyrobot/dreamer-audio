@@ -13,6 +13,8 @@ pub enum Unit {
     Henry,
     Volt,
     Ampere,
+    Hertz,
+    Second,
 }
 
 impl Unit {
@@ -24,6 +26,8 @@ impl Unit {
             Self::Henry => "inductance",
             Self::Volt => "voltage",
             Self::Ampere => "current",
+            Self::Hertz => "frequency",
+            Self::Second => "time",
         }
     }
 
@@ -35,6 +39,8 @@ impl Unit {
             Self::Henry => "10m, 2.5 or 100u",
             Self::Volt => "9, -15 or 470",
             Self::Ampere => "1m, 0.5 or 10u",
+            Self::Hertz => "1k, 440 or 20kHz",
+            Self::Second => "20m, 1 or 500us",
         }
     }
 
@@ -45,6 +51,8 @@ impl Unit {
             Self::Henry => &["H"],
             Self::Volt => &["V"],
             Self::Ampere => &["A"],
+            Self::Hertz => &["Hz"],
+            Self::Second => &["s"],
         }
     }
 }
