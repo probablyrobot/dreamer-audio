@@ -13,6 +13,7 @@ name = "daudio"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 daudio-core.workspace = true
 daudio-server.workspace = true

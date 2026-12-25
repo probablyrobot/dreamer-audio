@@ -12,6 +12,7 @@ pub mod db;
 pub mod git;
 mod guard;
 pub mod projects;
+pub mod render;
 pub mod runtime;
 mod tree_watch;
 

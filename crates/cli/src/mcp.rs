@@ -8,9 +8,11 @@
 use std::io::{BufRead as _, Write as _};
 use std::path::Path;
 
+use base64::Engine as _;
 use daudio_core::circuit::CircuitOp;
 use daudio_core::{Node, NodeKind, ProjectPath};
 use daudio_server::client;
+use daudio_server::render;
 use serde_json::{Value, json};
 
 use crate::circuit;
@@ -83,6 +85,24 @@ pub fn tools() -> Value {
                 crossings. Each finding says what to do. The circuit can be right and still \
                 drawn badly; circuit_check is about the circuit itself.",
             "inputSchema": only_project,
+        },
+        {
+            "name": "circuit_picture",
+            "description": "Look at the drawing: a picture of a circuit as the canvas shows it, \
+                made without a window. Look after placing or tidying, as well as running \
+                circuit_lint: a drawing can pass every check and still read badly. A large \
+                circuit is too small to read whole; give `stage` to see one stage.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "stage": {
+                        "type": "string",
+                        "description": "A stage's id or name. Without one, the whole circuit.",
+                    },
+                },
+                "additionalProperties": false,
+            },
         },
         {
             "name": "circuit_kinds",
@@ -205,6 +225,54 @@ async fn window(projects: &Path, tool: &str) -> Result<daudio_core::ServerInfo, 
         )
         .into()),
     }
+}
+
+/// The longest side of a picture for an agent, in pixels: more is
+/// scaled down before a model sees it.
+const PICTURE_SIDE: u32 = 1568;
+
+/// A picture of a circuit as what a tool answers: the image, then what
+/// it is.
+async fn picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
+    let project = project_of(arguments)?;
+    let stage = match &arguments["stage"] {
+        Value::Null => None,
+        Value::String(stage) => Some(stage.as_str()),
+        _ => return Err("`stage` is a stage's id or name, as text".into()),
+    };
+    let wanted = circuit::Wanted {
+        stage,
+        dark: false,
+        title: false,
+    };
+    let (project, picture) = circuit::pictured(projects, project.as_ref(), wanted).await?;
+    let png = render::png(&picture, 24.0, PICTURE_SIDE)?;
+    let per_step = f64::from(png.width) / picture.size[0];
+    let mut text = format!(
+        "{project}: {}, {} by {} pixels",
+        stage.map_or_else(
+            || "the whole circuit".to_owned(),
+            |stage| format!("the stage {stage}")
+        ),
+        png.width,
+        png.height
+    );
+    if per_step < 10.0 {
+        text.push_str(if stage.is_none() {
+            "; the text is too small to read at this size: give `stage` to see one stage"
+        } else {
+            "; the text is small at this size"
+        });
+    }
+    text.push('\n');
+    Ok(json!([
+        {
+            "type": "image",
+            "data": base64::engine::general_purpose::STANDARD.encode(&png.bytes),
+            "mimeType": "image/png",
+        },
+        { "type": "text", "text": text },
+    ]))
 }
 
 /// Runs a tool. `None` if there is no tool of that name.
@@ -360,12 +428,16 @@ pub async fn handle(projects: &Path, message: &Value) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match call(projects, name, &arguments).await {
+            let called = if name == "circuit_picture" {
+                Some(picture(projects, &arguments).await)
+            } else {
+                call(projects, name, &arguments)
+                    .await
+                    .map(|said| said.map(|text| json!([{ "type": "text", "text": text }])))
+            };
+            match called {
                 None => error(id, -32602, &format!("there is no tool `{name}`")),
-                Some(Ok(text)) => answer(
-                    id,
-                    json!({ "content": [{ "type": "text", "text": text }], "isError": false }),
-                ),
+                Some(Ok(content)) => answer(id, json!({ "content": content, "isError": false })),
                 // A tool that fails says why to the agent, which can then
                 // do something about it.
                 Some(Err(failure)) => answer(

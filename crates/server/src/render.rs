@@ -1,0 +1,176 @@
+//! Pictures of a circuit without a window: the drawing the canvas shows
+//! (`daudio_core::scene`), as an SVG, a PNG or a PDF file.
+//!
+//! Text is set in a font found on this computer; nothing is embedded in
+//! the program. A computer with no fonts gives a picture with no text.
+
+use std::sync::{Arc, OnceLock};
+
+use daudio_core::ProjectPath;
+use daudio_core::circuit::Circuit;
+use daudio_core::scene::{self, Picture, Sheet, TitleBlock};
+use resvg::{tiny_skia, usvg};
+
+use crate::git::Git;
+use crate::projects::{CIRCUIT_FILE, Store};
+
+/// The longest side a PNG may have, in pixels.
+pub const LONGEST: u32 = 12_000;
+
+/// Faces to set text in, in order of preference, for where the picture
+/// asks for the system's own.
+const FACES: [&str; 8] = [
+    "Helvetica Neue",
+    "Helvetica",
+    "Arial",
+    "Inter",
+    "Noto Sans",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "FreeSans",
+];
+
+fn fonts() -> Arc<usvg::fontdb::Database> {
+    static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut fonts = usvg::fontdb::Database::new();
+            fonts.load_system_fonts();
+            let has = |fonts: &usvg::fontdb::Database, name: &str| {
+                fonts
+                    .faces()
+                    .any(|face| face.families.iter().any(|(family, _)| family == name))
+            };
+            let face = FACES
+                .iter()
+                .find(|name| has(&fonts, name))
+                .map(|name| (*name).to_owned())
+                .or_else(|| {
+                    fonts
+                        .faces()
+                        .next()
+                        .and_then(|face| face.families.first().map(|(family, _)| family.clone()))
+                });
+            if let Some(face) = face {
+                fonts.set_sans_serif_family(face);
+            }
+            Arc::new(fonts)
+        })
+        .clone()
+}
+
+fn tree(svg: &str) -> Result<usvg::Tree, String> {
+    let options = usvg::Options {
+        fontdb: fonts(),
+        font_family: "sans-serif".to_owned(),
+        ..usvg::Options::default()
+    };
+    usvg::Tree::from_str(svg, &options)
+        .map_err(|error| format!("the picture cannot be read: {error}"))
+}
+
+/// A PNG and its size in pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Png {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A picture as a PNG with `per_step` pixels to a grid step, or fewer
+/// where its longest side would be over `longest` pixels.
+pub fn png(picture: &Picture, per_step: f64, longest: u32) -> Result<Png, String> {
+    let tree = tree(&picture.svg)?;
+    let side = picture.size[0].max(picture.size[1]).max(1.0);
+    let per_step = per_step.min(f64::from(longest.min(LONGEST)) / side);
+    // The file's own size is ten units to a step.
+    let scale = (per_step / 10.0) as f32;
+    let width = (picture.size[0] * per_step).round().max(1.0) as u32;
+    let height = (picture.size[1] * per_step).round().max(1.0) as u32;
+    let mut pixels = tiny_skia::Pixmap::new(width, height)
+        .ok_or_else(|| format!("a picture of {width} by {height} pixels cannot be made"))?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixels.as_mut(),
+    );
+    let bytes = pixels
+        .encode_png()
+        .map_err(|error| format!("the picture cannot be written as PNG: {error}"))?;
+    Ok(Png {
+        bytes,
+        width,
+        height,
+    })
+}
+
+/// A picture as a one-page PDF, its text as text.
+pub fn pdf(picture: &Picture) -> Result<Vec<u8>, String> {
+    let tree = tree(&picture.svg)?;
+    svg2pdf::to_pdf(
+        &tree,
+        svg2pdf::ConversionOptions::default(),
+        svg2pdf::PageOptions::default(),
+    )
+    .map_err(|error| format!("the picture cannot be written as PDF: {error}"))
+}
+
+/// The commit a project's circuit is at: its short name, and a note if
+/// the file has changed since. `None` where nothing is committed.
+pub fn revision(git: &Git, store: &Store, project: &ProjectPath) -> Option<String> {
+    let root = store.repository().root();
+    let head = git.run(root, &["rev-parse", "--short", "HEAD"]).ok()?;
+    let file = store.directory(project).join(CIRCUIT_FILE);
+    let changed = git
+        .run(
+            root,
+            &[
+                "status".as_ref(),
+                "--porcelain".as_ref(),
+                "--".as_ref(),
+                file.as_os_str(),
+            ],
+        )
+        .is_ok_and(|said| !said.trim().is_empty());
+    Some(if changed {
+        format!("{}, changed since", head.trim())
+    } else {
+        head.trim().to_owned()
+    })
+}
+
+/// What a sheet of this project's circuit says in its corner: the
+/// circuit's name, the project, the commit and today's date.
+pub fn title_block(
+    git: &Git,
+    store: &Store,
+    project: &ProjectPath,
+    circuit: &Circuit,
+    stage: Option<&str>,
+) -> TitleBlock {
+    let mut lines = vec![("project".to_owned(), project.to_string())];
+    if let Some(stage) = stage {
+        lines.push(("stage".to_owned(), stage.to_owned()));
+    }
+    lines.push((
+        "revision".to_owned(),
+        revision(git, store, project).unwrap_or_else(|| "not committed".to_owned()),
+    ));
+    lines.push((
+        "date".to_owned(),
+        chrono::Local::now().format("%Y-%m-%d").to_string(),
+    ));
+    TitleBlock {
+        title: if circuit.name.is_empty() {
+            project.to_string()
+        } else {
+            circuit.name.clone()
+        },
+        lines,
+    }
+}
+
+/// The picture of a circuit, as `scene::picture` gives it.
+pub fn picture(circuit: &Circuit, sheet: &Sheet<'_>) -> Result<Picture, String> {
+    scene::picture(circuit, sheet)
+}

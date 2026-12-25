@@ -21,6 +21,8 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | read a circuit, or one part or net of it | `circuit_read` | `daudio circuit read [ITEM]` |
 | see what is wrong with it | `circuit_check` | `daudio circuit check` |
 | see what makes the drawing hard to read | `circuit_lint` | `daudio circuit lint` |
+| look at the drawing, whole or one stage | `circuit_picture` | `daudio circuit render --png FILE [--stage NAME]` |
+| give the user a schematic to take away | | `daudio circuit render --pdf FILE` (or `--svg`) |
 | lay it out, or one stage of it | `circuit_edit` with `tidy` | `daudio circuit tidy [STAGE]` |
 | put a part beside another | `circuit_edit` with `place` | `daudio circuit place R4 right-of R3` |
 | list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |

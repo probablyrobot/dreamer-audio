@@ -132,9 +132,22 @@ daudio circuit place Q2 below Q1 --pin c --faces up
 
 `place` puts one part beside another, in line with the pin they share. It looks only at those two parts; `lint` says if it landed on a third.
 
+## Pictures
+
+```sh
+daudio circuit render --pdf booster.pdf            # a sheet with a title block
+daudio circuit render --svg booster.svg --dark     # the canvas's colours
+daudio circuit render --stage gain --png gain.png  # one stage
+daudio circuit render                              # the SVG, printed
+```
+
+The picture is the canvas's drawing, piece for piece, made by `daudio` itself: no window, no browser, no backend running. A file is dark on white unless `--dark` is given. Its title block has the circuit's name, the project, the commit the projects repository is at (with "changed since" if the circuit file differs from it) and the day; `--no-title` leaves it out. A PNG has 20 pixels to a grid step (`--scale`), fewer if its longest side would pass 12000.
+
+Text is set in a sans-serif font found on the computer, so a PNG or PDF made on another computer can differ in its letters, and one made where there are no fonts has none. An SVG names no font of its own: it is shown in the reader's.
+
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 
