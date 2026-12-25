@@ -288,6 +288,34 @@ pub enum CircuitCommand {
         #[arg(value_parser = point, value_name = "X,Y", allow_hyphen_values = true)]
         at: [i32; 2],
     },
+    /// Place a component beside another without working out where:
+    /// `place R4 right-of R3`, `place Q2 below Q1 --pin c --faces up`.
+    Place {
+        #[arg(value_name = "REF")]
+        reference: String,
+        /// right-of, left-of, above or below
+        relation: String,
+        /// The component it goes beside.
+        of: String,
+        /// Grid steps between the two [default: 1]
+        #[arg(long)]
+        gap: Option<i32>,
+        /// Turn it so that this pin faces the way `--faces` says.
+        #[arg(long, requires = "faces")]
+        pin: Option<String>,
+        /// up, down, left or right
+        #[arg(long, requires = "pin")]
+        faces: Option<String>,
+    },
+    /// Lay out the whole circuit, or one stage where it is: places,
+    /// turns and wires. Replaces the ones there were.
+    Tidy {
+        #[arg(value_name = "STAGE")]
+        stage: Option<String>,
+    },
+    /// Say what makes the drawing hard to read: overlaps, wires through
+    /// symbols, too many crossings. Exits 1 if anything does.
+    Lint,
     /// Set the circuit's own name and description.
     Describe {
         #[arg(long)]
@@ -588,6 +616,22 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
         CircuitCommand::Describe { name, description } => {
             vec![CircuitOp::Describe { name, description }]
         }
+        CircuitCommand::Place {
+            reference,
+            relation,
+            of,
+            gap,
+            pin,
+            faces,
+        } => vec![CircuitOp::Place {
+            reference,
+            relation: relation.replace('-', "_"),
+            of,
+            gap,
+            pin,
+            faces,
+        }],
+        CircuitCommand::Tidy { stage } => vec![CircuitOp::Tidy { stage }],
         CircuitCommand::Apply { file } => {
             let text = match file.as_deref() {
                 Some(file) if file != Path::new("-") => std::fs::read_to_string(file)
@@ -716,6 +760,49 @@ pub(crate) async fn problems(
     }
 }
 
+/// What makes a project's drawing hard to read: the project, and a line
+/// for each finding.
+pub(crate) async fn findings(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+) -> Result<(String, Vec<String>), Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let query = chosen.map_or_else(String::new, |project| {
+                format!("?project={}", url_encoded(&project.to_string()))
+            });
+            let answer = client::get(&info, &format!("/api/circuit{query}"))
+                .await
+                .map_err(without_status)?;
+            if let Some(error) = answer["error"].as_str() {
+                return Err(format!("the circuit cannot be read: {error}").into());
+            }
+            let found = answer["lint"].as_array().into_iter().flatten();
+            Ok((
+                answer["project"].as_str().unwrap_or_default().to_owned(),
+                found
+                    .map(|finding| {
+                        format!(
+                            "{}: {}",
+                            finding["at"].as_str().unwrap_or_default(),
+                            finding["message"].as_str().unwrap_or_default()
+                        )
+                    })
+                    .collect(),
+            ))
+        }
+        Backend::None(store) => {
+            let (project, file) = file_on_disk(&store, chosen)?;
+            let (_, circuit) = circuits::read(&file)?;
+            let found = daudio_core::layout::lint(&circuit);
+            Ok((
+                project.to_string(),
+                found.iter().map(ToString::to_string).collect(),
+            ))
+        }
+    }
+}
+
 /// Makes changes to a project's circuit, all or none: through the backend
 /// if one runs, else on disk. Answers as the backend does.
 pub(crate) async fn change(
@@ -809,6 +896,21 @@ pub async fn run(
             } else {
                 for problem in &found {
                     println!("{project}: {problem}");
+                }
+            }
+            if !found.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        CircuitCommand::Lint => {
+            let (project, found) = findings(&projects, chosen).await?;
+            if target.json {
+                println!("{:#}", json!({ "project": project, "findings": found }));
+            } else if found.is_empty() {
+                println!("{project}: reads well");
+            } else {
+                for finding in &found {
+                    println!("{project}: {finding}");
                 }
             }
             if !found.is_empty() {

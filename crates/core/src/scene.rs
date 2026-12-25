@@ -9,6 +9,7 @@
 //! by stage, so every circuit can be drawn. A pin that no wire reaches is
 //! drawn with a stub and the name of its net.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -53,6 +54,78 @@ pub struct Scene {
     pub bounds: [f64; 4],
     /// In drawing order: frames, then nets, components, ports and probes.
     pub items: Vec<Item>,
+}
+
+/// What kind of thing a shape of the drawing is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKind {
+    /// A component's, port's, ground's or rail's symbol.
+    Symbol,
+    /// A piece of text.
+    Label,
+    /// One straight piece of a wire.
+    Wire,
+    /// A stage's frame.
+    Frame,
+}
+
+/// One thing the drawing has, as a box: for checking a drawing and for
+/// laying one out. `owner` is the key of the piece it is part of, except
+/// for what is drawn at a pin of a net, which belongs to the pin's owner.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shape {
+    pub owner: String,
+    pub kind: ShapeKind,
+    /// `[left, top, right, bottom]`; for a wire, its two ends.
+    pub bounds: [f64; 4],
+    /// A label's text; a wire's net; for a mark, its net.
+    pub note: String,
+    /// Whether it is what a net draws at a pin no wire reaches, or at a
+    /// flag: a ground symbol, a rail, the net's name.
+    pub mark: bool,
+}
+
+/// A pin of a component or the pin of a port, where it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PinAt {
+    /// `component:R1` or `port:in`.
+    pub owner: String,
+    pub pin: String,
+    pub net: String,
+    pub at: [f64; 2],
+    /// The way out of the symbol: a unit step.
+    pub facing: [f64; 2],
+    /// Whether a wire or a flag of its net reaches it.
+    pub reached: bool,
+}
+
+/// The drawing as boxes and pins.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Geometry {
+    pub shapes: Vec<Shape>,
+    pub pins: Vec<PinAt>,
+}
+
+/// The size text of a class is drawn at, as in `STYLE`.
+fn text_size(class: &str) -> f64 {
+    match class {
+        "ref" => symbol::REFERENCE_TEXT,
+        "stage-name" => 1.2,
+        _ => symbol::VALUE_TEXT,
+    }
+}
+
+/// About where a piece of text is: no font is measured, so a letter is
+/// taken to be six tenths as wide as it is tall.
+pub fn text_box(class: &str, at: [f64; 2], anchor: &str, content: &str) -> [f64; 4] {
+    let size = text_size(class);
+    let width = content.chars().count() as f64 * size * 0.6;
+    let left = match anchor {
+        "end" => at[0] - width,
+        "middle" => at[0] - width / 2.0,
+        _ => at[0],
+    };
+    [left, at[1] - size / 2.0, left + width, at[1] + size / 2.0]
 }
 
 const NOTHING: [f64; 4] = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
@@ -152,6 +225,19 @@ impl Pose {
     /// mirrored symbol turned one way looks like the plain one turned the
     /// other way and flipped, so its labels are those, flipped.
     fn labels(&self, symbol: &Symbol, reference: &str, value: &str) -> String {
+        self.label_places(symbol, reference, value)
+            .into_iter()
+            .map(|(class, at, anchor, content)| text(class, at, anchor, content))
+            .collect()
+    }
+
+    /// Where the labels go: class, point, anchor and text.
+    fn label_places<'t>(
+        &self,
+        symbol: &Symbol,
+        reference: &'t str,
+        value: &'t str,
+    ) -> Vec<(&'static str, [f64; 2], &'static str, &'t str)> {
         let rot = if self.mirror {
             (360 - self.rot) % 360
         } else {
@@ -170,14 +256,14 @@ impl Pose {
                 anchor,
             )
         };
-        let mut out = String::new();
+        let mut out = Vec::new();
         for (class, label, content) in [
             ("ref", labels.reference, reference),
             ("val", labels.value, value),
         ] {
             if !content.is_empty() {
                 let (at, anchor) = place(label);
-                out.push_str(&text(class, at, anchor, content));
+                out.push((class, at, anchor, content));
             }
         }
         out
@@ -190,24 +276,35 @@ fn name_width(name: &str) -> f64 {
 }
 
 /// Which way a pin points: away from the side of the symbol it is on.
+/// A pin in a corner points along the side it is further out on.
 fn facing(point: [f64; 2], [l, t, r, b]: [f64; 4]) -> [f64; 2] {
+    let centre = [(l + r) / 2.0, (t + b) / 2.0];
+    let out = [(point[0] - centre[0]).abs(), (point[1] - centre[1]).abs()];
     let sides = [
-        (point[0] - l, [-1.0, 0.0]),
-        (r - point[0], [1.0, 0.0]),
-        (point[1] - t, [0.0, -1.0]),
-        (b - point[1], [0.0, 1.0]),
+        (point[0] - l, out[0], [-1.0, 0.0]),
+        (r - point[0], out[0], [1.0, 0.0]),
+        (point[1] - t, out[1], [0.0, -1.0]),
+        (b - point[1], out[1], [0.0, 1.0]),
     ];
     let mut best = sides[0];
     for side in sides {
-        if side.0 < best.0 - 1e-9 {
+        let nearer = side.0 < best.0 - 1e-9;
+        let as_near = (side.0 - best.0).abs() <= 1e-9;
+        if nearer || (as_near && side.1 > best.1 + 1e-9) {
             best = side;
         }
     }
-    best.1
+    best.2
 }
+
+/// Draws a piece of text: class, point, anchor, content.
+type DrawText<'a> = dyn Fn(&str, [f64; 2], &str, &str) -> String + 'a;
 
 /// A pin of a net, where it is drawn and which way it points.
 struct NetPin {
+    /// `component:R1` or `port:in`.
+    owner: String,
+    pin: String,
     at: [f64; 2],
     facing: [f64; 2],
 }
@@ -217,6 +314,7 @@ struct Builder<'a> {
     library: Vec<Symbol>,
     pins: BTreeMap<String, Vec<NetPin>>,
     items: Vec<Item>,
+    geometry: RefCell<Geometry>,
 }
 
 impl<'a> Builder<'a> {
@@ -250,6 +348,27 @@ impl<'a> Builder<'a> {
                     .iter()
                     .find(|symbol| symbol.kinds.contains(&component.kind.as_str()))
             })
+    }
+
+    fn shape(&self, owner: &str, kind: ShapeKind, bounds: [f64; 4], note: &str) {
+        self.geometry.borrow_mut().shapes.push(Shape {
+            owner: owner.to_owned(),
+            kind,
+            bounds,
+            note: note.to_owned(),
+            mark: false,
+        });
+    }
+
+    /// A piece of text, drawn and noted.
+    fn text(&self, owner: &str, class: &str, at: [f64; 2], anchor: &str, content: &str) -> String {
+        self.shape(
+            owner,
+            ShapeKind::Label,
+            text_box(class, at, anchor, content),
+            content,
+        );
+        text(class, at, anchor, content)
     }
 
     fn class_of(&self, net: &str) -> &str {
@@ -367,10 +486,23 @@ impl<'a> Builder<'a> {
                         if let Some(Some(net)) = component.pins.get(pin.name) {
                             let at = pose.point([f64::from(pin.x), f64::from(pin.y)]);
                             self.pins.entry(net.clone()).or_default().push(NetPin {
+                                owner: format!("component:{}", component.reference),
+                                pin: pin.name.to_owned(),
                                 at,
                                 facing: facing(at, bounds),
                             });
                         }
+                    }
+                    let key = format!("component:{}", component.reference);
+                    for (class, at, anchor, content) in
+                        pose.label_places(&symbol, &component.reference, value)
+                    {
+                        self.shape(
+                            &key,
+                            ShapeKind::Label,
+                            text_box(class, at, anchor, content),
+                            content,
+                        );
                     }
                     let body = format!(
                         "{}{}",
@@ -391,6 +523,12 @@ impl<'a> Builder<'a> {
                     (body, [at[0] - 2.0, at[1] - 1.0, at[0] + 2.0, at[1] + 1.0])
                 }
             };
+            self.shape(
+                &format!("component:{}", component.reference),
+                ShapeKind::Symbol,
+                bounds,
+                "",
+            );
             let [l, t, r, b] = grown(bounds, 0.3);
             let hit = format!(
                 "<rect class=\"hit\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
@@ -428,7 +566,9 @@ impl<'a> Builder<'a> {
             if inside == NOTHING {
                 continue;
             }
-            let [l, t, b] = [inside[0] - 2.5, inside[1] - 4.0, inside[3] + 2.5];
+            // The name is above what a component draws over itself: a rail and
+            // its net's name reach three and a half steps up.
+            let [l, t, b] = [inside[0] - 2.5, inside[1] - 6.0, inside[3] + 2.5];
             // At least as wide as its name.
             let r = (inside[2] + 2.5).max(l + name_width(&stage.name));
             let key = format!("stage:{}", stage.id);
@@ -440,8 +580,9 @@ impl<'a> Builder<'a> {
                 n(t),
                 n(r - l),
                 n(b - t),
-                text("stage-name", [l + 0.8, t + 1.1], "start", &stage.name)
+                self.text(&key, "stage-name", [l + 0.8, t + 1.1], "start", &stage.name)
             );
+            self.shape(&key, ShapeKind::Frame, [l, t, r, b], &stage.name);
             frames.push(Item {
                 key,
                 svg,
@@ -501,12 +642,16 @@ impl<'a> Builder<'a> {
             pose.at = [at[0] - offset[0] as i32, at[1] - offset[1] as i32];
             let point = [f64::from(at[0]), f64::from(at[1])];
             let facing = rotated(out, port.rot);
-            self.pins
-                .entry(port.net.clone())
-                .or_default()
-                .push(NetPin { at: point, facing });
+            let key = format!("port:{}", port.name);
+            self.pins.entry(port.net.clone()).or_default().push(NetPin {
+                owner: key.clone(),
+                pin: pin_name.to_owned(),
+                at: point,
+                facing,
+            });
 
             let bounds = pose.bounds(symbol.bounds);
+            self.shape(&key, ShapeKind::Symbol, bounds, "");
             let mut body = pose.outline(&symbol);
             // The other pin of a jack or speaker is the ground.
             let ground = self.symbol("ground").clone();
@@ -517,6 +662,7 @@ impl<'a> Builder<'a> {
                     rot: 0,
                     mirror: false,
                 };
+                self.shape(&key, ShapeKind::Symbol, down.bounds(ground.bounds), "");
                 body.push_str(&down.outline(&ground));
             }
             let label = match (&port.voltage, port.kind.as_str()) {
@@ -531,8 +677,8 @@ impl<'a> Builder<'a> {
             } else {
                 [(bounds[0] + bounds[2]) / 2.0, bounds[1] - 0.9]
             };
-            body.push_str(&text("port-name", label_at, "middle", &label));
-            self.push(format!("port:{}", port.name), "port", body, bounds);
+            body.push_str(&self.text(&key, "port-name", label_at, "middle", &label));
+            self.push(key, "port", body, bounds);
         }
     }
 
@@ -573,22 +719,56 @@ impl<'a> Builder<'a> {
 
     /// A ground symbol, a rail with the net's name, or just the name, at a
     /// point, facing a way.
-    fn mark(&self, name: &str, class: &str, at: [f64; 2], facing: [f64; 2]) -> String {
+    /// `owner` is whose it is in the drawing's geometry: the net's for a
+    /// flag, the pin's owner for what is drawn at a pin.
+    fn mark(&self, owner: &str, name: &str, class: &str, at: [f64; 2], facing: [f64; 2]) -> String {
         let place = |rot: u16| Pose {
             at: [at[0] as i32, at[1] as i32],
             rot,
             mirror: false,
         };
+        let text = |class: &str, at: [f64; 2], anchor: &str, content: &str| {
+            self.text(owner, class, at, anchor, content)
+        };
+        let symbol = |id: &str, rot: u16| {
+            let symbol = self.symbol(id);
+            self.shape(
+                owner,
+                ShapeKind::Symbol,
+                place(rot).bounds(symbol.bounds),
+                name,
+            );
+            place(rot).outline(symbol)
+        };
+        let before = self.geometry.borrow().shapes.len();
+        let drawn = Self::mark_drawn(name, class, at, facing, &text, &symbol);
+        for shape in &mut self.geometry.borrow_mut().shapes[before..] {
+            shape.mark = true;
+            shape.note = name.to_owned();
+        }
+        drawn
+    }
+
+    fn mark_drawn(
+        name: &str,
+        class: &str,
+        at: [f64; 2],
+        facing: [f64; 2],
+        text: &DrawText<'_>,
+        symbol: &dyn Fn(&str, u16) -> String,
+    ) -> String {
         match class {
             // A ground points down unless the pin points up.
-            "ground" => place(if facing[1] < 0.0 { 180 } else { 0 }).outline(self.symbol("ground")),
-            // A rail points up unless the pin points down.
-            "supply" => {
+            "ground" => symbol("ground", if facing[1] < 0.0 { 180 } else { 0 }),
+            // A rail points up unless the pin points down. At a pin that
+            // points sideways there is no room for one between the pins
+            // above and below: there the supply is named, like any net.
+            "supply" if facing[0] == 0.0 => {
                 let down = facing[1] > 0.0;
                 let label = [at[0], at[1] + if down { 1.8 } else { -1.8 }];
                 format!(
                     "{}{}",
-                    place(if down { 180 } else { 0 }).outline(self.symbol("rail")),
+                    symbol("rail", if down { 180 } else { 0 }),
                     text("net-name", label, "middle", name)
                 )
             }
@@ -637,6 +817,12 @@ impl<'a> Builder<'a> {
             body.push_str(&format!("<path class=\"wire\" d=\"{d}\"/>"));
             for (a, b) in &wires {
                 bounds = join(join(bounds, around(*a, 0.0)), around(*b, 0.0));
+                self.shape(
+                    &format!("net:{name}"),
+                    ShapeKind::Wire,
+                    [a[0], a[1], b[0], b[1]],
+                    name,
+                );
             }
         }
 
@@ -663,6 +849,7 @@ impl<'a> Builder<'a> {
         for flag in &net.flags {
             let at = point(flag.at[0], flag.at[1]);
             body.push_str(&self.mark(
+                &format!("net:{name}"),
                 name,
                 class,
                 at,
@@ -682,6 +869,14 @@ impl<'a> Builder<'a> {
                 .iter()
                 .enumerate()
                 .any(|(other, pin2)| other != index && same(pin2.at, pin.at));
+            self.geometry.borrow_mut().pins.push(PinAt {
+                owner: pin.owner.clone(),
+                pin: pin.pin.clone(),
+                net: name.to_owned(),
+                at: pin.at,
+                facing: pin.facing,
+                reached: wired || flagged || met,
+            });
             if wired || flagged || met {
                 continue;
             }
@@ -693,7 +888,7 @@ impl<'a> Builder<'a> {
                 n(end[0]),
                 n(end[1])
             ));
-            body.push_str(&self.mark(name, class, end, pin.facing));
+            body.push_str(&self.mark(&pin.owner, name, class, end, pin.facing));
             bounds = join(bounds, around(end, 1.8));
         }
         (body, bounds)
@@ -711,10 +906,11 @@ impl<'a> Builder<'a> {
                 mirror: false,
             };
             let label = pose.point([2.1, -1.22]);
+            let key = format!("probe:{}", probe.name);
             let body = format!(
                 "{}{}",
                 pose.outline(&symbol),
-                text("net-name", label, "start", &probe.name)
+                self.text(&key, "net-name", label, "start", &probe.name)
             );
             self.push(
                 format!("probe:{}", probe.name),
@@ -730,11 +926,17 @@ impl Scene {
     /// The drawing of a circuit. Any circuit that can be read can be
     /// drawn, valid or not.
     pub fn of(circuit: &Circuit) -> Self {
+        Self::with_geometry(circuit).0
+    }
+
+    /// The drawing, and the same as boxes and pins.
+    pub fn with_geometry(circuit: &Circuit) -> (Self, Geometry) {
         let mut builder = Builder {
             circuit,
             library: symbol::library(),
             pins: BTreeMap::new(),
             items: Vec::new(),
+            geometry: RefCell::new(Geometry::default()),
         };
         let drawn = builder.components();
         let components = std::mem::take(&mut builder.items);
@@ -761,7 +963,7 @@ impl Scene {
         } else {
             grown(bounds, 3.0)
         };
-        Self { bounds, items }
+        (Self { bounds, items }, builder.geometry.into_inner())
     }
 
     /// The item with this key.

@@ -116,7 +116,7 @@ control SW1 off --name Bright
 add-port in input in --source pickup --resistance 6k --inductance 2.5 --capacitance 500p --at 6,20
 add-port out output out --load resistive --resistance 1M --at 45,20
 add-port 9V supply vcc --voltage 9 --at 16,8
-add-probe out --net out --at 38,20
+add-probe out --net out --at 36,20
 add-probe ic --through R2";
 
 /// Builds the booster in the selected project with commands only. Words

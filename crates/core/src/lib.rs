@@ -2,6 +2,7 @@
 
 pub mod circuit;
 mod event;
+pub mod layout;
 mod project;
 pub mod scene;
 mod server_info;

@@ -185,6 +185,7 @@ async fn circuit(
             "error": null,
             "circuit": circuit,
             "problems": circuit.problems(),
+            "lint": daudio_core::layout::lint(&circuit),
             "scene": Scene::of(&circuit),
             "style": scene::STYLE,
         }),

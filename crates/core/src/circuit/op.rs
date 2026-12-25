@@ -216,6 +216,29 @@ pub enum CircuitOp {
         net: String,
         at: Point,
     },
+    /// Places a component beside another without working out where:
+    /// `relation` is `right_of`, `left_of`, `above` or `below`. With
+    /// `pin` and `faces` (`up`, `down`, `left`, `right`) it is first
+    /// turned so that pin faces that way. Pins the two share are put in
+    /// line.
+    Place {
+        #[serde(rename = "ref")]
+        reference: String,
+        relation: String,
+        of: String,
+        #[serde(default)]
+        gap: Option<i32>,
+        #[serde(default)]
+        pin: Option<String>,
+        #[serde(default)]
+        faces: Option<String>,
+    },
+    /// Lays out the whole circuit, or one stage where it is: places,
+    /// turns and wires, replacing those there were.
+    Tidy {
+        #[serde(default)]
+        stage: Option<String>,
+    },
 }
 
 /// Why a change was refused. Nothing was changed.
@@ -275,7 +298,7 @@ fn point(at: Point) -> String {
 }
 
 /// Every operation, as written in `"op"`.
-pub const OP_NAMES: [&str; 26] = [
+pub const OP_NAMES: [&str; 28] = [
     "describe",
     "add",
     "remove",
@@ -302,6 +325,8 @@ pub const OP_NAMES: [&str; 26] = [
     "unwire",
     "flag",
     "unflag",
+    "place",
+    "tidy",
 ];
 
 impl CircuitOp {
@@ -334,6 +359,8 @@ impl CircuitOp {
             Self::Unwire { .. } => "unwire",
             Self::Flag { .. } => "flag",
             Self::Unflag { .. } => "unflag",
+            Self::Place { .. } => "place",
+            Self::Tidy { .. } => "tidy",
         }
     }
 }
@@ -995,6 +1022,22 @@ impl Circuit {
                 }
                 Ok(format!("{net} is no longer marked at {}", point(*at)))
             }
+            CircuitOp::Place {
+                reference,
+                relation,
+                of,
+                gap,
+                pin,
+                faces,
+            } => {
+                let facing = match (pin, faces) {
+                    (Some(pin), Some(faces)) => Some((pin.as_str(), faces.as_str())),
+                    (None, None) => None,
+                    _ => return Err("give both `pin` and `faces`, or neither".to_owned()),
+                };
+                crate::layout::place_beside(self, reference, relation, of, *gap, facing)
+            }
+            CircuitOp::Tidy { stage } => crate::layout::tidy(self, stage.as_deref()),
         }
     }
 
