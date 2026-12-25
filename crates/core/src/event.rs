@@ -42,6 +42,22 @@ pub enum Event {
     /// again.
     #[serde(rename = "refs.changed")]
     RefsChanged { project: Option<ProjectPath> },
+    /// What a project keeps for its bill of materials changed: a note, a
+    /// price, an extra line. Ask for the bill of materials again.
+    #[serde(rename = "bom.changed")]
+    BomChanged { project: ProjectPath },
+    /// Components of a project's circuit were picked out, on the canvas
+    /// or in the bill of materials, or none any more. Every pane marks
+    /// them; `from` is the pane that picked them, which already has.
+    /// `devices` are what is bought (`V1`), `keys` the scene's pieces
+    /// (`component:V1a`, `component:V1b`).
+    #[serde(rename = "circuit.highlight")]
+    Highlight {
+        project: ProjectPath,
+        devices: Vec<String>,
+        keys: Vec<String>,
+        from: String,
+    },
     /// Someone points at a piece of the selected project's circuit: the
     /// canvas brings it into view. `key` is a scene key, `component:Q3`.
     #[serde(rename = "circuit.show")]

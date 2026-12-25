@@ -265,6 +265,71 @@ fn the_list_is_shown_and_what_is_kept_is_changed() {
         json!({ "id": "knob", "description": "knob", "quantity": 2 })
     );
 
+    // Written out: rows for a spreadsheet, or a table for the notes.
+    let csv = home.on(&["bom", "export", "--no-run"]).unwrap();
+    assert!(
+        csv.starts_with("Quantity,References,Kind,Value,Part,Description,Fitted,At rest,Marks,"),
+        "{csv}"
+    );
+    assert!(
+        csv.contains(
+            "\r\n1,C2,capacitor,100n,C-FILM-63V,C-FILM-63V (polyester film box \
+             capacitor),yes,,,\"film, not ceramic\",0.21,EUR,0.21,a shop's page,2026-12-20,"
+        ),
+        "{csv}"
+    );
+    assert!(
+        csv.contains("\r\n1,enclosure,extra,,,1590B die-cast enclosure,yes,,,,7.90,EUR,7.90,"),
+        "{csv}"
+    );
+    let file = home.dir.path().join("list.md");
+    assert_eq!(
+        home.on(&[
+            "bom",
+            "export",
+            "--format",
+            "table",
+            "--no-run",
+            "--to",
+            file.to_str().unwrap()
+        ]),
+        Ok(format!("booster: wrote 10 lines to {}", file.display()))
+    );
+    let table = fs::read_to_string(&file).unwrap();
+    assert!(
+        table.starts_with("| Qty | References | What | At rest | Note | Each |\n"),
+        "{table}"
+    );
+    assert!(table.contains("| 1 | C2 | C-FILM-63V (polyester film box capacitor) |  | film, not ceramic | 0.21 EUR |\n"), "{table}");
+    assert!(
+        table.ends_with(
+            "\n9 to buy. Total 8.11 EUR, at prices since 2026-12-20. 6 lines have no price. \
+             Ratings were not checked against a run.\n"
+        ),
+        "{table}"
+    );
+    // The tool gives the same.
+    let said = home.tools(&[
+        (
+            "bom_show",
+            json!({ "project": "booster", "run": false, "format": "table" }),
+        ),
+        (
+            "bom_show",
+            json!({ "project": "booster", "run": false, "format": "csv" }),
+        ),
+        (
+            "bom_show",
+            json!({ "project": "booster", "run": false, "format": "xlsx" }),
+        ),
+    ]);
+    assert_eq!(both(&said[0]), Ok(table.as_str()));
+    assert_eq!(both(&said[1]).map(str::trim_end), Ok(csv.as_str()));
+    assert_eq!(
+        both(&said[2]),
+        Err("`xlsx` is not a format: text, csv or table")
+    );
+
     // What cannot be done says why.
     assert_eq!(
         home.on(&["bom", "fit", "R9"]),

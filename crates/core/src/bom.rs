@@ -516,6 +516,12 @@ pub struct Need {
     /// What the chosen part is rated for, if its record says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<f64>,
+    /// `seen`, `wanted` and `rating` as they are read out: `297 V`. A
+    /// page shows these and formats no number of its own.
+    pub seen_text: String,
+    pub wanted_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_text: Option<String>,
 }
 
 /// Something to look at in a line.
@@ -731,6 +737,9 @@ fn needs_of(device: &mut Device<'_>, point: &OperatingPoint, ground: Option<&str
             wanted: seen * margin,
             at,
             rating: None,
+            seen_text: eng(seen, unit),
+            wanted_text: eng(seen * margin, unit),
+            rating_text: None,
         })
         .collect();
 }
@@ -783,8 +792,10 @@ fn any(component: &Component, needs: &[Need]) -> (String, Vec<Condition>) {
         (None, None) => format!("any {}", words(kind)),
     };
     match kind {
-        "resistor" => {
-            said.push_str(", 1%");
+        "resistor" | "potentiometer" | "trimmer" => {
+            if kind == "resistor" {
+                said.push_str(", 1%");
+            }
             if let Some(need) = need("power") {
                 match at_least(&POWERS, need.wanted) {
                     Some(rating) => {
@@ -813,7 +824,9 @@ fn any(component: &Component, needs: &[Need]) -> (String, Vec<Condition>) {
             }
         }
         _ => {
-            for need in needs {
+            // Nothing is asked where nothing is seen: a part that
+            // carries no current at rest is not one that takes none.
+            for need in needs.iter().filter(|need| need.wanted > 0.0) {
                 write!(said, ", {} or more", eng(need.wanted, &need.unit)).ok();
                 conditions.push(format!("{}>={}", rating_param(&need.what), need.wanted));
             }
@@ -1069,6 +1082,7 @@ pub fn derive(
                     let Some(rating) = need.rating else {
                         continue;
                     };
+                    need.rating_text = Some(eng(rating, &need.unit));
                     let written = &part.params[param];
                     let unit = need.unit.as_str();
                     if rating < need.seen * (1.0 - 1e-9) {
@@ -1337,6 +1351,208 @@ impl Bom {
         for note in &self.notes {
             writeln!(text, "note: {note}").ok();
         }
+        text
+    }
+}
+
+/// A field of a CSV file. One that a spreadsheet would take for a
+/// formula is written as text: the list holds what was read from the
+/// web, and opening it must run nothing.
+fn csv_field(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let text = if text.starts_with(['=', '+', '-', '@']) {
+        format!("'{text}")
+    } else {
+        text
+    };
+    if text.contains([',', '"']) || text.starts_with(' ') || text.ends_with(' ') {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text
+    }
+}
+
+/// A cell of a text table: one line, and no bar that would end it.
+fn cell(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .replace('|', "\\|")
+}
+
+impl Line {
+    /// The marks, in words a table has room for.
+    pub fn mark_text(&self) -> String {
+        let said: Vec<String> = self
+            .marks
+            .iter()
+            .map(|mark| mark.kind.replace('_', " "))
+            .collect();
+        said.join(", ")
+    }
+}
+
+impl Bom {
+    /// The list as a CSV file: a header, a row for each line and each
+    /// extra, CRLF between them as such files have.
+    pub fn csv(&self) -> String {
+        let mut rows = vec![
+            [
+                "Quantity",
+                "References",
+                "Kind",
+                "Value",
+                "Part",
+                "Description",
+                "Fitted",
+                "At rest",
+                "Marks",
+                "Note",
+                "Each",
+                "Currency",
+                "Cost",
+                "Price source",
+                "Price date",
+                "Datasheet",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ];
+        let price = |price: Option<&Price>, cost: Option<&String>| {
+            [
+                price.map_or_else(String::new, |price| price.each.clone()),
+                price.map_or_else(String::new, |price| price.currency.clone()),
+                cost.cloned().unwrap_or_default(),
+                price.map_or_else(String::new, |price| price.source.clone()),
+                price.map_or_else(String::new, |price| price.date.clone()),
+            ]
+        };
+        for line in &self.lines {
+            let mut row = vec![
+                line.quantity.to_string(),
+                line.refs.join(" "),
+                line.kind.clone(),
+                line.value.clone(),
+                line.part.clone(),
+                line.description.clone(),
+                if line.fit { "yes" } else { "no" }.to_owned(),
+                line.need_text(),
+                line.mark_text(),
+                line.note.clone(),
+            ];
+            row.extend(price(line.price.as_ref(), line.cost.as_ref()));
+            row.push(line.datasheet.clone());
+            rows.push(row);
+        }
+        for line in &self.extras {
+            let extra = &line.extra;
+            let mut row = vec![
+                extra.quantity.to_string(),
+                extra.id.clone(),
+                "extra".to_owned(),
+                String::new(),
+                String::new(),
+                extra.description.clone(),
+                "yes".to_owned(),
+                String::new(),
+                if extra.price.is_none() {
+                    "no price"
+                } else {
+                    ""
+                }
+                .to_owned(),
+                extra.note.clone(),
+            ];
+            row.extend(price(extra.price.as_ref(), line.cost.as_ref()));
+            row.push(String::new());
+            rows.push(row);
+        }
+        let mut text = String::new();
+        for row in rows {
+            let fields: Vec<String> = row.iter().map(|field| csv_field(field)).collect();
+            text.push_str(&fields.join(","));
+            text.push_str("\r\n");
+        }
+        text
+    }
+
+    /// The list as a table of text, for a project's notes: the marks
+    /// that say something is wrong, and under it what it comes to.
+    pub fn table(&self) -> String {
+        let mut text = String::from(
+            "| Qty | References | What | At rest | Note | Each |\n| ---: | --- | --- | --- | --- | \
+             ---: |\n",
+        );
+        let each = |price: Option<&Price>| {
+            price.map_or_else(String::new, |price| {
+                format!("{} {}", price.each, price.currency)
+            })
+        };
+        for line in &self.lines {
+            let mut note = Vec::new();
+            if !line.fit {
+                note.push("not fitted".to_owned());
+            }
+            if !line.note.is_empty() {
+                note.push(line.note.clone());
+            }
+            note.extend(
+                line.marks
+                    .iter()
+                    .filter(|mark| !matches!(mark.kind.as_str(), "not_chosen" | "no_price"))
+                    .map(|mark| mark.message.clone()),
+            );
+            writeln!(
+                text,
+                "| {} | {} | {} | {} | {} | {} |",
+                line.quantity,
+                cell(&line.refs.join(", ")),
+                cell(&line.description),
+                cell(&line.need_text()),
+                cell(&note.join("; ")),
+                cell(&each(line.price.as_ref())),
+            )
+            .ok();
+        }
+        for line in &self.extras {
+            let extra = &line.extra;
+            writeln!(
+                text,
+                "| {} | {} | {} |  | {} | {} |",
+                extra.quantity,
+                cell(&extra.id),
+                cell(&extra.description),
+                cell(&extra.note),
+                cell(&each(extra.price.as_ref())),
+            )
+            .ok();
+        }
+        text.push('\n');
+        write!(text, "{} to buy.", self.count).ok();
+        for total in &self.totals {
+            write!(
+                text,
+                " Total {} {}, at prices since {}.",
+                total.amount, total.currency, total.since
+            )
+            .ok();
+        }
+        if self.unpriced > 0 {
+            write!(
+                text,
+                " {} line{} no price.",
+                self.unpriced,
+                if self.unpriced == 1 { " has" } else { "s have" }
+            )
+            .ok();
+        }
+        if !self.measured {
+            text.push_str(" Ratings were not checked against a run.");
+        }
+        text.push('\n');
         text
     }
 }
@@ -1955,6 +2171,103 @@ mod tests {
             "bom.json keeps something for R77, which the circuit does not have"
         );
         assert!(stale.to_json().contains("R77"));
+    }
+
+    #[test]
+    fn the_list_is_exported_as_a_file_and_as_a_table() {
+        let mut catalogue = seed();
+        catalogue.push(Part {
+            datasheet: "https://www.example.com/c.pdf".to_owned(),
+            ..capacitor("C-TEST-4V", "4")
+        });
+        let circuit = with_part(fixture("booster"), "C2", "C-TEST-4V");
+        let kept = Kept {
+            devices: [(
+                "C1".to_owned(),
+                OfDevice {
+                    fit: false,
+                    note: "=cmd|' /C calc'!A0, \"or\" not".to_owned(),
+                },
+            )]
+            .into(),
+            prices: [("part:2n5088".to_owned(), price("0.35"))].into(),
+            extras: vec![Extra {
+                id: "enclosure".to_owned(),
+                description: "1590B, die-cast".to_owned(),
+                quantity: 1,
+                note: String::new(),
+                price: Some(price("7.9")),
+            }],
+        };
+        let bom = derive(&circuit, &catalogue, &kept, Some(&booster_at_rest()));
+        let csv = bom.csv();
+        let rows: Vec<&str> = csv.split("\r\n").collect();
+        assert_eq!(
+            rows.len(),
+            11,
+            "a header, eight lines, an extra and the end"
+        );
+        assert_eq!(
+            rows[0],
+            "Quantity,References,Kind,Value,Part,Description,Fitted,At rest,Marks,Note,Each,\
+             Currency,Cost,Price source,Price date,Datasheet"
+        );
+        assert_eq!(
+            rows[1],
+            "1,R2,resistor,10k,,\"any 10k resistor, 1%, 0.25 W or more\",yes,1.60 mW at \
+             R2,\"not chosen, no price\",,,,,,,"
+        );
+        // A note that a spreadsheet would run is text, and quoted.
+        assert_eq!(
+            rows[5],
+            "1,C1,capacitor,100n,,\"any 100n capacitor, 16 V or more\",no,620 mV at C1,not \
+             chosen,\"'=cmd|' /C calc'!A0, \"\"or\"\" not\",,,,,,"
+        );
+        assert_eq!(
+            rows[6],
+            "1,C2,capacitor,100n,C-TEST-4V,C-TEST-4V,yes,\"5.00 V at C2, rated 4.00 \
+             V\",\"under rated, no price\",,,,,,,https://www.example.com/c.pdf"
+        );
+        assert_eq!(
+            rows[7],
+            "1,Q1,npn,,2N5088,2N5088 (onsemi),yes,\"2.00 mW at Q1, rated 625 mW; 5.00 V at Q1, \
+             rated 30.0 V\",,,0.35,EUR,0.35,a shop's page,2027-01-02,"
+        );
+        assert_eq!(
+            rows[9],
+            "1,enclosure,extra,,,\"1590B, die-cast\",yes,,,,7.9,EUR,7.90,a shop's page,2027-01-02,"
+        );
+        assert_eq!(rows[10], "");
+
+        let table = bom.table();
+        let lines: Vec<&str> = table.lines().collect();
+        assert_eq!(
+            lines[0],
+            "| Qty | References | What | At rest | Note | Each |"
+        );
+        assert_eq!(lines[1], "| ---: | --- | --- | --- | --- | ---: |");
+        assert_eq!(
+            lines[6],
+            "| 1 | C1 | any 100n capacitor, 16 V or more | 620 mV at C1 | not fitted; =cmd\\|' /C \
+             calc'!A0, \"or\" not |  |"
+        );
+        assert_eq!(
+            lines[7],
+            "| 1 | C2 | C-TEST-4V | 5.00 V at C2, rated 4.00 V | C-TEST-4V is rated 4 V, and C2 \
+             sees 5.00 V at rest |  |"
+        );
+        assert_eq!(
+            lines[10],
+            "| 1 | enclosure | 1590B, die-cast |  |  | 7.9 EUR |"
+        );
+        assert_eq!(
+            lines[12],
+            "8 to buy. Total 8.25 EUR, at prices since 2027-01-02. 6 lines have no price."
+        );
+        // Every row has the header's cells.
+        for line in &lines[..11] {
+            assert_eq!(line.replace("\\|", "").matches('|').count(), 7, "{line}");
+        }
     }
 
     #[test]

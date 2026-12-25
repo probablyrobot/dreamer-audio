@@ -1510,3 +1510,452 @@ async fn the_analysis_pane_draws_each_view_and_reads_out_what_the_dsp_crate_find
     page.shot("analysis-stacked").await;
     server.shutdown().await.unwrap();
 }
+
+/// What the pane calls a mark, as `web/bom.js` has it.
+fn mark_name(kind: &str) -> &'static str {
+    match kind {
+        "under_rated" => "under-rated",
+        "little_margin" => "little margin",
+        "not_chosen" => "no part",
+        "no_price" => "no price",
+        other => panic!("the test names no mark `{other}`"),
+    }
+}
+
+/// The rows of the pane, as the list the core derives would give them:
+/// id, quantity, references, what, and the marks' names.
+fn rows_of(bom: &daudio_core::bom::Bom) -> serde_json::Value {
+    let lines = bom.lines.iter().map(|line| {
+        let mut marks: Vec<&str> = Vec::new();
+        if !line.fit {
+            marks.push("not fitted");
+        }
+        marks.extend(line.marks.iter().map(|mark| mark_name(&mark.kind)));
+        json!([
+            format!("line:{}", line.refs.join(",")),
+            line.quantity.to_string(),
+            line.refs.join(", "),
+            line.description,
+            marks,
+        ])
+    });
+    let extras = bom.extras.iter().map(|line| {
+        let marks: Vec<&str> = line
+            .marks
+            .iter()
+            .map(|mark| mark_name(&mark.kind))
+            .collect();
+        json!([
+            format!("extra:{}", line.extra.id),
+            line.extra.quantity.to_string(),
+            line.extra.id,
+            line.extra.description,
+            marks,
+        ])
+    });
+    lines.chain(extras).collect()
+}
+
+/// The catalogue, as the backend has it.
+async fn catalogue(info: &daudio_core::ServerInfo) -> Vec<daudio_core::parts::Part> {
+    let answer = client::get(info, "/api/parts").await.unwrap();
+    serde_json::from_value(answer["parts"].clone()).unwrap()
+}
+
+#[tokio::test]
+async fn the_bill_of_materials_pane_draws_a_circuits_list_and_picks_out_its_lines() {
+    use daudio_core::bom::derive;
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    fs::write(directory.join("circuit.json"), fixture("booster.json")).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "booster" }),
+    )
+    .await
+    .unwrap();
+    let mut socket = connect(&server).await;
+    let url = |page: &str| format!("http://127.0.0.1:{}/{page}#token={}", info.port, info.token);
+    let circuit = || {
+        Circuit::from_json(&fs::read_to_string(directory.join("circuit.json")).unwrap()).unwrap()
+    };
+    let kept = || daudio_server::bom::kept(&directory).unwrap();
+    let rows = "[...document.querySelectorAll('[data-lines] tr')].map((row) => [row.dataset.id, \
+                row.querySelector('.qty').textContent, row.querySelector('.refs').textContent, \
+                row.querySelector('.what .text').textContent, \
+                [...row.querySelectorAll('.mark')].map((mark) => mark.textContent)])";
+    let count =
+        |wanted: usize| format!("document.querySelectorAll('[data-lines] tr').length === {wanted}");
+
+    // 28% of a 1440-pixel window.
+    let mut page = browser.open(&url("bom"), 403, 760).await;
+    page.wait_for(&count(7)).await;
+    // The rows are the list the core derives, line for line.
+    let derived = derive(&circuit(), &catalogue(&info).await, &kept(), None);
+    assert_eq!(page.eval(rows).await, rows_of(&derived));
+    assert_eq!(
+        page.eval("document.querySelector('[data-sum]').textContent")
+            .await,
+        "8 to buy · 7 unpriced"
+    );
+    assert_eq!(
+        page.eval("[...document.querySelectorAll('[data-notes] li')].map((li) => li.textContent)")
+            .await,
+        json!(["no run at rest says what the parts must withstand: ratings are not checked"])
+    );
+    // At this width the references, the quantity and what to buy are
+    // there, the price and the sheet have given way, and nothing runs off
+    // the side.
+    let shown = "['qty', 'refs', 'what', 'each', 'sheet'].map((name) => \
+                 getComputedStyle(document.querySelector(`th.${name}`)).display !== 'none')";
+    assert_eq!(
+        page.eval(shown).await,
+        json!([true, true, true, false, false])
+    );
+    assert_eq!(
+        page.eval(
+            "(() => { const box = document.querySelector('[data-scroll]'); \
+             return box.scrollWidth <= box.clientWidth && \
+             document.documentElement.scrollWidth <= innerWidth; })()"
+        )
+        .await,
+        true
+    );
+
+    // Picking a line tells every pane which components it is for, and
+    // says below what the narrow table has no room for.
+    page.click("tr[data-id='line:C1,C2'] .refs").await;
+    let picked = event_where(&mut socket, |event| {
+        matches!(event, Event::Highlight { .. })
+    })
+    .await;
+    assert_eq!(
+        picked,
+        Event::Highlight {
+            project: path("booster"),
+            devices: vec!["C1".to_owned(), "C2".to_owned()],
+            keys: vec!["component:C1".to_owned(), "component:C2".to_owned()],
+            from: "bom".to_owned(),
+        }
+    );
+    assert_eq!(
+        page.eval(
+            "[document.querySelector(\"tr[data-id='line:C1,C2']\").getAttribute('aria-selected'), \
+             document.querySelector('[data-line]').hidden, \
+             [...document.querySelectorAll('[data-line] dt')].map((dt) => dt.textContent), \
+             [...document.querySelectorAll('[data-line] dd')].map((dd) => dd.textContent)]"
+        )
+        .await,
+        json!([
+            "true",
+            false,
+            ["C1, C2", "buy", "value", "no part", "no price", "would do"],
+            [
+                "capacitor",
+                "2 x any 100n capacitor",
+                "100n",
+                "no part is chosen: choose one with `daudio circuit set REF part ID`",
+                "it has no price",
+                "C-FILM-100V, C-FILM-400V, C-FILM-63V, C-PP-630V"
+            ]
+        ])
+    );
+    page.shot("bom-narrow").await;
+
+    // The reverse: a component picked on the canvas picks its line here,
+    // and the pane does not say it back.
+    client::post(
+        &info,
+        "/api/circuit/highlight",
+        &json!({ "project": "booster", "refs": ["Q1"], "from": "circuit" }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(
+        "document.querySelector(\"tr[data-id='line:Q1']\").getAttribute('aria-selected') === 'true'",
+    )
+    .await;
+    assert_eq!(
+        page.eval("document.querySelectorAll(\"tr[aria-selected='true']\").length")
+            .await,
+        1
+    );
+    // Escape lets go of it, and says so: the next the others hear from
+    // this pane is that, and nothing about Q1.
+    page.press("Escape").await;
+    let let_go = event_where(
+        &mut socket,
+        |event| matches!(event, Event::Highlight { from, .. } if from == "bom"),
+    )
+    .await;
+    assert!(
+        matches!(&let_go, Event::Highlight { devices, keys, .. } if devices.is_empty() && keys.is_empty()),
+        "{let_go:?}"
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-line]').hidden")
+            .await,
+        true
+    );
+    // A component that is not there is refused.
+    assert!(
+        client::post(
+            &info,
+            "/api/circuit/highlight",
+            &json!({ "project": "booster", "refs": ["Q9"], "from": "circuit" }),
+        )
+        .await
+        .is_err()
+    );
+
+    // What the project keeps is changed behind the pane, and it follows:
+    // a price, a capacitor that is not fitted, an enclosure.
+    client::post(
+        &info,
+        "/api/bom/edit",
+        &json!({ "project": "booster", "ops": [
+            { "op": "price", "ref": "Q1", "price": { "each": "0.35", "currency": "EUR",
+                "date": "2026-12-20", "source": "an invoice" } },
+            { "op": "fit", "refs": ["C3"], "fit": false },
+            { "op": "extra", "id": "enclosure", "description": "1590B die-cast enclosure",
+                "quantity": 1 },
+        ] }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(&count(8)).await;
+    let derived = derive(&circuit(), &catalogue(&info).await, &kept(), None);
+    assert_eq!(page.eval(rows).await, rows_of(&derived));
+    assert_eq!(
+        page.eval("document.querySelector('[data-sum]').textContent")
+            .await,
+        "8 to buy · 0.35 EUR · 6 unpriced"
+    );
+
+    // Filtering by words, and by what has something wrong.
+    page.click("[data-filter]").await;
+    page.type_text("capac").await;
+    page.wait_for(&count(2)).await;
+    assert_eq!(
+        page.eval("[...document.querySelectorAll('[data-lines] tr')].map((row) => row.dataset.id)")
+            .await,
+        json!(["line:C3", "line:C1,C2"])
+    );
+    page.press("Escape").await;
+    page.wait_for(&count(8)).await;
+    page.click("[data-marked]").await;
+    page.wait_for(&count(0)).await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-state]').textContent")
+            .await,
+        "No line matches."
+    );
+    page.click("[data-marked]").await;
+    page.wait_for(&count(8)).await;
+
+    // Sorting by a column, the other way, and back to the list's order.
+    let ids = "[...document.querySelectorAll('[data-lines] tr')].map((row) => row.dataset.id)";
+    let listed = page.eval(ids).await;
+    page.click("[data-sort='quantity']").await;
+    assert_eq!(
+        page.eval(&format!("{ids}.at(-1)")).await,
+        "line:C1,C2",
+        "the line of two is last"
+    );
+    assert_eq!(
+        page.eval("document.querySelector('th.qty').getAttribute('aria-sort')")
+            .await,
+        "ascending"
+    );
+    page.click("[data-sort='quantity']").await;
+    assert_eq!(page.eval(&format!("{ids}[0]")).await, "line:C1,C2");
+    page.click("[data-sort='quantity']").await;
+    assert_eq!(page.eval(ids).await, listed);
+
+    // The export is the core's, and the pane's buttons give it.
+    for (format, text) in [("csv", derived.csv()), ("table", derived.table())] {
+        let exported = client::get(
+            &info,
+            &format!("/api/bom/export?project=booster&format={format}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(exported["text"], text, "{format}");
+    }
+    assert!(
+        client::get(&info, "/api/bom/export?project=booster&format=xlsx")
+            .await
+            .is_err()
+    );
+    page.click("[data-export='table']").await;
+    page.wait_for(
+        "['Copied the table.', 'Saved bom.md.'].includes(document.querySelector('[data-state]').textContent)",
+    )
+    .await;
+    page.click("[data-export='csv']").await;
+    page.wait_for("document.querySelector('[data-state]').textContent === 'Saved bom.csv.'")
+        .await;
+
+    // In a wider pane the columns come back in their order: the price
+    // before the sheet.
+    drop(page);
+    let mut page = browser.open(&url("bom"), 500, 760).await;
+    page.wait_for(&count(8)).await;
+    assert_eq!(
+        page.eval(shown).await,
+        json!([true, true, true, true, false])
+    );
+    assert_eq!(
+        page.eval("document.querySelector(\"tr[data-id='line:Q1'] .each\").textContent")
+            .await,
+        "0.35 EUR"
+    );
+    drop(page);
+    let mut page = browser.open(&url("bom"), 700, 760).await;
+    page.wait_for(&count(8)).await;
+    assert_eq!(
+        page.eval(shown).await,
+        json!([true, true, true, true, true])
+    );
+    drop(page);
+
+    // On the canvas, the line picked in the pane is marked, and a
+    // component pinned there is told to the pane.
+    let mut page = browser.open(&url("circuit"), 1100, 700).await;
+    page.wait_for("document.querySelectorAll('[data-scene] > [data-key]').length === 22")
+        .await;
+    client::post(
+        &info,
+        "/api/circuit/highlight",
+        &json!({ "project": "booster", "refs": ["C1", "C2"], "from": "bom" }),
+    )
+    .await
+    .unwrap();
+    page.wait_for("document.querySelectorAll('[data-scene] .picked').length === 2")
+        .await;
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-scene] .picked')].map((node) => node.dataset.key).sort()"
+        )
+        .await,
+        json!(["component:C1", "component:C2"])
+    );
+    page.shot("canvas-picked").await;
+    page.click("[data-key='component:Q1'] .hit").await;
+    let pinned = event_where(
+        &mut socket,
+        |event| matches!(event, Event::Highlight { from, .. } if from == "circuit"),
+    )
+    .await;
+    assert!(
+        matches!(&pinned, Event::Highlight { devices, .. } if devices == &["Q1".to_owned()]),
+        "{pinned:?}"
+    );
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-scene] .picked').length")
+            .await,
+        0
+    );
+    drop(page);
+
+    // With a run at rest the pane says what each part sees, and marks
+    // the capacitor chosen below it. The booster's collector sits low
+    // (issue 70), so the part made for this is rated for less still.
+    if !ngspice() {
+        return;
+    }
+    client::post(
+        &info,
+        "/api/parts/add",
+        &json!({ "id": "C-TEST-100MV", "kind": "capacitor", "source": "made for a test",
+                 "datasheet": "https://www.example.com/c-test.pdf",
+                 "params": { "voltage": "0.1", "value_min": "1n", "value_max": "1u" } }),
+    )
+    .await
+    .unwrap();
+    client::post(
+        &info,
+        "/api/circuit/edit",
+        &json!({ "ops": [{ "op": "set", "ref": "C2", "field": "part", "value": "C-TEST-100MV" }] }),
+    )
+    .await
+    .unwrap();
+    let mut page = browser.open(&url("bom"), 700, 760).await;
+    page.wait_for(&count(9)).await;
+    assert_eq!(
+        page.eval("getComputedStyle(document.querySelector('th.need')).display")
+            .await,
+        "none",
+        "nothing is measured yet"
+    );
+    page.click("[data-run]").await;
+    page.wait_for("document.querySelector(\"tr[data-id='line:C2'] .mark.bad\") !== null")
+        .await;
+    let answer = client::get(&info, "/api/bom?project=booster")
+        .await
+        .unwrap();
+    assert_eq!(answer["stale"], false);
+    assert_eq!(answer["bom"]["measured"], true);
+    let line = answer["bom"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["refs"] == json!(["C2"]))
+        .unwrap();
+    let need = &line["needs"][0];
+    assert_eq!(need["rating_text"], "100 mV");
+    assert!(need["seen"].as_f64().unwrap() > 0.1, "{need}");
+    assert_eq!(
+        page.eval(
+            "(() => { const row = document.querySelector(\"tr[data-id='line:C2']\"); \
+             return [row.querySelector('.need').textContent, \
+             [...row.querySelectorAll('.mark')].map((mark) => mark.textContent), \
+             row.querySelector('.mark.bad').title, \
+             row.querySelector('.sheet a').href, row.querySelector('.sheet a').rel, \
+             document.querySelector('[data-run]').textContent.trim()]; })()"
+        )
+        .await,
+        json!([
+            format!("{} / 100 mV", need["seen_text"].as_str().unwrap()),
+            ["under-rated", "no price"],
+            line["marks"][0]["message"],
+            "https://www.example.com/c-test.pdf",
+            "noreferrer noopener",
+            "Measure again"
+        ])
+    );
+    page.click("[data-marked]").await;
+    page.wait_for(&count(1)).await;
+    page.shot("bom-measured").await;
+
+    // A change to the circuit makes what was measured stale: the pane
+    // says so and claims no rating.
+    client::post(
+        &info,
+        "/api/circuit/edit",
+        &json!({ "ops": [{ "op": "set", "ref": "R1", "field": "value", "value": "6.8M" }] }),
+    )
+    .await
+    .unwrap();
+    page.click("[data-marked]").await;
+    page.wait_for(
+        "[...document.querySelectorAll('[data-notes] li')].some((li) => \
+         li.textContent.startsWith('the circuit has changed since it was last run at rest'))",
+    )
+    .await;
+    assert_eq!(
+        page.eval("document.querySelector(\"tr[data-id='line:C2'] .mark.bad\")")
+            .await,
+        serde_json::Value::Null
+    );
+}

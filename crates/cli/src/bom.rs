@@ -149,6 +149,36 @@ pub enum BomCommand {
     },
     /// Take an extra line out.
     RemoveExtra { id: String },
+    /// Write the list out: as a CSV file for a spreadsheet or a shop's
+    /// upload, or as a text table for the project's notes.
+    Export {
+        #[arg(long, value_enum, default_value_t = Format::Csv)]
+        format: Format,
+        /// The file to write [default: print it]
+        #[arg(long, value_name = "FILE")]
+        to: Option<PathBuf>,
+        /// Do not run the circuit: ratings are then not checked.
+        #[arg(long)]
+        no_run: bool,
+    },
+}
+
+/// What a list is written out as.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Format {
+    /// A row for each line, with a header.
+    Csv,
+    /// A table of text, with what it comes to under it.
+    Table,
+}
+
+impl Format {
+    pub(crate) fn of(self, list: &Bom) -> String {
+        match self {
+            Self::Csv => list.csv(),
+            Self::Table => list.table(),
+        }
+    }
 }
 
 /// The project's bill of materials. The circuit is run at rest unless
@@ -207,6 +237,28 @@ pub async fn run(
                 println!("{:#}", json!({ "project": project, "bom": list }));
             } else {
                 print!("{project}:\n{}", list.text());
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BomCommand::Export { format, to, no_run } => {
+            let (project, list) = shown(&projects, chosen, !no_run).await?;
+            let text = format.of(&list);
+            match to {
+                Some(file) => {
+                    std::fs::write(&file, &text)
+                        .map_err(|error| format!("{}: {error}", file.display()))?;
+                    println!(
+                        "{project}: wrote {} line{} to {}",
+                        list.lines.len() + list.extras.len(),
+                        if list.lines.len() + list.extras.len() == 1 {
+                            ""
+                        } else {
+                            "s"
+                        },
+                        file.display()
+                    );
+                }
+                None => print!("{text}"),
             }
             return Ok(ExitCode::SUCCESS);
         }

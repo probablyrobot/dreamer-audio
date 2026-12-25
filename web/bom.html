@@ -7,14 +7,51 @@
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
-    <main id="page">
-      <header>
-        <h1>Bill of materials</h1>
-        <p class="project" data-project></p>
-      </header>
-      <p class="state" data-state></p>
+  <body class="pane">
+    <main id="page" class="bom-pane">
+      <div class="bom-top">
+        <span class="project" data-project></span>
+        <span class="sum" data-sum></span>
+        <button type="button" data-run title="Run the circuit at rest, for what the parts must withstand">
+          Measure
+        </button>
+        <button type="button" data-export="csv" title="Save the list as a CSV file">CSV</button>
+        <button type="button" data-export="table" title="Copy the list as a text table, for the notes">
+          Table
+        </button>
+      </div>
+      <div class="bom-find">
+        <input
+          type="search"
+          data-filter
+          placeholder="Filter  /"
+          aria-label="Filter lines by reference, part, value, note or mark"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="button" data-marked aria-pressed="false" title="Only lines with something wrong">
+          Marked
+        </button>
+      </div>
+      <div class="bom-lines" data-scroll>
+        <table data-table aria-label="Bill of materials">
+          <thead>
+            <tr>
+              <th class="qty"><button type="button" data-sort="quantity">Qty</button></th>
+              <th class="refs"><button type="button" data-sort="refs">Refs</button></th>
+              <th class="what"><button type="button" data-sort="what">What</button></th>
+              <th class="need"><button type="button" data-sort="need" title="What it sees at rest, over what it is rated for">At rest</button></th>
+              <th class="each"><button type="button" data-sort="each">Each</button></th>
+              <th class="sheet">Sheet</th>
+            </tr>
+          </thead>
+          <tbody data-lines></tbody>
+        </table>
+      </div>
+      <dl class="bom-line" data-line hidden></dl>
+      <ul class="report" data-notes></ul>
+      <p class="state" data-state role="status"></p>
     </main>
-    <script type="module" src="placeholder-page.js"></script>
+    <script type="module" src="bom.js"></script>
   </body>
 </html>

@@ -275,6 +275,14 @@ body.pane {
   fill: color-mix(in srgb, var(--mark) 14%, transparent);
 }
 
+/* What another pane picked out: a line of the bill of materials. */
+.canvas .component.picked .hit {
+  fill: color-mix(in srgb, var(--mark) 22%, transparent);
+  stroke: var(--mark);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
 /* What just changed, or was pointed at, glows for a moment. */
 .canvas .changed {
   color: var(--mark);
@@ -556,4 +564,287 @@ body.pane {
 .canvas-pane .info a {
   color: var(--accent, var(--ink));
   pointer-events: auto;
+}
+
+/* The bill of materials pane. Made for 28% of a window: the columns give
+   way in a set order as it narrows (the sheet, the price, what the part
+   sees), and the picked line's panel says what they would have. */
+.bom-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0.4rem 0.6rem 0.5rem;
+}
+
+.bom-top,
+.bom-find {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.bom-top .project {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bom-top .sum {
+  flex: 1;
+  min-width: 0;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bom-pane button {
+  flex: none;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--faint);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bom-pane button[hidden] {
+  display: none;
+}
+
+.bom-pane button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.bom-pane button[aria-pressed="true"] {
+  border-color: var(--mark);
+  color: var(--ink);
+}
+
+.bom-find input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+
+.bom-find input:focus-visible,
+.bom-pane button:focus-visible,
+.bom-lines tr:focus-visible {
+  border-color: var(--mark);
+  outline: 1px solid var(--mark);
+  outline-offset: -1px;
+}
+
+.bom-lines {
+  flex: 1;
+  min-height: 3rem;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+}
+
+.bom-lines table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.bom-lines th {
+  position: sticky;
+  top: 0;
+  padding: 0;
+  background: var(--paper);
+  text-align: left;
+  font-weight: normal;
+  color: var(--faint);
+  box-shadow: 0 1px 0 var(--line);
+}
+
+.bom-lines th button {
+  width: 100%;
+  padding: 0.2rem 0.5rem 0.2rem 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: inherit;
+}
+
+.bom-lines th.sheet {
+  padding: 0.2rem 0;
+}
+
+.bom-lines th[aria-sort="ascending"] button::after {
+  content: " ↑";
+}
+
+.bom-lines th[aria-sort="descending"] button::after {
+  content: " ↓";
+}
+
+.bom-lines th[aria-sort]:not([aria-sort="none"]) button {
+  color: var(--ink);
+}
+
+.bom-lines td {
+  padding: 0.2rem 0.5rem 0.2rem 0;
+  vertical-align: top;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.bom-lines tbody tr {
+  cursor: pointer;
+}
+
+.bom-lines tbody tr:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.bom-lines tbody tr[aria-selected="true"] {
+  background: color-mix(in srgb, var(--mark) 16%, transparent);
+  box-shadow: inset 2px 0 0 var(--mark);
+}
+
+.bom-lines .qty,
+.bom-lines .each,
+.bom-lines th.qty button,
+.bom-lines th.each button {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bom-lines td.qty {
+  padding-left: 0.35rem;
+}
+
+.bom-lines td.refs {
+  max-width: 7.5rem;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.bom-lines td.what .text {
+  margin-right: 0.35rem;
+}
+
+.bom-lines td.need {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bom-lines td.need span {
+  display: block;
+}
+
+.bom-pane.unmeasured .bom-lines .need {
+  display: none;
+}
+
+.bom-lines tr.unfitted td:not(.what),
+.bom-lines tr.unfitted td.what .text {
+  color: var(--faint);
+}
+
+.bom-lines a,
+.bom-line a {
+  color: var(--mark);
+}
+
+/* A mark says what there is to look at in a line, in words: never by
+   colour alone. */
+.mark {
+  display: inline-block;
+  margin: 0 0.25rem 0.05rem 0;
+  padding: 0 0.3rem;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+.mark.bad {
+  color: var(--bad, #ff7b72);
+}
+
+.mark.warn {
+  color: var(--changed);
+}
+
+.mark.open {
+  color: var(--faint);
+}
+
+.bom-line {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.05rem 0.8rem;
+  max-height: 40%;
+  margin: 0;
+  padding: 0.45rem 0 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+}
+
+.bom-line[hidden] {
+  display: none;
+}
+
+.bom-line dt {
+  color: var(--faint);
+}
+
+.bom-line dt:first-child,
+.bom-line dt:first-child + dd {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.bom-line dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bom-pane .report {
+  flex: none;
+  margin-top: 0.3rem;
+}
+
+.bom-pane .state {
+  flex: none;
+  margin: 0.3rem 0 0;
+}
+
+@media (max-width: 560px) {
+  .bom-lines .sheet {
+    display: none;
+  }
+}
+
+@media (max-width: 460px) {
+  .bom-lines .each {
+    display: none;
+  }
+}
+
+@media (max-width: 340px) {
+  .bom-lines .need {
+    display: none;
+  }
+
+  .bom-top .sum {
+    display: none;
+  }
 }

@@ -30,6 +30,10 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/project/select", post(select_project))
         .route("/api/circuit", get(circuit))
         .route("/api/circuit/show", post(show))
+        .route("/api/circuit/highlight", post(highlight))
+        .route("/api/bom", get(bom_of))
+        .route("/api/bom/export", get(bom_export))
+        .route("/api/bom/edit", post(bom_edit))
         .route("/api/circuit/edit", post(edit_circuit))
         .route("/api/circuit/undo", post(undo_circuit))
         .route("/api/circuit/redo", post(redo_circuit))
@@ -280,6 +284,195 @@ async fn show(
     };
     shared.emit(Event::Show { key: key.clone() });
     Ok(Json(json!({ "project": project, "key": key })))
+}
+
+#[derive(Deserialize)]
+struct Highlight {
+    project: Option<ProjectPath>,
+    /// References of components or of devices: `R1`, `V1a`, `V1`. None
+    /// lets go of whatever was picked out.
+    refs: Vec<String>,
+    /// The pane that picked them: `bom`, `circuit`.
+    from: String,
+}
+
+/// Tells every pane which components of a project's circuit are picked
+/// out. A section picks out its whole device: that is what is bought.
+async fn highlight(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<Highlight>,
+) -> Result<Json<Value>, Response> {
+    use daudio_core::circuit::split_reference;
+    let (project, circuit) = read_circuit(&shared, body.project)?;
+    let circuit = circuit.map_err(|error| refuse(StatusCode::CONFLICT, "unreadable", &error))?;
+    if body.from.len() > 20 || !body.from.bytes().all(|b| b.is_ascii_lowercase()) {
+        return Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            "`from` is the pane's name: bom, circuit",
+        ));
+    }
+    let device_of = |reference: &str| {
+        split_reference(reference)
+            .map_or(reference, |(device, _)| device)
+            .to_owned()
+    };
+    let mut devices = Vec::new();
+    for reference in &body.refs {
+        let device = device_of(reference.trim());
+        if !circuit
+            .components
+            .iter()
+            .any(|component| device_of(&component.reference) == device)
+        {
+            return Err(refuse(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                &format!(
+                    "there is no component `{}` in `{project}`",
+                    reference.replace(|c: char| c.is_control(), " ")
+                ),
+            ));
+        }
+        if !devices.contains(&device) {
+            devices.push(device);
+        }
+    }
+    let keys: Vec<String> = circuit
+        .components
+        .iter()
+        .filter(|component| devices.contains(&device_of(&component.reference)))
+        .map(|component| format!("component:{}", component.reference))
+        .collect();
+    shared.emit(Event::Highlight {
+        project: project.clone(),
+        devices: devices.clone(),
+        keys: keys.clone(),
+        from: body.from,
+    });
+    Ok(Json(
+        json!({ "project": project, "devices": devices, "keys": keys }),
+    ))
+}
+
+fn bom_error(error: &crate::bom::BomError) -> Response {
+    use crate::bom::BomError;
+    let status = match error {
+        BomError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        BomError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    refuse(status, error.code(), &error.to_string())
+}
+
+/// A project's bill of materials, derived now, with what the last run at
+/// rest found if the circuit is still the one it measured. Nothing is
+/// run here: `ran` says whether there was such a run, and `stale` that
+/// there was one of a circuit that has changed since.
+fn bom_now(
+    shared: &Shared,
+    project: Option<ProjectPath>,
+) -> Result<(ProjectPath, daudio_core::bom::Bom, bool), Response> {
+    let (project, circuit) = read_circuit(shared, project)?;
+    let circuit = circuit.map_err(|error| refuse(StatusCode::CONFLICT, "unreadable", &error))?;
+    let catalogue = {
+        let database = shared.database.lock().expect("database lock");
+        crate::parts::all(&database).map_err(|error| part_error(&error))?
+    };
+    let found = shared
+        .at_rest
+        .lock()
+        .expect("results lock")
+        .get(&project)
+        .cloned();
+    let fresh = found
+        .as_ref()
+        .filter(|found| stamp(shared, &circuit).as_deref() == Some(found.stamp.as_str()));
+    let mut bom = crate::bom::of(
+        &shared.store.directory(&project),
+        &circuit,
+        &catalogue,
+        fresh.map(|found| &found.point),
+    )
+    .map_err(|error| bom_error(&error))?;
+    let stale = found.is_some() && fresh.is_none();
+    if stale {
+        bom.notes
+            .push("the circuit has changed since it was last run at rest: run it again".to_owned());
+    }
+    if let Some(found) = fresh
+        && !found.with.is_empty()
+    {
+        bom.notes
+            .push(format!("measured with {}", found.with.join(", ")));
+    }
+    Ok((project, bom, stale))
+}
+
+async fn bom_of(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, bom, stale) = bom_now(&shared, of.project)?;
+    Ok(Json(
+        json!({ "project": project, "bom": bom, "stale": stale }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Export {
+    project: Option<ProjectPath>,
+    /// `csv` or `table`.
+    format: String,
+}
+
+/// The bill of materials as a file's text: the same the command gives.
+async fn bom_export(
+    State(shared): State<Arc<Shared>>,
+    Query(export): Query<Export>,
+) -> Result<Json<Value>, Response> {
+    let (project, bom, _) = bom_now(&shared, export.project)?;
+    let (text, name) = match export.format.as_str() {
+        "csv" => (bom.csv(), "bom.csv"),
+        "table" => (bom.table(), "bom.md"),
+        _ => {
+            return Err(refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "refused",
+                "a bill of materials is exported as `csv` or as `table`",
+            ));
+        }
+    };
+    Ok(Json(
+        json!({ "project": project, "format": export.format, "name": name, "text": text }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct BomEdit {
+    project: Option<ProjectPath>,
+    ops: Vec<daudio_core::bom::BomOp>,
+}
+
+/// Changes what a project keeps for its bill of materials, all of the
+/// changes or none. The tree's watcher says that the file changed.
+async fn bom_edit(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<BomEdit>,
+) -> Result<Json<Value>, Response> {
+    let (project, circuit) = read_circuit(&shared, body.project)?;
+    let circuit = circuit.map_err(|error| refuse(StatusCode::CONFLICT, "unreadable", &error))?;
+    let catalogue = {
+        let database = shared.database.lock().expect("database lock");
+        crate::parts::all(&database).map_err(|error| part_error(&error))?
+    };
+    let said = crate::bom::edit(
+        &shared.store.directory(&project),
+        &circuit,
+        &catalogue,
+        &body.ops,
+    )
+    .map_err(|error| bom_error(&error))?;
+    Ok(Json(json!({ "project": project, "result": said })))
 }
 
 /// The project a request means, which must be one, and its circuit file.

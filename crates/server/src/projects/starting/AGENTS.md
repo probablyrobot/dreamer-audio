@@ -36,7 +36,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | add a part to the catalogue, change one, or take one out | `parts_add`, `parts_edit`, `parts_remove` | `daudio parts add ID --kind KIND --param NAME=VALUE ...`, `daudio parts edit ID ...`, `daudio parts remove ID` |
 | record where a part's ratings, a model or a circuit came from | `ref_add` | `daudio ref add ADDRESS --what datasheet --title TITLE [--part ID] [--file FILE] [--taken WHAT]` |
 | see what is recorded for a part, or for the project and the parts its circuit uses; read one; take one out | `ref_list`, `ref_show`, `ref_remove` | `daudio ref list [--part ID]`, `daudio ref show ID`, `daudio ref remove ID` |
-| see what to buy to build it, and whether the chosen parts withstand what the run shows | `bom_show` | `daudio bom` |
+| see what to buy to build it, and whether the chosen parts withstand what the run shows; or write that out as CSV or a text table | `bom_show` | `daudio bom`, `daudio bom export [--format table] [--to FILE]` |
 | keep a note on a component, that one is not fitted, a line's price, or a line for hardware | `bom_edit` | `daudio bom note TEXT REF...`, `daudio bom fit REF... [--no]`, `daudio bom price REF EACH --currency EUR --source WHERE`, `daudio bom extra ID --description TEXT`, `daudio bom remove-extra ID` |
 | list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
