@@ -177,7 +177,8 @@ impl Inner {
             .spawn()
             .map_err(|_| SimError::Missing(ngspice.program.display().to_string()))?;
         let mut look = tokio::time::interval(Duration::from_millis(150));
-        let mut shown = 0;
+        // The first reading is always said, however small.
+        let mut shown = None;
         loop {
             tokio::select! {
                 ended = child.wait() => {
@@ -198,8 +199,8 @@ impl Inner {
                     let progress = (now / finish).clamp(0.0, 1.0);
                     self.change(id, |status| status.progress = Some(progress));
                     let thousandths = (progress * 1000.0) as u16;
-                    if thousandths != shown {
-                        shown = thousandths;
+                    if shown != Some(thousandths) {
+                        shown = Some(thousandths);
                         (self.emit)(Event::RunProgress { id, thousandths });
                     }
                 }
