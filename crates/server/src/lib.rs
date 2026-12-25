@@ -7,6 +7,7 @@
 mod api;
 mod assets;
 pub mod client;
+pub mod db;
 pub mod git;
 mod guard;
 pub mod projects;
@@ -54,6 +55,8 @@ pub enum ServeError {
     NoProjects(PathBuf),
     /// There is one, but this build cannot use it.
     Projects(InitError),
+    /// The database cannot be opened.
+    Database(db::DbError),
     /// Another backend already serves this projects repository.
     AlreadyRunning {
         projects: PathBuf,
@@ -65,6 +68,7 @@ pub enum ServeError {
 impl fmt::Display for ServeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Database(error) => write!(f, "bench.sqlite: {error}"),
             Self::NoProjects(path) => write!(
                 f,
                 "{0} is not a projects repository; make one with `daudio projects init {0}`",
@@ -95,6 +99,8 @@ impl From<io::Error> for ServeError {
 pub(crate) struct Shared {
     pub info: ServerInfo,
     pub store: Store,
+    /// `bench.sqlite`. The backend is its only writer.
+    pub database: Mutex<db::Database>,
     pub versions: projects::Versions,
     pub web: WebSource,
     pub events: broadcast::Sender<Event>,
@@ -133,8 +139,29 @@ impl Shared {
             (Some(selected), Effect::Removed(path)) if selected.starts_with(path) => None,
             _ => selected.clone(),
         };
+        self.reindex();
         self.emit(Event::ProjectsChanged);
         self.select(follows);
+    }
+
+    /// Brings the search index in line with the project files. It writes
+    /// only when something indexed changed. A failure costs the search its
+    /// freshness and nothing else, so it is reported and not passed on.
+    pub fn reindex(&self) {
+        let result = self
+            .store
+            .search_sources()
+            .map_err(|e| e.to_string())
+            .and_then(|sources| {
+                self.database
+                    .lock()
+                    .expect("database lock")
+                    .refresh_search(&sources)
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(error) = result {
+            eprintln!("daudio: the search index was not updated: {error}");
+        }
     }
 
     /// After the tree changed behind the backend's back: a selected project
@@ -143,6 +170,7 @@ impl Shared {
         let gone = self
             .selected()
             .is_some_and(|selected| self.store.must_be_project(&selected).is_err());
+        self.reindex();
         self.emit(Event::ProjectsChanged);
         if gone {
             self.select(None);
@@ -192,12 +220,15 @@ impl Server {
             projects: projects.to_string_lossy().into_owned(),
             version: version().to_owned(),
         };
+        // The lock is held, so this is the database's one writer.
+        let database = db::Database::open(&repository.database()).map_err(ServeError::Database)?;
         let (events, _) = broadcast::channel(256);
         let (stop, stopped) = watch::channel(false);
         let shared = Arc::new(Shared {
             info: info.clone(),
             versions: projects::Versions::new(repository.clone(), config.git),
             store: Store::new(repository),
+            database: Mutex::new(database),
             web: config.web,
             events,
             selected: Mutex::new(None),
@@ -205,6 +236,7 @@ impl Server {
             connections: AtomicUsize::new(0),
         });
 
+        shared.reindex();
         let watcher = tree_watch::start(shared.clone())?;
         files.write_info(&info)?;
         let app = api::router(shared.clone());

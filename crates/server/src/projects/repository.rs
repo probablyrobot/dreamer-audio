@@ -23,6 +23,10 @@ pub const FORMAT: u32 = 1;
 
 const MARKER: &str = "daudio.toml";
 
+/// The diff driver `.gitattributes` gives the database, and its command.
+pub const DIFF_DRIVER: &str = "daudio-sqlite";
+const TEXTCONV: &str = "daudio projects dump";
+
 #[derive(Deserialize)]
 struct Marker {
     format: u32,
@@ -86,7 +90,7 @@ impl From<GitError> for InitError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Initialized {
     Created(Repository),
-    /// It was a projects repository already; nothing was changed.
+    /// It was a projects repository already; none of its files changed.
     AlreadyThere(Repository),
 }
 
@@ -117,6 +121,8 @@ impl Repository {
     /// with anything else in it.
     pub fn init(root: &Path, git: &Git) -> Result<Initialized, InitError> {
         if let Some(repository) = Self::open(root)? {
+            // A clone has the files but not the local git settings.
+            repository.configure_diff(git)?;
             return Ok(Initialized::AlreadyThere(repository));
         }
         if root.exists() && (!root.is_dir() || fs::read_dir(root)?.next().is_some()) {
@@ -133,9 +139,26 @@ impl Repository {
         }
 
         git.run(root, &["init", "--quiet", "--initial-branch=main"])?;
+        repository.configure_diff(git)?;
         git.run(root, &["add", "--all"])?;
         git.commit(root, "Start the projects repository")?;
         Ok(Initialized::Created(repository))
+    }
+
+    /// Tells git, in this repository's own settings, how to show the
+    /// database in a diff: as the text `daudio projects dump` prints.
+    /// `.gitattributes` names the driver; a setting cannot be versioned,
+    /// so each clone gets it here. Does nothing where it is set already,
+    /// or where there is no git repository.
+    pub fn configure_diff(&self, git: &Git) -> Result<(), GitError> {
+        let key = format!("diff.{DIFF_DRIVER}.textconv");
+        if !self.root.join(".git").exists()
+            || git.succeeds(&self.root, &["config", "--local", "--get", &key])
+        {
+            return Ok(());
+        }
+        git.run(&self.root, &["config", "--local", &key, TEXTCONV])
+            .map(drop)
     }
 
     pub fn root(&self) -> &Path {
