@@ -28,9 +28,21 @@ The Linux steps are written from ngspice's own instructions and have not been ru
 
 ## How it is driven
 
-As a subprocess in batch mode (`ngspice -b deck.cir`), one process per run. Measured against the shared library on the reference circuits, the subprocess costs about 40 ms to start and is otherwise as fast; a run is cancelled by ending the process; and several runs use several cores.
+As a subprocess in batch mode, one process per run: `ngspice -n -b -r out.raw deck.cir` (`crates/server/src/sim/`). Measured against the shared library on the reference circuits, the subprocess costs about 40 ms to start and is otherwise as fast; a run is cancelled by ending the process; and several runs use several cores.
 
-Its exit status does not say whether a run worked. A floating node or an ignored line still exits 0. A run is good when the vectors asked for are in its output and its messages hold none of ngspice's failure texts ("singular matrix", "timestep too small", "stepping failed", "Error on line").
+**A run is a job.** It waits in a queue until a processor is free, runs, and ends with results or a reason. The backend says `run.started`, `run.progress` and `run.finished` over the WebSocket. A job can be cancelled while it waits or runs, and is stopped when it reaches its time limit.
+
+**It runs in a directory of its own**, which is also its home, with nothing of the environment but the path, and `-n`: nobody's `.spiceinit` is read.
+
+**Progress is read from the raw file.** ngspice writes results as it computes them, so the newest time (or frequency) in the file against the analysis's end says how far the run is.
+
+**Its exit status does not say whether a run worked.** A floating node or an ignored line still exits 0, and after a singular matrix ngspice may go on and print numbers. A run is good when the raw file has points and what ngspice printed has none of its complaints. A complaint is said about the circuit's own parts through the netlist's map: a singular matrix names the net and the components on it, a model that is not there names the component, a transient run that stops names the net or part it stopped at.
+
+**A run that does not converge is tried again** with help, in this order, and its results say which was needed: stepping the supplies up (`gminsteps=0 srcsteps=200 itl1=500`), gmin stepping (`gminsteps=200 itl1=500 itl2=500`), and for a transient run a longest step an eighth of the step asked for. Help is not tried for what it cannot cure, such as a floating net or a missing model.
+
+**Results are kept** in the projects repository's `.cache/sim/`, one directory for each run, named by the hash of the netlist, the analysis and ngspice's version. The same run asked for again is read, not run. Runs that failed are not kept. The directory can be deleted at any time.
+
+**The version is checked** when the first run is made. An ngspice other than 47 runs, and every result carries a note that it may differ.
 
 ## Measuring it
 

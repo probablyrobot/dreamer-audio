@@ -147,6 +147,10 @@ A circuit that cannot be simulated is refused with the part or net it is about: 
 
 The models that come with the app are `crates/core/models/generic.lib`. The netlists of the reference circuits are stored in `fixtures/circuits/netlists/`, and with ngspice installed a test holds each to the operating point of the netlist it was written from (`fixtures/spice/`).
 
+## Running ngspice
+
+`crates/server/src/sim/` runs a netlist in ngspice as a job: queued, watched, cancellable, stopped at a time limit, and with its results kept under the hash of what was run, so the same run is never made twice. What ngspice complains about is said about the circuit's parts: "the net mid (on it: C8 and C9) has no defined voltage". `docs/ngspice.md` has the details. The commands that ask for runs come with the analyses.
+
 ## Pictures
 
 ```sh

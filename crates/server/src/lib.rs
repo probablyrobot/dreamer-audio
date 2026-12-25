@@ -14,6 +14,7 @@ mod guard;
 pub mod projects;
 pub mod render;
 pub mod runtime;
+pub mod sim;
 mod tree_watch;
 
 use std::fmt;
