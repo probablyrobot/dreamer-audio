@@ -193,6 +193,7 @@ async fn serve(args: Serve) -> Outcome {
             Some(directory) => WebSource::Directory(directory),
             None => WebSource::for_this_build(),
         },
+        git: daudio_server::git::Git::new(),
     };
     let server = Server::start(config).await?;
     let info = server.info();

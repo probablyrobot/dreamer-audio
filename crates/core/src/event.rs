@@ -21,6 +21,10 @@ pub enum Event {
     /// backend or behind its back. Ask for the tree again.
     #[serde(rename = "projects.changed")]
     ProjectsChanged,
+    /// A commit was made, or commits were exchanged with the remote. Ask
+    /// for the versions' status again.
+    #[serde(rename = "versions.changed")]
+    VersionsChanged,
 }
 
 #[cfg(test)]

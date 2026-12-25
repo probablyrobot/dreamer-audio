@@ -44,6 +44,8 @@ pub struct Config {
     /// The port to listen on; `None` lets the backend choose.
     pub port: Option<u16>,
     pub web: WebSource,
+    /// How git is run on the projects repository.
+    pub git: git::Git,
 }
 
 #[derive(Debug)]
@@ -93,6 +95,7 @@ impl From<io::Error> for ServeError {
 pub(crate) struct Shared {
     pub info: ServerInfo,
     pub store: Store,
+    pub versions: projects::Versions,
     pub web: WebSource,
     pub events: broadcast::Sender<Event>,
     pub selected: Mutex<Option<ProjectPath>>,
@@ -193,6 +196,7 @@ impl Server {
         let (stop, stopped) = watch::channel(false);
         let shared = Arc::new(Shared {
             info: info.clone(),
+            versions: projects::Versions::new(repository.clone(), config.git),
             store: Store::new(repository),
             web: config.web,
             events,
