@@ -468,13 +468,26 @@ body.pane {
 }
 
 /* The grid: a dot at each step, or each fifth or tenth as the view
-   widens. It says how large things are and takes no pointer. */
-.canvas .grid {
-  pointer-events: none;
+   widens. It says how large things are; as the sheet's background it is
+   moved without being drawn again. The page sets its pitch and place. */
+.sheet-area {
+  overflow: hidden;
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--faint) 55%, var(--well)) 0.7px,
+    transparent 1.2px
+  );
 }
 
-.canvas [data-grid-dot] {
-  fill: color-mix(in srgb, var(--faint) 55%, var(--well));
+/* While the view is moved by hand nothing glows: a filter is drawn
+   again with every frame. */
+.canvas.moving .changed {
+  animation: none;
+}
+
+/* Seen from so far that no letter could be read, no text is drawn. */
+.canvas.far text {
+  display: none;
 }
 
 /* Where the pointer is, how large a step is, and what the circuit holds. */

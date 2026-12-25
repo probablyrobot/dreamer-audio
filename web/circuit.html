@@ -26,14 +26,8 @@
         </button>
         <button type="button" data-fit title="Fit the whole circuit (F)">Fit</button>
       </div>
-      <div class="sheet-area">
+      <div class="sheet-area" data-sheet-area>
         <svg class="canvas" data-canvas tabindex="0" aria-label="Circuit">
-          <defs>
-            <pattern id="grid-dots" data-grid-pattern patternUnits="userSpaceOnUse" x="-0.5" y="-0.5" width="1" height="1">
-              <circle data-grid-dot cx="0.5" cy="0.5" r="0.05" />
-            </pattern>
-          </defs>
-          <rect class="grid" data-grid fill="url(#grid-dots)" />
           <g class="scene" data-scene></g>
           <g class="scene overlay" data-overlay></g>
         </svg>
@@ -44,6 +38,7 @@
       <p class="status" data-status>
         <span data-at title="Where the pointer is, in grid steps"></span>
         <span data-zoom title="How many pixels a grid step is"></span>
+        <span data-measure></span>
         <span data-count></span>
       </p>
     </main>

@@ -963,11 +963,10 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
             "(() => { const q = (s) => document.querySelector(s); \
              const hex = (s) => '#' + getComputedStyle(q(s)).color.match(/\\d+/g).slice(0, 3) \
                .map((v) => Number(v).toString(16).padStart(2, '0')).join(''); \
-             const v = q('[data-canvas]').viewBox.baseVal; const g = q('[data-grid]'); \
              return { probe: hex(\".canvas [data-key='probe:out']\"), \
                supply: hex('.canvas .net.supply'), ground: hex('.canvas .net.ground'), \
-               grid: [[g.x, v.x], [g.y, v.y], [g.width, v.width], [g.height, v.height]] \
-                 .every(([a, b]) => Math.abs(a.baseVal.value - b) < 1e-3), \
+               grid: getComputedStyle(q('[data-sheet-area]')).backgroundSize, \
+               pitch: q('[data-zoom]').dataset.pitch, \
                zoom: q('[data-zoom]').textContent, every: q('[data-zoom]').dataset.grid, \
                lamp: q('[data-results]').dataset.lamp, \
                block: [...q('[data-sheet]').children].map((n) => n.textContent), \
@@ -977,7 +976,18 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
     assert_eq!(sheet["probe"], DARK.probes[0], "{sheet}");
     assert_eq!(sheet["supply"], DARK.supply, "{sheet}");
     assert_eq!(sheet["ground"], DARK.ground, "{sheet}");
-    assert_eq!(sheet["grid"], true, "{sheet}");
+    // The grid is the sheet's background: a dot a step, 20.8 pixels apart.
+    let pitch: f64 = sheet["pitch"].as_str().unwrap().parse().unwrap();
+    assert!((pitch - 1100.0 / 52.8).abs() < 0.5, "{sheet}");
+    let size: f64 = sheet["grid"]
+        .as_str()
+        .unwrap()
+        .split("px")
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((size - pitch).abs() < 0.01, "{sheet}");
     assert_eq!(sheet["every"], "1", "{sheet}");
     assert!(
         sheet["zoom"].as_str().unwrap().ends_with(" px/step"),
@@ -999,6 +1009,28 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
     );
     assert_eq!([block[3], block[5]], ["revision", "date"], "{block:?}");
     assert_eq!(block.len(), 7, "{block:?}");
+    // Moving the view: eight events of a trackpad in one frame change
+    // the view on the screen once, and while the hand moves the canvas
+    // says so, and stops saying so when it has rested.
+    let moved = page
+        .eval(
+            "(async () => { const c = document.querySelector('[data-canvas]'); let changes = 0; \
+             const seen = new MutationObserver((list) => { changes += list.length; }); \
+             seen.observe(c, { attributes: true, attributeFilter: ['viewBox'] }); \
+             const before = c.viewBox.baseVal.x; \
+             for (let n = 0; n < 8; n += 1) c.dispatchEvent(new WheelEvent('wheel', \
+               { deltaX: 3, deltaY: 2, bubbles: true, cancelable: true })); \
+             const moving = c.classList.contains('moving'); \
+             await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); \
+             seen.disconnect(); \
+             const by = (c.viewBox.baseVal.x - before) * c.getBoundingClientRect().width / c.viewBox.baseVal.width; \
+             await new Promise((done) => setTimeout(done, 400)); \
+             return [changes, Math.round(by), moving, c.classList.contains('moving')]; })()",
+        )
+        .await;
+    // All eight are in it: 8 times 3 pixels.
+    assert_eq!(moved, json!([1, 24, true, false]));
+    page.click("[data-fit]").await;
     // Seen from further off, the grid thins to every fifth step or tenth.
     for _ in 0..12 {
         page.eval(

@@ -17,9 +17,7 @@ const problems = root.querySelector("[data-problems]");
 const state = root.querySelector("[data-state]");
 const info = root.querySelector("[data-info]");
 const sceneStyle = document.querySelector("[data-scene-style]");
-const grid = root.querySelector("[data-grid]");
-const gridPattern = root.querySelector("[data-grid-pattern]");
-const gridDot = root.querySelector("[data-grid-dot]");
+const sheetArea = root.querySelector("[data-sheet-area]");
 const sheet = root.querySelector("[data-sheet]");
 const pointerAt = root.querySelector("[data-at]");
 const zoomLevel = root.querySelector("[data-zoom]");
@@ -47,35 +45,168 @@ let pinned = null;
 let picked = [];
 let asked = 0;
 
-function pane() {
-  const box = canvas.getBoundingClientRect();
-  return { width: box.width, height: box.height };
+// Where the canvas is in the page and how large. Asked for with every
+// event of a move, so it is read once and kept until the pane changes
+// size: reading it afresh makes the browser lay the page out each time.
+let box = null;
+function place() {
+  box ??= canvas.getBoundingClientRect();
+  return box;
 }
+
+function pane() {
+  const { width, height } = place();
+  return { width, height };
+}
+
+// Where the pointer is, said at most once a frame.
+let pointer = null;
+let saying = false;
+function sayPointer(at) {
+  pointer = at;
+  if (saying) return;
+  saying = true;
+  requestAnimationFrame(() => {
+    saying = false;
+    pointerAt.textContent = pointer ? `x ${pointer.x.toFixed(1)}  y ${pointer.y.toFixed(1)}` : "";
+  });
+}
+
+// How a change of view reaches the screen. `frame`: at most once a
+// frame, whatever number of events asked; a trackpad sends several a
+// frame, and each used to lay out and paint the whole drawing. `each`:
+// at once, each time asked, which is how it was and is kept only to
+// measure against.
+//
+// Moving the picture already drawn as a layer while the hand moves, and
+// drawing it sharply at rest, was measured too (issue 89): in a Dreamer
+// pane it held the same 60 frames a second as `frame` on the power
+// amplifier, and it shows soft lines and empty edges meanwhile, so it
+// is not done.
+let mode = "frame";
+let pending = false;
+let resting = null;
+const REST = 140;
 
 function show(next) {
   view = next;
+  if (mode === "each") {
+    drawView();
+    return;
+  }
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => {
+    pending = false;
+    drawView();
+  });
+}
+
+function drawView() {
   canvas.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
   rule();
 }
 
+// The view is being moved by hand: from now until it has rested a
+// moment, nothing glows.
+function moving() {
+  canvas.classList.add("moving");
+  clearTimeout(resting);
+  resting = setTimeout(rest, REST);
+}
+
+function rest() {
+  clearTimeout(resting);
+  canvas.classList.remove("moving");
+}
+
 // The grid behind the drawing: a dot at every step, or at every fifth or
 // tenth when steps are too small to tell apart, so that it thins out as
-// the view widens. And how large a step is, for the status line.
+// the view widens. It is the sheet's background, which costs nothing to
+// move. And how large a step is, for the status line; below a few pixels
+// to a step no text can be read, and none is drawn.
 function rule() {
   const pixels = pane().width / view.w;
   const every = pixels >= 9 ? 1 : pixels >= 2.5 ? 5 : 10;
-  for (const name of ["width", "height"]) gridPattern.setAttribute(name, every);
-  for (const name of ["x", "y"]) gridPattern.setAttribute(name, -every / 2);
-  for (const name of ["cx", "cy"]) gridDot.setAttribute(name, every / 2);
-  // A dot is about a pixel, whatever the zoom.
-  gridDot.setAttribute("r", Math.min(0.7 / pixels, every / 4));
-  grid.setAttribute("x", view.x);
-  grid.setAttribute("y", view.y);
-  grid.setAttribute("width", view.w);
-  grid.setAttribute("height", view.h);
-  zoomLevel.textContent = Number.isFinite(pixels) ? `${pixels.toFixed(1)} px/step` : "";
+  const pitch = every * pixels;
+  sheetArea.style.backgroundSize = `${pitch}px ${pitch}px`;
+  // A dot is in the middle of its tile: put a tile's middle on a step.
+  sheetArea.style.backgroundPosition = `${-view.x * pixels - pitch / 2}px ${-view.y * pixels - pitch / 2}px`;
+  canvas.classList.toggle("far", pixels < 4);
+  const said = Number.isFinite(pixels) ? `${pixels.toFixed(1)} px/step` : "";
+  if (zoomLevel.textContent !== said) zoomLevel.textContent = said;
   zoomLevel.dataset.grid = String(every);
+  zoomLevel.dataset.pitch = String(pitch);
 }
+
+// The two ways the view moves under the hand: by a distance in pane
+// pixels, and closer or further about a point of the drawing.
+function moveBy(dx, dy) {
+  moving();
+  show(pan(view, dx, dy, pane()));
+}
+
+function zoomBy(factor, at) {
+  moving();
+  show(zoom(view, factor, at, limits()));
+}
+
+// How smoothly the view moves, measured where the page is shown: some
+// frames of a drag round a circle and of a pinch in and out, four events
+// to a frame as a trackpad sends them, in each way of showing a change
+// of view. Frames a second, the longest frame, and the pixels to a CSS
+// pixel. A page that is not shown gets no frames, so this waits until
+// it is.
+async function measure(frames = 180) {
+  const run = (step) =>
+    new Promise((done) => {
+      const times = [];
+      const tick = (now) => {
+        times.push(now);
+        if (times.length > frames) return done(times);
+        for (let n = 0; n < 4; n += 1) step(times.length);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  const said = (times) => {
+    let worst = 0;
+    for (let n = 1; n < times.length; n += 1) worst = Math.max(worst, times[n] - times[n - 1]);
+    return {
+      fps: Math.round((10000 * (times.length - 1)) / (times[times.length - 1] - times[0])) / 10,
+      worst: Math.round(worst * 10) / 10,
+    };
+  };
+  const settled = () => new Promise((done) => setTimeout(done, REST * 2));
+  const usual = mode;
+  const found = {};
+  for (const way of ["each", "frame"]) {
+    mode = way;
+    rest();
+    fitAll();
+    await settled();
+    const drag = said(await run((frame) => moveBy(Math.cos(frame / 15) * 5, Math.sin(frame / 15) * 5)));
+    await settled();
+    fitAll();
+    await settled();
+    const centre = { x: view.x + view.w / 2, y: view.y + view.h / 2 };
+    const pinch = said(await run((frame) => zoomBy(frame % 60 < 30 ? 1.01 : 1 / 1.01, centre)));
+    await settled();
+    found[way] = { drag, pinch };
+  }
+  mode = usual;
+  rest();
+  fitAll();
+  const { width, height } = pane();
+  return {
+    ...found,
+    ratio: window.devicePixelRatio,
+    pane: [Math.round(width), Math.round(height)],
+    parts: circuit?.components.length ?? 0,
+  };
+}
+// For looking in from outside: a test, or the console.
+window.daudioCanvas = { measure };
 
 function limits() {
   const [left, top, right, bottom] = scene?.bounds ?? [0, 0, 100, 100];
@@ -241,6 +372,24 @@ async function load(announce) {
   counts.textContent = `${parts} part${parts === 1 ? "" : "s"}, ${circuit.nets.length} net${circuit.nets.length === 1 ? "" : "s"}`;
   problems.title = answer.problems.map((problem) => `${problem.at}: ${problem.message}`).join("\n");
   if (first || !moved) fitAll();
+  // Opened with `&measure` after its token, the page measures itself
+  // once and says what it found in its status line, where a pane's text
+  // can be read.
+  if (first && new URLSearchParams(location.hash.slice(1)).has("measure")) {
+    const out = root.querySelector("[data-measure]");
+    out.textContent = "measuring…";
+    setTimeout(async () => {
+      const found = await measure();
+      out.textContent =
+        ["each", "frame"]
+          .map(
+            (way) =>
+              `${way}: drag ${found[way].drag.fps} fps (longest ${found[way].drag.worst} ms), ` +
+              `pinch ${found[way].pinch.fps} fps (longest ${found[way].pinch.worst} ms)`,
+          )
+          .join("; ") + `; pixel ratio ${found.ratio}; pane ${found.pane.join("x")}; ${found.parts} parts`;
+    }, 1500);
+  }
   if (pinned && !drawn.has(pinned) && !laid.has(pinned)) pinned = null;
   describe(pinned);
   // A piece drawn again has lost its mark.
@@ -452,13 +601,10 @@ canvas.addEventListener("pointerdown", (event) => {
   drag = { x: event.clientX, y: event.clientY, travelled: 0, key: keyOf(event.target) };
   canvas.setPointerCapture(event.pointerId);
 });
-canvas.addEventListener("pointerleave", () => {
-  pointerAt.textContent = "";
-});
+canvas.addEventListener("pointerleave", () => sayPointer(null));
 canvas.addEventListener("pointermove", (event) => {
-  const box = canvas.getBoundingClientRect();
-  const at = pointAt(view, event.clientX - box.left, event.clientY - box.top, pane());
-  pointerAt.textContent = `x ${at.x.toFixed(1)}  y ${at.y.toFixed(1)}`;
+  const box = place();
+  sayPointer(pointAt(view, event.clientX - box.left, event.clientY - box.top, pane()));
   if (!drag) return;
   const dx = event.clientX - drag.x;
   const dy = event.clientY - drag.y;
@@ -467,7 +613,7 @@ canvas.addEventListener("pointermove", (event) => {
   drag.y = event.clientY;
   if (drag.travelled > 3) {
     moved = true;
-    show(pan(view, -dx, -dy, pane()));
+    moveBy(-dx, -dy);
   }
 });
 canvas.addEventListener("pointerup", (event) => {
@@ -489,13 +635,13 @@ canvas.addEventListener(
   (event) => {
     event.preventDefault();
     moved = true;
-    const box = canvas.getBoundingClientRect();
+    const box = place();
     if (event.ctrlKey || event.metaKey) {
       // A pinch, or the wheel with a modifier: zoom about the pointer.
       const at = pointAt(view, event.clientX - box.left, event.clientY - box.top, pane());
-      show(zoom(view, Math.exp(-event.deltaY / 200), at, limits()));
+      zoomBy(Math.exp(-event.deltaY / 200), at);
     } else {
-      show(pan(view, event.deltaX, event.deltaY, pane()));
+      moveBy(event.deltaX, event.deltaY);
     }
   },
   { passive: false },
@@ -531,6 +677,7 @@ voltages.addEventListener("click", () =>
   showVoltages(!overlayGroup.classList.contains("all")),
 );
 new ResizeObserver(() => {
+  box = null;
   if (!scene) return;
   if (moved) show(fit([view.x, view.y, view.x + view.w, view.y + view.h], pane()));
   else fitAll();
