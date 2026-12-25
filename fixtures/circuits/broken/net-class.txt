@@ -1,0 +1,1 @@
+nets.vcc.class: "power" is not a class of net; use signal, supply or ground

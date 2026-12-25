@@ -1,0 +1,1 @@
+controls.SW1.setting: "up" is not a position of an SPST switch; use "off" or "on"

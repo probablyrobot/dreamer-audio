@@ -1,0 +1,1 @@
+ports.in.source.kind: "humbucker" is not a kind of source; use pickup, line or ideal

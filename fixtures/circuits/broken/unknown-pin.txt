@@ -1,0 +1,1 @@
+R1.pins.3: a resistor has no pin "3"; its pins are 1 and 2

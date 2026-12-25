@@ -1,0 +1,1 @@
+C1.value: "100x" is not a capacitance; write it like 22n, 4.7u or 100p

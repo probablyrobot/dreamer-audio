@@ -1,0 +1,1 @@
+R1.ref: R1 is there both whole and in sections (R1a, …); a device is one or the other

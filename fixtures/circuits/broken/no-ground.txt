@@ -1,0 +1,1 @@
+nets: there is no ground; give one net the class "ground", since every voltage is measured from it

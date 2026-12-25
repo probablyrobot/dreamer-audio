@@ -1,0 +1,1 @@
+probes.ic.through: Q1 is an NPN transistor; the current through a component is measured on one with two pins

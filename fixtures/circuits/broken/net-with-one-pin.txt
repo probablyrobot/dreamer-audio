@@ -1,0 +1,1 @@
+nets.oo: only C2.2 is on it; a net joins at least two pins

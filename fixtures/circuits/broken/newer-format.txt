@@ -1,0 +1,1 @@
+the circuit is in format 2, from a newer dreamer-audio; this one reads format 1

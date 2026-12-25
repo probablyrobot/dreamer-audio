@@ -1,0 +1,1 @@
+R2.kind: "memristor" is not a kind of component

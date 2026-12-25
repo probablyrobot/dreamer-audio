@@ -1,5 +1,6 @@
 //! `daudio`: the program the user and the agent run.
 
+mod circuit;
 mod doctor;
 mod dream;
 mod projects;
@@ -45,6 +46,11 @@ enum Command {
         place: Where,
         #[command(subcommand)]
         command: projects::Projects,
+    },
+    /// Circuit files: check them and write them tidily.
+    Circuit {
+        #[command(subcommand)]
+        command: circuit::CircuitCommand,
     },
     /// Say what is missing on this machine, each with the command that
     /// fixes it. Exits 1 when something needed is missing.
@@ -137,6 +143,7 @@ fn main() -> ExitCode {
             Command::Status(args) => status(args).await,
             Command::Stop(args) => stop(args).await,
             Command::Doctor(_) => unreachable!("handled before the runtime starts"),
+            Command::Circuit { command } => Ok(circuit::run(command)),
             Command::Projects { place, command } => match place.projects() {
                 Ok(directory) => projects::run(command, &directory)
                     .await

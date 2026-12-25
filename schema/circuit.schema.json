@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/probablyrobot/dreamer-audio/schema/circuit.schema.json",
+  "title": "dreamer-audio circuit",
+  "description": "circuit.json: the whole truth about a circuit, enough to draw it, simulate it and price it. The schema says what shape the file has; `daudio circuit check` also says whether it makes sense (open pins, nets with one pin, values out of range).",
+  "type": "object",
+  "required": ["format"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": 1 },
+    "name": { "type": "string" },
+    "description": { "type": "string" },
+    "stages": {
+      "description": "Named groups of components, from the input on the left to the output on the right.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/stage" }
+    },
+    "components": { "type": "array", "items": { "$ref": "#/$defs/component" } },
+    "nets": {
+      "description": "A net that is used by a pin but not listed is a signal net.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/net" }
+    },
+    "controls": {
+      "description": "The setting of each potentiometer, trimmer and switch.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/control" }
+    },
+    "ports": {
+      "description": "Where the circuit meets the world: inputs, outputs and supplies, all measured from the ground net.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/port" }
+    },
+    "probes": {
+      "description": "Named points to measure.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/probe" }
+    }
+  },
+  "$defs": {
+    "name": {
+      "description": "A name for a net, stage, port or probe.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_+.-]+$"
+    },
+    "point": {
+      "description": "A point on the drawing grid: [x, y].",
+      "type": "array",
+      "items": { "type": "integer" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "rotation": {
+      "description": "Degrees, counter-clockwise.",
+      "enum": [0, 90, 180, 270]
+    },
+    "stage": {
+      "type": "object",
+      "required": ["id", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/name" },
+        "name": { "type": "string" }
+      }
+    },
+    "component": {
+      "type": "object",
+      "required": ["ref", "kind", "pins"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "description": "R1, Q2, or a section of a device: V1a, U1b, SW1c.",
+          "type": "string",
+          "pattern": "^[A-Z]+[0-9]+[a-z]?$"
+        },
+        "kind": {
+          "enum": [
+            "resistor",
+            "potentiometer",
+            "trimmer",
+            "capacitor",
+            "capacitor_polarized",
+            "inductor",
+            "transformer",
+            "diode",
+            "led",
+            "zener",
+            "npn",
+            "pnp",
+            "jfet_n",
+            "jfet_p",
+            "mosfet_n",
+            "mosfet_p",
+            "opamp",
+            "triode",
+            "pentode",
+            "rectifier_tube",
+            "switch_spst",
+            "switch_spdt",
+            "voltage_source",
+            "current_source"
+          ]
+        },
+        "value": {
+          "description": "As written on a schematic: 4.7k, 4k7, 22n, 10uF, 1M; a potentiometer's with its taper, 500k log; a transformer's as primary and secondary impedance, 3.4k:8. m is milli and M is mega.",
+          "type": "string"
+        },
+        "model": {
+          "description": "The device model it is simulated with. Needed by diodes, transistors, op-amps and tubes.",
+          "type": "string"
+        },
+        "part": {
+          "description": "The part to buy: 2N5088.",
+          "type": "string"
+        },
+        "pins": {
+          "description": "The net on each pin. null is a pin left unconnected on purpose.",
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [{ "$ref": "#/$defs/name" }, { "type": "null" }]
+          }
+        },
+        "stage": { "$ref": "#/$defs/name" },
+        "at": { "$ref": "#/$defs/point" },
+        "rot": { "$ref": "#/$defs/rotation" },
+        "mirror": { "type": "boolean" }
+      }
+    },
+    "net": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "class": { "enum": ["signal", "supply", "ground"] },
+        "wires": {
+          "description": "The drawn wires, each [x1, y1, x2, y2].",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "integer" },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        },
+        "flags": {
+          "description": "Where the net is shown by its symbol instead of a wire: a ground symbol, a supply rail, or its name.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["at"],
+            "additionalProperties": false,
+            "properties": {
+              "at": { "$ref": "#/$defs/point" },
+              "rot": { "$ref": "#/$defs/rotation" }
+            }
+          }
+        }
+      }
+    },
+    "control": {
+      "type": "object",
+      "required": ["ref", "name", "setting"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "description": "The device, without a section letter: RV1 sets RV1a and RV1b.",
+          "type": "string",
+          "pattern": "^[A-Z]+[0-9]+$"
+        },
+        "name": {
+          "description": "What is printed beside the knob.",
+          "type": "string"
+        },
+        "setting": {
+          "description": "A rotation from 0 (pin 1) to 1 (pin 3), or a switch's position: off or on, 1 or 2.",
+          "anyOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "string" }]
+        }
+      }
+    },
+    "termination": {
+      "description": "What is on the other side of an input or an output, and the impedance it presents.",
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["pickup", "line", "ideal", "resistive", "speaker"] },
+        "resistance": { "type": "string" },
+        "inductance": { "type": "string" },
+        "capacitance": { "type": "string" }
+      }
+    },
+    "port": {
+      "type": "object",
+      "required": ["name", "kind", "net"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "kind": { "enum": ["input", "output", "supply"] },
+        "net": { "$ref": "#/$defs/name" },
+        "source": {
+          "description": "An input's source: pickup, line or ideal.",
+          "$ref": "#/$defs/termination"
+        },
+        "load": {
+          "description": "An output's load: resistive or speaker.",
+          "$ref": "#/$defs/termination"
+        },
+        "voltage": {
+          "description": "A supply's voltage: 9, -15, 470.",
+          "type": "string"
+        },
+        "resistance": {
+          "description": "A supply's internal resistance.",
+          "type": "string"
+        },
+        "at": { "$ref": "#/$defs/point" },
+        "rot": { "$ref": "#/$defs/rotation" }
+      }
+    },
+    "probe": {
+      "description": "The voltage of a net (against minus, or the ground), or the current through a two-pin component.",
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "net": { "$ref": "#/$defs/name" },
+        "minus": { "$ref": "#/$defs/name" },
+        "through": { "type": "string" },
+        "at": { "$ref": "#/$defs/point" }
+      }
+    }
+  }
+}

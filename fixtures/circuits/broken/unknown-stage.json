@@ -1,0 +1,42 @@
+{
+  "format": 1,
+  "name": "Booster",
+  "description": "One transistor, a volume control and a bright switch.",
+  "stages": [
+    {"id": "gain", "name": "Gain stage"},
+    {"id": "out", "name": "Volume"}
+  ],
+  "components": [
+    {"ref": "C1", "kind": "capacitor", "value": "100n", "pins": {"1": "in", "2": "b"}, "stage": "gain"},
+    {"ref": "C2", "kind": "capacitor", "value": "100n", "pins": {"1": "c", "2": "o"}, "stage": "gain"},
+    {"ref": "C3", "kind": "capacitor", "value": "1n", "pins": {"1": "sw", "2": "out"}, "stage": "output"},
+    {"ref": "Q1", "kind": "npn", "model": "QN_SMALL", "part": "2N5088", "pins": {"c": "c", "b": "b", "e": "gnd"}, "stage": "gain"},
+    {"ref": "R1", "kind": "resistor", "value": "2.2M", "pins": {"1": "vcc", "2": "b"}, "stage": "gain"},
+    {"ref": "R2", "kind": "resistor", "value": "10k", "pins": {"1": "vcc", "2": "c"}, "stage": "gain"},
+    {"ref": "RV1", "kind": "potentiometer", "value": "100k log", "pins": {"1": "gnd", "2": "out", "3": "o"}, "stage": "out"},
+    {"ref": "SW1", "kind": "switch_spst", "pins": {"1": "o", "2": "sw"}, "stage": "out"}
+  ],
+  "nets": [
+    {"name": "b", "class": "signal"},
+    {"name": "c", "class": "signal"},
+    {"name": "gnd", "class": "ground"},
+    {"name": "in", "class": "signal"},
+    {"name": "o", "class": "signal"},
+    {"name": "out", "class": "signal"},
+    {"name": "sw", "class": "signal"},
+    {"name": "vcc", "class": "supply"}
+  ],
+  "controls": [
+    {"ref": "RV1", "name": "Volume", "setting": 0.7},
+    {"ref": "SW1", "name": "Bright", "setting": "off"}
+  ],
+  "ports": [
+    {"name": "in", "kind": "input", "net": "in", "source": {"kind": "pickup", "resistance": "6k", "inductance": "2.5", "capacitance": "500p"}},
+    {"name": "out", "kind": "output", "net": "out", "load": {"kind": "resistive", "resistance": "1M"}},
+    {"name": "9V", "kind": "supply", "net": "vcc", "voltage": "9"}
+  ],
+  "probes": [
+    {"name": "out", "net": "out"},
+    {"name": "ic", "through": "R2"}
+  ]
+}

@@ -1,5 +1,6 @@
 //! Types shared by the backend, the CLI and the pages. This crate does no I/O.
 
+pub mod circuit;
 mod event;
 mod project;
 mod server_info;

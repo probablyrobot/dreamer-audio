@@ -1,0 +1,1 @@
+probes.ic: a probe measures either the voltage of a net ("net") or the current through a component ("through"): one of the two

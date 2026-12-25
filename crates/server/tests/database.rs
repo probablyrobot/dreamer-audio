@@ -254,7 +254,7 @@ async fn the_backend_keeps_the_index_in_step_with_the_files() {
     fs::write(fuzz.join("notes.md"), "# fuzz\nGated and spitty.\n").unwrap();
     fs::write(
         fuzz.join("circuit.json"),
-        r#"{"format": 1, "parts": [{"ref": "Q1", "value": "2N5088"}], "nets": []}"#,
+        r#"{"format": 1, "components": [{"ref": "Q1", "kind": "npn", "model": "QN_SMALL", "part": "2N5088", "pins": {}}]}"#,
     )
     .unwrap();
     event_where(&mut socket, |event| *event == Event::ProjectsChanged).await;
