@@ -95,6 +95,25 @@ daudio circuit format circuit.json    # written the one way: one component per l
 
 Components are drawn from one symbol library ([docs/symbols.md](docs/symbols.md)); `/symbols` on the backend shows every symbol in every rotation.
 
+## Changing a circuit
+
+Nobody edits `circuit.json` by hand. Every change is a typed operation, the same whether an agent, the command line or a page sends it:
+
+```sh
+daudio circuit read                      # the circuit in a few lines; `read Q1` for one part or net
+daudio circuit add R3 resistor 10k 1=vcc 2=out --stage gain
+daudio circuit connect out R3.2 C2.1
+daudio circuit set R3 value 22k
+daudio circuit control RV1 0.7
+daudio circuit replace Q1 jfet_n c=d b=g e=s --model J201
+daudio circuit apply changes.json        # several as one: all of them or none
+daudio circuit undo                      # and redo, for as long as the backend runs
+```
+
+`daudio circuit --help` lists them all: components, pins and nets, controls, ports, probes, stages, placing and wires. A command says what it did and what the checks now find. One that cannot be carried out, such as a pin the part does not have, changes nothing and says why; `--strict` also refuses a change that would add a problem. The file is replaced in one step, so nothing ever reads half of one.
+
+Commands act on the selected project, or on `--project PATH`. With no backend running they work on disk and need `--project`; undo needs the backend. Beyond the session, git is the history.
+
 ## The circuit pane
 
 The circuit pane draws the selected project's circuit and redraws when its file changes, whoever changed it; what changed is lit for a moment. It only shows: nothing is edited there.

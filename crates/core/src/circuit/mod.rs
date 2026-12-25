@@ -7,6 +7,8 @@
 //! per line, so a change to one is a change to one line.
 
 mod kind;
+mod op;
+mod summary;
 mod validate;
 mod value;
 mod write;
@@ -17,6 +19,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub use kind::{ControlKind, KINDS, Kind, ValueRule, closest_kind, kind_named, kinds};
+pub use op::{CircuitOp, Field, OpError};
 pub use validate::Problem;
 pub use value::{Taper, Unit, parse_pot, parse_quantity, parse_ratio};
 

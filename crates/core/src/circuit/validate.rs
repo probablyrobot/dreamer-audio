@@ -36,12 +36,12 @@ fn listed(items: &[&str]) -> String {
     }
 }
 
-fn is_rotation(rot: u16) -> bool {
+pub(crate) fn is_rotation(rot: u16) -> bool {
     matches!(rot, 0 | 90 | 180 | 270)
 }
 
 /// A name for a net, stage, port or probe: no spaces, nothing to escape.
-fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     !text.is_empty()
         && text
             .chars()

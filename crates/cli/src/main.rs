@@ -61,8 +61,13 @@ enum Command {
         place: Where,
         page: String,
     },
-    /// Circuit files: check them and write them tidily.
+    /// Read and change a project's circuit, one typed change at a time;
+    /// check and tidy circuit files.
     Circuit {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        target: circuit::Target,
         #[command(subcommand)]
         command: circuit::CircuitCommand,
     },
@@ -157,7 +162,11 @@ fn main() -> ExitCode {
             Command::Status(args) => status(args).await,
             Command::Stop(args) => stop(args).await,
             Command::Doctor(_) => unreachable!("handled before the runtime starts"),
-            Command::Circuit { command } => Ok(circuit::run(command)),
+            Command::Circuit {
+                place,
+                target,
+                command,
+            } => circuit::run(command, target, place.projects()).await,
             Command::Show { place, target } => show(&place, Some(&target), "").await,
             Command::Url { place, page } => show(&place, None, &page).await,
             Command::Projects { place, command } => match place.projects() {

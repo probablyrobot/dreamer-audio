@@ -14,6 +14,10 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/circuits")
 }
 
+fn text(name: &str) -> String {
+    fs::read_to_string(fixtures().join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
 fn read(name: &str) -> (String, Circuit) {
     let text = fs::read_to_string(fixtures().join(name)).unwrap();
     let circuit = Circuit::from_json(&text).unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -393,4 +397,251 @@ fn the_booster_is_drawn_as_placed_with_dots_where_wires_meet() {
             .svg
             .contains("class=\"stub\"")
     );
+}
+
+#[test]
+fn the_booster_is_built_from_nothing_by_operations_alone() {
+    use daudio_core::circuit::CircuitOp;
+    let ops: Vec<CircuitOp> = serde_json::from_str(&text("built/booster.ops.json")).unwrap();
+    let (built, done) = Circuit::empty("booster").changed_by(&ops).unwrap();
+    assert_eq!(done.len(), ops.len());
+    assert_eq!(built.to_json(), text("booster.json"));
+    assert_eq!(done[2], "added the stage Volume");
+    assert_eq!(done[3], "added C1 (capacitor 100n)");
+    assert!(built.problems().is_empty());
+    // An operation written out is read back the same.
+    let again: Vec<CircuitOp> =
+        serde_json::from_str(&serde_json::to_string(&ops).unwrap()).unwrap();
+    assert_eq!(again, ops);
+}
+
+#[test]
+fn operations_are_refused_with_a_sentence_and_change_nothing() {
+    use daudio_core::circuit::CircuitOp;
+    let (_, booster) = read("booster.json");
+    let refused = |ops: &str| -> String {
+        let ops: Vec<CircuitOp> = serde_json::from_str(ops).unwrap();
+        booster.changed_by(&ops).unwrap_err().to_string()
+    };
+    for (ops, message) in [
+        (
+            r#"[{"op":"add","ref":"R1","kind":"resistor"}]"#,
+            "there is already a component R1; nothing was changed",
+        ),
+        (
+            r#"[{"op":"add","ref":"r9","kind":"resistor"}]"#,
+            "\"r9\" is not a reference; write capital letters, a number and for a section a small letter: R1, RV2, V1a; nothing was changed",
+        ),
+        (
+            r#"[{"op":"add","ref":"R9","kind":"resistr"}]"#,
+            "\"resistr\" is not a kind of component; did you mean resistor?; nothing was changed",
+        ),
+        (
+            r#"[{"op":"add","ref":"R9","kind":"resistor","pins":{"3":"x"}}]"#,
+            "a resistor has no pin \"3\"; its pins are 1, 2; nothing was changed",
+        ),
+        (
+            r#"[{"op":"connect","ref":"Q1","pin":"d","net":"x"}]"#,
+            "an NPN transistor has no pin \"d\"; its pins are c, b, e; nothing was changed",
+        ),
+        (
+            r#"[{"op":"connect","ref":"Q1","pin":"b","net":"a b"}]"#,
+            "\"a b\" is not a name for a net; use letters, digits and _ - + .; nothing was changed",
+        ),
+        (
+            r#"[{"op":"remove","ref":"R9"}]"#,
+            "there is no component R9; nothing was changed",
+        ),
+        (
+            r#"[{"op":"rename_net","from":"b","to":"c"}]"#,
+            "there is already a net \"c\"; say merge to join the two; nothing was changed",
+        ),
+        (
+            r#"[{"op":"control","ref":"RV1","setting":1.5}]"#,
+            "1.5 is not a setting for RV1; write a number from 0 to 1; nothing was changed",
+        ),
+        (
+            r#"[{"op":"control","ref":"SW1","setting":"up"}]"#,
+            "\"up\" is not a position of SW1; it has off, on; nothing was changed",
+        ),
+        (
+            r#"[{"op":"control","ref":"R1","setting":0.5}]"#,
+            "there is no potentiometer, trimmer or switch called R1; nothing was changed",
+        ),
+        (
+            r#"[{"op":"set","ref":"R1","field":"stage","value":"tone"}]"#,
+            "there is no stage \"tone\"; nothing was changed",
+        ),
+        (
+            r#"[{"op":"rotate","item":"R1","rot":45}]"#,
+            "45 is not a rotation; use 0, 90, 180 or 270; nothing was changed",
+        ),
+        (
+            r#"[{"op":"add_probe","name":"x","net":"b","through":"R1"}]"#,
+            "a probe is on a net (with or without a minus net) or through a component, one or the other; nothing was changed",
+        ),
+        (
+            r#"[{"op":"order_stages","ids":["out"]}]"#,
+            "name every stage once; the stages are gain, out; nothing was changed",
+        ),
+        (
+            r#"[{"op":"unwire","net":"b","wires":[[0,0,1,0]]}]"#,
+            "b has no wire from 0, 0 to 1, 0; nothing was changed",
+        ),
+        // The second of two fails, so the first is not made either.
+        (
+            r#"[{"op":"set","ref":"R1","field":"value","value":"1M"},{"op":"remove","ref":"R9"}]"#,
+            "change 2 of 2 (remove): there is no component R9; nothing was changed",
+        ),
+    ] {
+        assert_eq!(refused(ops), message);
+    }
+    // An operation with a field it does not have is not an operation.
+    assert!(
+        serde_json::from_str::<CircuitOp>(r#"{"op":"remove","ref":"R1","really":true}"#).is_err()
+    );
+}
+
+#[test]
+fn operations_keep_the_rest_of_the_circuit_in_step() {
+    use daudio_core::circuit::CircuitOp;
+    let (_, booster) = read("booster.json");
+    let after = |ops: &str| {
+        let ops: Vec<CircuitOp> = serde_json::from_str(ops).unwrap();
+        booster.changed_by(&ops).unwrap()
+    };
+    // Removing the pot takes its control; removing R2, the probe through it.
+    let (circuit, done) = after(r#"[{"op":"remove","ref":"RV1"},{"op":"remove","ref":"R2"}]"#);
+    assert_eq!(
+        done,
+        [
+            "removed RV1, and its control",
+            "removed R2, and the probe ic"
+        ]
+    );
+    assert!(
+        circuit
+            .controls
+            .iter()
+            .all(|control| control.reference != "RV1")
+    );
+    assert_eq!(circuit.probes.len(), 1);
+
+    // A net nothing is on any more has no line; one still drawn keeps it.
+    let (circuit, _) = after(
+        r#"[{"op":"remove","ref":"SW1"},{"op":"remove","ref":"C3"},{"op":"unwire","net":"sw","wires":[[39,14,41,14]]}]"#,
+    );
+    assert!(circuit.nets.iter().all(|net| net.name != "sw"));
+
+    // Renaming a net reaches pins, ports, probes and the drawing.
+    let (circuit, done) = after(r#"[{"op":"rename_net","from":"out","to":"output"}]"#);
+    assert_eq!(done, ["renamed the net out to output"]);
+    assert_eq!(circuit.ports[1].net, "output");
+    assert_eq!(circuit.probes[0].net.as_deref(), Some("output"));
+    assert_eq!(
+        circuit
+            .nets
+            .iter()
+            .find(|net| net.name == "output")
+            .unwrap()
+            .wires
+            .len(),
+        2
+    );
+    assert!(circuit.problems().is_empty());
+
+    // Joining two nets keeps the wires of both.
+    let (circuit, done) = after(r#"[{"op":"rename_net","from":"sw","to":"o","merge":true}]"#);
+    assert_eq!(done, ["joined sw into o"]);
+    assert_eq!(
+        circuit
+            .nets
+            .iter()
+            .find(|net| net.name == "o")
+            .unwrap()
+            .wires
+            .len(),
+        4
+    );
+
+    // A transistor becomes a JFET: the pins are told where to go.
+    let (circuit, done) = after(
+        r#"[{"op":"replace","ref":"Q1","kind":"jfet_n","model":"J201","pins":{"c":"d","b":"g","e":"s"}}]"#,
+    );
+    assert_eq!(done, ["Q1 is now an N-channel JFET"]);
+    let q1 = circuit
+        .components
+        .iter()
+        .find(|c| c.reference == "Q1")
+        .unwrap();
+    assert_eq!(q1.pins["d"].as_deref(), Some("c"));
+    assert_eq!(q1.pins["s"].as_deref(), Some("gnd"));
+    assert_eq!((q1.at, q1.part.as_deref()), (Some([20, 20]), None));
+    // Without being told, what does not fit is left off and said.
+    let (_, done) = after(r#"[{"op":"replace","ref":"Q1","kind":"jfet_n","model":"J201"}]"#);
+    assert_eq!(
+        done,
+        ["Q1 is now an N-channel JFET; what was on pin b and c and e is no longer connected to it"]
+    );
+
+    // A new pot gets a control when it is first set.
+    let (circuit, done) = after(
+        r#"[{"op":"add","ref":"RV2","kind":"potentiometer","value":"10k lin"},{"op":"control","ref":"RV2","name":"Tone"},{"op":"control","ref":"RV2","setting":0.25}]"#,
+    );
+    assert_eq!(done[1..], ["RV2 (Tone) is at 0.5", "RV2 (Tone) is at 0.25"]);
+    assert_eq!(circuit.controls.len(), 3);
+    // A value that makes no sense is not refused: the checks say so after.
+    let (circuit, _) = after(r#"[{"op":"set","ref":"R1","field":"value","value":"big"}]"#);
+    assert!(
+        circuit
+            .problems()
+            .iter()
+            .any(|problem| problem.at == "R1.value")
+    );
+}
+
+#[test]
+fn the_summary_is_the_circuit_in_a_few_lines() {
+    let (_, booster) = read("booster.json");
+    if std::env::var_os("DAUDIO_UPDATE_PICTURES").is_some() {
+        fs::write(
+            fixtures().join("built/booster.summary.txt"),
+            booster.summary(),
+        )
+        .unwrap();
+    }
+    assert_eq!(booster.summary(), text("built/booster.summary.txt"));
+    assert_eq!(
+        booster.detail("Q1").unwrap(),
+        "Q1 is an NPN transistor\n  model: QN_SMALL\n  part: 2N5088\n  stage: gain (Gain stage)\n  at: 20, 20\n  \
+         pin c: c, with C2.1 R2.2\n  pin b: b, with C1.2 R1.2\n  pin e: gnd, with RV1.1\n"
+    );
+    assert_eq!(
+        booster.detail("vcc").unwrap(),
+        "vcc is a supply net\n  on it: R1.1 R2.1 port 9V\n  wires: 16,11,21,11 16,8,16,11\n"
+    );
+    assert!(
+        booster
+            .detail("RV1")
+            .unwrap()
+            .contains("  control: Volume at 0.7\n")
+    );
+    assert!(
+        booster
+            .detail("R2")
+            .unwrap()
+            .contains("  probe: ic measures the current through it\n")
+    );
+    assert_eq!(booster.detail("Q9"), None);
+    // The large one stays one line a part.
+    let (_, amp) = read("power-amp.json");
+    let summary = amp.summary();
+    let parts = amp.components.len() + amp.used_nets().len() + amp.controls.len();
+    let rest = amp.ports.len() + amp.probes.len() + 2 * amp.stages.len() + 12;
+    assert!(
+        summary.lines().count() <= parts + rest,
+        "{}",
+        summary.lines().count()
+    );
+    assert!(summary.contains("\n  Q55 pnp "));
 }
