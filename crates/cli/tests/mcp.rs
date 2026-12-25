@@ -37,7 +37,10 @@ impl Home {
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("DAUDIO_PROJECTS")
-            .env_remove("XDG_CONFIG_HOME");
+            .env_remove("XDG_CONFIG_HOME")
+            // Without a key the tools of the web search are not offered.
+            .env_remove("PARALLEL_API_KEY")
+            .env_remove("EXA_API_KEY");
         command
     }
 

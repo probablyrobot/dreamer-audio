@@ -1,0 +1,51 @@
+{
+  "search_id": "search_0123456789abcdef0123456789abcdef",
+  "results": [
+    {
+      "url": "https://www.alldatasheet.com/datasheet-pdf/pdf/11470/ONSEMI/2N5088.html",
+      "title": "2N5088 Datasheet(PDF) - ON Semiconductor",
+      "publish_date": null,
+      "excerpts": [
+        "2N5088 NPN general purpose amplifier.",
+        "Collector-emitter voltage 30 V."
+      ]
+    },
+    {
+      "url": "https://www.onsemi.com/pdf/datasheet/example-2n5088-d.pdf",
+      "title": "2N5088, 2N5089 Amplifier Transistors",
+      "publish_date": "2013-08-01",
+      "excerpts": [
+        "Amplifier Transistors\nNPN Silicon",
+        "Collector - Emitter Voltage VCEO 30 Vdc\u0007"
+      ]
+    },
+    {
+      "url": "https://forum.example.org/threads/2n5088-substitutes",
+      "title": "2N5088 substitutes?",
+      "publish_date": "2021-02-14",
+      "excerpts": [
+        "Anything with high gain will do in a booster."
+      ]
+    },
+    {
+      "url": "javascript:alert(1)",
+      "title": "not an address",
+      "excerpts": [
+        "left out"
+      ]
+    },
+    {
+      "url": "https://www.example.com/parts/2n5088/",
+      "title": null,
+      "excerpts": []
+    }
+  ],
+  "warnings": null,
+  "usage": [
+    {
+      "name": "sku_search",
+      "count": 1
+    }
+  ],
+  "session_id": "session_0123456789abcdef"
+}

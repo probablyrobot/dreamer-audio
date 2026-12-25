@@ -1,0 +1,33 @@
+{
+  "requestId": "0123456789abcdef0123456789abcdef",
+  "results": [
+    {
+      "id": "https://www.example.com/parts/2n5088",
+      "title": "2N5088 at a shop",
+      "url": "https://www.example.com/parts/2n5088",
+      "publishedDate": "2024-05-06T00:00:00.000Z",
+      "author": null,
+      "highlights": [
+        "2N5088 NPN transistor, TO-92, in stock."
+      ]
+    },
+    {
+      "id": "https://www.onsemi.com/pdf/datasheet/example-2n5088-d.pdf",
+      "title": "2N5088, 2N5089 Amplifier Transistors",
+      "url": "https://www.onsemi.com/pdf/datasheet/example-2n5088-d.pdf#page=1",
+      "highlights": [
+        "Collector - Emitter Voltage VCEO 30 Vdc"
+      ]
+    },
+    {
+      "id": "https://models.example.net/bjt/2n5088.lib",
+      "title": "2N5088 SPICE model",
+      "url": "https://models.example.net/bjt/2n5088.lib",
+      "text": ".model 2N5088 NPN (IS=5.911f BF=1122 ...)"
+    }
+  ],
+  "searchTime": 412.5,
+  "costDollars": {
+    "total": 0.005
+  }
+}

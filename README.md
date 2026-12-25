@@ -202,6 +202,18 @@ daudio bom extra enclosure --description "1590B die-cast enclosure"
 
 A component with no part chosen is described by what the circuit needs ("any 22n capacitor, 400 V or more"). A chosen part is held against what the run shows it must withstand, and marked when it is rated for less. A project keeps notes, what is not fitted, prices and extra lines in `bom.json`.
 
+## Searching the web
+
+With a key for [Parallel](https://parallel.ai) or [Exa](https://exa.ai) in the environment (`PARALLEL_API_KEY`, `EXA_API_KEY`), `daudio search` looks for parts, datasheets, models and schematics, and the agent gets the same as tools (`docs/search.md`). Without one nothing changes: the agent uses its own tools.
+
+```sh
+daudio search "2N5088 datasheet" --what datasheet     # a maker's PDF first
+daudio search 12AX7 --what model --provider both
+daudio search --read https://www.example.com/page --to page.txt
+```
+
+Searching records nothing; what is used is recorded with `daudio ref add`. A key is only ever sent to its own provider.
+
 ## Running ngspice
 
 `crates/server/src/sim/` runs a netlist in ngspice as a job: queued, watched, cancellable, stopped at a time limit, and with its results kept under the hash of what was run, so the same run is never made twice. What ngspice complains about is said about the circuit's parts: "the net mid (on it: C8 and C9) has no defined voltage". `docs/ngspice.md` has the details.
@@ -239,7 +251,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 
