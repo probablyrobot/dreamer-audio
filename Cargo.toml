@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/server", "crates/cli", "crates/dsp"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+repository = "https://github.com/probablyrobot/dreamer-audio"
+
+[workspace.dependencies]
+# The directories are short; the packages are prefixed, because a dependency
+# called `core` would shadow the standard library's.
+daudio-core = { path = "crates/core" }
+daudio-server = { path = "crates/server" }
+daudio-dsp = { path = "crates/dsp" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

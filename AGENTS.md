@@ -1,0 +1,51 @@
+# AGENTS.md
+
+Instructions for any coding agent working in this repository.
+
+## What this is
+
+dreamer-audio is an analog electronics workbench that runs inside Dreamer: design a guitar pedal, a guitar amp or a hi-fi amplifier with an agent, simulate it with ngspice, look at what it does, and listen to it. The program is `daudio`; the Dreamer workspace is `audio`.
+
+| Path | What it is |
+| --- | --- |
+| `crates/core` (`daudio-core`) | Types shared by everything. No I/O. |
+| `crates/server` (`daudio-server`) | The backend every pane and the agent talk to. |
+| `crates/cli` (`daudio-cli`) | The `daudio` program. |
+| `crates/dsp` (`daudio-dsp`) | Analysis. Builds natively and for `wasm32-unknown-unknown`. |
+| `web/` | The pages. Plain ES modules the backend serves as they are: no bundler, no build step, nothing fetched from the network. |
+
+## Where the plan lives
+
+- **Work items:** GitHub issues, grouped by milestones M0 to M6. Titles start with the ticket ID, for example `[M0-01]`. Work in milestone order and respect each issue's "Depends on" line.
+- **Design:** issue #1. When a decision changes, change it there first.
+- Where an issue says to ask the owner, ask; do not guess.
+
+## Rules
+
+- **Two repositories.** This one is the app. The user's circuits live in a separate projects repository (default `~/Devel/dreamer-audio-projects`). The app never writes into its own repository at run time, and the projects repository holds no code.
+- **Tests never touch the user's projects repository or their Dreamer.** A test that needs a projects repository makes one in a temporary directory; a test that starts the backend gives it private runtime and state directories. No test runs `dream` against the user's session, opens a window, or reads or writes `dreamer.yaml`.
+- `daudio-core` does no I/O. `daudio-dsp` has no threads, files or clocks, so it keeps building for WebAssembly.
+- The backend listens on loopback only.
+- `unsafe` is forbidden workspace-wide. Lifting it for one crate needs a reason written in that crate.
+- The Rust toolchain is pinned in `rust-toolchain.toml`. Builds use `--locked`; commit `Cargo.lock` with any dependency change.
+
+## Verification
+
+Before every push, the same commands the pull request's Linux job runs (`.github/workflows/ci.yml`):
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo build --locked --workspace
+cargo build --locked -p daudio-dsp --target wasm32-unknown-unknown
+cargo test --locked --workspace
+```
+
+A compile or a test run is not proof that a pane rendered or that audio played. Say which of those you actually saw.
+
+## Git and pull requests
+
+- Never commit to `main`. Confirm the branch with `git branch --show-current` before each commit.
+- One branch and one pull request per issue. Name the branch after the ticket, for example `m0-01-workspace-scaffold`, and reference the issue in the pull request.
+- Before pushing to an existing branch, check whether its pull request is already merged. If it is, branch from the latest `main` and open a new one.
+- Write commit messages and pull request descriptions as a human author would. No AI attribution, co-author trailers, or "generated with" footers.
