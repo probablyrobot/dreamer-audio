@@ -283,7 +283,7 @@ fn projects_repository(projects: &Path, have_git: bool) -> Check {
     let name = "projects repository";
     let shown = projects.display();
     if !projects.is_dir() {
-        return Check::missing(name, format!("mkdir -p {shown} && git -C {shown} init"));
+        return Check::missing(name, format!("daudio projects init {shown}"));
     }
     if !have_git {
         // Without git this cannot be told; the git check already failed.

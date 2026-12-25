@@ -26,6 +26,8 @@ dreamer-audio is an analog electronics workbench that runs inside Dreamer: desig
 - **Tests never touch the user's projects repository or their Dreamer.** A test that needs a projects repository makes one in a temporary directory; a test that starts the backend gives it private runtime and state directories. No test runs `dream` against the user's session, opens a window, or reads or writes `dreamer.yaml`.
 - `daudio-core` does no I/O. `daudio-dsp` has no threads, files or clocks, so it keeps building for WebAssembly.
 - The backend listens on loopback only. Every request is checked for host and origin, and everything except the pages needs the token (`crates/server/src/guard.rs`). A new route goes behind the same guards.
+- Only `crates/server/src/git.rs` runs git, and only on a projects repository. A test passes `Git::with_env` (or sets `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` for a `daudio` it starts), so the user's git configuration is never read.
+- A test that runs `daudio` gives it its own `HOME` and `DAUDIO_CONFIG_DIR`.
 - Only `crates/cli/src/dream.rs` runs Dreamer's `dream`. Tests put a stand-in script in `DAUDIO_DREAM` (`crates/cli/tests/up.rs`) and never run the real one.
 - A test that starts the backend passes its own `runtime_dir` and `projects` in `Config`; see `crates/server/tests/serve.rs`.
 - `unsafe` is forbidden workspace-wide. Lifting it for one crate needs a reason written in that crate.

@@ -75,6 +75,7 @@ esac
             .env("DAUDIO_RUNTIME_DIR", self.path("run"))
             .env("DAUDIO_STATE_DIR", self.path("state"))
             .env("DAUDIO_DREAM", self.path("dream"))
+            .env("DAUDIO_CONFIG_DIR", self.path("settings"))
             .env_remove("DAUDIO_HARNESS")
             .env_remove("DAUDIO_WEB_DIR")
             .output()

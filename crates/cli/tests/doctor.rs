@@ -63,6 +63,7 @@ esac"#,
             .env_clear()
             .env("PATH", self.path("bin"))
             .env("HOME", self.dir.path())
+            .env("DAUDIO_CONFIG_DIR", self.path("config"))
             .env("DAUDIO_PROJECTS", self.path("projects"))
             .output()
             .unwrap()
@@ -158,7 +159,7 @@ fn an_incomplete_machine_fails_with_a_list_and_the_same_as_data() {
     let wanted = machine.path("projects");
     assert_eq!(
         projects["fix"],
-        format!("mkdir -p {0} && git -C {0} init", wanted.display())
+        format!("daudio projects init {}", wanted.display())
     );
     assert_eq!(check(&report, "git")["state"], "ok");
 

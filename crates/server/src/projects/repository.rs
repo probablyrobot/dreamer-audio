@@ -1,0 +1,192 @@
+//! The projects repository on disk: where things are in it, and making one.
+//!
+//! ```text
+//! daudio.toml        marks the directory as a projects repository
+//! projects/          <folder>/.../<project>/ with circuit.json, notes.md,
+//!                    analysis.json, audio/, refs/
+//! bench.sqlite       parts, references, the search index, measurements
+//! .cache/            rendered audio and waveforms; not versioned
+//! ```
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::git::{Git, GitError};
+
+/// The layout this build writes and reads.
+pub const FORMAT: u32 = 1;
+
+const MARKER: &str = "daudio.toml";
+
+#[derive(Deserialize)]
+struct Marker {
+    format: u32,
+}
+
+/// A projects repository, by its root directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repository {
+    root: PathBuf,
+}
+
+#[derive(Debug)]
+pub enum InitError {
+    /// The directory has things in it and is not a projects repository.
+    NotOurs(PathBuf),
+    /// It was written by a newer version of the app.
+    Newer {
+        root: PathBuf,
+        format: u32,
+    },
+    Git(GitError),
+    Io(io::Error),
+}
+
+impl fmt::Display for InitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotOurs(root) => write!(
+                f,
+                "{} is not empty and is not a projects repository; it is left as it is. \
+                 Name an empty or new directory.",
+                root.display()
+            ),
+            Self::Newer { root, format } => write!(
+                f,
+                "{} was made by a newer dreamer-audio (format {format}; this one reads \
+                 {FORMAT}). Update dreamer-audio.",
+                root.display()
+            ),
+            Self::Git(error) => write!(f, "{error}"),
+            Self::Io(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for InitError {}
+
+impl From<io::Error> for InitError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<GitError> for InitError {
+    fn from(error: GitError) -> Self {
+        Self::Git(error)
+    }
+}
+
+/// What `init` found or did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Initialized {
+    Created(Repository),
+    /// It was a projects repository already; nothing was changed.
+    AlreadyThere(Repository),
+}
+
+impl Repository {
+    /// Opens the projects repository at `root`, if that is what it is.
+    pub fn open(root: &Path) -> Result<Option<Self>, InitError> {
+        let Ok(text) = fs::read_to_string(root.join(MARKER)) else {
+            return Ok(None);
+        };
+        let marker: Marker = toml::from_str(&text).map_err(|error| {
+            io::Error::other(format!("{}: {error}", root.join(MARKER).display()))
+        })?;
+        if marker.format > FORMAT {
+            return Err(InitError::Newer {
+                root: root.to_owned(),
+                format: marker.format,
+            });
+        }
+        Ok(Some(Self {
+            root: root.to_owned(),
+        }))
+    }
+
+    /// Makes a projects repository at `root`: the directory, a git
+    /// repository, the files every one starts with, and one commit.
+    ///
+    /// A directory that is one already is left alone, and so is a directory
+    /// with anything else in it.
+    pub fn init(root: &Path, git: &Git) -> Result<Initialized, InitError> {
+        if let Some(repository) = Self::open(root)? {
+            return Ok(Initialized::AlreadyThere(repository));
+        }
+        if root.exists() && (!root.is_dir() || fs::read_dir(root)?.next().is_some()) {
+            return Err(InitError::NotOurs(root.to_owned()));
+        }
+
+        fs::create_dir_all(root)?;
+        let repository = Self {
+            root: root.to_owned(),
+        };
+        fs::create_dir(repository.projects_dir())?;
+        for (name, text) in STARTING_FILES {
+            fs::write(root.join(name), text)?;
+        }
+
+        git.run(root, &["init", "--quiet", "--initial-branch=main"])?;
+        git.run(root, &["add", "--all"])?;
+        git.commit(root, "Start the projects repository")?;
+        Ok(Initialized::Created(repository))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Where the project folders are.
+    pub fn projects_dir(&self) -> PathBuf {
+        self.root.join("projects")
+    }
+
+    /// The one database.
+    pub fn database(&self) -> PathBuf {
+        self.root.join("bench.sqlite")
+    }
+
+    /// What can be made again: never versioned.
+    pub fn cache_dir(&self) -> PathBuf {
+        self.root.join(".cache")
+    }
+}
+
+const STARTING_FILES: [(&str, &str); 7] = [
+    (
+        MARKER,
+        "# A dreamer-audio projects repository. See README.md.\nformat = 1\n",
+    ),
+    (
+        ".gitignore",
+        "# What dreamer-audio can make again: rendered audio and waveforms.\n\
+         /.cache/\n\
+         # SQLite's side files, which exist only while the database is open.\n\
+         /bench.sqlite-wal\n\
+         /bench.sqlite-shm\n\
+         /bench.sqlite-journal\n\
+         .DS_Store\n",
+    ),
+    (
+        ".gitattributes",
+        "# The database is shown as text in `git diff`, through its dump.\n\
+         /bench.sqlite binary diff=daudio-sqlite\n\
+         # Audio is never diffed or merged as text.\n\
+         *.wav binary\n\
+         *.flac binary\n\
+         *.aif binary\n\
+         *.aiff binary\n\
+         *.mp3 binary\n\
+         *.ogg binary\n",
+    ),
+    ("projects/.gitkeep", ""),
+    ("README.md", include_str!("starting/README.md")),
+    ("AGENTS.md", include_str!("starting/AGENTS.md")),
+    // Claude Code reads CLAUDE.md; it holds only the import.
+    ("CLAUDE.md", "@AGENTS.md\n"),
+];
