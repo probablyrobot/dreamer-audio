@@ -16,6 +16,12 @@ cargo test --locked
 ## Running
 
 ```sh
+daudio doctor
+```
+
+says what is missing on this machine, each with the command that fixes it: ngspice 47 or later, Dreamer's `dream`, a harness on `PATH`, git, and the projects repository; and, only to build from source, the `wasm32-unknown-unknown` target and `wasm-bindgen`. It exits 0 when nothing needed is missing, and `--json` gives the same as data.
+
+```sh
 daudio up
 ```
 
