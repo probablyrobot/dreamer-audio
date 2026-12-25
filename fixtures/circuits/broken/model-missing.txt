@@ -1,0 +1,1 @@
+Q1.model: missing; an NPN transistor needs the model it is simulated with

@@ -1,0 +1,1 @@
+RV1.value: "100k audio" is not a potentiometer's value; write a resistance and, if it is not linear, its taper: 500k log, 10k, 1M revlog

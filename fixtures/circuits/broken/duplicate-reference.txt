@@ -1,0 +1,2 @@
+R1.ref: there are two components called R1
+probes.ic.through: there is no component R2

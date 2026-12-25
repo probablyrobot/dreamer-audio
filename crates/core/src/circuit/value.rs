@@ -1,0 +1,198 @@
+//! Values as people write them on a schematic: `4.7k`, `4k7`, `22n`,
+//! `10uF`, `1M`, `100R`, `500k log`.
+//!
+//! Prefixes are the SI ones and case matters: `m` is milli and `M` is
+//! mega. (SPICE reads `M` as milli; the netlist writer converts.) `Meg` is
+//! accepted for mega as well, and `u` for `µ`.
+
+/// What a value measures, which decides the unit it may end in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Ohm,
+    Farad,
+    Henry,
+    Volt,
+    Ampere,
+}
+
+impl Unit {
+    /// What a value of this unit is called in a message.
+    pub fn quantity(self) -> &'static str {
+        match self {
+            Self::Ohm => "resistance",
+            Self::Farad => "capacitance",
+            Self::Henry => "inductance",
+            Self::Volt => "voltage",
+            Self::Ampere => "current",
+        }
+    }
+
+    /// Values of this unit, as examples for a message.
+    pub fn examples(self) -> &'static str {
+        match self {
+            Self::Ohm => "4.7k, 470 or 1M",
+            Self::Farad => "22n, 4.7u or 100p",
+            Self::Henry => "10m, 2.5 or 100u",
+            Self::Volt => "9, -15 or 470",
+            Self::Ampere => "1m, 0.5 or 10u",
+        }
+    }
+
+    fn suffixes(self) -> &'static [&'static str] {
+        match self {
+            Self::Ohm => &["Ω", "ohms", "ohm"],
+            Self::Farad => &["F"],
+            Self::Henry => &["H"],
+            Self::Volt => &["V"],
+            Self::Ampere => &["A"],
+        }
+    }
+}
+
+const PREFIXES: [(&str, f64); 11] = [
+    ("Meg", 1e6),
+    ("meg", 1e6),
+    ("p", 1e-12),
+    ("n", 1e-9),
+    ("u", 1e-6),
+    ("µ", 1e-6),
+    ("μ", 1e-6),
+    ("m", 1e-3),
+    ("k", 1e3),
+    ("M", 1e6),
+    ("G", 1e9),
+];
+
+/// Reads a value in base units, or `None` if it is not one.
+pub fn parse_quantity(text: &str, unit: Unit) -> Option<f64> {
+    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut body = text.as_str();
+    for suffix in unit.suffixes() {
+        if let Some(rest) = body.strip_suffix(suffix) {
+            body = rest;
+            break;
+        }
+    }
+    let digits = body
+        .char_indices()
+        .find(|&(at, c)| !(c.is_ascii_digit() || c == '.' || (at == 0 && (c == '-' || c == '+'))))
+        .map_or(body.len(), |(at, _)| at);
+    let (number, rest) = body.split_at(digits);
+    if !number.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let whole: f64 = number.parse().ok()?;
+    if rest.is_empty() {
+        return Some(whole);
+    }
+    // `100R` and `4R7`: an R where the decimal point of ohms is.
+    let ohms = (unit == Unit::Ohm).then_some(("R", 1.0));
+    let (prefix, scale) = PREFIXES
+        .iter()
+        .copied()
+        .chain(ohms)
+        .find(|(prefix, _)| rest.starts_with(prefix))?;
+    let tail = &rest[prefix.len()..];
+    if tail.is_empty() {
+        return Some(whole * scale);
+    }
+    // `4k7`: the prefix stands where the decimal point is.
+    if number.contains('.') || !tail.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let fraction: f64 = format!("0.{tail}").parse().ok()?;
+    let sign = if number.starts_with('-') { -1.0 } else { 1.0 };
+    Some(sign * (whole.abs() + fraction) * scale)
+}
+
+/// How a potentiometer's resistance follows its rotation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taper {
+    Linear,
+    Logarithmic,
+    ReverseLogarithmic,
+}
+
+/// Reads a potentiometer's value: a resistance and, optionally, a taper
+/// (`lin`, `log` or `revlog`). Without one it is linear.
+pub fn parse_pot(text: &str) -> Option<(f64, Taper)> {
+    let mut words = text.split_whitespace();
+    let resistance = parse_quantity(words.next()?, Unit::Ohm)?;
+    let taper = match words.next() {
+        None | Some("lin") => Taper::Linear,
+        Some("log") => Taper::Logarithmic,
+        Some("revlog") => Taper::ReverseLogarithmic,
+        Some(_) => return None,
+    };
+    words.next().is_none().then_some((resistance, taper))
+}
+
+/// Reads a transformer's value: primary and secondary impedance, as in
+/// `3.4k:8`.
+pub fn parse_ratio(text: &str) -> Option<(f64, f64)> {
+    let (primary, secondary) = text.split_once(':')?;
+    Some((
+        parse_quantity(primary, Unit::Ohm)?,
+        parse_quantity(secondary, Unit::Ohm)?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: Option<f64>, b: f64) -> bool {
+        a.is_some_and(|a| (a - b).abs() <= b.abs() * 1e-12)
+    }
+
+    #[test]
+    fn values_read_as_they_are_written_on_a_schematic() {
+        let ohm = |text| parse_quantity(text, Unit::Ohm);
+        assert!(close(ohm("4.7k"), 4700.0));
+        assert!(close(ohm("4k7"), 4700.0));
+        assert!(close(ohm("470"), 470.0));
+        assert!(close(ohm("100R"), 100.0));
+        assert!(close(ohm("4R7"), 4.7));
+        assert!(close(ohm("1M"), 1e6));
+        assert!(close(ohm("1Meg"), 1e6));
+        assert!(close(ohm("2M2"), 2.2e6));
+        assert!(close(ohm("0.22"), 0.22));
+        assert!(close(ohm("10 kΩ"), 1e4));
+        assert!(close(ohm("5m"), 5e-3));
+        let farad = |text| parse_quantity(text, Unit::Farad);
+        assert!(close(farad("22n"), 22e-9));
+        assert!(close(farad("22nF"), 22e-9));
+        assert!(close(farad("4µ7"), 4.7e-6));
+        assert!(close(farad("10uF"), 1e-5));
+        assert!(close(farad("51p"), 51e-12));
+        assert!(close(parse_quantity("2.5H", Unit::Henry), 2.5));
+        assert!(close(parse_quantity("-46V", Unit::Volt), -46.0));
+        assert!(close(parse_quantity("-4k7", Unit::Volt), -4700.0));
+        assert!(close(parse_quantity("1mA", Unit::Ampere), 1e-3));
+    }
+
+    #[test]
+    fn what_is_not_a_value_is_not_read_as_one() {
+        for text in [
+            "", "k", "47x", "4.7.k", "4.5k7", "4k7k", "ten", "22nH", "1e3", "--1", ".",
+        ] {
+            assert_eq!(parse_quantity(text, Unit::Farad), None, "{text}");
+        }
+        // An R is ohms only.
+        assert_eq!(parse_quantity("4R7", Unit::Farad), None);
+    }
+
+    #[test]
+    fn potentiometers_and_transformers() {
+        assert_eq!(parse_pot("500k log"), Some((5e5, Taper::Logarithmic)));
+        assert_eq!(parse_pot("10k"), Some((1e4, Taper::Linear)));
+        assert_eq!(
+            parse_pot("1M revlog"),
+            Some((1e6, Taper::ReverseLogarithmic))
+        );
+        assert_eq!(parse_pot("1M audio"), None);
+        assert_eq!(parse_pot("1M log log"), None);
+        assert_eq!(parse_ratio("3.4k:8"), Some((3400.0, 8.0)));
+        assert_eq!(parse_ratio("3.4k"), None);
+    }
+}

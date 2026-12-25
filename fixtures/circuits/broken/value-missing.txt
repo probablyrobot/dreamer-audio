@@ -1,0 +1,1 @@
+R2.value: missing; a resistor needs a value, such as 4.7k, 470 or 1M

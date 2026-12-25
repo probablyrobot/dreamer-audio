@@ -1,0 +1,1 @@
+nets.vcc.wires[1]: a wire from (4, 0) to itself

@@ -1,0 +1,2 @@
+components[7].ref: "r2" is not a reference; write capital letters, a number and, for a section of a device, one small letter: R1, Q2, V1a
+probes.ic.through: there is no component R2

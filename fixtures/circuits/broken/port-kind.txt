@@ -1,0 +1,1 @@
+ports.out.kind: "speaker" is not a kind of port; use input, output or supply

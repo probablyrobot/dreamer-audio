@@ -1,0 +1,1 @@
+controls: RV1 has no setting; add {"ref": "RV1", "name": "…", "setting": 0.5}

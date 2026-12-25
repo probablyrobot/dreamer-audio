@@ -1,0 +1,4 @@
+C1.value: "100x" is not a capacitance; write it like 22n, 4.7u or 100p
+Q1.pins.e: left open; connect it to a net, or write null to leave it unconnected on purpose
+R2.kind: "resistr" is not a kind of component; did you mean "resistor"?
+nets.gnd: only RV1.1 is on it; a net joins at least two pins

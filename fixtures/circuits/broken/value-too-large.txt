@@ -1,0 +1,1 @@
+C1.value: 100 is out of range for a capacitor (0.1 pF to 10 F)

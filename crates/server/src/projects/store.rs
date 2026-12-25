@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use daudio_core::circuit::Circuit;
 use daudio_core::{NameError, Node, NodeKind, ProjectOp, ProjectOpResult, ProjectPath};
 
 use super::Repository;
@@ -35,10 +36,8 @@ pub enum Start {
 const TEMPLATES: [(&str, &[(&str, &str)]); 1] = [(
     "empty",
     &[
-        (
-            CIRCUIT_FILE,
-            "{\n  \"format\": 1,\n  \"parts\": [],\n  \"nets\": []\n}\n",
-        ),
+        // An empty circuit with the project's name; see `write_template`.
+        (CIRCUIT_FILE, ""),
         ("notes.md", "# {name}\n"),
         (
             "analysis.json",
@@ -358,7 +357,12 @@ impl Store {
         let directory = self.directory(place);
         fs::create_dir(&directory)?;
         for (file, text) in *files {
-            fs::write(directory.join(file), text.replace("{name}", name))?;
+            let text = if *file == CIRCUIT_FILE {
+                Circuit::empty(name).to_json()
+            } else {
+                text.replace("{name}", name)
+            };
+            fs::write(directory.join(file), text)?;
         }
         Ok(())
     }
@@ -383,9 +387,7 @@ impl Store {
                 let directory = self.directory(path);
                 let notes = fs::read_to_string(directory.join("notes.md")).unwrap_or_default();
                 let parts = fs::read_to_string(directory.join(CIRCUIT_FILE))
-                    .ok()
-                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                    .map(|circuit| part_words(&circuit))
+                    .map(|text| part_words(&text))
                     .unwrap_or_default();
                 SearchSource {
                     path: path.clone(),
@@ -545,24 +547,25 @@ fn timestamp(time: SystemTime) -> String {
     )
 }
 
-/// The text of a circuit's parts: every string in each part, such as its
-/// reference, value and part name, in the file's order. A circuit that
-/// cannot be read has none.
-fn part_words(circuit: &serde_json::Value) -> String {
-    fn collect(value: &serde_json::Value, words: &mut Vec<String>) {
-        match value {
-            serde_json::Value::String(text) => words.push(text.clone()),
-            serde_json::Value::Array(items) => items.iter().for_each(|item| collect(item, words)),
-            serde_json::Value::Object(fields) => {
-                fields.values().for_each(|field| collect(field, words));
-            }
-            _ => {}
-        }
-    }
-    let mut words = Vec::new();
-    if let Some(parts) = circuit.get("parts") {
-        collect(parts, &mut words);
-    }
+/// The words of a circuit's components: each one's reference, value,
+/// model and part. A circuit that cannot be read has none.
+fn part_words(circuit: &str) -> String {
+    let Ok(circuit) = Circuit::from_json(circuit) else {
+        return String::new();
+    };
+    let words: Vec<&str> = circuit
+        .components
+        .iter()
+        .flat_map(|component| {
+            [
+                Some(component.reference.as_str()),
+                component.value.as_deref(),
+                component.model.as_deref(),
+                component.part.as_deref(),
+            ]
+        })
+        .flatten()
+        .collect();
     words.join(" ")
 }
 

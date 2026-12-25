@@ -1,0 +1,1 @@
+unknown field `valeu`, expected one of `ref`, `kind`, `value`, `model`, `part`, `pins`, `stage`, `at`, `rot`, `mirror` at line 76 column 10

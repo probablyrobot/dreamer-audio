@@ -84,6 +84,15 @@ A development build (`cargo run -p daudio-cli -- serve`) serves the pages from t
 
 Apache-2.0. See [LICENSE](LICENSE).
 
+## Circuits
+
+A project's circuit is one text file, `circuit.json`: components with their values and pins, nets, the settings of the controls, the ports to the world, probes and stages. [docs/circuit-file.md](docs/circuit-file.md) describes it.
+
+```sh
+daudio circuit check circuit.json     # what is wrong, by component and field
+daudio circuit format circuit.json    # written the one way: one component per line
+```
+
 ## The projects pane
 
 The narrow pane on the left is the tree of folders and projects, one line each. The selected project is highlighted; `●` marks a project with changes that are not committed, and the folders it is in. The last line is the branch and how far it is ahead of (`↑`) and behind (`↓`) its remote.

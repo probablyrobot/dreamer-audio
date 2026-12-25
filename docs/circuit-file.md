@@ -1,0 +1,139 @@
+# The circuit file
+
+A project's `circuit.json` is the whole truth about its circuit: enough to draw it, simulate it and price it. Nothing about a circuit is kept anywhere else.
+
+- The types, reading, writing and checking are in `crates/core/src/circuit/`.
+- `schema/circuit.schema.json` is a JSON Schema for the shape of the file.
+- `daudio circuit check FILE…` says what is wrong with a file. `daudio circuit format FILE…` rewrites it the one way it is written.
+- `fixtures/circuits/` has examples, valid and broken.
+
+## Shape
+
+```json
+{
+  "format": 1,
+  "name": "Booster",
+  "description": "One transistor, a volume control and a bright switch.",
+  "stages": [
+    {"id": "gain", "name": "Gain stage"},
+    {"id": "out", "name": "Volume"}
+  ],
+  "components": [
+    {"ref": "C1", "kind": "capacitor", "value": "100n", "pins": {"1": "in", "2": "b"}, "stage": "gain"},
+    {"ref": "Q1", "kind": "npn", "model": "QN_SMALL", "part": "2N5088", "pins": {"c": "c", "b": "b", "e": "gnd"}, "stage": "gain"},
+    {"ref": "RV1", "kind": "potentiometer", "value": "100k log", "pins": {"1": "gnd", "2": "out", "3": "o"}, "stage": "out"}
+  ],
+  "nets": [
+    {"name": "gnd", "class": "ground"},
+    {"name": "vcc", "class": "supply"}
+  ],
+  "controls": [
+    {"ref": "RV1", "name": "Volume", "setting": 0.7}
+  ],
+  "ports": [
+    {"name": "in", "kind": "input", "net": "in", "source": {"kind": "pickup", "resistance": "6k", "inductance": "2.5", "capacitance": "500p"}},
+    {"name": "out", "kind": "output", "net": "out", "load": {"kind": "resistive", "resistance": "1M"}},
+    {"name": "9V", "kind": "supply", "net": "vcc", "voltage": "9"}
+  ],
+  "probes": [
+    {"name": "out", "net": "out"},
+    {"name": "ic", "through": "R2"}
+  ]
+}
+```
+
+### Components
+
+| Field | |
+| --- | --- |
+| `ref` | Capital letters and a number: `R1`, `Q2`. A device with several sections has one component per section, with a small letter: `V1a` and `V1b` are the two triodes of one 12AX7, `U1a` and `U1b` the halves of a dual op-amp, `SW1a` to `SW1c` the poles of a 3PDT footswitch. |
+| `kind` | One of the kinds below. |
+| `value` | As written on a schematic. Kinds that are simulated from a model have none. |
+| `model` | The device model it is simulated with. Diodes, transistors, op-amps and tubes need one. |
+| `part` | The part to buy, once that is decided: `2N5088`. |
+| `pins` | The net on each pin. Every pin of the kind is listed. `null` is a pin left unconnected on purpose. |
+| `stage` | The id of the stage it belongs to. |
+| `at`, `rot`, `mirror` | Where it is drawn: a grid point, a rotation of 0, 90, 180 or 270 degrees counter-clockwise, and whether it is mirrored. A component without `at` is not placed yet. |
+
+| Kind | Pins | Value |
+| --- | --- | --- |
+| `resistor` | `1` `2` | resistance, 1 mΩ to 100 GΩ |
+| `potentiometer`, `trimmer` | `1` `2` `3`; `2` is the wiper | resistance and taper: `500k log`, `10k` (linear), `1M revlog` |
+| `capacitor` | `1` `2` | capacitance, 0.1 pF to 10 F |
+| `capacitor_polarized` | `+` `-` | capacitance |
+| `inductor` | `1` `2` | inductance, 1 nH to 10 kH |
+| `transformer` | `p1` `p2` `s1` `s2`, and optionally the centre taps `pct` `sct` | primary and secondary impedance: `3.4k:8` |
+| `diode`, `led`, `zener` | `a` `k` | |
+| `npn`, `pnp` | `c` `b` `e` | |
+| `jfet_n`, `jfet_p`, `mosfet_n`, `mosfet_p` | `d` `g` `s` | |
+| `opamp` | `+` `-` `out` `v+` `v-` | |
+| `triode` | `p` `g` `k`, optionally the heater `h1` `h2` | |
+| `pentode` | `p` `g2` `g1` `k`, optionally `g3` `h1` `h2` | |
+| `rectifier_tube` | `p1` `p2` `k`, optionally `h1` `h2` | |
+| `switch_spst` | `1` `2` | |
+| `switch_spdt` | `c` `1` `2` | |
+| `voltage_source` | `+` `-` | voltage, -10 kV to 10 kV |
+| `current_source` | `+` `-` | current, -100 A to 100 A |
+
+A switch with several poles is one `switch_spdt` (or `switch_spst`) per pole, as sections of one device.
+
+### Values
+
+`4.7k`, `4k7`, `470`, `100R`, `4R7`, `1M`, `22n`, `22nF`, `4µ7`, `10uF`, `2.5H`, `-46V`. The prefixes are the SI ones and case matters: `m` is milli, `M` is mega. `Meg` is also read as mega, and `u` as `µ`. The unit may be left out. The file keeps a value as it was written; SPICE's different reading of `M` is the netlist writer's business.
+
+### Nets
+
+A net is its name; which pins are on it is said by the components. The `nets` list adds what a name cannot say: the `class` (`signal`, `supply` or `ground`), the drawn `wires` (each `[x1, y1, x2, y2]`), and `flags`, the places where the net is shown by its symbol instead of a wire: a ground symbol, a supply rail, or its name. A net that a pin uses but the list leaves out is a signal net, and is listed the next time the file is written.
+
+Exactly one net has the class `ground`. Every voltage is measured from it, and it is node 0 of the netlist.
+
+### Controls
+
+Each potentiometer, trimmer and switch has an entry in `controls`, by its device reference, with the `name` printed beside it and its `setting`. So "drive at 7" is a value in the file.
+
+- A potentiometer or trimmer: a number from 0 to 1, the wiper's way from pin 1 to pin 3.
+- `switch_spst`: `"off"` or `"on"`. `switch_spdt`: `"1"` or `"2"`, the pin the common is connected to.
+
+The setting belongs to the device: `RV1` sets `RV1a` and `RV1b` together.
+
+### Ports
+
+Where the circuit meets the world. Each is on a net, and measured from the ground.
+
+- `input`, with a `source`: `pickup` (resistance and inductance in series, its cable's capacitance across), `line` (a resistance), or `ideal`.
+- `output`, with a `load`: `resistive` (a resistance, and any capacitance beside it) or `speaker` (its nominal impedance as `resistance`).
+- `supply`, with a `voltage` and, when it matters, its internal `resistance`.
+
+### Probes
+
+Named points to measure: the voltage of a `net`, against the net `minus` if given and the ground if not, or the current `through` a component with two pins.
+
+### Stages
+
+Named groups of components, in order from the input on the left to the output on the right.
+
+## How it is written
+
+`Circuit::to_json` always gives the same bytes for the same circuit:
+
+- keys in a fixed order;
+- one component, net, control, port, probe and stage per line, so a change to one is a change to one line of a diff;
+- components by reference and nets by name, ordered as a person would (`R2` before `R10`); controls by reference; stages, ports and probes in the order given;
+- what says nothing is left out: no `part`, no `at`, a rotation of 0, `mirror` false;
+- pins in the order of the kind's table above.
+
+Reading is strict. A field the format does not have is an error, with the line and column, so a misspelt key is not silently dropped. A `format` higher than this build's is refused as from a newer version.
+
+## What is checked
+
+`Circuit::problems` returns every problem, each with where it is (`R1.value`, `nets.vref`, `controls.RV1.setting`) and a sentence:
+
+```text
+R2.kind: "resistr" is not a kind of component; did you mean "resistor"?
+Q1.pins.e: left open; connect it to a net, or write null to leave it unconnected on purpose
+R1.ref: there are two components called R1
+nets.oo: only C2.2 is on it; a net joins at least two pins
+R2.value: 0 is out of range for a resistor (1 mΩ to 100 GΩ)
+```
+
+`fixtures/circuits/broken/` has one file for each, with the message beside it: unknown kinds and pins, open pins, duplicate and malformed references, nets with one pin or none, a missing or second ground, values that are missing, unreadable or out of range, missing models, unknown stages, bad rotations, controls that are missing, out of range or for nothing, ports of the wrong shape, and probes of nets and components that are not there.

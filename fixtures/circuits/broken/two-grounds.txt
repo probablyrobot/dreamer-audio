@@ -1,0 +1,1 @@
+nets: gnd and vcc both have the class "ground"; one net is the ground, and every voltage is measured from it

@@ -53,7 +53,7 @@ async fn the_projects_pane_draws_searches_and_selects_among_200_projects() {
     .unwrap();
     fs::write(
         directory.join("circuit.json"),
-        r#"{"format": 1, "parts": [{"ref": "Q1", "value": "2N5088"}], "nets": []}"#,
+        r#"{"format": 1, "components": [{"ref": "Q1", "kind": "npn", "model": "QN_SMALL", "part": "2N5088", "pins": {}}]}"#,
     )
     .unwrap();
 

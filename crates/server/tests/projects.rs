@@ -88,9 +88,11 @@ fn create_writes_a_project_and_checks_its_name() {
         .unwrap();
     assert_eq!(made, path("pedals/dirt/fuzz face"));
     let directory = store.directory(&made);
-    let circuit: Value =
-        serde_json::from_str(&fs::read_to_string(directory.join("circuit.json")).unwrap()).unwrap();
-    assert_eq!(circuit, json!({ "format": 1, "parts": [], "nets": [] }));
+    // An empty circuit that is valid as it stands, named after the project.
+    let circuit = fs::read_to_string(directory.join("circuit.json")).unwrap();
+    let circuit = daudio_core::circuit::Circuit::from_json(&circuit).unwrap();
+    assert_eq!(circuit, daudio_core::circuit::Circuit::empty("fuzz face"));
+    assert_eq!(circuit.problems(), []);
     assert_eq!(
         fs::read_to_string(directory.join("notes.md")).unwrap(),
         "# fuzz face\n"
