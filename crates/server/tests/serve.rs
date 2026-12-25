@@ -284,7 +284,11 @@ async fn pages_are_served_built_in_and_from_a_directory() {
     assert_eq!(index.status(), 200);
     assert_eq!(index.headers()["content-type"], "text/html; charset=utf-8");
     assert!(index.text().await.unwrap().contains("dreamer-audio"));
-    let script = http.get(format!("{base}/main.js")).send().await.unwrap();
+    let script = http
+        .get(format!("{base}/lib/bench.js"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(
         script.headers()["content-type"],
         "text/javascript; charset=utf-8"

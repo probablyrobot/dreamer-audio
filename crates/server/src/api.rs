@@ -1,6 +1,7 @@
 //! The routes.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Request, State};
@@ -49,6 +50,7 @@ async fn health(State(shared): State<Arc<Shared>>) -> Json<Value> {
         "version": shared.info.version,
         "pid": shared.info.pid,
         "projects": shared.info.projects,
+        "connections": shared.connections.load(Ordering::Relaxed),
     }))
 }
 
@@ -121,12 +123,16 @@ async fn shutdown(State(shared): State<Arc<Shared>>) -> Json<Value> {
 }
 
 async fn events(State(shared): State<Arc<Shared>>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| event_stream(socket, shared))
+    upgrade.on_upgrade(move |socket| async move {
+        shared.connections.fetch_add(1, Ordering::Relaxed);
+        event_stream(socket, &shared).await;
+        shared.connections.fetch_sub(1, Ordering::Relaxed);
+    })
 }
 
 /// One connection: `hello` with what is true now, then every event as it
 /// happens, until either side goes away.
-async fn event_stream(mut socket: WebSocket, shared: Arc<Shared>) {
+async fn event_stream(mut socket: WebSocket, shared: &Shared) {
     // Subscribe before reading the state, so nothing falls between them.
     let mut events = shared.events.subscribe();
     let hello = Event::Hello {

@@ -1,5 +1,8 @@
 //! `daudio`: the program the user and the agent run.
 
+mod dream;
+mod up;
+
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -30,6 +33,9 @@ enum Command {
     Status(Status_),
     /// Stop the running backend.
     Stop(Where),
+    /// Open the workbench window in Dreamer, starting the backend if it is
+    /// not running. Run again, it selects the open window.
+    Up(Up),
 }
 
 /// Which backend: there is one per projects repository.
@@ -66,6 +72,20 @@ struct Serve {
 }
 
 #[derive(Args)]
+struct Up {
+    #[command(flatten)]
+    place: Where,
+    /// The harness to run in the terminal pane, as a command line.
+    #[arg(
+        long,
+        env = "DAUDIO_HARNESS",
+        value_name = "COMMAND",
+        default_value = "claude"
+    )]
+    harness: String,
+}
+
+#[derive(Args)]
 struct Status_ {
     #[command(flatten)]
     place: Where,
@@ -85,6 +105,12 @@ fn main() -> ExitCode {
             Command::Serve(args) => serve(args).await,
             Command::Status(args) => status(args).await,
             Command::Stop(args) => stop(args).await,
+            Command::Up(args) => match args.place.projects() {
+                Ok(projects) => up::up(&projects, &args.harness)
+                    .await
+                    .map(|()| ExitCode::SUCCESS),
+                Err(error) => Err(error.into()),
+            },
         }
     });
     match result {

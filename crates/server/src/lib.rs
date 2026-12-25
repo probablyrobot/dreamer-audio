@@ -14,6 +14,7 @@ use std::fmt;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
 use daudio_core::{Event, ServerInfo};
@@ -89,6 +90,8 @@ pub(crate) struct Shared {
     pub events: broadcast::Sender<Event>,
     pub selected: Mutex<Option<String>>,
     pub stop: watch::Sender<bool>,
+    /// How many WebSocket connections are open.
+    pub connections: AtomicUsize,
 }
 
 impl Shared {
@@ -147,6 +150,7 @@ impl Server {
             events,
             selected: Mutex::new(None),
             stop,
+            connections: AtomicUsize::new(0),
         });
 
         files.write_info(&info)?;

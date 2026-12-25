@@ -1,9 +1,87 @@
 :root {
   color-scheme: light dark;
-  font: 14px/1.4 system-ui, sans-serif;
+  --ink: light-dark(#1d2126, #e4e7eb);
+  --faint: light-dark(#6a727c, #8d96a1);
+  --paper: light-dark(#fbfbfa, #16181b);
+  --line: light-dark(#dcdfe3, #2b3036);
+  --mark: light-dark(#0b6bcb, #6cb1ff);
+  font: 13px/1.45 system-ui, sans-serif;
 }
 
 body {
   margin: 0;
-  padding: 1rem;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+main {
+  padding: 0.75rem 0.9rem;
+}
+
+header {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.project {
+  margin: 0.15rem 0 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.project.none,
+.state {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.state:empty {
+  display: none;
+}
+
+.projects {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.projects button {
+  display: block;
+  width: 100%;
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.projects button:hover,
+.projects button:focus-visible {
+  background: color-mix(in srgb, var(--mark) 12%, transparent);
+  outline: none;
+}
+
+.projects button[aria-current="true"] {
+  border-left-color: var(--mark);
+  color: var(--mark);
+  font-weight: 600;
+}
+
+code {
+  font: 0.95em ui-monospace, monospace;
 }
