@@ -1,0 +1,5 @@
+* A high-gain, low-noise small-signal NPN in the range of a 2N5088.
+* Written for dreamer-audio's tests; it is no vendor's model.
+.model Q2N5088_CLASS NPN(IS=6.2f BF=720 NF=1 VAF=95 IKF=0.09 ISE=9f NE=1.6
++ BR=5 VAR=22 RB=150 RE=0.6 RC=1.4 CJE=5.2p VJE=0.72 MJE=0.34
++ CJC=3.1p VJC=0.58 MJC=0.33 TF=480p TR=45n XTB=1.5 KF=2e-16 AF=1)

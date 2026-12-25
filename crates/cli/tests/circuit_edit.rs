@@ -349,7 +349,7 @@ fn the_same_commands_work_on_disk_when_no_backend_runs() {
     assert_eq!(
         home.run(&["sim", "netlist", "--project", "booster"])
             .unwrap_err(),
-        "booster cannot be simulated:\n  Q1.model: the model 2N5088 of Q1 is not in the model library"
+        "booster cannot be simulated:\n  Q1.model: the model 2N5088 of Q1 is not in the model library; QN_SMALL is a generic model of its class, or import the part's own"
     );
     home.circuit("set Q1 model QN_SMALL --project booster")
         .unwrap();

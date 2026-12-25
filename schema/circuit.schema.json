@@ -102,7 +102,7 @@
           ]
         },
         "value": {
-          "description": "As written on a schematic: 4.7k, 4k7, 22n, 10uF, 1M; a potentiometer's with its taper, 500k log; a transformer's as primary and secondary impedance, 3.4k:8. m is milli and M is mega.",
+          "description": "As written on a schematic: 4.7k, 4k7, 22n, 10uF, 1M; a potentiometer's with its taper, 500k log; a transformer's as primary and secondary impedance, 3.4k:8, with the primary's inductance after them where it is known, 3.4k:8 40H. m is milli and M is mega.",
           "type": "string"
         },
         "model": {

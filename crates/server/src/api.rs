@@ -35,6 +35,9 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/circuit/redo", post(redo_circuit))
         .route("/api/circuit/summary", get(circuit_summary))
         .route("/api/sim/run", post(sim_run))
+        .route("/api/models", get(models_list))
+        .route("/api/models/import", post(models_import))
+        .route("/api/models/remove", post(models_remove))
         .route("/api/search", get(search))
         .route("/api/symbols", get(symbols))
         .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
@@ -296,10 +299,78 @@ async fn sim_run(
             ));
         }
     };
-    let report = analyses::run(&shared.runner, &directory, &project, &analysis)
+    let library = shared
+        .library()
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    let report = analyses::run(&shared.runner, &library, &directory, &project, &analysis)
         .await
         .map_err(|error| refused(&error))?;
     Ok(Json(json!(report)))
+}
+
+fn import_error(error: &crate::models::ImportError) -> Response {
+    use crate::models::ImportError;
+    let status = match error {
+        ImportError::Io(_) | ImportError::Sim(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        ImportError::Refused(_) | ImportError::Failed(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    refuse(status, error.code(), &error.to_string())
+}
+
+/// Every model there is: the app's and the ones brought in.
+async fn models_list(State(shared): State<Arc<Shared>>) -> Result<Json<Value>, Response> {
+    let database = shared.database.lock().expect("database lock");
+    let (library, notes) = crate::models::library(&database)
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    let models: Vec<crate::models::Listed> = library
+        .models()
+        .map(|model| crate::models::Listed::of(model, true))
+        .collect();
+    Ok(Json(json!({ "models": models, "notes": notes })))
+}
+
+/// Brings models in: each is run in the test circuit of its kind, and all
+/// are written or none.
+async fn models_import(
+    State(shared): State<Arc<Shared>>,
+    Json(import): Json<crate::models::Import>,
+) -> Result<Json<Value>, Response> {
+    let library = shared
+        .library()
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let (models, imported) = crate::models::prepare(&shared.runner, &library, &import, &today)
+        .await
+        .map_err(|error| import_error(&error))?;
+    shared
+        .database
+        .lock()
+        .expect("database lock")
+        .put_models(&models)
+        .map_err(|error| {
+            refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "database",
+                &error.to_string(),
+            )
+        })?;
+    Ok(Json(json!(imported)))
+}
+
+#[derive(Deserialize)]
+struct ModelName {
+    name: String,
+}
+
+/// Takes an imported model out; its text goes to the trash.
+async fn models_remove(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<ModelName>,
+) -> Result<Json<Value>, Response> {
+    let mut database = shared.database.lock().expect("database lock");
+    let removed = crate::models::remove(&mut database, shared.store.repository(), &body.name)
+        .map_err(|error| import_error(&error))?;
+    Ok(Json(json!({ "removed": removed })))
 }
 
 fn edit_error(error: &EditError) -> Response {

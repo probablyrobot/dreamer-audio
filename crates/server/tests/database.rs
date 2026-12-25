@@ -179,7 +179,7 @@ fn the_dump_is_text_and_the_same_for_the_same_rows() {
     let one = Database::open(&dir.path().join("one.sqlite")).unwrap();
     let empty = one.dump().unwrap();
     assert!(
-        empty.starts_with("-- dreamer-audio database, schema 1\n"),
+        empty.starts_with("-- dreamer-audio database, schema 2\n"),
         "{empty}"
     );
     assert!(empty.contains("CREATE TABLE indexed_project"), "{empty}");

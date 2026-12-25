@@ -138,10 +138,23 @@ pub fn parse_pot(text: &str) -> Option<(f64, Taper)> {
 /// Reads a transformer's value: primary and secondary impedance, as in
 /// `3.4k:8`.
 pub fn parse_ratio(text: &str) -> Option<(f64, f64)> {
-    let (primary, secondary) = text.split_once(':')?;
+    parse_transformer(text).map(|(primary, secondary, _)| (primary, secondary))
+}
+
+/// Reads a transformer's value: primary and secondary impedance and,
+/// where it is known, the primary's inductance: `3.4k:8`, `3.4k:8 40H`.
+pub fn parse_transformer(text: &str) -> Option<(f64, f64, Option<f64>)> {
+    let mut words = text.split_whitespace();
+    let (primary, secondary) = words.next()?.split_once(':')?;
+    let henries = match words.next() {
+        None => None,
+        Some(word) => Some(parse_quantity(word, Unit::Henry).filter(|henries| *henries > 0.0)?),
+    };
+    words.next().is_none().then_some(())?;
     Some((
         parse_quantity(primary, Unit::Ohm)?,
         parse_quantity(secondary, Unit::Ohm)?,
+        henries,
     ))
 }
 
@@ -202,5 +215,16 @@ mod tests {
         assert_eq!(parse_pot("1M log log"), None);
         assert_eq!(parse_ratio("3.4k:8"), Some((3400.0, 8.0)));
         assert_eq!(parse_ratio("3.4k"), None);
+        assert_eq!(parse_transformer("3.4k:8"), Some((3400.0, 8.0, None)));
+        assert_eq!(
+            parse_transformer("3.4k:8 40H"),
+            Some((3400.0, 8.0, Some(40.0)))
+        );
+        assert_eq!(
+            parse_transformer("10k:10k 2.5"),
+            Some((1e4, 1e4, Some(2.5)))
+        );
+        assert_eq!(parse_transformer("3.4k:8 40H more"), None);
+        assert_eq!(parse_transformer("3.4k:8 0H"), None);
     }
 }

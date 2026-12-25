@@ -29,6 +29,9 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | see the analyses there are, and the controls they can hold or sweep | `sim_list` | `daudio sim list` |
 | simulate: run an analysis and read what it found | `sim_run` | `daudio sim run NAME`, or `--settings JSON` |
 | keep an analysis to run by name again, or take one out | `sim_set`, `sim_remove` | `daudio sim set JSON`, `daudio sim remove NAME` |
+| see the device models a component can name, or one of them | `models_list`, `models_show` | `daudio models list [--for KIND]`, `daudio models show NAME` |
+| bring in a part's own model, or make one of a measured JFET | `models_import`, `models_jfet` | `daudio models import FILE --trust ...`, `daudio models jfet NAME --vp V --idss I` |
+| take an imported model out | `models_remove` | `daudio models remove NAME` |
 | list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
 | take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |

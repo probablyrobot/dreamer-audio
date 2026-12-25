@@ -105,7 +105,7 @@ daudio circuit add R3 resistor 10k 1=vcc 2=out --stage gain
 daudio circuit connect out R3.2 C2.1
 daudio circuit set R3 value 22k
 daudio circuit control RV1 0.7
-daudio circuit replace Q1 jfet_n c=d b=g e=s --model J201
+daudio circuit replace Q1 jfet_n c=d b=g e=s --model JN_LOW
 daudio circuit apply changes.json        # several as one: all of them or none
 daudio circuit undo                      # and redo, for as long as the backend runs
 ```
@@ -141,11 +141,22 @@ daudio sim netlist --hash     # the name its runs are kept under
 
 `daudio-core` turns a circuit into a SPICE netlist (`crates/core/src/netlist.rs`): the models it uses, each once, from the model library; a source for each supply port; the input's source behind its impedance; the output's load; then the components. The ground net is node `0` and every other net keeps its name. The same circuit gives the same text byte for byte, wherever its parts are drawn, so a run can be kept under the netlist's hash.
 
-A potentiometer is two resistors set by its control's rotation and its taper (a logarithmic track has a tenth of its resistance at half way). A switch is a contact of 10 mΩ or 1 GΩ. A transformer whose value is only its impedances gets a primary inductance that puts its low corner at 17 Hz, winding resistance, and coupling of 0.9995. A loudspeaker is a voice coil and one resonance. A probe of a current reads a source of no voltage in series with the part.
+A potentiometer is two resistors set by its control's rotation and its taper (a logarithmic track has a tenth of its resistance at half way). A switch is a contact of 10 mΩ or 1 GΩ. A transformer has winding resistance and a coupling of 0.9995; one whose value is only its impedances (`3.4k:8`, not `3.4k:8 40H`) gets a primary inductance that puts its low corner at 17 Hz. A loudspeaker is a voice coil and one resonance. A probe of a current reads a source of no voltage in series with the part.
 
 A circuit that cannot be simulated is refused with the part or net it is about: what `daudio circuit check` finds, a model the library does not have or of the wrong sort, a net that no direct current can reach the ground from.
 
-The models that come with the app are `crates/core/models/generic.lib`. The netlists of the reference circuits are stored in `fixtures/circuits/netlists/`, and with ngspice installed a test holds each to the operating point of the netlist it was written from (`fixtures/spice/`).
+The netlists of the reference circuits are stored in `fixtures/circuits/netlists/`, and with ngspice installed a test holds each to the operating point of the netlist it was written from (`fixtures/spice/`).
+
+## Models
+
+```sh
+daudio models list --for opamp        # the generic models that come with the app, and the imported ones
+daudio models show 2N5088             # a part is not a model: says which generic model is of its class
+daudio models import tl072.lib --for opamp --pins "out - + v- v+" --trust vendor --source https://...
+daudio models jfet J201_A --vp -0.62 --idss 0.31m   # the JFET on the bench, from two readings
+```
+
+The models that come with the app (`crates/core/models/generic.lib`) are generic: typical of a class of parts, written for this repository, and no vendor's. A part's own model is imported into the projects repository's database with its source, its license, the day and how far to trust it (`vendor`, `measured` or `generic`), and never into the app. A subcircuit whose pins are in another order than the symbol's is given a pin map. Before a model is kept it is run in a small circuit of its kind, and one that does not do what its kind does is refused. `docs/models.md` has the list, the test circuits and the rest.
 
 ## Running ngspice
 
@@ -182,7 +193,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_set`, `sim_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 

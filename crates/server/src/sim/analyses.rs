@@ -439,6 +439,7 @@ fn ordinal(order: usize) -> String {
 /// What every run of one analysis shares.
 struct Bench<'a> {
     runner: &'a Runner,
+    library: &'a Library,
     project: &'a ProjectPath,
     directory: &'a Path,
     analysis: &'a Analysis,
@@ -457,7 +458,7 @@ impl Bench<'_> {
     }
 
     fn netlist(&self, circuit: &Circuit, options: Options<'_>) -> Result<Netlist, RunError> {
-        netlist(circuit, Library::generic(), options).map_err(|problems| {
+        netlist(circuit, self.library, options).map_err(|problems| {
             RunError::Circuit(problems.iter().map(ToString::to_string).collect())
         })
     }
@@ -1729,9 +1730,26 @@ fn no_results() -> RunError {
     RunError::Io("ngspice's results do not hold what was asked of it".to_owned())
 }
 
-/// Runs an analysis on the circuit of the project in `directory`.
+/// Runs an analysis on the circuit of the project in `directory`, with
+/// the models of `library`.
 pub async fn run(
     runner: &Runner,
+    library: &Library,
+    directory: &Path,
+    project: &ProjectPath,
+    analysis: &Analysis,
+) -> Result<Report, RunError> {
+    let (_, circuit) = circuits::read(&directory.join(CIRCUIT_FILE))
+        .map_err(|error| RunError::Io(format!("the circuit cannot be read: {error}")))?;
+    run_on(runner, library, circuit, directory, project, analysis).await
+}
+
+/// Runs an analysis on a circuit. `directory` is where the files its
+/// settings name are looked for.
+pub async fn run_on(
+    runner: &Runner,
+    library: &Library,
+    mut circuit: Circuit,
     directory: &Path,
     project: &ProjectPath,
     analysis: &Analysis,
@@ -1740,8 +1758,6 @@ pub async fn run(
     if !problems.is_empty() {
         return Err(RunError::Settings(problems));
     }
-    let (_, mut circuit) = circuits::read(&directory.join(CIRCUIT_FILE))
-        .map_err(|error| RunError::Io(format!("the circuit cannot be read: {error}")))?;
     let found = circuit.problems();
     if !found.is_empty() {
         return Err(RunError::Circuit(
@@ -1755,6 +1771,7 @@ pub async fn run(
     let limit = amount("limit", analysis.limit.as_ref(), Unit::Second, 60.0).map_err(settings)?;
     let bench = Bench {
         runner,
+        library,
         project,
         directory,
         analysis,

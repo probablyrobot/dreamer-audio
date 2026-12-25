@@ -52,7 +52,14 @@ impl Bench {
 
     async fn run(&self, settings: &str) -> Result<Report, RunError> {
         let analysis: Analysis = serde_json::from_str(settings).unwrap();
-        run(&self.runner, self.path(), &self.project, &analysis).await
+        run(
+            &self.runner,
+            daudio_core::models::Library::generic(),
+            self.path(),
+            &self.project,
+            &analysis,
+        )
+        .await
     }
 }
 

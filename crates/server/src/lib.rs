@@ -11,6 +11,7 @@ pub mod client;
 pub mod db;
 pub mod git;
 mod guard;
+pub mod models;
 pub mod projects;
 pub mod render;
 pub mod runtime;
@@ -118,6 +119,12 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// The models there are now: the app's and the ones brought in.
+    pub fn library(&self) -> Result<daudio_core::models::Library, String> {
+        let database = self.database.lock().expect("database lock");
+        Ok(models::library(&database)?.0)
+    }
+
     /// Sends an event to every connection. Nobody listening is not an error.
     pub fn emit(&self, event: Event) {
         let _ = self.events.send(event);

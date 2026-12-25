@@ -62,7 +62,7 @@ A project's `circuit.json` is the whole truth about its circuit: enough to draw 
 | `capacitor` | `1` `2` | capacitance, 0.1 pF to 10 F |
 | `capacitor_polarized` | `+` `-` | capacitance |
 | `inductor` | `1` `2` | inductance, 1 nH to 10 kH |
-| `transformer` | `p1` `p2` `s1` `s2`, and optionally the centre taps `pct` `sct` | primary and secondary impedance: `3.4k:8` |
+| `transformer` | `p1` `p2` `s1` `s2`, and optionally the centre taps `pct` `sct` | primary and secondary impedance, then the primary's inductance where it is known: `3.4k:8`, `3.4k:8 40H` |
 | `diode`, `led`, `zener` | `a` `k` | |
 | `npn`, `pnp` | `c` `b` `e` | |
 | `jfet_n`, `jfet_p`, `mosfet_n`, `mosfet_p` | `d` `g` `s` | |

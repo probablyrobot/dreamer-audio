@@ -1,39 +1,58 @@
-* Generic device models for the reference circuits.
+* Generic device models: the ones that come with dreamer-audio.
 *
 * These are parameter sets written for this repository, in the range of the
 * named part families. They are not vendor models and make no claim to match
-* a datasheet; they exist so the reference circuits load a simulator the way
-* real ones do. Sources for the equations are in ../README.md.
+* a datasheet: each is typical of its class and no one part's. A real part's
+* own model is imported into a projects repository (`daudio models import`)
+* and is not kept here. Sources for the equations are in
+* fixtures/spice/README.md.
+*
+* A line that starts `*>` says what is known of the model that follows it:
+* the kinds of component it is `for`, `what` it is, the parts it is `like`,
+* and its `source` or a `note` where there is one. All of them are generic
+* and, unless a source is named, written for this repository (Apache-2.0).
 
 * --- Diodes -----------------------------------------------------------------
 * Small-signal silicon switching diode (1N914 / 1N4148 family).
+*> for: diode; what: small-signal silicon switching diode; like: 1N914, 1N4148
 .model D_SIGNAL D(IS=2.5n N=1.75 RS=0.6 BV=100 IBV=100u CJO=4p M=0.33 VJ=0.5 TT=6n)
 * 1 A rectifier (1N4007 family).
+*> for: diode; what: 1 A silicon rectifier; like: 1N4001, 1N4004, 1N4007
 .model D_RECT D(IS=7n N=1.8 RS=0.04 BV=1000 IBV=5u CJO=20p M=0.4 VJ=0.6 TT=4u)
 * Red LED.
+*> for: led; what: red LED, about 1.8 V at 10 mA; like: LED_RED
 .model D_LED D(IS=1e-18 N=1.9 RS=2.5 BV=5 IBV=10u CJO=20p)
 * Ideal-ish clamp used inside the macro-models.
+*> for: diode; what: a near-ideal clamp, used inside the op-amp models
 .model D_CLAMP D(IS=1n N=1 RS=1 CJO=1p)
 
 * --- Bipolar transistors ----------------------------------------------------
 * Small-signal, high gain, low noise (BC550C / 2N5088, BC560C / 2N5087 families).
+*> what: small-signal NPN, high gain, low noise; like: 2N5088, 2N5089, BC549C, BC550C, MPSA18
 .model QN_SMALL NPN(IS=20f BF=450 NF=1 VAF=100 IKF=0.1 ISE=50f NE=1.5 BR=6 VAR=30
 + RB=120 RE=0.5 RC=1 CJE=11p VJE=0.7 MJE=0.33 CJC=4p VJC=0.55 MJC=0.33 TF=450p TR=50n XTB=1.5)
+*> what: small-signal PNP, high gain, low noise; like: 2N5087, BC559C, BC560C
 .model QP_SMALL PNP(IS=25f BF=380 NF=1 VAF=70 IKF=0.1 ISE=60f NE=1.5 BR=6 VAR=25
 + RB=150 RE=0.5 RC=1.2 CJE=13p VJE=0.7 MJE=0.33 CJC=6p VJC=0.55 MJC=0.33 TF=550p TR=60n XTB=1.5)
 * High-voltage small-signal (2N5551 / 2N5401, KSC1845 / KSA992 families).
+*> what: high-voltage small-signal NPN; like: 2N5551, KSC1845, MPSA42
 .model QN_HV NPN(IS=10f BF=160 NF=1 VAF=260 IKF=0.3 ISE=20f NE=1.5 BR=4 VAR=40
 + RB=60 RE=0.3 RC=1.5 CJE=18p VJE=0.7 MJE=0.33 CJC=3.5p VJC=0.6 MJC=0.33 TF=650p TR=100n XTB=1.5)
+*> what: high-voltage small-signal PNP; like: 2N5401, KSA992, MPSA92
 .model QP_HV PNP(IS=12f BF=140 NF=1 VAF=180 IKF=0.3 ISE=25f NE=1.5 BR=4 VAR=35
 + RB=70 RE=0.3 RC=1.8 CJE=20p VJE=0.7 MJE=0.33 CJC=5p VJC=0.6 MJC=0.33 TF=750p TR=120n XTB=1.5)
 * Drivers, 8 A / 250 V (MJE15032 / MJE15033 families).
+*> what: NPN driver, 8 A and 250 V; like: MJE15032, MJE340
 .model QN_DRIVER NPN(IS=1p BF=150 NF=1 VAF=250 IKF=4 ISE=5p NE=1.6 BR=5 VAR=40
 + RB=5 RE=0.05 RC=0.08 CJE=900p VJE=0.7 MJE=0.35 CJC=120p VJC=0.6 MJC=0.4 TF=4n TR=400n XTB=1.6)
+*> what: PNP driver, 8 A and 250 V; like: MJE15033, MJE350
 .model QP_DRIVER PNP(IS=1.2p BF=140 NF=1 VAF=200 IKF=4 ISE=6p NE=1.6 BR=5 VAR=35
 + RB=5 RE=0.05 RC=0.09 CJE=1n VJE=0.7 MJE=0.35 CJC=200p VJC=0.6 MJC=0.4 TF=5n TR=450n XTB=1.6)
 * Outputs, 15 A / 260 V (MJL3281A / MJL1302A families).
+*> what: NPN power output transistor, 15 A and 260 V; like: MJL3281A, MJL21194, 2SC5200
 .model QN_POWER NPN(IS=6p BF=120 NF=1 VAF=300 IKF=18 ISE=30p NE=1.6 BR=4 VAR=40
 + RB=3 RE=0.012 RC=0.03 CJE=9n VJE=0.7 MJE=0.35 CJC=600p VJC=0.6 MJC=0.42 TF=5n TR=600n XTB=1.6)
+*> what: PNP power output transistor, 15 A and 260 V; like: MJL1302A, MJL21193, 2SA1943
 .model QP_POWER PNP(IS=7p BF=110 NF=1 VAF=250 IKF=18 ISE=35p NE=1.6 BR=4 VAR=35
 + RB=3 RE=0.012 RC=0.035 CJE=10n VJE=0.7 MJE=0.35 CJC=1n VJC=0.6 MJC=0.42 TF=6n TR=650n XTB=1.6)
 
@@ -42,6 +61,7 @@
 * 100 dB open-loop gain, 3 MHz gain-bandwidth, output that stops about
 * 1.3 V short of each rail, 60 ohm output resistance.
 * Pins: non-inverting input, inverting input, V+, V-, output.
+*> for: opamp; what: audio op-amp, one half of a dual: 100 dB gain, 3 MHz, output to within 1.3 V of each supply; like: JRC4558, RC4558, NJM4558; note: one pole and no slew limit, no noise of its own, and it takes no current from its supplies
 .subckt OPAMP_AUDIO inp inn vp vn out
 Rid inp inn 5Meg
 Cid inp inn 2p
@@ -60,6 +80,7 @@ Ro xo out 60
 * --- Vacuum tubes -----------------------------------------------------------
 * Norman Koren's triode and pentode equations, with his parameter sets.
 * Pins: plate, grid, cathode (triode); plate, screen, grid, cathode (pentode).
+*> for: triode; what: high-mu twin triode, one half; like: 12AX7, ECC83, 7025; source: equations and parameters of Norman Koren, "Improved vacuum tube models for SPICE simulations", Glass Audio 8(5), 1996
 .subckt TRIODE_12AX7 p g k
 .param mu=100 ex=1.4 kg1=1060 kp=600 kvb=300
 Be1 e1 0 V=V(p,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(p,k)*V(p,k)))))
@@ -73,6 +94,7 @@ Rgi g gi 2k
 Dgi gi k D_GRID
 .ends TRIODE_12AX7
 
+*> for: pentode; what: power pentode, 25 W; like: EL34, 6CA7; source: equations and parameters of Norman Koren, "Improved vacuum tube models for SPICE simulations", Glass Audio 8(5), 1996
 .subckt PENTODE_EL34 p g2 g k
 .param mu=11 ex=1.35 kg1=650 kp=60 kvb=24 kg2=4200
 Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))
@@ -88,8 +110,151 @@ Dgi gi k D_GRID
 .ends PENTODE_EL34
 
 * Grid conduction when the grid goes positive of the cathode.
+*> for: diode; what: a tube's grid drawing current when it goes positive, used inside the tube models
 .model D_GRID D(IS=1n RS=1 CJO=10p TT=1n)
 
 * --- Zener diodes -----------------------------------------------------------
+*> for: zener; what: 12 V zener diode; like: 1N4742A, BZX79-C12, BZX55C12
 .model D_Z12 D(IS=1n N=1.2 RS=4 BV=12 IBV=5m CJO=60p)
+*> for: zener; what: 5.1 V zener diode; like: 1N4733A, BZX79-C5V1, BZX55C5V1
 .model D_Z5 D(IS=1n N=1.2 RS=6 BV=5.1 IBV=5m CJO=120p)
+*> for: zener; what: 3.3 V zener diode; like: 1N4728A, BZX79-C3V3, BZX55C3V3
+.model D_Z3 D(IS=1n N=1.2 RS=10 BV=3.3 IBV=5m CJO=200p)
+*> for: zener; what: 9.1 V zener diode; like: 1N4739A, BZX79-C9V1, BZX55C9V1
+.model D_Z9 D(IS=1n N=1.2 RS=5 BV=9.1 IBV=5m CJO=80p)
+
+* --- More diodes ------------------------------------------------------------
+*> for: diode; what: ideal diode: conducts with next to no drop, for working a circuit out before choosing a part
+.model D_IDEAL D(IS=1n N=0.05 RS=1m)
+*> for: diode; what: germanium point-contact diode, a soft knee near 0.3 V; like: 1N34A, 1N60, OA91
+.model D_GE D(IS=200n N=1.3 RS=7 EG=0.67 XTI=2 BV=60 IBV=15u CJO=0.8p M=0.3 VJ=0.2 TT=10n)
+*> for: diode; what: small-signal Schottky diode, about 0.3 V; like: BAT41, BAT46, BAT85
+.model D_SCHOTTKY D(IS=100n N=1.05 RS=1.5 EG=0.69 XTI=2 BV=40 IBV=10u CJO=10p M=0.4 VJ=0.3)
+*> for: led; what: green LED, about 2.1 V at 10 mA; like: LED_GREEN, LED_YELLOW
+.model D_LED_GREEN D(IS=1e-18 N=2.2 RS=3 BV=5 IBV=10u CJO=20p)
+*> for: led; what: blue or white LED, about 3 V at 10 mA; like: LED_BLUE, LED_WHITE
+.model D_LED_BLUE D(IS=1e-18 N=3.2 RS=6 BV=5 IBV=10u CJO=30p)
+
+* --- More bipolar transistors -----------------------------------------------
+*> what: general-purpose small-signal NPN; like: 2N3904, 2N2222, BC547B, BC548B
+.model QN_GP NPN(IS=10f BF=200 NF=1 VAF=80 IKF=0.2 ISE=30f NE=1.5 BR=5 VAR=20
++ RB=50 RE=0.4 RC=1 CJE=8p VJE=0.7 MJE=0.33 CJC=4p VJC=0.55 MJC=0.33 TF=400p TR=60n XTB=1.5)
+*> what: general-purpose small-signal PNP; like: 2N3906, 2N2907, BC557B, BC558B
+.model QP_GP PNP(IS=12f BF=180 NF=1 VAF=50 IKF=0.2 ISE=35f NE=1.5 BR=5 VAR=18
++ RB=60 RE=0.4 RC=1.2 CJE=9p VJE=0.7 MJE=0.33 CJC=6p VJC=0.55 MJC=0.33 TF=500p TR=70n XTB=1.5)
+*> what: germanium PNP of the kind in early fuzz pedals: low gain, leaky, slow; like: AC128, NKT275, OC75; note: germanium transistors differ widely from part to part and with temperature, and this is only in their range
+.model QP_GE PNP(IS=1u BF=85 NF=1 VAF=40 IKF=0.3 ISE=50n NE=1.5 BR=8 VAR=15 EG=0.67 XTI=2
++ RB=40 RE=0.3 RC=0.6 CJE=120p VJE=0.3 MJE=0.4 CJC=70p VJC=0.3 MJC=0.4 TF=0.3u TR=2u XTB=1.5)
+
+* --- JFETs ------------------------------------------------------------------
+* A JFET's pinch-off voltage and saturation current differ widely from part
+* to part of one type. These are in the middle of their types. For a part on
+* the bench, measure it and make a model of it: `daudio models jfet`.
+*> what: N-channel JFET, low pinch-off: about -0.8 V and 0.6 mA; like: J201, 2N5484
+.model JN_LOW NJF(VTO=-0.8 BETA=0.94m LAMBDA=4m RD=20 RS=20 CGS=4p CGD=3p IS=1p KF=1e-18)
+*> what: N-channel JFET, middling pinch-off: about -1.5 V and 3 mA; like: 2N5457, J113, BF245A
+.model JN_MID NJF(VTO=-1.5 BETA=1.33m LAMBDA=5m RD=15 RS=15 CGS=5p CGD=3p IS=1p KF=1e-18)
+*> what: N-channel JFET, deep pinch-off: about -3 V and 8 mA; like: 2N5458, MPF102, 2N3819
+.model JN_HIGH NJF(VTO=-3 BETA=0.89m LAMBDA=6m RD=12 RS=12 CGS=5p CGD=3p IS=1p KF=1e-18)
+*> what: P-channel JFET, about 2 V and 4 mA; like: 2N5460, J175, 2N3820
+.model JP_MID PJF(VTO=-2 BETA=1m LAMBDA=6m RD=25 RS=25 CGS=6p CGD=4p IS=1p KF=1e-18)
+
+* --- MOSFETs ----------------------------------------------------------------
+*> what: small N-channel MOSFET, threshold about 2 V; like: 2N7000, BS170
+.model MN_SMALL NMOS(LEVEL=1 VTO=2.1 KP=0.25 LAMBDA=0.02 RD=1 RS=0.5 CGSO=2e-7 CGDO=5e-8 CBD=30p IS=1e-14)
+*> what: small P-channel MOSFET, threshold about -2 V; like: BS250, ZVP2106A
+.model MP_SMALL PMOS(LEVEL=1 VTO=-2.1 KP=0.12 LAMBDA=0.02 RD=2 RS=1 CGSO=2e-7 CGDO=5e-8 CBD=40p IS=1e-14)
+*> what: N-channel power MOSFET, 100 V; like: IRF510, IRF530
+.model MN_POWER NMOS(LEVEL=1 VTO=3.5 KP=3 LAMBDA=0.01 RD=0.3 RS=0.05 CGSO=6e-6 CGDO=1e-6 CBD=200p IS=1e-13)
+*> what: P-channel power MOSFET, 100 V; like: IRF9510, IRF9530
+.model MP_POWER PMOS(LEVEL=1 VTO=-3.5 KP=2 LAMBDA=0.01 RD=0.6 RS=0.1 CGSO=6e-6 CGDO=1e-6 CBD=250p IS=1e-13)
+
+* --- More op-amps -----------------------------------------------------------
+* As OPAMP_AUDIO, with an input stage that runs out of current, so that the
+* output cannot move faster than the part's slew rate.
+* Pins: non-inverting input, inverting input, V+, V-, output.
+*> for: opamp; what: JFET-input audio op-amp, one half of a dual: 3 MHz, 13 V/us, next to no input current; like: TL071, TL072, TL074, LF353; note: one pole, no noise of its own, and it takes no current from its supplies
+.subckt OPAMP_JFET inp inn vp vn out
+Rid inp inn 1T
+Cid inp inn 3p
+Bmid mid 0 V=(V(vp)+V(vn))/2
+Bg1 mid x I=689u*tanh(1.45*V(inp,inn))
+Rp x mid 200Meg
+Cp x mid 53p
+Vhi vp chi 2.1
+Dhi x chi D_CLAMP
+Vlo clo vn 2.1
+Dlo clo x D_CLAMP
+E1 xo 0 x 0 1
+Ro xo out 100
+.ends OPAMP_JFET
+
+*> for: opamp; what: low-noise bipolar audio op-amp, one half of a dual: 10 MHz, 9 V/us, drives 600 ohms; like: NE5532, NE5534, LM833; note: one pole, no noise of its own, no input current, and it takes no current from its supplies
+.subckt OPAMP_LOWNOISE inp inn vp vn out
+Rid inp inn 300k
+Cid inp inn 5p
+Bmid mid 0 V=(V(vp)+V(vn))/2
+Bg1 mid x I=144u*tanh(6.94*V(inp,inn))
+Rp x mid 100Meg
+Cp x mid 16p
+Vhi vp chi 2.6
+Dhi x chi D_CLAMP
+Vlo clo vn 2.6
+Dlo clo x D_CLAMP
+E1 xo 0 x 0 1
+Ro xo out 30
+.ends OPAMP_LOWNOISE
+
+* --- More tubes -------------------------------------------------------------
+* Koren's equations, as above, with parameters in the range published for
+* each type, checked here against the type's usual operating point.
+*> for: triode; what: medium-mu twin triode, one half; like: 12AU7, ECC82, 5814
+.subckt TRIODE_12AU7 p g k
+.param mu=21.5 ex=1.3 kg1=1180 kp=84 kvb=300
+Be1 e1 0 V=V(p,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(p,k)*V(p,k)))))
+Re1 e1 0 1G
+Bg1 p k I=2*uramp(V(e1))**ex/kg1
+Rpk p k 1G
+Cgk g k 1.6p
+Cgp g p 1.5p
+Cpk p k 0.5p
+Rgi g gi 2k
+Dgi gi k D_GRID
+.ends TRIODE_12AU7
+
+*> for: triode; what: high-transconductance twin triode, one half; like: 12AT7, ECC81, 6201
+.subckt TRIODE_12AT7 p g k
+.param mu=60 ex=1.35 kg1=460 kp=300 kvb=300
+Be1 e1 0 V=V(p,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(p,k)*V(p,k)))))
+Re1 e1 0 1G
+Bg1 p k I=2*uramp(V(e1))**ex/kg1
+Rpk p k 1G
+Cgk g k 2.2p
+Cgp g p 1.5p
+Cpk p k 0.5p
+Rgi g gi 2k
+Dgi gi k D_GRID
+.ends TRIODE_12AT7
+
+*> for: pentode; what: beam power tetrode, 30 W; like: 6L6GC, 5881, KT66
+.subckt PENTODE_6L6 p g2 g k
+.param mu=8.7 ex=1.35 kg1=1460 kp=48 kvb=12 kg2=4500
+Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))
+Re1 e1 0 1G
+Bg1 p k I=2*uramp(V(e1))**ex/kg1*atan(V(p,k)/kvb)
+Bg2 g2 k I=uramp(V(g2,k)/mu+V(g,k))**ex/kg2
+Rpk p k 1G
+Cgk g k 10p
+Cgp g p 0.6p
+Cpk p k 6.5p
+Rgi g gi 1k
+Dgi gi k D_GRID
+.ends PENTODE_6L6
+
+*> for: rectifier_tube; what: full-wave rectifier tube: each plate a diode that drops some 17 V at its full current; like: GZ34, 5AR4
+.subckt RECT_GZ34 p1 p2 k
+D1 p1 k D_GZ34
+D2 p2 k D_GZ34
+.ends RECT_GZ34
+*> for: diode; what: one plate of a GZ34, used inside its model
+.model D_GZ34 D(IS=2m N=22 RS=65 BV=1500 IBV=1u CJO=4p)

@@ -10,7 +10,7 @@ use std::f64::consts::TAU;
 
 use crate::circuit::{
     Circuit, Component, ControlKind, Problem, Setting, Taper, Unit, kind_named, parse_pot,
-    parse_quantity, parse_ratio, split_reference,
+    parse_quantity, parse_transformer, split_reference,
 };
 use crate::models::{Library, ModelKind};
 
@@ -222,7 +222,7 @@ pub fn load_impedance(load: &crate::circuit::Termination, frequency: f64) -> Opt
 
 /// A number as SPICE reads it, to nine digits: the same on every
 /// computer, whatever its arithmetic does with the last ones.
-fn num(value: f64) -> String {
+pub fn num(value: f64) -> String {
     let written = format!("{value:.8e}");
     match written.split_once('e') {
         Some((digits, power)) if digits.contains('.') => {
@@ -525,15 +525,31 @@ impl<'a> Writer<'a> {
             return None;
         };
         let Some(model) = self.library.get(name) else {
-            self.refuse(
-                format!("{reference}.model"),
-                format!("the model {name} of {reference} is not in the model library"),
-            );
+            let mut message =
+                format!("the model {name} of {reference} is not in the model library");
+            // A part the library has a generic model of the class of.
+            let like: Vec<&str> = self
+                .library
+                .like(name)
+                .into_iter()
+                .filter(|model| model.about.kinds.contains(&component.kind))
+                .map(|model| model.name.as_str())
+                .collect();
+            if !like.is_empty() {
+                message.push_str(&format!(
+                    "; {} is a generic model of its class, or import the part's own",
+                    like.join(" or ")
+                ));
+            }
+            self.refuse(format!("{reference}.model"), message);
             return None;
         };
-        let fits = match &model.kind {
-            ModelKind::Device(kind) => device.contains(&kind.as_str()),
-            ModelKind::Subcircuit(has) => has.len() == pins,
+        let fits = match (&model.kind, &model.pins) {
+            (ModelKind::Device(kind), _) => device.contains(&kind.as_str()),
+            (ModelKind::Subcircuit(has), None) => has.len() == pins,
+            (ModelKind::Subcircuit(has), Some(map)) => {
+                crate::models::check_pins(&component.kind, has.len(), map).is_ok()
+            }
         };
         if !fits {
             let is = match &model.kind {
@@ -638,6 +654,11 @@ impl<'a> Writer<'a> {
                 }
                 writer.map.pins.insert(reference.to_owned(), read);
             }
+            if subcircuit && let Some(model) = writer.library.get(model) {
+                // In the model's order, where it is not ours.
+                let ours: Vec<&str> = listed.iter().copied().chain(["v+", "v-", "out"]).collect();
+                nodes = model.nodes(&ours[..nodes.len().min(ours.len())], &nodes);
+            }
             if letter == 'M' {
                 // The body is on the source.
                 nodes.push(nodes[2].clone());
@@ -735,10 +756,12 @@ impl<'a> Writer<'a> {
     fn transformer(&mut self, component: &'a Component, nodes: &[String]) {
         let reference = component.reference.as_str();
         let origin = Origin::Component(reference.to_owned());
-        let Some((primary, secondary)) = component.value.as_deref().and_then(parse_ratio) else {
+        let Some((primary, secondary, known)) =
+            component.value.as_deref().and_then(parse_transformer)
+        else {
             return;
         };
-        let henries = primary / (TAU * TRANSFORMER_CORNER);
+        let henries = known.unwrap_or(primary / (TAU * TRANSFORMER_CORNER));
         let tap = |pin: &str| match component.pins.get(pin) {
             Some(Some(net)) => Some(self.node(net)),
             _ => None,

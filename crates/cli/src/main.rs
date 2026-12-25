@@ -4,6 +4,7 @@ mod circuit;
 mod doctor;
 mod dream;
 mod mcp;
+mod models;
 mod projects;
 mod settings;
 mod sim;
@@ -88,6 +89,17 @@ enum Command {
         target: circuit::Target,
         #[command(subcommand)]
         command: sim::SimCommand,
+    },
+    /// The device models circuits are simulated with: the generic ones
+    /// that come with the app, and importing a part's own.
+    Models {
+        #[command(flatten)]
+        place: Where,
+        /// Print the answer as JSON.
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        command: models::ModelsCommand,
     },
     /// Say what is missing on this machine, each with the command that
     /// fixes it. Exits 1 when something needed is missing.
@@ -190,6 +202,11 @@ fn main() -> ExitCode {
                 target,
                 command,
             } => sim::run(command, target, place.projects()).await,
+            Command::Models {
+                place,
+                json,
+                command,
+            } => models::run(command, place.projects(), json).await,
             Command::Mcp { place } => {
                 // Started in a projects repository, it serves that one.
                 let here = match &place.projects {

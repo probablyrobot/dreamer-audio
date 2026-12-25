@@ -1,0 +1,470 @@
+//! `daudio models`: the models are listed and shown without a backend,
+//! and brought in, used and taken out with one, from the command line and
+//! through the tools. Everything is in a temporary home.
+//!
+//! Bringing a model in runs it, which needs ngspice: that part is skipped
+//! with a note where there is none, except under
+//! `DAUDIO_SIM_TESTS=required`.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct Home {
+    dir: TempDir,
+    /// The ngspice to run, if not the computer's.
+    ngspice: Option<PathBuf>,
+}
+
+impl Home {
+    /// A projects repository with one project, holding a reference
+    /// circuit.
+    fn with(circuit: &str) -> Self {
+        let home = Self {
+            dir: TempDir::new().unwrap(),
+            ngspice: None,
+        };
+        home.run(&["projects", "init"]).unwrap();
+        home.run(&["projects", "new", circuit]).unwrap();
+        let fixture = format!(
+            "{}/../../fixtures/circuits/{circuit}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        fs::copy(fixture, home.project(circuit).join("circuit.json")).unwrap();
+        home
+    }
+
+    fn project(&self, name: &str) -> PathBuf {
+        self.dir
+            .path()
+            .join("Devel/dreamer-audio-projects/projects")
+            .join(name)
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_daudio"));
+        command
+            .env("HOME", self.dir.path())
+            .env("DAUDIO_CONFIG_DIR", self.dir.path().join("config"))
+            .env("DAUDIO_RUNTIME_DIR", self.dir.path().join("run"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("DAUDIO_PROJECTS")
+            .env_remove("DAUDIO_NGSPICE")
+            .env_remove("XDG_CONFIG_HOME");
+        if let Some(ngspice) = &self.ngspice {
+            command.env("DAUDIO_NGSPICE", ngspice);
+        }
+        command
+    }
+
+    fn run(&self, arguments: &[&str]) -> Result<String, String> {
+        let output = self.command().args(arguments).output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+        if output.status.success() {
+            Ok(text(&output.stdout))
+        } else {
+            Err(text(&output.stderr))
+        }
+    }
+
+    /// Runs `check` with a backend running, and stops it whatever happens.
+    fn with_backend(&self, check: impl FnOnce()) {
+        let mut serve = self
+            .command()
+            .arg("serve")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let ready = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.run(&["status"]).is_ok()
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert!(ready, "the backend did not start");
+            check();
+        }));
+        let _ = self.run(&["stop"]);
+        serve.wait().unwrap();
+        result.unwrap();
+    }
+
+    /// Calls tools of `daudio mcp`, one after the other: what each said,
+    /// or what it said when it failed.
+    fn tools(&self, calls: &[(&str, Value)]) -> Vec<Result<String, String>> {
+        let mut child = self
+            .command()
+            .arg("mcp")
+            .current_dir(self.dir.path().join("Devel/dreamer-audio-projects"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut request = |id: usize, method: &str, params: Value| -> Value {
+            writeln!(
+                stdin,
+                "{}",
+                json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+            )
+            .unwrap();
+            stdin.flush().unwrap();
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line}"))
+        };
+        request(
+            0,
+            "initialize",
+            json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0" } }),
+        );
+        let answers = calls
+            .iter()
+            .enumerate()
+            .map(|(id, (name, arguments))| {
+                let answer = request(
+                    id + 1,
+                    "tools/call",
+                    json!({ "name": name, "arguments": arguments }),
+                );
+                let result = &answer["result"];
+                let text = result["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{answer}"))
+                    .to_owned();
+                if result["isError"] == true {
+                    Err(text)
+                } else {
+                    Ok(text)
+                }
+            })
+            .collect();
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        answers
+    }
+}
+
+/// What a tool said, either way, to compare with text.
+fn both(said: &Result<String, String>) -> Result<&str, &str> {
+    said.as_ref().map(String::as_str).map_err(String::as_str)
+}
+
+/// Whether there is an ngspice to run.
+fn ngspice() -> bool {
+    let found = Command::new("ngspice")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !found {
+        assert!(
+            std::env::var("DAUDIO_SIM_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_SIM_TESTS=required, and there is no ngspice"
+        );
+        eprintln!("skipped: there is no ngspice on this computer");
+    }
+    found
+}
+
+fn fixture(name: &str) -> String {
+    format!(
+        "{}/../../fixtures/models/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+#[test]
+fn the_models_are_listed_and_shown_without_a_backend() {
+    let home = Home::with("booster");
+    let all = home.run(&["models", "list"]).unwrap();
+    assert!(all.lines().count() >= 40, "{all}");
+    assert!(
+        all.contains(
+            "QN_SMALL (generic) for npn: small-signal NPN, high gain, low noise; like 2N5088, \
+             2N5089, BC549C, BC550C, MPSA18"
+        ),
+        "{all}"
+    );
+    let opamps = home.run(&["models", "list", "--for", "opamp"]).unwrap();
+    let names: Vec<&str> = opamps
+        .lines()
+        .map(|line| line.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(names, ["OPAMP_AUDIO", "OPAMP_JFET", "OPAMP_LOWNOISE"]);
+    assert_eq!(home.run(&["models", "list", "--imported"]).unwrap(), "none");
+    assert_eq!(
+        home.run(&["models", "list", "--for", "valve"]).unwrap_err(),
+        "daudio: valve is not a kind of component that has a model"
+    );
+
+    let shown = home.run(&["models", "show", "triode_12ax7"]).unwrap();
+    assert!(
+        shown.starts_with("TRIODE_12AX7 (generic) for triode: high-mu twin triode, one half; like 12AX7, ECC83, 7025\nsource: equations and parameters of Norman Koren,"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("\nits pins: p g k\nuses: D_GRID\n\n.subckt TRIODE_12AX7 p g k\n"),
+        "{shown}"
+    );
+    let shown = home.run(&["models", "show", "QN_SMALL", "--json"]).unwrap();
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(shown["for"], json!(["npn"]));
+    assert_eq!(shown["spice"], "NPN");
+    assert_eq!(shown["trust"], "generic");
+    assert_eq!(shown["shipped"], true);
+    assert_eq!(shown["license"], "Apache-2.0");
+    assert!(
+        shown["text"]
+            .as_str()
+            .unwrap()
+            .starts_with(".model QN_SMALL NPN(")
+    );
+
+    // A part is not a model, and the answer says which model is its class.
+    assert_eq!(
+        home.run(&["models", "show", "TL072"]).unwrap_err(),
+        "daudio: there is no model named TL072; OPAMP_JFET is a generic model of its class, or \
+         import the part's own"
+    );
+    assert_eq!(
+        home.run(&["models", "show", "XYZ"]).unwrap_err(),
+        "daudio: there is no model named XYZ; see `daudio models list`"
+    );
+    // So does a circuit that names the part as its model.
+    let file = home.project("booster").join("circuit.json");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("\"QN_SMALL\"", "\"2N5088\"")).unwrap();
+    let refused = home
+        .run(&["sim", "netlist", "--project", "booster"])
+        .unwrap_err();
+    assert!(
+        refused.contains(
+            "the model 2N5088 of Q1 is not in the model library; QN_SMALL is a generic model \
+             of its class, or import the part's own"
+        ),
+        "{refused}"
+    );
+
+    // Only the backend writes the library.
+    let needs = "daudio: the backend is not running, and it is the one that writes the model \
+        library; start it with `daudio up` or `daudio serve`";
+    assert_eq!(
+        home.run(&[
+            "models",
+            "import",
+            &fixture("2n5088-class.lib"),
+            "--trust",
+            "generic"
+        ])
+        .unwrap_err(),
+        needs
+    );
+    assert_eq!(home.run(&["models", "remove", "X"]).unwrap_err(), needs);
+    let tools = home.tools(&[
+        ("models_list", json!({ "for": "pentode" })),
+        ("models_show", json!({ "name": "12AX7" })),
+        ("models_import", json!({ "trust": "vendor" })),
+    ]);
+    assert_eq!(
+        both(&tools[0]),
+        Ok(
+            "PENTODE_6L6 (generic) for pentode: beam power tetrode, 30 W; like 6L6GC, 5881, KT66\n\
+            PENTODE_EL34 (generic) for pentode: power pentode, 25 W; like EL34, 6CA7\n"
+        )
+    );
+    assert_eq!(
+        both(&tools[1]),
+        Err(
+            "there is no model named 12AX7; TRIODE_12AX7 is a generic model of its class, or \
+             import the part's own"
+        )
+    );
+    assert_eq!(
+        both(&tools[2]),
+        Err("give the model as `text`, or a `file` to read it from")
+    );
+}
+
+#[test]
+fn a_model_is_brought_in_used_and_taken_out() {
+    if !ngspice() {
+        return;
+    }
+    let home = Home::with("overdrive");
+    let repository = home.dir.path().join("Devel/dreamer-audio-projects");
+    home.with_backend(|| {
+        // A subcircuit whose pins are in another order: refused as they
+        // come, taken with the order said.
+        let file = fixture("tl072-class.lib");
+        let wrong = home
+            .run(&["models", "import", &file, "--for", "opamp", "--trust", "vendor"])
+            .unwrap_err();
+        assert!(
+            wrong.starts_with("daudio: TL072_CLASS does not do what a opamp does in its test circuit: ")
+                && wrong.contains("its pins are in another order than was said"),
+            "{wrong}"
+        );
+        assert_eq!(home.run(&["models", "list", "--imported"]).unwrap(), "none");
+        let said = home
+            .run(&[
+                "models", "import", &file, "--for", "opamp", "--pins", "out - + v- v+",
+                "--trust", "vendor", "--what", "JFET-input op-amp", "--like", "TL072,TL072CP",
+                "--source", "https://example.com/tl072.lib",
+            ])
+            .unwrap();
+        assert_eq!(
+            said,
+            "imported TL072_CLASS (vendor, imported) for opamp: JFET-input op-amp; like TL072, \
+             TL072CP\n\
+             imported TL072_CLASS_CLAMP (vendor, imported) for diode, led, zener\n\
+             checked: TL072_CLASS as opamp: as a follower on +-15 V it gives 1.00 V for 1.00 V in\n\
+             checked: TL072_CLASS_CLAMP as diode: 44.5 mV across it at 8.96 mA; blocks 100 V the \
+             other way\n\
+             note: no license was given: a vendor's model stays in the projects repository, and \
+             whether that may be shared is for you to find out"
+        );
+        // Again is refused, unless it is to take the place of the first.
+        let again = home
+            .run(&["models", "import", &file, "--for", "opamp", "--pins", "out,-,+,v-,v+", "--trust", "vendor"])
+            .unwrap_err();
+        assert_eq!(
+            again,
+            "daudio: a model named TL072_CLASS was imported before; say to replace it, or remove \
+             it first\n\
+             a model named TL072_CLASS_CLAMP was imported before; say to replace it, or remove \
+             it first"
+        );
+
+        let shown = home.run(&["models", "show", "tl072_class"]).unwrap();
+        assert!(
+            shown.contains("\nsource: https://example.com/tl072.lib\nimported: 20")
+                && shown.contains("\nits pins: out inn inp vn vp\nours on them: out - + v- v+\nuses: TL072_CLASS_CLAMP\n"),
+            "{shown}"
+        );
+        // The part's name now finds its model.
+        let shown = home.run(&["models", "show", "TL072"]).unwrap_err();
+        assert!(shown.contains("OPAMP_JFET or TL072_CLASS is a generic model"), "{shown}");
+
+        // A circuit uses it: each pin of ours lands on the model's.
+        let circuit = home.project("overdrive").join("circuit.json");
+        let text = fs::read_to_string(&circuit).unwrap();
+        fs::write(&circuit, text.replace("\"OPAMP_AUDIO\"", "\"TL072_CLASS\"")).unwrap();
+        let netlist = home.run(&["sim", "netlist", "--project", "overdrive"]).unwrap();
+        assert!(
+            netlist.contains(".subckt TL072_CLASS out inn inp vn vp\n")
+                && netlist.contains(".model TL072_CLASS_CLAMP D(")
+                && !netlist.contains("OPAMP_AUDIO"),
+            "{netlist}"
+        );
+        let before = text.replace("\"TL072_CLASS\"", "\"OPAMP_AUDIO\"");
+        let instance = |netlist: &str, model: &str| -> Vec<String> {
+            netlist
+                .lines()
+                .find(|line| line.starts_with("X_U1a ") && line.ends_with(model))
+                .unwrap_or_else(|| panic!("no X_U1a of {model}:\n{netlist}"))
+                .split(' ')
+                .map(str::to_owned)
+                .collect()
+        };
+        let with = instance(&netlist, "TL072_CLASS");
+        fs::write(&circuit, &before).unwrap();
+        let ours = instance(
+            &home.run(&["sim", "netlist", "--project", "overdrive"]).unwrap(),
+            "OPAMP_AUDIO",
+        );
+        // Ours: + - v+ v- out. The model's: out - + v- v+.
+        assert_eq!(with[1..6], [&ours[5], &ours[2], &ours[1], &ours[4], &ours[3]].map(String::clone));
+        fs::write(&circuit, text.replace("\"OPAMP_AUDIO\"", "\"TL072_CLASS\"")).unwrap();
+        let op = home.run(&["sim", "run", "op", "--project", "overdrive"]).unwrap();
+        // The imported op-amp takes its 1.4 mA, which the generic one does not.
+        assert!(op.contains("supplies: 9V at 9.00 V gives 3.92 mA") && op.contains("U1a 12.6 mW"), "{op}");
+
+        // The tools do the same: a transistor from text, a measured JFET.
+        let bjt = fs::read_to_string(fixture("2n5088-class.lib")).unwrap();
+        let tools = home.tools(&[
+            (
+                "models_import",
+                json!({ "text": bjt, "trust": "measured", "like": ["2N5088"],
+                        "source": "the drawer", "license": "Apache-2.0" }),
+            ),
+            (
+                "models_import",
+                json!({ "file": fixture("12ax7-class.lib"), "for": "triode",
+                        "pins": ["k", "g", "p"], "trust": "generic", "license": "Apache-2.0" }),
+            ),
+            ("models_jfet", json!({ "name": "J201_A", "vp": "-0.62", "idss": "0.31m" })),
+            ("models_list", json!({ "imported": true })),
+            ("models_remove", json!({ "name": "J201_A" })),
+            ("models_remove", json!({ "name": "J201_A" })),
+            ("models_jfet", json!({ "name": "J1", "vp": "-0.62", "idss": "much" })),
+        ]);
+        let said = tools[0].as_ref().unwrap();
+        assert!(
+            said.starts_with("imported Q2N5088_CLASS (measured, imported) for npn; like 2N5088\nchecked: Q2N5088_CLASS as npn: a current gain of ")
+                && !said.contains("note:"),
+            "{said}"
+        );
+        let said = tools[1].as_ref().unwrap();
+        assert!(
+            said.contains("checked: TRIODE_12AX7_CLASS as triode: from 250 V through 100k")
+                // The file it was read from stands as its source.
+                && !said.contains("note:"),
+            "{said}"
+        );
+        let said = tools[2].as_ref().unwrap();
+        assert!(
+            said.starts_with("imported J201_A (measured, imported) for jfet_n: N-channel JFET as measured: pinch-off -620 mV, saturation current 310 µA\nchecked: J201_A as jfet_n: a saturation current of 3")
+                && !said.contains("note:"),
+            "{said}"
+        );
+        let shown = home.run(&["models", "show", "TRIODE_12AX7_CLASS"]).unwrap();
+        assert!(shown.contains("\nsource: the file 12ax7-class.lib\n"), "{shown}");
+        let names: Vec<&str> = tools[3]
+            .as_ref()
+            .unwrap()
+            .lines()
+            .map(|line| line.split(' ').next().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["J201_A", "Q2N5088_CLASS", "TL072_CLASS", "TL072_CLASS_CLAMP", "TRIODE_12AX7_CLASS"]
+        );
+        assert_eq!(
+            both(&tools[4]),
+            Ok("removed J201_A; its text is in the trash (.trash/models)\n")
+        );
+        assert_eq!(both(&tools[5]), Err("there is no imported model named J201_A"));
+        assert_eq!(both(&tools[6]), Err("`much` is not a current, such as 2.4m"));
+        let kept = fs::read_to_string(repository.join(".trash/models/J201_A.lib")).unwrap();
+        assert!(kept.contains("* trust: measured\n") && kept.contains(".model J201_A NJF("), "{kept}");
+    });
+
+    // They are in the database, which is what is versioned; the diff of
+    // it is text.
+    let dump = home.run(&["projects", "dump"]).unwrap();
+    assert!(
+        dump.contains("INSERT INTO \"model\" VALUES('Q2N5088_CLASS', 'npn', '', 'measured', '', '2N5088', 'the drawer', 'Apache-2.0', '20"),
+        "{dump}"
+    );
+    assert!(!dump.contains("J201_A"), "{dump}");
+    // And read without a backend.
+    let listed = home
+        .run(&["models", "list", "--imported", "--for", "triode"])
+        .unwrap();
+    assert!(
+        listed.starts_with("TRIODE_12AX7_CLASS (generic, imported) for triode"),
+        "{listed}"
+    );
+    let op = home
+        .run(&["sim", "run", "op", "--project", "overdrive"])
+        .unwrap();
+    assert!(op.contains("supplies: 9V at 9.00 V gives 3.92 mA"), "{op}");
+}

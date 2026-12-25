@@ -16,6 +16,7 @@ use daudio_server::render;
 use serde_json::{Value, json};
 
 use crate::circuit;
+use crate::models;
 use crate::projects::{Backend, backend, without_status};
 use crate::sim;
 
@@ -164,6 +165,99 @@ pub fn tools() -> Value {
                     "project": project,
                     "name": { "type": "string" },
                 },
+                "required": ["name"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "models_list",
+            "description": "List the device models a component's `model` can name: the generic \
+                ones that come with the app, each typical of a class of parts (with the parts \
+                it is like), and the ones imported into this projects repository.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "for": { "type": "string", "description":
+                        "Only those for this kind of component: npn, opamp, triode, ..." },
+                    "imported": { "type": "boolean", "description": "Only the imported ones." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "models_show",
+            "description": "Everything known of a model: what it is for, how far to trust it, \
+                where it came from, its pins and its SPICE text. Given a part's name instead \
+                (2N5088), says which generic model is of its class.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "models_import",
+            "description": format!("Bring a device model into the projects repository from \
+                SPICE text or a file, so that components can name it. Say where it came from \
+                in `source` (the address it was fetched from) and what is known of its license. \
+                {}", models::ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description":
+                        "The SPICE text: .model lines and .subckt blocks." },
+                    "file": { "type": "string", "description":
+                        "Or a file to read it from; a relative path is from the projects \
+                         repository." },
+                    "names": { "type": "array", "items": { "type": "string" }, "description":
+                        "Bring in only these models of the text, with what they use." },
+                    "for": { "type": "string", "description":
+                        "The kind of component a subcircuit is a model of." },
+                    "pins": { "type": "array", "items": { "type": "string" }, "description":
+                        "Our pin on each of the subcircuit's pins, in its order." },
+                    "trust": { "enum": ["vendor", "measured", "generic"] },
+                    "what": { "type": "string", "description": "What it is, in a line." },
+                    "like": { "type": "array", "items": { "type": "string" }, "description":
+                        "The parts it stands for." },
+                    "source": { "type": "string" },
+                    "license": { "type": "string" },
+                    "note": { "type": "string" },
+                    "replace": { "type": "boolean", "description":
+                        "Take the place of a model imported before under the same name." },
+                },
+                "required": ["trust"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "models_jfet",
+            "description": "Make a model of the JFET on the bench from two readings, and keep \
+                it: `vp`, its pinch-off voltage (the gate voltage at which it stops conducting), \
+                and `idss`, its saturation current (what it carries with its gate at its source \
+                and 9 V across it). JFETs of one type differ too much for a typical model to \
+                say where a stage will bias: ask for these readings before trusting a JFET \
+                stage's operating point.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "The model's name: J201_A." },
+                    "vp": { "type": "string", "description": "-1.2" },
+                    "idss": { "type": "string", "description": "2.4m" },
+                    "channel": { "enum": ["n", "p"], "description": "[default: n]" },
+                    "note": { "type": "string" },
+                },
+                "required": ["name", "vp", "idss"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "models_remove",
+            "description": "Take an imported model out of the library. Its text goes to the \
+                projects repository's trash.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
                 "required": ["name"],
                 "additionalProperties": false,
             },
@@ -442,6 +536,62 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let name = arguments["name"].as_str().ok_or("`name` is missing")?;
                 let (project, said) = sim::remove(projects, project.as_ref(), name).await?;
                 format!("{project}: {said}\n")
+            }
+            "models_list" => {
+                let listed = models::listed(
+                    projects,
+                    arguments["for"].as_str(),
+                    arguments["imported"].as_bool().unwrap_or(false),
+                )?;
+                models::list_text(&listed)
+            }
+            "models_show" => {
+                let name = arguments["name"].as_str().ok_or("`name` is missing")?;
+                models::shown(projects, name)?.text()
+            }
+            "models_import" => {
+                let mut import: daudio_server::models::Import = {
+                    let mut given = arguments.clone();
+                    if let Some(given) = given.as_object_mut() {
+                        given.remove("file");
+                        given.entry("text").or_insert(json!(""));
+                    }
+                    serde_json::from_value(given)
+                        .map_err(|error| format!("that is not an import: {error}"))?
+                };
+                if let Some(file) = arguments["file"].as_str() {
+                    if !import.text.is_empty() {
+                        return Err("give `text` or `file`, not both".into());
+                    }
+                    let (text, from) = models::file_text(&projects.join(file))?;
+                    import.text = text;
+                    if import.source.is_empty() {
+                        import.source = from;
+                    }
+                }
+                if import.text.is_empty() {
+                    return Err("give the model as `text`, or a `file` to read it from".into());
+                }
+                models::import(projects, &import).await?.text()
+            }
+            "models_jfet" => {
+                let text = |name: &str| arguments[name].as_str().unwrap_or_default();
+                let import = daudio_server::models::measured_jfet(
+                    text("name"),
+                    arguments["channel"].as_str().unwrap_or("n"),
+                    text("vp"),
+                    text("idss"),
+                    text("note"),
+                )?;
+                models::import(projects, &import).await?.text()
+            }
+            "models_remove" => {
+                let name = arguments["name"].as_str().ok_or("`name` is missing")?;
+                let removed = models::remove(projects, name).await?;
+                format!(
+                    "removed {}; its text is in the trash (.trash/models)\n",
+                    removed.name
+                )
             }
             "circuit_kinds" => circuit::kinds_text(),
             "circuit_edit" => {
