@@ -7,6 +7,7 @@ pub mod layout;
 pub mod models;
 pub mod netlist;
 mod project;
+pub mod results;
 pub mod scene;
 mod server_info;
 pub mod symbol;

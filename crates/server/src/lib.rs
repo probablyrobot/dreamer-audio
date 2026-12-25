@@ -18,6 +18,7 @@ pub mod runtime;
 pub mod sim;
 mod tree_watch;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -113,6 +114,11 @@ pub(crate) struct Shared {
     pub history: Mutex<circuits::History>,
     /// The queue of simulations. Its results are kept in the cache.
     pub runner: sim::Runner,
+    /// What the last run of each project reported, and what the last one
+    /// at rest found, until the backend stops. In memory only: the
+    /// database stays quiet, and the cache has the runs themselves.
+    pub reports: Mutex<BTreeMap<ProjectPath, sim::Report>>,
+    pub at_rest: Mutex<BTreeMap<ProjectPath, sim::AtRest>>,
     pub stop: watch::Sender<bool>,
     /// How many WebSocket connections are open.
     pub connections: AtomicUsize,
@@ -254,6 +260,8 @@ impl Server {
             selected: Mutex::new(None),
             history: Mutex::new(circuits::History::default()),
             runner,
+            reports: Mutex::new(BTreeMap::new()),
+            at_rest: Mutex::new(BTreeMap::new()),
             stop,
             connections: AtomicUsize::new(0),
         });

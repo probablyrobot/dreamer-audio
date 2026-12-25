@@ -4,6 +4,7 @@ use std::fmt;
 
 use daudio_core::ProjectPath;
 use daudio_core::analysis::Kind;
+use daudio_core::results::{OperatingPoint, Reading, Warning};
 use serde::{Deserialize, Serialize};
 
 use super::SimError;
@@ -178,6 +179,10 @@ pub struct Report {
     /// What a reader of the numbers should know about how they were got.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// What at rest is likely a mistake: a transistor saturated or cut
+    /// off, an op-amp's output at a rail.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Warning>,
     pub tables: Vec<Table>,
     /// Whether every run behind it was kept from before.
     pub cached: bool,
@@ -200,11 +205,69 @@ impl Report {
             text.push_str(line);
             text.push('\n');
         }
+        for warning in &self.warnings {
+            text.push_str(&format!("warning: {}\n", warning.message));
+        }
         for note in &self.notes {
             text.push_str(&format!("note: {note}\n"));
         }
         text
     }
+
+    /// The circuit at rest, if this is what one operating point found:
+    /// not a sweep of them, and not another kind of analysis.
+    pub fn at_rest(&self) -> Option<OperatingPoint> {
+        if self.kind != Kind::Op {
+            return None;
+        }
+        let nets = self.table("nets")?;
+        let volts = nets.column("voltage")?;
+        let mut point = OperatingPoint {
+            nets: nets
+                .rows
+                .iter()
+                .cloned()
+                .zip(volts.iter().copied())
+                .collect(),
+            ..OperatingPoint::default()
+        };
+        if let Some(components) = self.table("components") {
+            let known = |column: &str, row: usize| {
+                components
+                    .column(column)
+                    .and_then(|values| values.get(row).copied())
+                    .filter(|value| value.is_finite())
+            };
+            for (row, reference) in components.rows.iter().enumerate() {
+                point.components.insert(
+                    reference.clone(),
+                    Reading {
+                        current: known("current", row),
+                        power: known("power", row),
+                    },
+                );
+            }
+        }
+        Some(point)
+    }
+}
+
+/// What a run found of a project's circuit at rest, kept for the drawing
+/// until the backend stops or another run finds it again.
+#[derive(Debug, Clone)]
+pub struct AtRest {
+    /// The analysis's name.
+    pub name: String,
+    /// What it held the controls at, where it held any: `drive at 0.5`.
+    pub with: Vec<String>,
+    /// When it ran, in milliseconds since 1970.
+    pub at: u64,
+    /// The netlist of the circuit it ran on, as a hash: the circuit has
+    /// changed since when its netlist is no longer this one. Moving a
+    /// part on the drawing changes nothing that was measured.
+    pub stamp: String,
+    pub point: OperatingPoint,
+    pub warnings: Vec<Warning>,
 }
 
 /// Why an analysis gave no report.
@@ -275,43 +338,7 @@ fn number(value: f64) -> String {
     }
 }
 
-/// A value as an engineer writes it: `4.70 mV`, `22.0 kHz`, `0 V`.
-pub fn eng(value: f64, unit: &str) -> String {
-    const PREFIXES: [(f64, &str); 9] = [
-        (1e9, "G"),
-        (1e6, "M"),
-        (1e3, "k"),
-        (1.0, ""),
-        (1e-3, "m"),
-        (1e-6, "µ"),
-        (1e-9, "n"),
-        (1e-12, "p"),
-        (1e-15, "f"),
-    ];
-    if !value.is_finite() {
-        return format!("? {unit}");
-    }
-    let size = value.abs();
-    // Less than half a hundredth of the smallest prefix would be written
-    // `0.00 f`, and with a sign when a solver left a negative nothing.
-    if size < 5e-18 {
-        return format!("0 {unit}");
-    }
-    let (scale, prefix) = PREFIXES
-        .iter()
-        .copied()
-        .find(|(scale, _)| size >= scale * 0.9995)
-        .unwrap_or(PREFIXES[8]);
-    let scaled = value / scale;
-    let digits = if scaled.abs() < 9.995 {
-        2
-    } else if scaled.abs() < 99.95 {
-        1
-    } else {
-        0
-    };
-    format!("{scaled:.digits$} {prefix}{unit}")
-}
+pub use daudio_core::results::eng;
 
 /// A level in decibels: `+20.1 dB`, `-3.0 dB`.
 pub fn db(value: f64) -> String {

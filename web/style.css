@@ -324,6 +324,79 @@ body.pane {
   pointer-events: auto;
 }
 
+/* What a run at rest found. A net's voltage shows under the pointer, or
+   all of them at once; stale ones are of a circuit that has changed. */
+.canvas .overlay .reading .volts {
+  display: none;
+  pointer-events: none;
+}
+
+.canvas .overlay.all .reading .volts,
+.canvas .overlay .reading:hover .volts {
+  display: inline;
+}
+
+.canvas .overlay.stale {
+  opacity: 0.45;
+}
+
+.canvas-top .results {
+  color: var(--faint);
+}
+
+.canvas-top .results.stale {
+  color: var(--changed);
+}
+
+.canvas-top button[aria-pressed="true"] {
+  border-color: var(--mark, #6cb1ff);
+  color: var(--mark, #6cb1ff);
+}
+
+.canvas-top button[hidden] {
+  display: none;
+}
+
+/* The analysis pane: what the last run said. */
+.report {
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report li {
+  padding: 0.15rem 0;
+}
+
+.report li.warning {
+  color: var(--changed);
+}
+
+.report li.note {
+  color: var(--faint);
+}
+
+.readings {
+  margin-top: 0.8rem;
+  border-collapse: collapse;
+}
+
+.readings caption {
+  text-align: left;
+  color: var(--faint);
+}
+
+.readings th,
+.readings td {
+  padding: 0.1rem 1rem 0.1rem 0;
+  text-align: left;
+  font-weight: normal;
+}
+
+.readings td {
+  font-variant-numeric: tabular-nums;
+}
+
 .canvas-pane .state {
   position: absolute;
   top: 40%;

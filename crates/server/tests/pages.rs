@@ -670,3 +670,250 @@ async fn the_canvas_redraws_only_what_changed_and_shows_what_it_is_pointed_at() 
     drop(page);
     server.shutdown().await.unwrap();
 }
+
+/// Whether there is an ngspice to make a simulation with; said when not.
+fn ngspice() -> bool {
+    let found = daudio_server::sim::Ngspice::at("ngspice".into()).is_ok();
+    if !found {
+        assert!(
+            std::env::var("DAUDIO_SIM_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_SIM_TESTS=required, and there is no ngspice"
+        );
+        eprintln!("skipped: there is no ngspice on this computer");
+    }
+    found
+}
+
+#[tokio::test]
+async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_edit() {
+    if !ngspice() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    let file = store.directory(&made).join("circuit.json");
+    fs::write(&file, fixture("booster.json")).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let select = json!({ "project": "booster" });
+    client::post(&info, "/api/project/select", &select)
+        .await
+        .unwrap();
+    let url = |page: &str| format!("http://127.0.0.1:{}/{page}#token={}", info.port, info.token);
+    let rest = json!({ "settings": { "name": "rest", "kind": "op" } });
+    let edit = |ops: serde_json::Value| {
+        let info = info.clone();
+        async move {
+            client::post(&info, "/api/circuit/edit", &json!({ "ops": ops }))
+                .await
+                .unwrap()
+        }
+    };
+
+    let mut page = browser.open(&url("circuit"), 1100, 700).await;
+    page.wait_for("document.querySelectorAll('[data-scene] > [data-key]').length === 22")
+        .await;
+    // Before any run there is nothing over the drawing and nothing to show.
+    let readings = "[...document.querySelectorAll('[data-overlay] > .reading')]";
+    assert_eq!(page.eval(&format!("{readings}.length")).await, 0);
+    assert_eq!(
+        page.eval("document.querySelector('[data-voltages]').hidden")
+            .await,
+        true
+    );
+
+    // A run at rest: its voltages lie over the nets, and the page says
+    // which run they are from.
+    let report = client::post(&info, "/api/sim/run", &rest).await.unwrap();
+    let volts = |report: &serde_json::Value, net: &str| -> f64 {
+        let nets = &report["tables"][0];
+        assert_eq!(nets["name"], "nets");
+        let row = nets["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|name| name == net)
+            .unwrap();
+        nets["columns"][0]["values"][row].as_f64().unwrap()
+    };
+    // The booster as it stands gives its transistor too much base current
+    // for its 10k: it rests saturated, and the run says so.
+    let collector = volts(&report, "c");
+    assert!(collector < 0.2, "the collector: {collector}");
+    let warning = report["warnings"][0]["message"].as_str().unwrap();
+    assert!(warning.starts_with("Q1 is saturated: "), "{warning}");
+    page.wait_for(&format!("{readings}.length > 0")).await;
+    let keys = page
+        .eval(&format!("{readings}.map((node) => node.dataset.key)"))
+        .await;
+    // Every net that is drawn and was measured, but the ground.
+    assert_eq!(
+        keys,
+        json!([
+            "reading:net:b",
+            "reading:net:c",
+            "reading:net:in",
+            "reading:net:o",
+            "reading:net:out",
+            "reading:net:sw",
+            "reading:net:vcc"
+        ])
+    );
+    let said = "document.querySelector('[data-results]').textContent";
+    let line = page.eval(said).await;
+    let line = line.as_str().unwrap();
+    assert!(line.starts_with("from rest, "), "{line}");
+    assert!(
+        line.ends_with("· 1 warning") && !line.contains("stale"),
+        "{line}"
+    );
+    // The warning is marked on the transistor, and says what it is.
+    page.wait_for("document.querySelector(\"[data-overlay] > [data-key='warning:Q1']\") !== null")
+        .await;
+    let panel = "document.querySelector('[data-info]').innerText";
+    page.hover("[data-key='warning:Q1'] .sign").await;
+    page.wait_for(&format!("{panel}.includes('Q1 is saturated')"))
+        .await;
+    page.shot("results-warning").await;
+    let text = |net: &str| {
+        format!("document.querySelector(\"[data-key='reading:net:{net}'] .volts\").textContent")
+    };
+    assert_eq!(page.eval(&text("vcc")).await, "9.00 V");
+    assert_eq!(
+        page.eval(&text("c")).await,
+        format!("{:.0} mV", collector * 1e3).as_str()
+    );
+
+    // They are not all shown until asked for; one shows under the pointer.
+    let shown = |net: &str| {
+        format!(
+            "getComputedStyle(document.querySelector(\"[data-key='reading:net:{net}'] .volts\")).display"
+        )
+    };
+    assert_eq!(page.eval(&shown("c")).await, "none");
+    page.hover_on_path("[data-key='reading:net:c'] path.reach", 0.1)
+        .await;
+    page.wait_for(&format!("{} !== 'none'", shown("c"))).await;
+    assert_eq!(page.eval(&shown("vcc")).await, "none");
+    page.wait_for(&format!("{panel}.includes('at rest')")).await;
+    let about = page.eval(panel).await;
+    assert!(
+        about
+            .as_str()
+            .unwrap()
+            .contains(&format!("{:.0} mV", collector * 1e3)),
+        "{about}"
+    );
+    page.shot("results-hover").await;
+    page.click("[data-voltages]").await;
+    page.wait_for(&format!("{} !== 'none'", shown("vcc"))).await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-voltages]').getAttribute('aria-pressed')")
+            .await,
+        "true"
+    );
+    page.shot("results-all").await;
+
+    // A component under the pointer says what it carries and dissipates.
+    page.hover("[data-key='component:R2'] .hit").await;
+    page.wait_for(&format!("{panel}.includes('dissipates')"))
+        .await;
+    let about = page.eval(panel).await;
+    let about = about.as_str().unwrap();
+    let through = (9.0 - collector) / 10e3;
+    for word in [
+        format!("{:.0} µA", through * 1e6),
+        format!("{:.2} mW", through * through * 10e3 * 1e3),
+        format!("c, {:.0} mV", collector * 1e3),
+    ] {
+        assert!(about.contains(&word), "no `{word}` in: {about}");
+    }
+
+    // Moving a part changes nothing that was measured: not stale.
+    edit(json!([{ "op": "move", "item": "R2", "at": [22, 14] }])).await;
+    page.wait_for("document.querySelector(\"[data-key='component:R2']\").innerHTML.includes('22')")
+        .await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-overlay]').classList.contains('stale')")
+            .await,
+        false
+    );
+
+    // A change to the circuit itself: what is shown is of another circuit,
+    // and says so.
+    edit(json!([{ "op": "set", "ref": "R1", "field": "value", "value": "6.8M" }])).await;
+    page.wait_for("document.querySelector('[data-overlay]').classList.contains('stale')")
+        .await;
+    let line = page.eval(said).await;
+    assert!(
+        line.as_str()
+            .unwrap()
+            .contains("stale: the circuit has changed since"),
+        "{line}"
+    );
+    // The old numbers stay, marked.
+    assert_eq!(
+        page.eval(&text("c")).await,
+        format!("{:.0} mV", collector * 1e3).as_str()
+    );
+    page.hover("[data-key='component:R2'] .hit").await;
+    page.wait_for(&format!("{panel}.includes('dissipates (stale)')"))
+        .await;
+    page.shot("results-stale").await;
+
+    // Run again: fresh, and with less base current the transistor works,
+    // so the mark on it is gone.
+    let report = client::post(&info, "/api/sim/run", &rest).await.unwrap();
+    let collector = volts(&report, "c");
+    assert!(
+        (1.0..8.0).contains(&collector),
+        "the collector: {collector}"
+    );
+    assert!(report.get("warnings").is_none(), "{report}");
+    page.wait_for("!document.querySelector('[data-overlay]').classList.contains('stale')")
+        .await;
+    page.wait_for("document.querySelector(\"[data-overlay] > [data-key='warning:Q1']\") === null")
+        .await;
+    let line = page.eval(said).await;
+    let line = line.as_str().unwrap();
+    assert!(
+        !line.contains("warning") && !line.contains("stale"),
+        "{line}"
+    );
+    assert_eq!(
+        page.eval(&text("c")).await,
+        format!("{collector:.2} V").as_str()
+    );
+    page.shot("results-fresh").await;
+
+    // The analysis pane has the same run: what it said, and what the
+    // probes the circuit has read.
+    let mut page = browser.open(&url("analysis"), 700, 500).await;
+    page.wait_for("document.querySelectorAll('[data-probes] tr').length === 2")
+        .await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-run]').textContent")
+            .await,
+        "rest: operating point"
+    );
+    let probe = page
+        .eval("document.querySelector(\"[data-probes] tr[data-probe='ic'] td\").textContent")
+        .await;
+    assert!(probe.as_str().unwrap().ends_with("µA"), "{probe}");
+    let lines = page
+        .eval("document.querySelector('[data-report]').innerText")
+        .await;
+    let lines = lines.as_str().unwrap();
+    assert!(
+        lines.contains("supplies: 9V at 9.00 V") && lines.contains("nets: b "),
+        "{lines}"
+    );
+    page.shot("results-analysis").await;
+    server.shutdown().await.unwrap();
+}

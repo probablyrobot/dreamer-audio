@@ -74,3 +74,8 @@ jobs:
         env:
           # No ngspice, or one that is not found, fails here.
           DAUDIO_SIM_TESTS: required
+      - name: test what a run puts on the canvas
+        run: cargo test --locked -p daudio-server --test pages what_a_run_at_rest_found
+        env:
+          DAUDIO_SIM_TESTS: required
+          DAUDIO_PAGE_TESTS: required

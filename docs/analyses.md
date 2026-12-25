@@ -6,7 +6,7 @@ What a designer asks of a circuit, as `daudio sim run NAME` and the tool `sim_ru
 
 | Kind | What it gives | Its settings, and what they are if not said |
 | --- | --- | --- |
-| `op` | The operating point: the voltage of every net, the current each supply gives, the current through and the dissipation of every part. | |
+| `op` | The operating point: the voltage of every net, the current each supply gives, the current through and the dissipation of every part. Warnings for what at rest is likely a mistake: a transistor saturated (under 0.2 V from collector to emitter with its base driven) or cut off (under 1 µA), an op-amp whose output is at a rail (its inputs more than 20 mV apart). | |
 | `ac` | Gain and phase from `reference` to `output` over frequency, the band within 3 dB of the largest gain, and the impedance the circuit shows its source and its load. | `start` 10 Hz, `stop` 100 kHz, `points` 20 in a decade, `reference` the input port's net |
 | `tran` | What `output` does over time with `signal` at the input. For a sine: the gain and the distortion, harmonic by harmonic. For two tones: what they make together. For a step: where it goes and how fast. For a burst: how long the circuit takes to come back. For a clip: levels. | `signal` a sine of 1 kHz and 100 mV, `time` 20 ms (three times a burst; the length of a clip), `rate` 96 kHz |
 | `dc` | `output` as the direct voltage of `source`, an input or a supply port, is swept. | `source` the first input; `start` and `stop` −1 V and 1 V for an input, 0 and its voltage for a supply; `points` 101 |
@@ -23,6 +23,12 @@ Every kind also takes:
 - `limit`: how long a run may take, a minute if not said.
 
 Quantities are written as on a schematic, `"1kHz"`, `"100mV"`, `"20ms"`; a bare number is in the base unit. Amplitudes are peak.
+
+## On the drawing
+
+When the backend is running, what the last `op` run found lies over the circuit pane: each net's voltage under the pointer, or all at once with **Voltages** (or `v`); what a part carries and dissipates in its panel; a sign on each part a warning is about. The pane says which run it is from. When the circuit's netlist is no longer the one that was measured, what is shown is marked stale until `op` runs again; moving a part on the drawing changes no netlist. A swept `op` is many operating points, and none of them is laid over the drawing. The analysis pane shows what the last run of any kind said, and what the circuit's probes read at rest.
+
+A part over its rated voltage or power is not warned of yet: a part has no ratings until the parts catalogue gives it some.
 
 ## Signals
 

@@ -21,7 +21,8 @@ type Failure = Box<dyn std::error::Error>;
 /// How an analysis is written, for the command's help and the tool's.
 pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` and a `kind`, and \
     only the settings that differ from the kind's usual ones. Kinds: `op` (operating point: every \
-    voltage, current and dissipation), `ac` (gain and phase from `reference` to `output`, and the \
+    voltage, current and dissipation, with a warning for a transistor saturated or cut off and \
+    an op-amp output at a rail), `ac` (gain and phase from `reference` to `output`, and the \
     input and output impedance, from `start` to `stop` with `points` in a decade), `tran` (a \
     `signal` at the input for `time`, sampled at `rate`), `dc` (the direct voltage of `source`, \
     an input or supply port, swept from `start` to `stop` in `points`), `transfer` (the output \
