@@ -1,10 +1,14 @@
 //! Types shared by the backend, the CLI and the pages. This crate does no I/O.
 
 mod event;
+mod project;
 mod server_info;
 mod workspace;
 
 pub use event::Event;
+pub use project::{
+    NAME_LIMIT, NameError, Node, NodeKind, ProjectOp, ProjectOpResult, ProjectPath, check_name,
+};
 pub use server_info::{ServerInfo, path_key};
 pub use workspace::{Page, WORKSPACE_MARKER, WorkspaceSpec};
 

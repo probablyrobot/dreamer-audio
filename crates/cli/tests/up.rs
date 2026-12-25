@@ -18,7 +18,6 @@ impl Bench {
     fn new() -> Self {
         let dir = TempDir::new().unwrap();
         let bench = Self { dir };
-        fs::create_dir_all(bench.path("projects/fuzz")).unwrap();
         fs::create_dir_all(bench.path("config")).unwrap();
         bench.write("version", "0.29.1");
         bench.write(
@@ -57,6 +56,8 @@ esac
         );
         bench.write("dream", &script);
         fs::set_permissions(bench.path("dream"), fs::Permissions::from_mode(0o755)).unwrap();
+        let made = bench.daudio(&["projects", "init"]);
+        assert!(made.status.success(), "{}", text(&made.stderr));
         bench
     }
 
@@ -76,6 +77,8 @@ esac
             .env("DAUDIO_STATE_DIR", self.path("state"))
             .env("DAUDIO_DREAM", self.path("dream"))
             .env("DAUDIO_CONFIG_DIR", self.path("settings"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("DAUDIO_HARNESS")
             .env_remove("DAUDIO_WEB_DIR")
             .output()
@@ -344,6 +347,13 @@ fn up_needs_a_projects_repository() {
     fs::remove_dir_all(bench.path("projects")).unwrap();
     let output = bench.up();
     assert!(!output.status.success());
-    assert!(text(&output.stderr).contains("does not exist"));
+    assert!(text(&output.stderr).contains("is not a projects repository"));
     assert!(bench.calls().is_empty());
+
+    // A directory that is there, but is something else.
+    fs::create_dir_all(bench.path("projects/thesis")).unwrap();
+    let output = bench.up();
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains("daudio projects init"));
+    assert_eq!(bench.status()["running"], false);
 }

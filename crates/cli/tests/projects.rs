@@ -129,3 +129,165 @@ fn a_settings_file_with_a_typo_is_an_error_that_names_it() {
     assert!(message.contains("settings.toml"), "{message}");
     assert!(message.contains("unknown field `project`"), "{message}");
 }
+
+impl Home {
+    /// Runs `daudio projects ARGUMENTS` and returns what it printed, or
+    /// what it said when it failed.
+    fn projects(&self, arguments: &[&str]) -> Result<String, String> {
+        let output = self
+            .command()
+            .arg("projects")
+            .args(arguments)
+            .output()
+            .unwrap();
+        if output.status.success() {
+            Ok(text(&output.stdout).trim_end().to_owned())
+        } else {
+            Err(text(&output.stderr).trim_end().to_owned())
+        }
+    }
+}
+
+#[test]
+fn the_commands_work_on_disk_when_no_backend_runs() {
+    let home = Home::new();
+    home.projects(&["init"]).unwrap();
+    let root = home.path("Devel/dreamer-audio-projects");
+
+    assert!(
+        home.projects(&["list"])
+            .unwrap()
+            .contains("no projects yet")
+    );
+    assert_eq!(
+        home.projects(&["new", "fuzz", "--folder", "pedals"])
+            .unwrap(),
+        "pedals/fuzz"
+    );
+    assert_eq!(home.projects(&["new", "amp"]).unwrap(), "amp");
+    assert_eq!(home.projects(&["mkdir", "amps/tube"]).unwrap(), "amps/tube");
+    assert_eq!(
+        home.projects(&["move", "amp", "amps/tube/"]).unwrap(),
+        "amps/tube/amp"
+    );
+    assert_eq!(
+        home.projects(&["rename", "amps/tube/amp", "5F2-A"])
+            .unwrap(),
+        "amps/tube/5F2-A"
+    );
+    assert_eq!(
+        home.projects(&["duplicate", "pedals/fuzz"]).unwrap(),
+        "pedals/fuzz copy"
+    );
+    assert_eq!(
+        home.projects(&["new", "octave", "--from", "pedals/fuzz", "--folder", "/"])
+            .unwrap(),
+        "octave"
+    );
+    assert_eq!(
+        home.projects(&["move", "pedals/fuzz copy", "/"]).unwrap(),
+        "fuzz copy"
+    );
+    assert_eq!(
+        home.projects(&["list"]).unwrap(),
+        "  amps/\n    tube/\n      5F2-A\n  pedals/\n    fuzz\n  fuzz copy\n  octave"
+    );
+    assert!(root.join("projects/amps/tube/5F2-A/circuit.json").is_file());
+
+    let deleted = home.projects(&["delete", "fuzz copy"]).unwrap();
+    let trash = deleted.strip_prefix("moved to ").unwrap();
+    assert!(std::path::Path::new(trash).join("circuit.json").is_file());
+    assert!(trash.starts_with(root.join(".trash").to_str().unwrap()));
+
+    let listed: serde_json::Value =
+        serde_json::from_str(&home.projects(&["list", "--json"]).unwrap()).unwrap();
+    assert_eq!(
+        listed["tree"][0]["children"][0]["children"][0]["path"],
+        "amps/tube/5F2-A"
+    );
+
+    // Errors say what is wrong, in words.
+    assert_eq!(
+        home.projects(&["new", "fuzz", "--folder", "pedals"])
+            .unwrap_err(),
+        "daudio: `pedals/fuzz` already exists"
+    );
+    assert!(
+        home.projects(&["new", "a/b"])
+            .unwrap_err()
+            .contains("cannot contain `/`")
+    );
+    assert!(
+        home.projects(&["rename", "nope", "x"])
+            .unwrap_err()
+            .contains("nothing at `nope`")
+    );
+    assert!(home.projects(&["delete", "../outside"]).is_err());
+    assert!(
+        home.projects(&["new", "x", "--template", "nope"])
+            .unwrap_err()
+            .contains("no template named `nope`")
+    );
+    assert!(
+        home.projects(&["select", "octave"])
+            .unwrap_err()
+            .contains("is not running")
+    );
+}
+
+#[test]
+fn the_commands_go_through_a_running_backend() {
+    let home = Home::new();
+    home.projects(&["init"]).unwrap();
+    home.projects(&["new", "fuzz", "--folder", "pedals"])
+        .unwrap();
+    let mut serve = home
+        .command()
+        .arg("serve")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let ready = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        home.daudio(&["status"]).status.success()
+    });
+    let check = || -> Result<(), String> {
+        assert!(ready, "the backend did not start");
+        assert_eq!(
+            home.projects(&["select", "pedals/fuzz"])?,
+            "selected pedals/fuzz"
+        );
+        assert_eq!(home.projects(&["list"])?, "  pedals/\n*   fuzz");
+        // The backend's selection follows a rename made from the command line.
+        assert_eq!(
+            home.projects(&["rename", "pedals", "stompboxes"])?,
+            "stompboxes"
+        );
+        assert_eq!(home.projects(&["list"])?, "  stompboxes/\n*   fuzz");
+        assert_eq!(
+            home.projects(&["new", "fuzz", "--folder", "stompboxes"])
+                .unwrap_err(),
+            "daudio: `stompboxes/fuzz` already exists"
+        );
+        assert!(
+            home.projects(&["select", "stompboxes"])
+                .unwrap_err()
+                .contains("is a folder")
+        );
+        assert_eq!(home.projects(&["select", "--none"])?, "selected nothing");
+        assert_eq!(home.projects(&["list"])?, "  stompboxes/\n    fuzz");
+        Ok(())
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
+    home.daudio(&["stop"]);
+    serve.wait().unwrap();
+    result.unwrap().unwrap();
+}
+
+#[test]
+fn the_commands_need_a_projects_repository() {
+    let home = Home::new();
+    let error = home.projects(&["list"]).unwrap_err();
+    assert!(error.contains("is not a projects repository"), "{error}");
+    assert!(error.contains("daudio projects init"), "{error}");
+}

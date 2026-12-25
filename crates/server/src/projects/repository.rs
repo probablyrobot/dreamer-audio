@@ -6,6 +6,7 @@
 //!                    analysis.json, audio/, refs/
 //! bench.sqlite       parts, references, the search index, measurements
 //! .cache/            rendered audio and waveforms; not versioned
+//! .trash/            deleted projects; not versioned
 //! ```
 
 use std::fmt;
@@ -151,6 +152,12 @@ impl Repository {
         self.root.join("bench.sqlite")
     }
 
+    /// Where deleted projects go. Not versioned: a deletion is committed as
+    /// one, and what was deleted stays here until the user empties it.
+    pub fn trash_dir(&self) -> PathBuf {
+        self.root.join(".trash")
+    }
+
     /// What can be made again: never versioned.
     pub fn cache_dir(&self) -> PathBuf {
         self.root.join(".cache")
@@ -166,6 +173,8 @@ const STARTING_FILES: [(&str, &str); 7] = [
         ".gitignore",
         "# What dreamer-audio can make again: rendered audio and waveforms.\n\
          /.cache/\n\
+         # Deleted projects, kept until you remove them.\n\
+         /.trash/\n\
          # SQLite's side files, which exist only while the database is open.\n\
          /bench.sqlite-wal\n\
          /bench.sqlite-shm\n\

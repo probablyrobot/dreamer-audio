@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use daudio_core::{Page, ServerInfo, WORKSPACE, WORKSPACE_MARKER, WorkspaceSpec};
 use daudio_server::client::{self, Status};
+use daudio_server::projects::Repository;
 use daudio_server::runtime;
 
 use crate::dream::{Dream, DreamError};
@@ -17,14 +18,19 @@ use crate::dream::{Dream, DreamError};
 type Failure = Box<dyn std::error::Error>;
 
 pub async fn up(projects: &Path, harness: &str) -> Result<(), Failure> {
-    let Ok(projects) = projects.canonicalize() else {
-        return Err(format!(
-            "the projects repository {0} does not exist. Make it with \
-             `daudio projects init {0}`, or name another with --projects.",
+    let missing = || {
+        format!(
+            "{0} is not a projects repository. Make one with `daudio projects init {0}`, or \
+             name another with --projects.",
             projects.display()
         )
-        .into());
     };
+    let Ok(projects) = projects.canonicalize() else {
+        return Err(missing().into());
+    };
+    if Repository::open(&projects)?.is_none() {
+        return Err(missing().into());
+    }
     // Before anything is started or written.
     let dream = Dream::find()?;
 

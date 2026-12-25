@@ -16,6 +16,7 @@ Open the workbench with `daudio up`.
 | `projects/…/<project>/refs/` | Datasheets, models and schematics fetched for the project. |
 | `bench.sqlite` | The parts catalogue, references and where they came from, the search index, and the measurement history. `git diff` shows it as text. |
 | `.cache/` | Rendered audio and waveforms. Not versioned: it is made again when needed. |
+| `.trash/` | Deleted projects, each with the time it was deleted. Not versioned. Nothing empties it but you. |
 | `daudio.toml` | Marks this directory as a projects repository. |
 
 ## Versions

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::ProjectPath;
+
 /// What the backend tells every connected page and agent, over the one
 /// WebSocket. On the wire an event is `{"type": "...", "data": {...}}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,11 +12,15 @@ pub enum Event {
     #[serde(rename = "hello")]
     Hello {
         version: String,
-        project: Option<String>,
+        project: Option<ProjectPath>,
     },
     /// Another project was selected, or none.
     #[serde(rename = "project.selected")]
-    ProjectSelected { project: Option<String> },
+    ProjectSelected { project: Option<ProjectPath> },
+    /// Projects or folders were made, renamed, moved or removed, by the
+    /// backend or behind its back. Ask for the tree again.
+    #[serde(rename = "projects.changed")]
+    ProjectsChanged,
 }
 
 #[cfg(test)]
@@ -24,13 +30,20 @@ mod tests {
     #[test]
     fn the_wire_form_is_type_and_data() {
         let event = Event::ProjectSelected {
-            project: Some("fuzz".into()),
+            project: Some(ProjectPath::parse("pedals/fuzz").unwrap()),
         };
         let json = serde_json::to_string(&event).unwrap();
         assert_eq!(
             json,
-            r#"{"type":"project.selected","data":{"project":"fuzz"}}"#
+            r#"{"type":"project.selected","data":{"project":"pedals/fuzz"}}"#
         );
         assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), event);
+
+        let changed = serde_json::to_string(&Event::ProjectsChanged).unwrap();
+        assert_eq!(changed, r#"{"type":"projects.changed"}"#);
+        assert_eq!(
+            serde_json::from_str::<Event>(&changed).unwrap(),
+            Event::ProjectsChanged
+        );
     }
 }
