@@ -12,6 +12,7 @@ pub mod db;
 pub mod git;
 mod guard;
 pub mod models;
+pub mod parts;
 pub mod projects;
 pub mod render;
 pub mod runtime;

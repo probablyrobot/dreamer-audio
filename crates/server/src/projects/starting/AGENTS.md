@@ -32,6 +32,8 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | see the device models a component can name, or one of them | `models_list`, `models_show` | `daudio models list [--for KIND]`, `daudio models show NAME` |
 | bring in a part's own model, or make one of a measured JFET | `models_import`, `models_jfet` | `daudio models import FILE --trust ...`, `daudio models jfet NAME --vp V --idss I` |
 | take an imported model out | `models_remove` | `daudio models remove NAME` |
+| find a real part by words, kind, or what its parameters are; or see one | `parts_search`, `parts_show` | `daudio parts search [WORDS] [--kind KIND] [--where 'voltage>=400'] [--value 4.7k]`, `daudio parts show ID` |
+| add a part to the catalogue, change one, or take one out | `parts_add`, `parts_edit`, `parts_remove` | `daudio parts add ID --kind KIND --param NAME=VALUE ...`, `daudio parts edit ID ...`, `daudio parts remove ID` |
 | list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
 | take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |

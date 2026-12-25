@@ -161,6 +161,21 @@ daudio models jfet J201_A --vp -0.62 --idss 0.31m   # the JFET on the bench, fro
 
 The models that come with the app (`crates/core/models/generic.lib`) are generic: typical of a class of parts, written for this repository, and no vendor's. A part's own model is imported into the projects repository's database with its source, its license, the day and how far to trust it (`vendor`, `measured` or `generic`), and never into the app. A subcircuit whose pins are in another order than the symbol's is given a pin map. Before a model is kept it is run in a small circuit of its kind, and one that does not do what its kind does is refused. `docs/models.md` has the list, the test circuits and the rest.
 
+## Parts
+
+A part is what can be bought; a model is how it is simulated. The catalogue (`docs/parts.md`) holds real parts with what a designer needs to choose one: ratings, package, pinout, datasheet, the model that simulates it, and the parts that can stand in for it. A new projects repository has a seed of common audio parts.
+
+```sh
+daudio parts search --kind capacitor --where 'voltage>=400'      # by kind and a range of a parameter
+daudio parts search --kind resistor --value 4k7 --where 'power>=1'
+daudio parts show TL072
+daudio parts add BC337-40 --kind npn --param voltage=45 --model QN_GP --source "the maker's datasheet"
+daudio parts edit BC337-40 --param gain_max=630
+daudio parts remove BC337-40                                     # its record goes to .trash/parts
+```
+
+Parts are rows of the projects repository's `bench.sqlite`, a line of its diff for each thing said of one. The ratings in the seed are the usual ones for each number and were not fetched from the datasheets: check one that matters.
+
 ## Running ngspice
 
 `crates/server/src/sim/` runs a netlist in ngspice as a job: queued, watched, cancellable, stopped at a time limit, and with its results kept under the hash of what was run, so the same run is never made twice. What ngspice complains about is said about the circuit's parts: "the net mid (on it: C8 and C9) has no defined voltage". `docs/ngspice.md` has the details.
@@ -198,7 +213,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 

@@ -1,0 +1,1045 @@
+{
+ "format": 1,
+ "source": "the seed that comes with dreamer-audio",
+ "added": "2026-12-25",
+ "parts": [
+  {
+   "id": "R-MF-0.25W-1",
+   "manufacturer": "any",
+   "number": "metal film resistor",
+   "kind": "resistor",
+   "params": {
+    "power": "0.25",
+    "tolerance": "1%",
+    "series": "E96",
+    "value_min": "1",
+    "value_max": "10M",
+    "package": "axial",
+    "voltage": "250"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "R-CF-0.25W-5",
+   "manufacturer": "any",
+   "number": "carbon film resistor",
+   "kind": "resistor",
+   "params": {
+    "power": "0.25",
+    "tolerance": "5%",
+    "series": "E24",
+    "value_min": "1",
+    "value_max": "10M",
+    "package": "axial",
+    "voltage": "250"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "R-MF-0.6W-1",
+   "manufacturer": "any",
+   "number": "metal film resistor",
+   "kind": "resistor",
+   "params": {
+    "power": "0.6",
+    "tolerance": "1%",
+    "series": "E96",
+    "value_min": "1",
+    "value_max": "10M",
+    "package": "axial",
+    "voltage": "350"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "R-MOX-1W-5",
+   "manufacturer": "any",
+   "number": "metal oxide resistor",
+   "kind": "resistor",
+   "params": {
+    "power": "1",
+    "tolerance": "5%",
+    "series": "E24",
+    "value_min": "0.1",
+    "value_max": "1M",
+    "package": "axial",
+    "voltage": "350"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "R-MOX-2W-5",
+   "manufacturer": "any",
+   "number": "metal oxide resistor",
+   "kind": "resistor",
+   "params": {
+    "power": "2",
+    "tolerance": "5%",
+    "series": "E24",
+    "value_min": "0.1",
+    "value_max": "1M",
+    "package": "axial",
+    "voltage": "350"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "R-WW-5W-5",
+   "manufacturer": "any",
+   "number": "wirewound, cement resistor",
+   "kind": "resistor",
+   "params": {
+    "power": "5",
+    "tolerance": "5%",
+    "series": "E12",
+    "value_min": "0.1",
+    "value_max": "10k",
+    "package": "axial"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-C0G-50V",
+   "manufacturer": "any",
+   "number": "ceramic, C0G/NP0 capacitor",
+   "kind": "capacitor",
+   "params": {
+    "voltage": "50",
+    "tolerance": "5%",
+    "dielectric": "C0G",
+    "value_min": "10p",
+    "value_max": "10n",
+    "package": "radial 2.5 mm"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-X7R-50V",
+   "manufacturer": "any",
+   "number": "ceramic, X7R capacitor",
+   "kind": "capacitor",
+   "params": {
+    "voltage": "50",
+    "tolerance": "10%",
+    "dielectric": "X7R",
+    "value_min": "1n",
+    "value_max": "1u",
+    "package": "radial 2.5 mm"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-FILM-63V",
+   "manufacturer": "any",
+   "number": "polyester film box capacitor",
+   "kind": "capacitor",
+   "params": {
+    "voltage": "63",
+    "tolerance": "5%",
+    "dielectric": "polyester",
+    "value_min": "1n",
+    "value_max": "2.2u",
+    "package": "radial 5 mm"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-FILM-100V",
+   "manufacturer": "any",
+   "number": "polyester film box capacitor",
+   "kind": "capacitor",
+   "params": {
+    "voltage": "100",
+    "tolerance": "5%",
+    "dielectric": "polyester",
+    "value_min": "1n",
+    "value_max": "1u",
+    "package": "radial 5 mm"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-FILM-400V",
+   "manufacturer": "any",
+   "number": "polyester film capacitor",
+   "kind": "capacitor",
+   "params": {
+    "voltage": "400",
+    "tolerance": "10%",
+    "dielectric": "polyester",
+    "value_min": "1n",
+    "value_max": "470n",
+    "package": "radial or axial"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-PP-630V",
+   "manufacturer": "any",
+   "number": "polypropylene film capacitor",
+   "kind": "capacitor",
+   "params": {
+    "voltage": "630",
+    "tolerance": "5%",
+    "dielectric": "polypropylene",
+    "value_min": "1n",
+    "value_max": "470n",
+    "package": "radial or axial"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-EL-16V",
+   "manufacturer": "any",
+   "number": "aluminium electrolytic capacitor",
+   "kind": "capacitor_polarized",
+   "params": {
+    "voltage": "16",
+    "tolerance": "20%",
+    "dielectric": "aluminium electrolytic",
+    "value_min": "10u",
+    "value_max": "4700u",
+    "package": "radial"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-EL-25V",
+   "manufacturer": "any",
+   "number": "aluminium electrolytic capacitor",
+   "kind": "capacitor_polarized",
+   "params": {
+    "voltage": "25",
+    "tolerance": "20%",
+    "dielectric": "aluminium electrolytic",
+    "value_min": "1u",
+    "value_max": "4700u",
+    "package": "radial"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-EL-50V",
+   "manufacturer": "any",
+   "number": "aluminium electrolytic capacitor",
+   "kind": "capacitor_polarized",
+   "params": {
+    "voltage": "50",
+    "tolerance": "20%",
+    "dielectric": "aluminium electrolytic",
+    "value_min": "470n",
+    "value_max": "2200u",
+    "package": "radial"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-EL-63V",
+   "manufacturer": "any",
+   "number": "aluminium electrolytic capacitor",
+   "kind": "capacitor_polarized",
+   "params": {
+    "voltage": "63",
+    "tolerance": "20%",
+    "dielectric": "aluminium electrolytic",
+    "value_min": "470n",
+    "value_max": "1000u",
+    "package": "radial"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "C-EL-450V",
+   "manufacturer": "any",
+   "number": "aluminium electrolytic capacitor",
+   "kind": "capacitor_polarized",
+   "params": {
+    "voltage": "450",
+    "tolerance": "20%",
+    "dielectric": "aluminium electrolytic",
+    "value_min": "1u",
+    "value_max": "220u",
+    "package": "radial"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "POT-16MM-A",
+   "manufacturer": "any",
+   "number": "16 mm potentiometer, logarithmic (audio)",
+   "kind": "potentiometer",
+   "params": {
+    "taper": "A",
+    "tolerance": "20%",
+    "value_min": "1k",
+    "value_max": "1M",
+    "series": "1, 2.5, 5 a decade",
+    "package": "16 mm, solder lugs or PCB"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy. Tapers by their letter as most makers in Asia mark them: A audio, B linear, C reverse audio.",
+   "alternates": []
+  },
+  {
+   "id": "POT-16MM-B",
+   "manufacturer": "any",
+   "number": "16 mm potentiometer, linear",
+   "kind": "potentiometer",
+   "params": {
+    "taper": "B",
+    "tolerance": "20%",
+    "value_min": "1k",
+    "value_max": "1M",
+    "series": "1, 2.5, 5 a decade",
+    "package": "16 mm, solder lugs or PCB"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy. Tapers by their letter as most makers in Asia mark them: A audio, B linear, C reverse audio.",
+   "alternates": []
+  },
+  {
+   "id": "POT-16MM-C",
+   "manufacturer": "any",
+   "number": "16 mm potentiometer, reverse logarithmic",
+   "kind": "potentiometer",
+   "params": {
+    "taper": "C",
+    "tolerance": "20%",
+    "value_min": "1k",
+    "value_max": "1M",
+    "series": "1, 2.5, 5 a decade",
+    "package": "16 mm, solder lugs or PCB"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy. Tapers by their letter as most makers in Asia mark them: A audio, B linear, C reverse audio.",
+   "alternates": []
+  },
+  {
+   "id": "TRIM-6MM",
+   "manufacturer": "any",
+   "number": "6 mm single-turn trimmer",
+   "kind": "trimmer",
+   "params": {
+    "taper": "B",
+    "tolerance": "20%",
+    "value_min": "100",
+    "value_max": "1M",
+    "package": "6 mm"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
+   "alternates": []
+  },
+  {
+   "id": "2N3904",
+   "manufacturer": "onsemi",
+   "number": "2N3904",
+   "kind": "npn",
+   "params": {
+    "voltage": "40",
+    "current": "200m",
+    "power": "625m",
+    "gain_min": "100",
+    "gain_max": "300",
+    "package": "TO-92",
+    "pinout": "EBC"
+   },
+   "model": "QN_GP",
+   "notes": "",
+   "alternates": [
+    "BC547B"
+   ]
+  },
+  {
+   "id": "2N3906",
+   "manufacturer": "onsemi",
+   "number": "2N3906",
+   "kind": "pnp",
+   "params": {
+    "voltage": "40",
+    "current": "200m",
+    "power": "625m",
+    "gain_min": "100",
+    "gain_max": "300",
+    "package": "TO-92",
+    "pinout": "EBC"
+   },
+   "model": "QP_GP",
+   "notes": "",
+   "alternates": [
+    "BC557B"
+   ]
+  },
+  {
+   "id": "2N5088",
+   "manufacturer": "onsemi",
+   "number": "2N5088",
+   "kind": "npn",
+   "params": {
+    "voltage": "30",
+    "current": "50m",
+    "power": "625m",
+    "gain_min": "300",
+    "gain_max": "900",
+    "package": "TO-92",
+    "pinout": "EBC"
+   },
+   "model": "QN_SMALL",
+   "notes": "",
+   "alternates": [
+    "2N5089",
+    "BC549C"
+   ]
+  },
+  {
+   "id": "2N5089",
+   "manufacturer": "onsemi",
+   "number": "2N5089",
+   "kind": "npn",
+   "params": {
+    "voltage": "25",
+    "current": "50m",
+    "power": "625m",
+    "gain_min": "400",
+    "gain_max": "1200",
+    "package": "TO-92",
+    "pinout": "EBC"
+   },
+   "model": "QN_SMALL",
+   "notes": "",
+   "alternates": [
+    "2N5088"
+   ]
+  },
+  {
+   "id": "BC547B",
+   "manufacturer": "onsemi",
+   "number": "BC547B",
+   "kind": "npn",
+   "params": {
+    "voltage": "45",
+    "current": "100m",
+    "power": "500m",
+    "gain_min": "200",
+    "gain_max": "450",
+    "package": "TO-92",
+    "pinout": "CBE"
+   },
+   "model": "QN_GP",
+   "notes": "Its pins are in the other order from the 2N types: collector, base, emitter.",
+   "alternates": [
+    "2N3904"
+   ]
+  },
+  {
+   "id": "BC549C",
+   "manufacturer": "onsemi",
+   "number": "BC549C",
+   "kind": "npn",
+   "params": {
+    "voltage": "30",
+    "current": "100m",
+    "power": "500m",
+    "gain_min": "420",
+    "gain_max": "800",
+    "package": "TO-92",
+    "pinout": "CBE"
+   },
+   "model": "QN_SMALL",
+   "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter.",
+   "alternates": [
+    "BC550C",
+    "2N5088"
+   ]
+  },
+  {
+   "id": "BC550C",
+   "manufacturer": "onsemi",
+   "number": "BC550C",
+   "kind": "npn",
+   "params": {
+    "voltage": "45",
+    "current": "100m",
+    "power": "500m",
+    "gain_min": "420",
+    "gain_max": "800",
+    "package": "TO-92",
+    "pinout": "CBE"
+   },
+   "model": "QN_SMALL",
+   "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter.",
+   "alternates": [
+    "BC549C"
+   ]
+  },
+  {
+   "id": "BC557B",
+   "manufacturer": "onsemi",
+   "number": "BC557B",
+   "kind": "pnp",
+   "params": {
+    "voltage": "45",
+    "current": "100m",
+    "power": "500m",
+    "gain_min": "200",
+    "gain_max": "450",
+    "package": "TO-92",
+    "pinout": "CBE"
+   },
+   "model": "QP_GP",
+   "notes": "Its pins are in the other order from the 2N types: collector, base, emitter.",
+   "alternates": [
+    "2N3906"
+   ]
+  },
+  {
+   "id": "BC560C",
+   "manufacturer": "onsemi",
+   "number": "BC560C",
+   "kind": "pnp",
+   "params": {
+    "voltage": "45",
+    "current": "100m",
+    "power": "500m",
+    "gain_min": "420",
+    "gain_max": "800",
+    "package": "TO-92",
+    "pinout": "CBE"
+   },
+   "model": "QP_SMALL",
+   "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter.",
+   "alternates": []
+  },
+  {
+   "id": "J201",
+   "manufacturer": "InterFET",
+   "number": "J201",
+   "kind": "jfet_n",
+   "params": {
+    "voltage": "40",
+    "idss_min": "0.2m",
+    "idss_max": "1m",
+    "vgs_off_min": "-1.5",
+    "vgs_off_max": "-0.3",
+    "package": "TO-92",
+    "pinout": "DSG"
+   },
+   "model": "JN_LOW",
+   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet).",
+   "alternates": []
+  },
+  {
+   "id": "2N5457",
+   "manufacturer": "Central Semiconductor",
+   "number": "2N5457",
+   "kind": "jfet_n",
+   "params": {
+    "voltage": "25",
+    "idss_min": "1m",
+    "idss_max": "5m",
+    "vgs_off_min": "-6",
+    "vgs_off_max": "-0.5",
+    "package": "TO-92",
+    "pinout": "DSG"
+   },
+   "model": "JN_MID",
+   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet).",
+   "alternates": [
+    "2N5458"
+   ]
+  },
+  {
+   "id": "2N5458",
+   "manufacturer": "Central Semiconductor",
+   "number": "2N5458",
+   "kind": "jfet_n",
+   "params": {
+    "voltage": "25",
+    "idss_min": "2m",
+    "idss_max": "9m",
+    "vgs_off_min": "-7",
+    "vgs_off_max": "-1",
+    "package": "TO-92",
+    "pinout": "DSG"
+   },
+   "model": "JN_HIGH",
+   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet).",
+   "alternates": [
+    "2N5457"
+   ]
+  },
+  {
+   "id": "MPF102",
+   "manufacturer": "Central Semiconductor",
+   "number": "MPF102",
+   "kind": "jfet_n",
+   "params": {
+    "voltage": "25",
+    "idss_min": "2m",
+    "idss_max": "20m",
+    "vgs_off_min": "-8",
+    "vgs_off_max": "-0.5",
+    "package": "TO-92",
+    "pinout": "DSG"
+   },
+   "model": "JN_HIGH",
+   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet).",
+   "alternates": []
+  },
+  {
+   "id": "TL072",
+   "manufacturer": "Texas Instruments",
+   "number": "TL072CP",
+   "kind": "opamp",
+   "params": {
+    "channels": "2",
+    "supply_max": "36",
+    "gbw": "3M",
+    "slew": "13",
+    "package": "DIP-8"
+   },
+   "model": "OPAMP_JFET",
+   "notes": "JFET inputs. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8.",
+   "alternates": [
+    "NE5532",
+    "NJM4558",
+    "OPA2134"
+   ]
+  },
+  {
+   "id": "TL071",
+   "manufacturer": "Texas Instruments",
+   "number": "TL071CP",
+   "kind": "opamp",
+   "params": {
+    "channels": "1",
+    "supply_max": "36",
+    "gbw": "3M",
+    "slew": "13",
+    "package": "DIP-8"
+   },
+   "model": "OPAMP_JFET",
+   "notes": "JFET inputs. A single: output on 6, V- on 4, V+ on 7.",
+   "alternates": []
+  },
+  {
+   "id": "NE5532",
+   "manufacturer": "Texas Instruments",
+   "number": "NE5532P",
+   "kind": "opamp",
+   "params": {
+    "channels": "2",
+    "supply_max": "44",
+    "gbw": "10M",
+    "slew": "9",
+    "package": "DIP-8"
+   },
+   "model": "OPAMP_LOWNOISE",
+   "notes": "Low noise, bipolar inputs, drives 600 ohms. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8.",
+   "alternates": [
+    "TL072",
+    "OPA2134"
+   ]
+  },
+  {
+   "id": "OPA2134",
+   "manufacturer": "Texas Instruments",
+   "number": "OPA2134PA",
+   "kind": "opamp",
+   "params": {
+    "channels": "2",
+    "supply_max": "36",
+    "gbw": "8M",
+    "slew": "20",
+    "package": "DIP-8"
+   },
+   "model": "OPAMP_JFET",
+   "notes": "FET inputs, low distortion. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. Simulated with the generic JFET-input model, which is slower than it.",
+   "alternates": [
+    "TL072",
+    "NE5532"
+   ]
+  },
+  {
+   "id": "NJM4558",
+   "manufacturer": "Nisshinbo Micro Devices",
+   "number": "NJM4558D",
+   "kind": "opamp",
+   "params": {
+    "channels": "2",
+    "supply_max": "36",
+    "gbw": "3M",
+    "slew": "1",
+    "package": "DIP-8"
+   },
+   "model": "OPAMP_AUDIO",
+   "notes": "The JRC4558 of many overdrive pedals. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8.",
+   "alternates": [
+    "TL072"
+   ]
+  },
+  {
+   "id": "1N4148",
+   "manufacturer": "Vishay",
+   "number": "1N4148",
+   "kind": "diode",
+   "params": {
+    "voltage": "100",
+    "package": "DO-35"
+   },
+   "model": "D_SIGNAL",
+   "notes": "Small-signal silicon switching diode.",
+   "alternates": [
+    "1N914"
+   ]
+  },
+  {
+   "id": "1N914",
+   "manufacturer": "onsemi",
+   "number": "1N914",
+   "kind": "diode",
+   "params": {
+    "voltage": "100",
+    "package": "DO-35"
+   },
+   "model": "D_SIGNAL",
+   "notes": "Small-signal silicon switching diode.",
+   "alternates": [
+    "1N4148"
+   ]
+  },
+  {
+   "id": "1N4001",
+   "manufacturer": "Vishay",
+   "number": "1N4001",
+   "kind": "diode",
+   "params": {
+    "voltage": "50",
+    "current": "1",
+    "package": "DO-41"
+   },
+   "model": "D_RECT",
+   "notes": "Rectifier.",
+   "alternates": [
+    "1N4004",
+    "1N4007"
+   ]
+  },
+  {
+   "id": "1N4004",
+   "manufacturer": "Vishay",
+   "number": "1N4004",
+   "kind": "diode",
+   "params": {
+    "voltage": "400",
+    "current": "1",
+    "package": "DO-41"
+   },
+   "model": "D_RECT",
+   "notes": "Rectifier.",
+   "alternates": [
+    "1N4007"
+   ]
+  },
+  {
+   "id": "1N4007",
+   "manufacturer": "Vishay",
+   "number": "1N4007",
+   "kind": "diode",
+   "params": {
+    "voltage": "1000",
+    "current": "1",
+    "package": "DO-41"
+   },
+   "model": "D_RECT",
+   "notes": "Rectifier.",
+   "alternates": []
+  },
+  {
+   "id": "1N5817",
+   "manufacturer": "STMicroelectronics",
+   "number": "1N5817",
+   "kind": "diode",
+   "params": {
+    "voltage": "20",
+    "current": "1",
+    "package": "DO-41"
+   },
+   "model": "D_SCHOTTKY",
+   "notes": "Schottky rectifier: the usual guard against a supply put in backwards. Simulated with the small-signal Schottky model.",
+   "alternates": [
+    "1N5819"
+   ]
+  },
+  {
+   "id": "1N5819",
+   "manufacturer": "STMicroelectronics",
+   "number": "1N5819",
+   "kind": "diode",
+   "params": {
+    "voltage": "40",
+    "current": "1",
+    "package": "DO-41"
+   },
+   "model": "D_SCHOTTKY",
+   "notes": "Schottky rectifier. Simulated with the small-signal Schottky model.",
+   "alternates": []
+  },
+  {
+   "id": "BAT41",
+   "manufacturer": "STMicroelectronics",
+   "number": "BAT41",
+   "kind": "diode",
+   "params": {
+    "voltage": "100",
+    "current": "100m",
+    "package": "DO-35"
+   },
+   "model": "D_SCHOTTKY",
+   "notes": "Small-signal Schottky diode.",
+   "alternates": []
+  },
+  {
+   "id": "1N34A",
+   "manufacturer": "any",
+   "number": "1N34A",
+   "kind": "diode",
+   "params": {
+    "package": "DO-7"
+   },
+   "model": "D_GE",
+   "notes": "Germanium point-contact diode. Made by several small makers now, and they differ: measure the ones in hand.",
+   "alternates": []
+  },
+  {
+   "id": "1N4728A",
+   "manufacturer": "Vishay",
+   "number": "1N4728A",
+   "kind": "zener",
+   "params": {
+    "zener_voltage": "3.3",
+    "power": "1",
+    "tolerance": "5%",
+    "package": "DO-41"
+   },
+   "model": "D_Z3",
+   "notes": "",
+   "alternates": []
+  },
+  {
+   "id": "1N4733A",
+   "manufacturer": "Vishay",
+   "number": "1N4733A",
+   "kind": "zener",
+   "params": {
+    "zener_voltage": "5.1",
+    "power": "1",
+    "tolerance": "5%",
+    "package": "DO-41"
+   },
+   "model": "D_Z5",
+   "notes": "",
+   "alternates": []
+  },
+  {
+   "id": "1N4739A",
+   "manufacturer": "Vishay",
+   "number": "1N4739A",
+   "kind": "zener",
+   "params": {
+    "zener_voltage": "9.1",
+    "power": "1",
+    "tolerance": "5%",
+    "package": "DO-41"
+   },
+   "model": "D_Z9",
+   "notes": "",
+   "alternates": []
+  },
+  {
+   "id": "1N4742A",
+   "manufacturer": "Vishay",
+   "number": "1N4742A",
+   "kind": "zener",
+   "params": {
+    "zener_voltage": "12",
+    "power": "1",
+    "tolerance": "5%",
+    "package": "DO-41"
+   },
+   "model": "D_Z12",
+   "notes": "",
+   "alternates": []
+  },
+  {
+   "id": "LED-RED-5MM",
+   "manufacturer": "any",
+   "number": "5 mm red LED",
+   "kind": "led",
+   "params": {
+    "package": "5 mm"
+   },
+   "model": "D_LED",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy. As a clipper its knee is what matters: it differs with colour and maker.",
+   "alternates": []
+  },
+  {
+   "id": "LED-GREEN-5MM",
+   "manufacturer": "any",
+   "number": "5 mm green LED",
+   "kind": "led",
+   "params": {
+    "package": "5 mm"
+   },
+   "model": "D_LED_GREEN",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy. As a clipper its knee is what matters: it differs with colour and maker.",
+   "alternates": []
+  },
+  {
+   "id": "LED-BLUE-5MM",
+   "manufacturer": "any",
+   "number": "5 mm blue LED",
+   "kind": "led",
+   "params": {
+    "package": "5 mm"
+   },
+   "model": "D_LED_BLUE",
+   "notes": "A class of part, not one maker's number: check the ratings of the one you buy. As a clipper its knee is what matters: it differs with colour and maker.",
+   "alternates": []
+  },
+  {
+   "id": "12AX7",
+   "manufacturer": "JJ Electronic",
+   "number": "ECC83S",
+   "kind": "triode",
+   "params": {
+    "mu": "100",
+    "power": "1",
+    "package": "noval B9A",
+    "channels": "2"
+   },
+   "model": "TRIODE_12AX7",
+   "notes": "High-mu twin triode: ECC83, 7025. The power is one plate's.",
+   "alternates": []
+  },
+  {
+   "id": "12AT7",
+   "manufacturer": "JJ Electronic",
+   "number": "ECC81",
+   "kind": "triode",
+   "params": {
+    "mu": "60",
+    "power": "2.5",
+    "package": "noval B9A",
+    "channels": "2"
+   },
+   "model": "TRIODE_12AT7",
+   "notes": "Twin triode: ECC81. The power is one plate's.",
+   "alternates": []
+  },
+  {
+   "id": "12AU7",
+   "manufacturer": "JJ Electronic",
+   "number": "ECC82",
+   "kind": "triode",
+   "params": {
+    "mu": "17",
+    "power": "2.75",
+    "package": "noval B9A",
+    "channels": "2"
+   },
+   "model": "TRIODE_12AU7",
+   "notes": "Medium-mu twin triode: ECC82. The power is one plate's.",
+   "alternates": []
+  },
+  {
+   "id": "EL34",
+   "manufacturer": "JJ Electronic",
+   "number": "EL34",
+   "kind": "pentode",
+   "params": {
+    "power": "25",
+    "package": "octal"
+   },
+   "model": "PENTODE_EL34",
+   "notes": "Power pentode: 6CA7. The power is the plate's.",
+   "alternates": [
+    "6L6GC"
+   ]
+  },
+  {
+   "id": "6L6GC",
+   "manufacturer": "JJ Electronic",
+   "number": "6L6GC",
+   "kind": "pentode",
+   "params": {
+    "power": "30",
+    "package": "octal"
+   },
+   "model": "PENTODE_6L6",
+   "notes": "Beam power tetrode. The power is the plate's. In place of an EL34 only where the amplifier's bias and heater supply allow it.",
+   "alternates": [
+    "EL34"
+   ]
+  },
+  {
+   "id": "EL84",
+   "manufacturer": "JJ Electronic",
+   "number": "EL84",
+   "kind": "pentode",
+   "params": {
+    "power": "12",
+    "package": "noval B9A"
+   },
+   "model": "",
+   "notes": "Power pentode: 6BQ5. The power is the plate's. No model of it comes with the app.",
+   "alternates": []
+  },
+  {
+   "id": "GZ34",
+   "manufacturer": "JJ Electronic",
+   "number": "GZ34",
+   "kind": "rectifier_tube",
+   "params": {
+    "package": "octal"
+   },
+   "model": "RECT_GZ34",
+   "notes": "Full-wave rectifier: 5AR4.",
+   "alternates": []
+  }
+ ]
+}

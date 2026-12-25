@@ -1,0 +1,402 @@
+//! `daudio parts`: the catalogue of real parts, searched and shown
+//! without a backend, and added to, changed and taken from with one.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Args, Subcommand};
+use daudio_core::parts::{Change, Condition, Measure, Part, Query, params};
+use daudio_server::client;
+use daudio_server::parts;
+use daudio_server::projects::Repository;
+use serde_json::json;
+
+use crate::projects::{Backend, backend, without_status};
+
+type Failure = Box<dyn std::error::Error>;
+
+/// What a part is and what is said of one, for the command's help and
+/// the tools'.
+pub(crate) fn about() -> String {
+    let mut text = "A part is something that can be bought: a maker's number (TL072, BC549C), or \
+        a class many makers have (R-MF-0.25W-1, a quarter-watt 1% metal film resistor). It is \
+        not a model: `model` names the SPICE model that simulates it, which for most is a \
+        generic one of its class. A new projects repository has the parts that come with the \
+        app; `add` records another, with where it came from. Say only what the source says: a \
+        parameter nobody gave is left out.\n\nParameters are written as on a schematic (400, \
+        625m, 10M, 1%). These have a meaning, and a part may have others, which are words:\n"
+        .to_owned();
+    for param in params() {
+        let how = match param.measure {
+            Measure::Of(unit) => unit.quantity(),
+            Measure::Value => "a value",
+            Measure::Percent => "a percentage",
+            Measure::Number => "a number",
+            Measure::Text => "words",
+        };
+        writeln!(text, "  {} ({how}): {}", param.name, param.what).ok();
+    }
+    text
+}
+
+/// How a search is asked, for the command's help and the tool's.
+pub(crate) const ASKING: &str = "Everything given must hold. A condition is a parameter, one of \
+    >= <= > < = !=, and a value: voltage>=400, tolerance<=1%, power>=0.5, dielectric=C0G, \
+    gain_min>=300. A part that does not have the parameter is not found by it. `value` finds \
+    the parts made in that value: 4.7k for resistors and potentiometers, 100n for capacitors.";
+
+/// What is said of a part when it is added, and what can be changed.
+#[derive(Args, Default)]
+pub struct Said {
+    /// Who makes it; `any` for a class that many do.
+    #[arg(long)]
+    manufacturer: Option<String>,
+    /// The maker's number for it, as one orders it.
+    #[arg(long)]
+    number: Option<String>,
+    /// A parameter and its value: voltage=400, tolerance=1%,
+    /// package=TO-92. May be given more than once.
+    #[arg(long = "param", value_name = "NAME=VALUE")]
+    params: Vec<String>,
+    /// The address of its datasheet.
+    #[arg(long, value_name = "ADDRESS")]
+    datasheet: Option<String>,
+    /// The SPICE model that simulates it (`daudio models list`).
+    #[arg(long)]
+    model: Option<String>,
+    /// What else is worth knowing, in a line.
+    #[arg(long)]
+    notes: Option<String>,
+    /// A part that can stand in for it, and it for that one. May be
+    /// given more than once.
+    #[arg(long = "alternate", value_name = "ID")]
+    alternates: Vec<String>,
+    /// Where the record came from: the datasheet, a distributor's page,
+    /// a measurement.
+    #[arg(long)]
+    source: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum PartsCommand {
+    /// Find parts: by words of their id, number, maker or notes, by kind,
+    /// and by what their parameters are.
+    #[command(after_help = ASKING)]
+    Search {
+        /// Words that must all be in its id, number, maker, model, notes
+        /// or an alternate.
+        text: Vec<String>,
+        /// Only this kind of component: resistor, capacitor, npn, opamp, ...
+        #[arg(long)]
+        kind: Option<String>,
+        /// What a parameter must be: voltage>=400. May be given more
+        /// than once.
+        #[arg(long = "where", value_name = "CONDITION", allow_hyphen_values = true)]
+        conditions: Vec<String>,
+        /// A value it must be made in: 4.7k, 100n.
+        #[arg(long)]
+        value: Option<String>,
+        /// Only the parts this model simulates.
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Print everything known of a part.
+    Show { id: String },
+    /// Add a part to the catalogue. Needs the backend to be running: it
+    /// is the database's one writer.
+    #[command(after_help = about())]
+    Add {
+        /// What to call it here: the part number where that is enough.
+        #[arg(required_unless_present = "from")]
+        id: Option<String>,
+        /// The kind of component it is: resistor, capacitor, npn, ...
+        #[arg(long, required_unless_present = "from")]
+        kind: Option<String>,
+        #[command(flatten)]
+        said: Said,
+        /// A record to read instead, as `remove` leaves one in the trash.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["id", "kind"])]
+        from: Option<PathBuf>,
+    },
+    /// Change what is said of a part. Only what is given changes. Needs
+    /// the backend.
+    #[command(after_help = about())]
+    Edit {
+        id: String,
+        /// The kind of component it is.
+        #[arg(long)]
+        kind: Option<String>,
+        #[command(flatten)]
+        said: Said,
+        /// A parameter to take away. May be given more than once.
+        #[arg(long = "unset", value_name = "NAME")]
+        unset: Vec<String>,
+        /// A part that cannot stand in for it after all. May be given
+        /// more than once.
+        #[arg(long = "no-alternate", value_name = "ID")]
+        no_alternates: Vec<String>,
+    },
+    /// Take a part out of the catalogue. Its record goes to the projects
+    /// repository's trash. Needs the backend.
+    Remove { id: String },
+}
+
+/// `name=value`, apart.
+fn named(texts: &[String]) -> Result<BTreeMap<String, String>, Failure> {
+    let mut params = BTreeMap::new();
+    for text in texts {
+        let Some((name, value)) = text.split_once('=') else {
+            return Err(format!(
+                "`{text}` is not a parameter and its value: write voltage=400 or package=TO-92"
+            )
+            .into());
+        };
+        if params
+            .insert(name.trim().to_owned(), value.trim().to_owned())
+            .is_some()
+        {
+            return Err(format!("{} is given twice", name.trim()).into());
+        }
+    }
+    Ok(params)
+}
+
+/// The parts of a projects repository, read from its database.
+pub(crate) fn all(projects: &Path) -> Result<Vec<Part>, Failure> {
+    let Some(repository) = Repository::open(projects)? else {
+        return Err(format!(
+            "{0} is not a projects repository; make one with `daudio projects init {0}`",
+            projects.display()
+        )
+        .into());
+    };
+    Ok(parts::all_of(&repository)?)
+}
+
+pub(crate) fn searched(projects: &Path, query: &Query) -> Result<Vec<Part>, Failure> {
+    Ok(parts::search(&all(projects)?, query)?)
+}
+
+pub(crate) fn list_text(found: &[Part]) -> String {
+    if found.is_empty() {
+        return "no part in the catalogue is that\n".to_owned();
+    }
+    let mut text = String::new();
+    for part in found {
+        writeln!(text, "{}", part.line()).ok();
+    }
+    text
+}
+
+pub(crate) fn shown(projects: &Path, id: &str) -> Result<Part, Failure> {
+    let all = all(projects)?;
+    Ok(parts::find(&all, id)?.clone())
+}
+
+const NEEDS_BACKEND: &str = "the backend is not running, and it is the one that writes the \
+    parts catalogue; start it with `daudio up` or `daudio serve`";
+
+pub(crate) async fn add(projects: &Path, part: &Part) -> Result<Part, Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let answer = client::post(&info, "/api/parts/add", &serde_json::to_value(part)?)
+                .await
+                .map_err(without_status)?;
+            Ok(serde_json::from_value(answer["part"].clone())?)
+        }
+        Backend::None(_) => Err(NEEDS_BACKEND.into()),
+    }
+}
+
+/// The part after the change, and whether anything was different.
+pub(crate) async fn edit(
+    projects: &Path,
+    id: &str,
+    change: &Change,
+) -> Result<(Part, bool), Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let answer = client::post(
+                &info,
+                "/api/parts/edit",
+                &json!({ "id": id, "change": change }),
+            )
+            .await
+            .map_err(without_status)?;
+            Ok((
+                serde_json::from_value(answer["part"].clone())?,
+                answer["changed"] == true,
+            ))
+        }
+        Backend::None(_) => Err(NEEDS_BACKEND.into()),
+    }
+}
+
+pub(crate) async fn remove(projects: &Path, id: &str) -> Result<Part, Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let answer = client::post(&info, "/api/parts/remove", &json!({ "id": id }))
+                .await
+                .map_err(without_status)?;
+            Ok(serde_json::from_value(answer["removed"].clone())?)
+        }
+        Backend::None(_) => Err(NEEDS_BACKEND.into()),
+    }
+}
+
+/// What `add` says.
+pub(crate) fn added_text(part: &Part) -> String {
+    format!("added {}\n", part.text())
+}
+
+/// What `edit` says.
+pub(crate) fn edited_text(part: &Part, changed: bool) -> String {
+    if changed {
+        format!("changed {}", part.text())
+    } else {
+        format!("{} is as it was: nothing of that is different\n", part.id)
+    }
+}
+
+/// What `remove` says.
+pub(crate) fn removed_text(part: &Part) -> String {
+    format!(
+        "removed {}; its record is in the trash (.trash/parts)\n",
+        part.id
+    )
+}
+
+/// A record read from a file.
+pub(crate) fn record(file: &Path) -> Result<Part, Failure> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| format!("{} cannot be read: {error}", file.display()))?;
+    serde_json::from_str(&text)
+        .map_err(|error| format!("{} is not a part's record: {error}", file.display()).into())
+}
+
+pub async fn run(
+    command: PartsCommand,
+    projects: std::io::Result<PathBuf>,
+    as_json: bool,
+) -> Result<ExitCode, Failure> {
+    let projects = projects?;
+    match command {
+        PartsCommand::Search {
+            text,
+            kind,
+            conditions,
+            value,
+            model,
+        } => {
+            let query = Query {
+                text: (!text.is_empty()).then(|| text.join(" ")),
+                kind,
+                conditions: conditions
+                    .iter()
+                    .map(|text| Condition::parse(text))
+                    .collect::<Result<_, _>>()?,
+                value,
+                model,
+            };
+            let found = searched(&projects, &query)?;
+            if as_json {
+                println!("{:#}", json!({ "parts": found }));
+            } else {
+                print!("{}", list_text(&found));
+            }
+        }
+        PartsCommand::Show { id } => {
+            let part = shown(&projects, &id)?;
+            if as_json {
+                println!("{:#}", json!(part));
+            } else {
+                print!("{}", part.text());
+            }
+        }
+        PartsCommand::Add {
+            id,
+            kind,
+            said,
+            from,
+        } => {
+            let part = match from {
+                Some(file) => {
+                    let had = record(&file)?;
+                    // What is said beside the file is said over it.
+                    let over = Change {
+                        manufacturer: said.manufacturer,
+                        number: said.number,
+                        datasheet: said.datasheet,
+                        model: said.model,
+                        notes: said.notes,
+                        source: said.source,
+                        set: named(&said.params)?,
+                        alternates: said.alternates,
+                        ..Change::default()
+                    };
+                    had.changed(&over)
+                }
+                None => Part {
+                    id: id.unwrap_or_default(),
+                    kind: kind.unwrap_or_default(),
+                    manufacturer: said.manufacturer.unwrap_or_default(),
+                    number: said.number.unwrap_or_default(),
+                    params: named(&said.params)?,
+                    datasheet: said.datasheet.unwrap_or_default(),
+                    model: said.model.unwrap_or_default(),
+                    notes: said.notes.unwrap_or_default(),
+                    alternates: said.alternates,
+                    source: said.source.unwrap_or_default(),
+                    added: String::new(),
+                },
+            };
+            let added = add(&projects, &part).await?;
+            if as_json {
+                println!("{:#}", json!(added));
+            } else {
+                print!("{}", added_text(&added));
+            }
+        }
+        PartsCommand::Edit {
+            id,
+            kind,
+            said,
+            unset,
+            no_alternates,
+        } => {
+            let change = Change {
+                kind,
+                manufacturer: said.manufacturer,
+                number: said.number,
+                datasheet: said.datasheet,
+                model: said.model,
+                notes: said.notes,
+                source: said.source,
+                set: named(&said.params)?,
+                unset,
+                alternates: said.alternates,
+                no_alternates,
+            };
+            if change.is_empty() {
+                return Err("nothing to change was given; see `daudio parts edit --help`".into());
+            }
+            let (part, changed) = edit(&projects, &id, &change).await?;
+            if as_json {
+                println!("{:#}", json!({ "part": part, "changed": changed }));
+            } else {
+                print!("{}", edited_text(&part, changed));
+            }
+        }
+        PartsCommand::Remove { id } => {
+            let removed = remove(&projects, &id).await?;
+            if as_json {
+                println!("{:#}", json!(removed));
+            } else {
+                print!("{}", removed_text(&removed));
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}

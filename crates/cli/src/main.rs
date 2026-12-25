@@ -5,6 +5,7 @@ mod doctor;
 mod dream;
 mod mcp;
 mod models;
+mod parts;
 mod projects;
 mod settings;
 mod sim;
@@ -100,6 +101,17 @@ enum Command {
         json: bool,
         #[command(subcommand)]
         command: models::ModelsCommand,
+    },
+    /// The catalogue of real parts: what can be bought, what it
+    /// withstands and which model simulates it.
+    Parts {
+        #[command(flatten)]
+        place: Where,
+        /// Print the answer as JSON.
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        command: parts::PartsCommand,
     },
     /// Say what is missing on this machine, each with the command that
     /// fixes it. Exits 1 when something needed is missing.
@@ -207,6 +219,11 @@ fn main() -> ExitCode {
                 json,
                 command,
             } => models::run(command, place.projects(), json).await,
+            Command::Parts {
+                place,
+                json,
+                command,
+            } => parts::run(command, place.projects(), json).await,
             Command::Mcp { place } => {
                 // Started in a projects repository, it serves that one.
                 let here = match &place.projects {

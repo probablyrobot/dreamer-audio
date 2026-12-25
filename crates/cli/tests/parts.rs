@@ -1,0 +1,573 @@
+//! `daudio parts`: the catalogue is searched and shown without a backend,
+//! and added to, changed and taken from with one, from the command line
+//! and through the tools. Everything is in a temporary home.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct Home {
+    dir: TempDir,
+    /// The ngspice to run, if not the computer's.
+    ngspice: Option<PathBuf>,
+}
+
+impl Home {
+    /// A projects repository with one project, holding a reference
+    /// circuit.
+    fn with(circuit: &str) -> Self {
+        let home = Self {
+            dir: TempDir::new().unwrap(),
+            ngspice: None,
+        };
+        home.run(&["projects", "init"]).unwrap();
+        home.run(&["projects", "new", circuit]).unwrap();
+        let fixture = format!(
+            "{}/../../fixtures/circuits/{circuit}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        fs::copy(fixture, home.project(circuit).join("circuit.json")).unwrap();
+        home
+    }
+
+    fn project(&self, name: &str) -> PathBuf {
+        self.dir
+            .path()
+            .join("Devel/dreamer-audio-projects/projects")
+            .join(name)
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_daudio"));
+        command
+            .env("HOME", self.dir.path())
+            .env("DAUDIO_CONFIG_DIR", self.dir.path().join("config"))
+            .env("DAUDIO_RUNTIME_DIR", self.dir.path().join("run"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("DAUDIO_PROJECTS")
+            .env_remove("DAUDIO_NGSPICE")
+            .env_remove("XDG_CONFIG_HOME");
+        if let Some(ngspice) = &self.ngspice {
+            command.env("DAUDIO_NGSPICE", ngspice);
+        }
+        command
+    }
+
+    fn run(&self, arguments: &[&str]) -> Result<String, String> {
+        let output = self.command().args(arguments).output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+        if output.status.success() {
+            Ok(text(&output.stdout))
+        } else {
+            Err(text(&output.stderr))
+        }
+    }
+
+    /// Runs `check` with a backend running, and stops it whatever happens.
+    fn with_backend(&self, check: impl FnOnce()) {
+        let mut serve = self
+            .command()
+            .arg("serve")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let ready = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.run(&["status"]).is_ok()
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert!(ready, "the backend did not start");
+            check();
+        }));
+        let _ = self.run(&["stop"]);
+        serve.wait().unwrap();
+        result.unwrap();
+    }
+
+    /// Calls tools of `daudio mcp`, one after the other: what each said,
+    /// or what it said when it failed.
+    fn tools(&self, calls: &[(&str, Value)]) -> Vec<Result<String, String>> {
+        let mut child = self
+            .command()
+            .arg("mcp")
+            .current_dir(self.dir.path().join("Devel/dreamer-audio-projects"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut request = |id: usize, method: &str, params: Value| -> Value {
+            writeln!(
+                stdin,
+                "{}",
+                json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+            )
+            .unwrap();
+            stdin.flush().unwrap();
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line}"))
+        };
+        request(
+            0,
+            "initialize",
+            json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0" } }),
+        );
+        let answers = calls
+            .iter()
+            .enumerate()
+            .map(|(id, (name, arguments))| {
+                let answer = request(
+                    id + 1,
+                    "tools/call",
+                    json!({ "name": name, "arguments": arguments }),
+                );
+                let result = &answer["result"];
+                let text = result["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{answer}"))
+                    .to_owned();
+                if result["isError"] == true {
+                    Err(text)
+                } else {
+                    Ok(text)
+                }
+            })
+            .collect();
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        answers
+    }
+}
+
+/// What a tool said, either way, to compare with text.
+fn both(said: &Result<String, String>) -> Result<&str, &str> {
+    said.as_ref().map(String::as_str).map_err(String::as_str)
+}
+
+#[test]
+fn the_catalogue_is_searched_and_shown_without_a_backend() {
+    let home = Home::with("booster");
+    let all = home.run(&["parts", "search"]).unwrap();
+    assert!(all.lines().count() >= 60, "{all}");
+
+    // By kind and a range of a parameter.
+    let found = home
+        .run(&[
+            "parts",
+            "search",
+            "--kind",
+            "capacitor",
+            "--where",
+            "voltage>=400",
+        ])
+        .unwrap();
+    assert_eq!(
+        found,
+        "C-FILM-400V (capacitor): polyester film capacitor; dielectric polyester, package \
+         radial or axial, tolerance 10%, value_max 470n, value_min 1n, voltage 400\n\
+         C-PP-630V (capacitor): polypropylene film capacitor; dielectric polypropylene, package \
+         radial or axial, tolerance 5%, value_max 470n, value_min 1n, voltage 630"
+    );
+    let ids = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(|line| line.split(' ').next().unwrap().to_owned())
+            .collect()
+    };
+    let found = home
+        .run(&[
+            "parts",
+            "search",
+            "--kind",
+            "resistor",
+            "--value",
+            "4k7",
+            "--where",
+            "power>=1",
+            "--where",
+            "tolerance<=5%",
+        ])
+        .unwrap();
+    assert_eq!(ids(&found), ["R-MOX-1W-5", "R-MOX-2W-5", "R-WW-5W-5"]);
+    // By number, and a negative value in a condition.
+    assert_eq!(
+        ids(&home.run(&["parts", "search", "ne5532p"]).unwrap()),
+        ["NE5532"]
+    );
+    let found = home
+        .run(&[
+            "parts",
+            "search",
+            "--kind",
+            "jfet_n",
+            "--where",
+            "vgs_off_min>=-1.5",
+        ])
+        .unwrap();
+    assert_eq!(ids(&found), ["J201"]);
+    let found = home
+        .run(&[
+            "parts",
+            "search",
+            "--kind",
+            "jfet_n",
+            "--where",
+            "vgs_off_min<-6",
+        ])
+        .unwrap();
+    assert_eq!(ids(&found), ["2N5458", "MPF102"]);
+    assert_eq!(
+        home.run(&["parts", "search", "--kind", "triode", "--where", "mu>=1000"])
+            .unwrap(),
+        "no part in the catalogue is that"
+    );
+    assert_eq!(
+        home.run(&["parts", "search", "--where", "voltage"])
+            .unwrap_err(),
+        "daudio: `voltage` is not a condition: write a parameter, one of >= <= > < = !=, and a \
+         value, as in voltage>=400 or dielectric=C0G"
+    );
+    assert_eq!(
+        home.run(&["parts", "search", "--kind", "resistr"])
+            .unwrap_err(),
+        "daudio: `resistr` is not a kind of component; did you mean `resistor`?"
+    );
+
+    let shown = home.run(&["parts", "show", "tl072"]).unwrap();
+    assert_eq!(
+        shown,
+        "TL072 (opamp)\n  manufacturer: Texas Instruments\n  number: TL072CP\n  channels: 2\n  \
+         gbw: 3M\n  package: DIP-8\n  slew: 13\n  supply_max: 36\n  model: OPAMP_JFET\n  \
+         alternates: NE5532, NJM4558, OPA2134\n  notes: JFET inputs. A dual in the usual \
+         pinout: outputs on 1 and 7, V- on 4, V+ on 8.\n  source: the seed that comes with \
+         dreamer-audio\n  added: 2026-12-25"
+    );
+    let json: Value =
+        serde_json::from_str(&home.run(&["parts", "show", "TL072", "--json"]).unwrap()).unwrap();
+    assert_eq!(json["params"]["supply_max"], "36");
+    assert_eq!(json["alternates"], json!(["NE5532", "NJM4558", "OPA2134"]));
+    assert_eq!(
+        home.run(&["parts", "show", "TL07"]).unwrap_err(),
+        "daudio: there is no part with the id TL07; there is TL071, TL072"
+    );
+
+    // Changing the catalogue is the backend's.
+    let refused = home
+        .run(&["parts", "add", "BC337-40", "--kind", "npn"])
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "daudio: the backend is not running, and it is the one that writes the parts \
+         catalogue; start it with `daudio up` or `daudio serve`"
+    );
+    // And nothing made the database to read it.
+    let database = home
+        .dir
+        .path()
+        .join("Devel/dreamer-audio-projects/bench.sqlite");
+    let before = fs::read(&database).ok();
+    home.run(&["parts", "search", "tl072"]).unwrap();
+    assert_eq!(fs::read(&database).ok(), before);
+}
+
+#[test]
+fn a_part_is_added_changed_and_removed_through_the_backend() {
+    let home = Home::with("booster");
+    home.with_backend(|| {
+        let added = home
+            .run(&[
+                "parts",
+                "add",
+                "BC337-40",
+                "--kind",
+                "npn",
+                "--manufacturer",
+                "onsemi",
+                "--number",
+                "BC337-40",
+                "--param",
+                "voltage=45",
+                "--param",
+                "current=800m",
+                "--param",
+                "gain_min=250",
+                "--param",
+                "package=TO-92",
+                "--model",
+                "qn_gp",
+                "--alternate",
+                "bc547b",
+                "--datasheet",
+                "https://www.onsemi.com/pdf/datasheet/bc337-d.pdf",
+                "--source",
+                "the maker's datasheet",
+            ])
+            .unwrap();
+        assert!(
+            added.starts_with(
+                "added BC337-40 (npn)\n  manufacturer: onsemi\n  number: BC337-40\n  current: \
+                 800m\n  gain_min: 250\n  package: TO-92\n  voltage: 45\n  model: QN_GP\n  \
+                 datasheet: https://www.onsemi.com/pdf/datasheet/bc337-d.pdf\n  alternates: \
+                 BC547B\n  source: the maker's datasheet\n  added: 20"
+            ),
+            "{added}"
+        );
+        let found = home
+            .run(&[
+                "parts",
+                "search",
+                "--kind",
+                "npn",
+                "--where",
+                "current>=500m",
+            ])
+            .unwrap();
+        assert!(found.starts_with("BC337-40 (npn): onsemi; "), "{found}");
+        assert!(
+            home.run(&["parts", "show", "BC547B"])
+                .unwrap()
+                .contains("alternates: 2N3904, BC337-40\n")
+        );
+
+        // What cannot be kept is refused, and says why.
+        assert_eq!(
+            home.run(&["parts", "add", "BC337-40", "--kind", "npn"])
+                .unwrap_err(),
+            "daudio: there is a part with the id BC337-40 already; change it with `daudio \
+             parts edit`"
+        );
+        assert_eq!(
+            home.run(&[
+                "parts",
+                "add",
+                "BC338",
+                "--kind",
+                "npn",
+                "--param",
+                "voltage=some",
+                "--model",
+                "BC338",
+            ])
+            .unwrap_err(),
+            "daudio: voltage is a voltage, such as 9, -15 or 470; `some` is not one; there is \
+             no model named BC338; see `daudio models list --for npn`, or import the part's \
+             own first"
+        );
+        assert_eq!(
+            home.run(&[
+                "parts", "add", "BC338", "--kind", "npn", "--param", "voltage"
+            ])
+            .unwrap_err(),
+            "daudio: `voltage` is not a parameter and its value: write voltage=400 or \
+             package=TO-92"
+        );
+
+        let changed = home
+            .run(&[
+                "parts",
+                "edit",
+                "bc337-40",
+                "--param",
+                "gain_max=630",
+                "--unset",
+                "current",
+                "--notes",
+                "the -40 is the high gain group",
+                "--no-alternate",
+                "BC547B",
+            ])
+            .unwrap();
+        assert!(
+            changed.starts_with(
+                "changed BC337-40 (npn)\n  manufacturer: onsemi\n  number: BC337-40\n  \
+                 gain_max: 630\n  gain_min: 250\n  package: TO-92\n  voltage: 45\n  model: \
+                 QN_GP\n  datasheet: https://www.onsemi.com/pdf/datasheet/bc337-d.pdf\n  \
+                 notes: the -40 is the high gain group\n"
+            ),
+            "{changed}"
+        );
+        assert_eq!(
+            home.run(&["parts", "edit", "BC337-40", "--param", "gain_max=630"])
+                .unwrap(),
+            "BC337-40 is as it was: nothing of that is different"
+        );
+        assert_eq!(
+            home.run(&["parts", "edit", "BC337-40"]).unwrap_err(),
+            "daudio: nothing to change was given; see `daudio parts edit --help`"
+        );
+
+        assert_eq!(
+            home.run(&["parts", "remove", "bc337-40"]).unwrap(),
+            "removed BC337-40; its record is in the trash (.trash/parts)"
+        );
+        let kept = home
+            .dir
+            .path()
+            .join("Devel/dreamer-audio-projects/.trash/parts/BC337-40.json");
+        assert!(
+            fs::read_to_string(&kept)
+                .unwrap()
+                .contains("\"gain_max\": \"630\"")
+        );
+        assert_eq!(
+            home.run(&["parts", "show", "BC337-40"]).unwrap_err(),
+            "daudio: there is no part with the id BC337-40; see `daudio parts search`"
+        );
+        // From the trash it comes back as it was, with what is said over it.
+        let back = home
+            .run(&[
+                "parts",
+                "add",
+                "--from",
+                kept.to_str().unwrap(),
+                "--notes",
+                "back",
+            ])
+            .unwrap();
+        assert!(
+            back.contains("  gain_max: 630\n") && back.contains("  notes: back\n"),
+            "{back}"
+        );
+    });
+}
+
+#[test]
+fn the_tools_do_what_the_commands_do() {
+    let home = Home::with("booster");
+    let said = home.tools(&[
+        (
+            "parts_search",
+            json!({ "kind": "capacitor_polarized", "value": "220u", "where": ["voltage>=50"] }),
+        ),
+        ("parts_show", json!({ "id": "j201" })),
+        ("parts_search", json!({ "where": ["voltage"] })),
+        ("parts_add", json!({ "id": "X1", "kind": "npn" })),
+    ]);
+    let found = both(&said[0]).unwrap();
+    assert_eq!(
+        found
+            .lines()
+            .map(|line| line.split(' ').next().unwrap())
+            .collect::<Vec<_>>(),
+        ["C-EL-450V", "C-EL-50V", "C-EL-63V"]
+    );
+    assert_eq!(
+        found,
+        home.run(&[
+            "parts",
+            "search",
+            "--kind",
+            "capacitor_polarized",
+            "--value",
+            "220u",
+            "--where",
+            "voltage>=50",
+        ])
+        .unwrap()
+            + "\n"
+    );
+    assert_eq!(
+        both(&said[1]).unwrap().trim_end(),
+        home.run(&["parts", "show", "J201"]).unwrap()
+    );
+    assert!(
+        both(&said[2])
+            .unwrap_err()
+            .contains("`voltage` is not a condition"),
+        "{:?}",
+        said[2]
+    );
+    assert!(
+        both(&said[3])
+            .unwrap_err()
+            .starts_with("the backend is not running"),
+        "{:?}",
+        said[3]
+    );
+
+    home.with_backend(|| {
+        let said = home.tools(&[
+            (
+                "parts_add",
+                json!({
+                    "id": "LM4562", "kind": "opamp", "manufacturer": "Texas Instruments",
+                    "number": "LM4562NA", "params": { "channels": "2", "supply_max": "34",
+                    "gbw": "55M", "slew": "20", "package": "DIP-8" },
+                    "model": "OPAMP_LOWNOISE", "alternates": ["NE5532"],
+                    "datasheet": "https://www.ti.com/lit/ds/symlink/lm4562.pdf",
+                    "source": "the maker's datasheet",
+                }),
+            ),
+            (
+                "parts_search",
+                json!({ "kind": "opamp", "where": ["gbw>=50M"] }),
+            ),
+            (
+                "parts_edit",
+                json!({ "id": "LM4562", "set": { "slew": "20" } }),
+            ),
+            (
+                "parts_edit",
+                json!({ "id": "LM4562", "unset": ["package"], "notes": "bipolar inputs" }),
+            ),
+            ("parts_edit", json!({ "id": "LM4562" })),
+            ("parts_add", json!({ "id": "LM4562", "kind": "opamp" })),
+            (
+                "parts_add",
+                json!({ "id": "X1", "kind": "opamp", "colour": "black" }),
+            ),
+            ("parts_remove", json!({ "id": "lm4562" })),
+            ("parts_show", json!({ "id": "LM4562" })),
+        ]);
+        assert!(
+            both(&said[0])
+                .unwrap()
+                .starts_with("added LM4562 (opamp)\n"),
+            "{:?}",
+            said[0]
+        );
+        assert!(
+            both(&said[1]).unwrap().starts_with("LM4562 (opamp): "),
+            "{:?}",
+            said[1]
+        );
+        assert_eq!(
+            both(&said[2]),
+            Ok("LM4562 is as it was: nothing of that is different\n")
+        );
+        let changed = both(&said[3]).unwrap();
+        assert!(
+            changed.contains("  notes: bipolar inputs\n") && !changed.contains("package"),
+            "{changed}"
+        );
+        assert_eq!(both(&said[4]), Err("nothing to change was given"));
+        assert!(
+            both(&said[5])
+                .unwrap_err()
+                .starts_with("there is a part with the id LM4562")
+        );
+        assert!(
+            both(&said[6])
+                .unwrap_err()
+                .starts_with("that is not a part's record: unknown field"),
+            "{:?}",
+            said[6]
+        );
+        assert_eq!(
+            both(&said[7]),
+            Ok("removed LM4562; its record is in the trash (.trash/parts)\n")
+        );
+        assert!(
+            both(&said[8])
+                .unwrap_err()
+                .starts_with("there is no part with the id LM4562")
+        );
+    });
+}

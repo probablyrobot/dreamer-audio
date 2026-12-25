@@ -1,0 +1,1282 @@
+//! The parts catalogue: real parts, with what a designer needs to choose
+//! one. A part is a record, not a model: it says what can be bought, what
+//! it withstands and which model simulates it.
+//!
+//! Here are the record, its checks, the question a search asks and the
+//! seed that comes with the app. Nothing here reads or writes; the
+//! records are rows of `bench.sqlite`, written by the backend.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::circuit::{Unit, closest_kind, kind_named, parse_quantity};
+
+/// The seed, as it is in the repository.
+const SEED: &str = include_str!("../parts/seed.json");
+
+/// The longest an id, and a parameter's name, may be.
+pub const LONGEST_NAME: usize = 64;
+/// The longest a line of text in a record may be.
+pub const LONGEST_TEXT: usize = 2000;
+
+/// One part of the catalogue.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    /// What it is called here: the part number where that is enough
+    /// (`TL072`), or a name for a class (`R-MF-0.25W-1`).
+    pub id: String,
+    /// The kind of component it is, as a circuit writes it.
+    pub kind: String,
+    /// Who makes it; `any` for a class that many do.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub manufacturer: String,
+    /// The maker's number for it, as one orders it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub number: String,
+    /// What matters for its kind, by name: see [`PARAMS`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, String>,
+    /// The address of its datasheet.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub datasheet: String,
+    /// The SPICE model that simulates it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    /// The parts that can stand in for it, and it for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternates: Vec<String>,
+    /// Where the record came from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// The day it was added.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub added: String,
+}
+
+/// How a parameter's value is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// A quantity with its unit, written as on a schematic: `400`, `625m`.
+    Of(Unit),
+    /// A quantity in the unit of the part's own value: ohms for a
+    /// resistor, farads for a capacitor.
+    Value,
+    /// A share of a hundred: `1%`.
+    Percent,
+    /// A plain number.
+    Number,
+    /// Words.
+    Text,
+}
+
+/// A parameter the catalogue knows the meaning of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Param {
+    pub name: &'static str,
+    pub measure: Measure,
+    pub what: &'static str,
+}
+
+const fn param(name: &'static str, measure: Measure, what: &'static str) -> Param {
+    Param {
+        name,
+        measure,
+        what,
+    }
+}
+
+/// The parameters with a meaning. A part may have others; they are words.
+pub const PARAMS: [Param; 22] = [
+    param(
+        "voltage",
+        Measure::Of(Unit::Volt),
+        "the most voltage it is rated for: a capacitor's working voltage, a resistor's limit, a \
+         transistor's collector to emitter or drain to source, a diode's in reverse",
+    ),
+    param(
+        "power",
+        Measure::Of(Unit::Watt),
+        "the most power it may dissipate, in watts",
+    ),
+    param(
+        "current",
+        Measure::Of(Unit::Ampere),
+        "the most current it carries",
+    ),
+    param(
+        "tolerance",
+        Measure::Percent,
+        "how far from its value it may be",
+    ),
+    param("value_min", Measure::Value, "the least value it is made in"),
+    param(
+        "value_max",
+        Measure::Value,
+        "the greatest value it is made in",
+    ),
+    param(
+        "series",
+        Measure::Text,
+        "the series its values come from: E12, E24, E96",
+    ),
+    param("dielectric", Measure::Text, "what a capacitor is made of"),
+    param("package", Measure::Text, "its case"),
+    param(
+        "pinout",
+        Measure::Text,
+        "its pins from left to right, flat side or label facing: EBC, CBE, DSG",
+    ),
+    param(
+        "taper",
+        Measure::Text,
+        "how a potentiometer's resistance follows its rotation: A logarithmic, B linear, C \
+         reverse logarithmic",
+    ),
+    param(
+        "gain_min",
+        Measure::Number,
+        "the least current gain (hFE) of its class",
+    ),
+    param(
+        "gain_max",
+        Measure::Number,
+        "the greatest current gain (hFE) of its class",
+    ),
+    param(
+        "idss_min",
+        Measure::Of(Unit::Ampere),
+        "the least drain current with the gate at the source",
+    ),
+    param(
+        "idss_max",
+        Measure::Of(Unit::Ampere),
+        "the greatest drain current with the gate at the source",
+    ),
+    param(
+        "vgs_off_min",
+        Measure::Of(Unit::Volt),
+        "the lowest gate voltage that cuts it off",
+    ),
+    param(
+        "vgs_off_max",
+        Measure::Of(Unit::Volt),
+        "the highest gate voltage that cuts it off",
+    ),
+    param(
+        "zener_voltage",
+        Measure::Of(Unit::Volt),
+        "the voltage a zener holds",
+    ),
+    param(
+        "channels",
+        Measure::Number,
+        "how many amplifiers or sections are in one case",
+    ),
+    param(
+        "supply_max",
+        Measure::Of(Unit::Volt),
+        "the most voltage between its supply pins",
+    ),
+    param(
+        "gbw",
+        Measure::Of(Unit::Hertz),
+        "the gain-bandwidth product",
+    ),
+    param(
+        "slew",
+        Measure::Number,
+        "the slew rate, in volts a microsecond",
+    ),
+];
+
+/// Further ones: `mu` is here and not above only to keep tubes together.
+const MORE: [Param; 1] = [param(
+    "mu",
+    Measure::Number,
+    "a triode's amplification factor",
+)];
+
+/// The parameter of this name, if it has a meaning.
+pub fn param_named(name: &str) -> Option<&'static Param> {
+    PARAMS.iter().chain(&MORE).find(|param| param.name == name)
+}
+
+/// Every parameter with a meaning.
+pub fn params() -> impl Iterator<Item = &'static Param> {
+    PARAMS.iter().chain(&MORE)
+}
+
+/// The unit of the value of a component of this kind.
+fn value_unit(kind: &str) -> Option<Unit> {
+    match kind {
+        "resistor" | "potentiometer" | "trimmer" => Some(Unit::Ohm),
+        "capacitor" | "capacitor_polarized" => Some(Unit::Farad),
+        "inductor" => Some(Unit::Henry),
+        _ => None,
+    }
+}
+
+/// A parameter's value as a number, for a part of this kind; `None` if it
+/// is words, or is not written as its measure is.
+pub fn number(kind: &str, name: &str, text: &str) -> Option<f64> {
+    let text = text.trim();
+    let measure = param_named(name).map_or(Measure::Text, |param| param.measure);
+    let found = match measure {
+        Measure::Of(unit) => parse_quantity(text, unit),
+        Measure::Value => parse_quantity(text, value_unit(kind)?),
+        Measure::Percent => text.strip_suffix('%')?.trim().parse().ok(),
+        Measure::Number | Measure::Text => text.parse().ok(),
+    };
+    found.filter(|number: &f64| number.is_finite())
+}
+
+/// What is wrong with a name for a part or a parameter, if anything.
+fn name_problem(name: &str, what: &str) -> Option<String> {
+    let fits = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+');
+    if name.is_empty() {
+        return Some(format!("{what} is empty"));
+    }
+    if name.chars().count() > LONGEST_NAME {
+        return Some(format!(
+            "{what} is at most {LONGEST_NAME} characters, and this one has {}",
+            name.chars().count()
+        ));
+    }
+    let begins = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric());
+    if !begins || !name.chars().all(fits) {
+        return Some(format!(
+            "`{}` is not {what}: use letters, digits, `_`, `-`, `.` and `+`, beginning with a \
+             letter or a digit",
+            name.replace(|c: char| c.is_control(), " ")
+        ));
+    }
+    None
+}
+
+/// What is wrong with an id, if anything. It is in commands, in circuit
+/// files and in the name of a file in the trash.
+pub fn id_problem(id: &str) -> Option<String> {
+    name_problem(id, "a part's id")
+}
+
+/// What is wrong with a line of text in a record, if anything.
+fn text_problem(what: &str, text: &str) -> Option<String> {
+    if text.chars().any(char::is_control) {
+        return Some(format!(
+            "{what} is one line of text, and this has a line break or a character that is not \
+             text"
+        ));
+    }
+    if text.chars().count() > LONGEST_TEXT {
+        return Some(format!("{what} is at most {LONGEST_TEXT} characters"));
+    }
+    None
+}
+
+impl Part {
+    /// Everything about the record that cannot be kept, in words. Whether
+    /// its model and its alternates exist is for whoever has the library
+    /// and the catalogue.
+    pub fn problems(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        found.extend(id_problem(&self.id));
+        if kind_named(&self.kind).is_none() {
+            found.push(match closest_kind(&self.kind) {
+                Some(close) => format!(
+                    "`{}` is not a kind of component; did you mean `{close}`?",
+                    self.kind
+                ),
+                None if self.kind.is_empty() => "a part has a kind: resistor, capacitor, npn, \
+                                                 opamp, ... (`daudio circuit kinds`)"
+                    .to_owned(),
+                None => format!(
+                    "`{}` is not a kind of component; see `daudio circuit kinds`",
+                    self.kind.replace(|c: char| c.is_control(), " ")
+                ),
+            });
+        }
+        for (what, text) in [
+            ("the manufacturer", &self.manufacturer),
+            ("the part number", &self.number),
+            ("the notes", &self.notes),
+            ("the source", &self.source),
+            ("the day it was added", &self.added),
+        ] {
+            found.extend(text_problem(what, text));
+        }
+        if !self.datasheet.is_empty() {
+            let address = &self.datasheet;
+            let rest = address
+                .strip_prefix("https://")
+                .or_else(|| address.strip_prefix("http://"));
+            let plain = !address
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '<' | '>'));
+            if !plain || rest.is_none_or(str::is_empty) || address.len() > LONGEST_TEXT {
+                found.push(
+                    "the datasheet is an address that begins http:// or https://, with no \
+                     spaces"
+                        .to_owned(),
+                );
+            }
+        }
+        if !self.model.is_empty()
+            && let Some(problem) = crate::models::name_problem(&self.model)
+        {
+            found.push(problem);
+        }
+        for (name, text) in &self.params {
+            let plain = !name.is_empty()
+                && name.len() <= LONGEST_NAME
+                && name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            if !plain {
+                found.push(format!(
+                    "`{}` is not a parameter's name: use small letters, digits and `_`, \
+                     beginning with a letter",
+                    name.replace(|c: char| c.is_control(), " ")
+                ));
+                continue;
+            }
+            if text.trim().is_empty() {
+                found.push(format!("{name} has no value"));
+                continue;
+            }
+            if let Some(problem) = text_problem(name, text) {
+                found.push(problem);
+                continue;
+            }
+            let Some(param) = param_named(name) else {
+                continue;
+            };
+            if param.measure == Measure::Text || number(&self.kind, name, text).is_some() {
+                continue;
+            }
+            found.push(match param.measure {
+                Measure::Of(unit) => format!(
+                    "{name} is a {}, such as {}; `{text}` is not one",
+                    unit.quantity(),
+                    unit.examples()
+                ),
+                Measure::Value => match value_unit(&self.kind) {
+                    Some(unit) => format!(
+                        "{name} is a {}, such as {}; `{text}` is not one",
+                        unit.quantity(),
+                        unit.examples()
+                    ),
+                    None => format!(
+                        "{name} is for a part with a value (a resistor, a capacitor, an \
+                         inductor), and this is {}",
+                        kind_named(&self.kind).map_or("not one", |kind| kind.phrase)
+                    ),
+                },
+                Measure::Percent => {
+                    format!("{name} is a percentage, such as 1% or 20%; `{text}` is not one")
+                }
+                Measure::Number | Measure::Text => {
+                    format!("{name} is a number; `{text}` is not one")
+                }
+            });
+        }
+        // A range the right way round.
+        let least: Vec<&String> = self.params.keys().filter(|n| n.ends_with("_min")).collect();
+        for low in least {
+            let high = format!("{}_max", low.trim_end_matches("_min"));
+            let read = |name: &str| {
+                self.params
+                    .get(name)
+                    .and_then(|text| number(&self.kind, name, text))
+            };
+            if let (Some(a), Some(b)) = (read(low), read(&high))
+                && a > b
+            {
+                found.push(format!(
+                    "{low} ({}) is above {high} ({})",
+                    self.params[low], self.params[&high]
+                ));
+            }
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for other in &self.alternates {
+            if let Some(problem) = id_problem(other) {
+                found.push(format!("an alternate: {problem}"));
+            } else if other.eq_ignore_ascii_case(&self.id) {
+                found.push("a part is not an alternate of itself".to_owned());
+            } else if seen.contains(&other.to_ascii_lowercase()) {
+                found.push(format!("{other} is given as an alternate twice"));
+            }
+            seen.push(other.to_ascii_lowercase());
+        }
+        found
+    }
+
+    /// A parameter as a number, if it has one that reads as one.
+    pub fn number(&self, name: &str) -> Option<f64> {
+        number(&self.kind, name, self.params.get(name)?)
+    }
+
+    /// The record after a change.
+    pub fn changed(&self, change: &Change) -> Self {
+        let mut part = self.clone();
+        for (field, new) in [
+            (&mut part.kind, &change.kind),
+            (&mut part.manufacturer, &change.manufacturer),
+            (&mut part.number, &change.number),
+            (&mut part.datasheet, &change.datasheet),
+            (&mut part.model, &change.model),
+            (&mut part.notes, &change.notes),
+            (&mut part.source, &change.source),
+        ] {
+            if let Some(new) = new {
+                field.clone_from(new);
+            }
+        }
+        for name in &change.unset {
+            part.params.remove(name);
+        }
+        for (name, value) in &change.set {
+            part.params.insert(name.clone(), value.trim().to_owned());
+        }
+        part.alternates.retain(|other| {
+            !change
+                .no_alternates
+                .iter()
+                .any(|gone| gone.eq_ignore_ascii_case(other))
+        });
+        for other in &change.alternates {
+            if !part
+                .alternates
+                .iter()
+                .any(|have| have.eq_ignore_ascii_case(other))
+            {
+                part.alternates.push(other.clone());
+            }
+        }
+        part
+    }
+
+    /// One line for a list.
+    pub fn line(&self) -> String {
+        let mut line = format!("{} ({})", self.id, self.kind);
+        let maker = match (self.manufacturer.as_str(), self.number.as_str()) {
+            ("", "") => String::new(),
+            ("" | "any", number) => number.to_owned(),
+            (maker, "") => maker.to_owned(),
+            (maker, number) if number.eq_ignore_ascii_case(&self.id) => maker.to_owned(),
+            (maker, number) => format!("{maker} {number}"),
+        };
+        if !maker.is_empty() {
+            line.push_str(": ");
+            line.push_str(&maker);
+        }
+        let params: Vec<String> = self
+            .params
+            .iter()
+            .map(|(name, value)| format!("{name} {value}"))
+            .collect();
+        if !params.is_empty() {
+            line.push_str("; ");
+            line.push_str(&params.join(", "));
+        }
+        if !self.model.is_empty() {
+            line.push_str("; model ");
+            line.push_str(&self.model);
+        }
+        line
+    }
+
+    /// Everything known of it, a line for each thing.
+    pub fn text(&self) -> String {
+        let mut text = format!("{} ({})\n", self.id, self.kind);
+        let mut say = |what: &str, value: &str| {
+            if !value.is_empty() {
+                text.push_str(&format!("  {what}: {value}\n"));
+            }
+        };
+        say("manufacturer", &self.manufacturer);
+        say("number", &self.number);
+        for (name, value) in &self.params {
+            say(name, value);
+        }
+        say("model", &self.model);
+        say("datasheet", &self.datasheet);
+        say("alternates", &self.alternates.join(", "));
+        say("notes", &self.notes);
+        say("source", &self.source);
+        say("added", &self.added);
+        text
+    }
+}
+
+/// A change to a record: what is given replaces what was there.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Change {
+    pub kind: Option<String>,
+    pub manufacturer: Option<String>,
+    pub number: Option<String>,
+    pub datasheet: Option<String>,
+    pub model: Option<String>,
+    pub notes: Option<String>,
+    pub source: Option<String>,
+    /// Parameters to give a value.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub set: BTreeMap<String, String>,
+    /// Parameters to take away.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unset: Vec<String>,
+    /// Parts that can stand in for it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alternates: Vec<String>,
+    /// Parts that cannot after all.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub no_alternates: Vec<String>,
+}
+
+impl Change {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// How a parameter is compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Is {
+    #[serde(rename = ">=")]
+    AtLeast,
+    #[serde(rename = "<=")]
+    AtMost,
+    #[serde(rename = ">")]
+    Above,
+    #[serde(rename = "<")]
+    Below,
+    #[serde(rename = "=")]
+    Equal,
+    #[serde(rename = "!=")]
+    Not,
+}
+
+impl Is {
+    fn sign(self) -> &'static str {
+        match self {
+            Self::AtLeast => ">=",
+            Self::AtMost => "<=",
+            Self::Above => ">",
+            Self::Below => "<",
+            Self::Equal => "=",
+            Self::Not => "!=",
+        }
+    }
+}
+
+/// One thing asked of a parameter: `voltage>=400`, `dielectric=C0G`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Condition {
+    pub name: String,
+    pub is: Is,
+    pub value: String,
+}
+
+impl Condition {
+    /// Reads `name>=value`, with `>=`, `<=`, `>`, `<`, `=` or `!=`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        const SIGNS: [(&str, Is); 6] = [
+            (">=", Is::AtLeast),
+            ("<=", Is::AtMost),
+            ("!=", Is::Not),
+            (">", Is::Above),
+            ("<", Is::Below),
+            ("=", Is::Equal),
+        ];
+        let found = SIGNS
+            .iter()
+            .filter_map(|&(sign, is)| text.find(sign).map(|at| (at, sign, is)))
+            .min_by_key(|&(at, sign, _)| (at, std::cmp::Reverse(sign.len())));
+        let wrong = || {
+            format!(
+                "`{}` is not a condition: write a parameter, one of >= <= > < = !=, and a \
+                 value, as in voltage>=400 or dielectric=C0G",
+                text.replace(|c: char| c.is_control(), " ")
+            )
+        };
+        let (at, sign, is) = found.ok_or_else(wrong)?;
+        let name = text[..at].trim();
+        let value = text[at + sign.len()..].trim();
+        let plain = name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if !plain || value.is_empty() || value.chars().any(char::is_control) {
+            return Err(wrong());
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            is,
+            value: value.to_owned(),
+        })
+    }
+
+    /// Whether a part meets it. One that does not have the parameter, or
+    /// has it in words where a number is asked, does not.
+    pub fn met_by(&self, part: &Part) -> bool {
+        let Some(has) = part.params.get(&self.name) else {
+            return false;
+        };
+        let numbers =
+            number(&part.kind, &self.name, has).zip(number(&part.kind, &self.name, &self.value));
+        match (self.is, numbers) {
+            (Is::AtLeast, Some((has, asked))) => has >= asked,
+            (Is::AtMost, Some((has, asked))) => has <= asked,
+            (Is::Above, Some((has, asked))) => has > asked,
+            (Is::Below, Some((has, asked))) => has < asked,
+            (Is::Equal, Some((has, asked))) => same(has, asked),
+            (Is::Not, Some((has, asked))) => !same(has, asked),
+            (Is::Equal, None) => has.trim().eq_ignore_ascii_case(self.value.trim()),
+            (Is::Not, None) => !has.trim().eq_ignore_ascii_case(self.value.trim()),
+            (_, None) => false,
+        }
+    }
+}
+
+/// Whether two numbers read from text are the same number.
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs())
+}
+
+impl TryFrom<String> for Condition {
+    type Error = String;
+    fn try_from(text: String) -> Result<Self, String> {
+        Self::parse(&text)
+    }
+}
+
+impl From<Condition> for String {
+    fn from(condition: Condition) -> Self {
+        format!(
+            "{}{}{}",
+            condition.name,
+            condition.is.sign(),
+            condition.value
+        )
+    }
+}
+
+/// What a search asks. Everything given must hold.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Query {
+    /// Words, each of which must be in the id, the number, the maker,
+    /// the model, the notes or an alternate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// What its parameters must be.
+    #[serde(rename = "where", skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<Condition>,
+    /// A value it must be made in: `4.7k`, `100n`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// The model that simulates it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl Query {
+    /// What cannot be asked, in words.
+    pub fn problems(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        if let Some(kind) = &self.kind
+            && kind_named(kind).is_none()
+        {
+            found.push(match closest_kind(kind) {
+                Some(close) => {
+                    format!("`{kind}` is not a kind of component; did you mean `{close}`?")
+                }
+                None => format!("`{kind}` is not a kind of component; see `daudio circuit kinds`"),
+            });
+        }
+        let units = [Unit::Ohm, Unit::Farad, Unit::Henry];
+        if let Some(value) = &self.value {
+            let reads = match self.kind.as_deref().map(value_unit) {
+                Some(Some(unit)) => parse_quantity(value, unit).is_some(),
+                Some(None) => false,
+                None => units
+                    .iter()
+                    .any(|&unit| parse_quantity(value, unit).is_some()),
+            };
+            if !reads {
+                found.push(format!(
+                    "`{value}` is not a value a part is made in: write it as on a schematic \
+                     (4.7k, 100n), for a resistor, a potentiometer, a capacitor or an inductor"
+                ));
+            }
+        }
+        for condition in &self.conditions {
+            let Some(param) = param_named(&condition.name) else {
+                continue;
+            };
+            let ordered = !matches!(condition.is, Is::Equal | Is::Not);
+            let reads = match param.measure {
+                Measure::Text => !ordered,
+                Measure::Value => match self.kind.as_deref().map(value_unit) {
+                    Some(Some(unit)) => parse_quantity(&condition.value, unit).is_some(),
+                    Some(None) => false,
+                    None => units
+                        .iter()
+                        .any(|&unit| parse_quantity(&condition.value, unit).is_some()),
+                },
+                _ => number("", &condition.name, &condition.value).is_some(),
+            };
+            if reads {
+                continue;
+            }
+            found.push(match param.measure {
+                Measure::Text => format!(
+                    "{} is words, and can only be asked with = or !=",
+                    condition.name
+                ),
+                Measure::Percent => format!(
+                    "{} is a percentage: write {0}{}1%, not `{}`",
+                    condition.name,
+                    condition.is.sign(),
+                    condition.value
+                ),
+                Measure::Of(unit) => format!(
+                    "{} is a {}, such as {}; `{}` is not one",
+                    condition.name,
+                    unit.quantity(),
+                    unit.examples(),
+                    condition.value
+                ),
+                Measure::Value | Measure::Number => format!(
+                    "{} is a number or a value; `{}` is not one",
+                    condition.name, condition.value
+                ),
+            });
+        }
+        found
+    }
+
+    /// Whether a part is what is asked for.
+    pub fn finds(&self, part: &Part) -> bool {
+        if let Some(kind) = &self.kind
+            && &part.kind != kind
+        {
+            return false;
+        }
+        if let Some(model) = &self.model
+            && !part.model.eq_ignore_ascii_case(model)
+        {
+            return false;
+        }
+        if let Some(text) = &self.text {
+            let mut hay = [
+                part.id.as_str(),
+                &part.number,
+                &part.manufacturer,
+                &part.model,
+                &part.notes,
+                &part.kind,
+            ]
+            .join("\n");
+            for other in &part.alternates {
+                hay.push('\n');
+                hay.push_str(other);
+            }
+            let hay = hay.to_lowercase();
+            if !text
+                .split_whitespace()
+                .all(|word| hay.contains(&word.to_lowercase()))
+            {
+                return false;
+            }
+        }
+        if let Some(value) = &self.value {
+            let Some(asked) = value_unit(&part.kind).and_then(|unit| parse_quantity(value, unit))
+            else {
+                return false;
+            };
+            let (Some(least), Some(most)) = (part.number("value_min"), part.number("value_max"))
+            else {
+                return false;
+            };
+            // A hair of room, so that 4.7k is within 4.7k to 10M.
+            if asked < least * (1.0 - 1e-9) || asked > most * (1.0 + 1e-9) {
+                return false;
+            }
+        }
+        self.conditions
+            .iter()
+            .all(|condition| condition.met_by(part))
+    }
+}
+
+/// Lower case, as ids are compared.
+pub fn key(id: &str) -> String {
+    id.to_ascii_lowercase()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Seed {
+    format: u32,
+    source: String,
+    added: String,
+    parts: Vec<Part>,
+}
+
+/// The parts that come with the app, by id: resistor and capacitor
+/// series, common small-signal transistors, JFETs, op-amps, diodes,
+/// tubes and potentiometers. Each says it is from the seed. A part that
+/// names another as its alternate is that one's too.
+pub fn seed() -> Vec<Part> {
+    let seed: Seed = serde_json::from_str(SEED).expect("the seed of parts reads");
+    assert_eq!(
+        seed.format, 1,
+        "the seed of parts is in a format this build reads"
+    );
+    let mut parts = seed.parts;
+    let pairs: Vec<(String, String)> = parts
+        .iter()
+        .flat_map(|part| {
+            part.alternates
+                .iter()
+                .map(|other| (part.id.clone(), other.clone()))
+        })
+        .collect();
+    for part in &mut parts {
+        part.source.clone_from(&seed.source);
+        part.added.clone_from(&seed.added);
+        for (one, other) in &pairs {
+            if other == &part.id && !part.alternates.contains(one) {
+                part.alternates.push(one.clone());
+            }
+        }
+        part.alternates.sort_by_key(|id| key(id));
+    }
+    parts.sort_by_key(|part| key(&part.id));
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Library;
+
+    fn part(id: &str, kind: &str, params: &[(&str, &str)]) -> Part {
+        Part {
+            id: id.to_owned(),
+            kind: kind.to_owned(),
+            params: params
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..Part::default()
+        }
+    }
+
+    #[test]
+    fn the_seed_is_sound_and_holds_what_a_builder_reaches_for() {
+        let parts = seed();
+        assert!(parts.len() >= 60, "{}", parts.len());
+        let library = Library::generic();
+        let ids: Vec<String> = parts.iter().map(|part| key(&part.id)).collect();
+        for part in &parts {
+            assert_eq!(part.problems(), Vec::<String>::new(), "{}", part.id);
+            assert_eq!(part.source, "the seed that comes with dreamer-audio");
+            assert_eq!(part.added.len(), 10, "{}", part.id);
+            // The model it names is one that comes with the app.
+            if !part.model.is_empty() {
+                assert!(
+                    library.get(&part.model).is_some(),
+                    "{}: {}",
+                    part.id,
+                    part.model
+                );
+            }
+            // Its alternates are parts of the seed, of its own kind, and
+            // it is theirs.
+            for other in &part.alternates {
+                let other = parts
+                    .iter()
+                    .find(|part| &part.id == other)
+                    .unwrap_or_else(|| panic!("{}: {other}", part.id));
+                assert_eq!(other.kind, part.kind, "{} and {}", part.id, other.id);
+                assert!(
+                    other.alternates.contains(&part.id),
+                    "{} and {}",
+                    other.id,
+                    part.id
+                );
+            }
+        }
+        // No two ids differ only by case.
+        let mut once = ids.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), ids.len());
+        // In order.
+        assert_eq!(ids, once);
+        // Something of each kind the issue names.
+        for kind in [
+            "resistor",
+            "capacitor",
+            "capacitor_polarized",
+            "potentiometer",
+            "npn",
+            "pnp",
+            "jfet_n",
+            "opamp",
+            "diode",
+            "zener",
+            "led",
+            "triode",
+            "pentode",
+            "rectifier_tube",
+        ] {
+            assert!(parts.iter().any(|part| part.kind == kind), "{kind}");
+        }
+        let tapers: Vec<&str> = parts
+            .iter()
+            .filter(|part| part.kind == "potentiometer")
+            .map(|part| part.params["taper"].as_str())
+            .collect();
+        assert_eq!(tapers, ["A", "B", "C"]);
+        // The same every time.
+        assert_eq!(seed(), parts);
+    }
+
+    #[test]
+    fn a_search_asks_by_kind_and_by_ranges_of_parameters() {
+        let parts = seed();
+        let found = |query: Query| -> Vec<String> {
+            assert_eq!(query.problems(), Vec::<String>::new());
+            parts
+                .iter()
+                .filter(|part| query.finds(part))
+                .map(|part| part.id.clone())
+                .collect()
+        };
+        let conditions = |texts: &[&str]| -> Vec<Condition> {
+            texts
+                .iter()
+                .map(|text| Condition::parse(text).unwrap())
+                .collect()
+        };
+        // Film capacitors good for a tube amplifier's plate.
+        assert_eq!(
+            found(Query {
+                kind: Some("capacitor".to_owned()),
+                conditions: conditions(&["voltage>=400"]),
+                ..Query::default()
+            }),
+            ["C-FILM-400V", "C-PP-630V"]
+        );
+        // Resistors of a watt or more, and of one percent.
+        assert_eq!(
+            found(Query {
+                kind: Some("resistor".to_owned()),
+                conditions: conditions(&["power >= 1"]),
+                ..Query::default()
+            }),
+            ["R-MOX-1W-5", "R-MOX-2W-5", "R-WW-5W-5"]
+        );
+        assert_eq!(
+            found(Query {
+                kind: Some("resistor".to_owned()),
+                conditions: conditions(&["tolerance<=1%", "power>250m"]),
+                ..Query::default()
+            }),
+            ["R-MF-0.6W-1"]
+        );
+        // Written with a prefix or without, it is the same number.
+        assert_eq!(
+            found(Query {
+                kind: Some("npn".to_owned()),
+                conditions: conditions(&["gain_min>=400", "voltage<30"]),
+                ..Query::default()
+            }),
+            ["2N5089"]
+        );
+        // Words are compared whole, whatever their case.
+        assert_eq!(
+            found(Query {
+                conditions: conditions(&["dielectric=c0g"]),
+                ..Query::default()
+            }),
+            ["C-C0G-50V"]
+        );
+        assert_eq!(
+            found(Query {
+                kind: Some("npn".to_owned()),
+                conditions: conditions(&["pinout!=EBC", "voltage=45"]),
+                ..Query::default()
+            }),
+            ["BC547B", "BC550C"]
+        );
+        // A value a part is made in, in the unit of its kind.
+        assert_eq!(
+            found(Query {
+                value: Some("220u".to_owned()),
+                conditions: conditions(&["voltage>=50"]),
+                ..Query::default()
+            }),
+            ["C-EL-450V", "C-EL-50V", "C-EL-63V"]
+        );
+        assert_eq!(
+            found(Query {
+                kind: Some("resistor".to_owned()),
+                value: Some("4k7".to_owned()),
+                conditions: conditions(&["power>=2"]),
+                ..Query::default()
+            }),
+            ["R-MOX-2W-5", "R-WW-5W-5"]
+        );
+        // By number, by maker, by what it is like, by its model.
+        assert_eq!(
+            found(Query {
+                text: Some("tl07".to_owned()),
+                ..Query::default()
+            }),
+            ["NE5532", "NJM4558", "OPA2134", "TL071", "TL072"]
+        );
+        assert_eq!(
+            found(Query {
+                text: Some("TL072CP".to_owned()),
+                ..Query::default()
+            }),
+            ["TL072"]
+        );
+        assert_eq!(
+            found(Query {
+                text: Some("texas jfet".to_owned()),
+                kind: Some("opamp".to_owned()),
+                ..Query::default()
+            }),
+            ["OPA2134", "TL071", "TL072"]
+        );
+        assert_eq!(
+            found(Query {
+                model: Some("qn_small".to_owned()),
+                ..Query::default()
+            }),
+            ["2N5088", "2N5089", "BC549C", "BC550C"]
+        );
+        // A part without the parameter is not found by it.
+        assert!(
+            found(Query {
+                kind: Some("triode".to_owned()),
+                conditions: conditions(&["voltage>=1"]),
+                ..Query::default()
+            })
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_asked_is_said() {
+        for (text, why) in [
+            (
+                "voltage",
+                "`voltage` is not a condition: write a parameter, one of",
+            ),
+            ("=5", "`=5` is not a condition"),
+            ("voltage>=", "`voltage>=` is not a condition"),
+            ("Voltage>=5", "`Voltage>=5` is not a condition"),
+        ] {
+            let refused = Condition::parse(text).unwrap_err();
+            assert!(refused.starts_with(why), "{refused}");
+        }
+        let read = Condition::parse("vgs_off_min >= -1.5").unwrap();
+        assert_eq!(
+            (read.name.as_str(), read.is, read.value.as_str()),
+            ("vgs_off_min", Is::AtLeast, "-1.5")
+        );
+        assert_eq!(String::from(read), "vgs_off_min>=-1.5");
+
+        let asked = |kind: Option<&str>, value: Option<&str>, conditions: &[&str]| Query {
+            kind: kind.map(str::to_owned),
+            value: value.map(str::to_owned),
+            conditions: conditions
+                .iter()
+                .map(|text| Condition::parse(text).unwrap())
+                .collect(),
+            ..Query::default()
+        };
+        assert_eq!(
+            asked(Some("resistr"), None, &[]).problems(),
+            ["`resistr` is not a kind of component; did you mean `resistor`?"]
+        );
+        assert_eq!(
+            asked(None, None, &["voltage>=lots"]).problems(),
+            ["voltage is a voltage, such as 9, -15 or 470; `lots` is not one"]
+        );
+        assert_eq!(
+            asked(None, None, &["package>DIP"]).problems(),
+            ["package is words, and can only be asked with = or !="]
+        );
+        assert_eq!(
+            asked(None, None, &["tolerance<=1"]).problems(),
+            ["tolerance is a percentage: write tolerance<=1%, not `1`"]
+        );
+        assert_eq!(asked(Some("npn"), Some("4.7k"), &[]).problems().len(), 1);
+        assert!(asked(None, Some("soon"), &[]).problems()[0].starts_with("`soon` is not a value"));
+        // A parameter the catalogue has no meaning for is asked as it is.
+        assert!(
+            asked(None, None, &["colour=red", "length>=3"])
+                .problems()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_kept_says_why() {
+        let sound = part(
+            "BC337-40",
+            "npn",
+            &[
+                ("voltage", "45"),
+                ("gain_min", "250"),
+                ("gain_max", "630"),
+                ("colour", "black"),
+            ],
+        );
+        assert_eq!(sound.problems(), Vec::<String>::new());
+        assert_eq!(sound.number("voltage"), Some(45.0));
+        assert_eq!(sound.number("colour"), None);
+
+        let said = |part: Part| part.problems().join("; ");
+        assert!(said(part("../x", "npn", &[])).starts_with("`../x` is not a part's id"));
+        assert!(said(part("", "npn", &[])).starts_with("a part's id is empty"));
+        assert_eq!(
+            said(part("X", "transistor", &[])),
+            "`transistor` is not a kind of component; see `daudio circuit kinds`"
+        );
+        assert_eq!(
+            said(part("X", "capacitr", &[])),
+            "`capacitr` is not a kind of component; did you mean `capacitor`?"
+        );
+        assert_eq!(
+            said(part("X", "capacitor", &[("voltage", "high")])),
+            "voltage is a voltage, such as 9, -15 or 470; `high` is not one"
+        );
+        assert_eq!(
+            said(part("X", "resistor", &[("tolerance", "1")])),
+            "tolerance is a percentage, such as 1% or 20%; `1` is not one"
+        );
+        assert_eq!(
+            said(part("X", "capacitor", &[("value_min", "4R7")])),
+            "value_min is a capacitance, such as 22n, 4.7u or 100p; `4R7` is not one"
+        );
+        assert_eq!(
+            said(part("X", "npn", &[("value_min", "1k")])),
+            "value_min is for a part with a value (a resistor, a capacitor, an inductor), and \
+             this is an NPN transistor"
+        );
+        assert_eq!(
+            said(part(
+                "X",
+                "npn",
+                &[("gain_min", "400"), ("gain_max", "100")]
+            )),
+            "gain_min (400) is above gain_max (100)"
+        );
+        assert_eq!(
+            said(part("X", "npn", &[("Gain", "400")])),
+            "`Gain` is not a parameter's name: use small letters, digits and `_`, beginning \
+             with a letter"
+        );
+        assert_eq!(
+            said(part("X", "npn", &[("package", " ")])),
+            "package has no value"
+        );
+        for address in [
+            "file:///etc/passwd",
+            "https://",
+            "https://a b",
+            "javascript:x",
+        ] {
+            let with = Part {
+                datasheet: address.to_owned(),
+                ..part("X", "npn", &[])
+            };
+            assert_eq!(
+                said(with),
+                "the datasheet is an address that begins http:// or https://, with no spaces",
+                "{address}"
+            );
+        }
+        let with = Part {
+            notes: "one\ntwo".to_owned(),
+            model: "/tmp/x".to_owned(),
+            alternates: vec!["x".to_owned(), "Y".to_owned(), "y".to_owned()],
+            ..part("X", "npn", &[])
+        };
+        let found = with.problems();
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found[0].starts_with("the notes is one line of text"));
+        assert!(found[1].contains("is not a name for a model"));
+        assert_eq!(found[2], "a part is not an alternate of itself");
+        assert_eq!(found[3], "y is given as an alternate twice");
+    }
+
+    #[test]
+    fn a_change_replaces_only_what_it_gives() {
+        let had = Part {
+            notes: "as bought".to_owned(),
+            alternates: vec!["A".to_owned(), "B".to_owned()],
+            ..part("X", "npn", &[("voltage", "45"), ("package", "TO-92")])
+        };
+        assert_eq!(had.changed(&Change::default()), had);
+        assert!(Change::default().is_empty());
+        let change = Change {
+            notes: Some(String::new()),
+            model: Some("QN_GP".to_owned()),
+            set: [("voltage".to_owned(), " 60 ".to_owned())].into(),
+            unset: vec!["package".to_owned(), "absent".to_owned()],
+            alternates: vec!["C".to_owned(), "a".to_owned()],
+            no_alternates: vec!["b".to_owned()],
+            ..Change::default()
+        };
+        let now = had.changed(&change);
+        assert_eq!(now.notes, "");
+        assert_eq!(now.model, "QN_GP");
+        assert_eq!(now.params, [("voltage".to_owned(), "60".to_owned())].into());
+        assert_eq!(now.alternates, ["A", "C"]);
+        assert_eq!(now.kind, "npn");
+    }
+
+    #[test]
+    fn a_part_is_said_in_a_line_and_in_full() {
+        let parts = seed();
+        let get = |id: &str| parts.iter().find(|part| part.id == id).unwrap();
+        assert_eq!(
+            get("TL072").line(),
+            "TL072 (opamp): Texas Instruments TL072CP; channels 2, gbw 3M, package DIP-8, slew \
+             13, supply_max 36; model OPAMP_JFET"
+        );
+        assert_eq!(
+            get("C-PP-630V").line(),
+            "C-PP-630V (capacitor): polypropylene film capacitor; dielectric polypropylene, \
+             package radial or axial, tolerance 5%, value_max 470n, value_min 1n, voltage 630"
+        );
+        assert_eq!(
+            get("2N5088").text(),
+            "2N5088 (npn)\n  manufacturer: onsemi\n  number: 2N5088\n  current: 50m\n  \
+             gain_max: 900\n  gain_min: 300\n  package: TO-92\n  pinout: EBC\n  power: 625m\n  \
+             voltage: 30\n  model: QN_SMALL\n  alternates: 2N5089, BC549C\n  source: the seed \
+             that comes with dreamer-audio\n  added: 2026-12-25\n"
+        );
+    }
+}
