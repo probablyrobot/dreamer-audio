@@ -19,10 +19,12 @@ use daudio_core::netlist::{Netlist, Options, Origin, load_impedance, netlist};
 use daudio_dsp::level::level;
 use daudio_dsp::{decibels, resample, response, tone};
 
-use super::report::{Column, Report, RunError, Table, db, eng, percent};
-use super::{Analysis as Deck, Outcome, Plot, Request, Runner, Tran};
+use super::report::{Column, Rendered, Report, RunError, Table, db, eng, percent};
+use super::{Analysis as Deck, Follow, Outcome, Plot, Request, Runner, Tran};
 use crate::circuits;
 use crate::projects::CIRCUIT_FILE;
+
+mod render;
 
 /// The file in a project that holds its analyses.
 pub const SETTINGS_FILE: &str = "analysis.json";
@@ -527,6 +529,8 @@ struct Part {
     tables: Vec<Table>,
     cached: bool,
     seconds: f64,
+    /// The sound a render wrote.
+    audio: Option<Rendered>,
 }
 
 impl Part {
@@ -539,6 +543,7 @@ impl Part {
             tables: Vec::new(),
             cached: true,
             seconds: 0.0,
+            audio: None,
         }
     }
 
@@ -558,12 +563,22 @@ impl Part {
     }
 }
 
+/// What the driven input's source does through a transient run.
+enum Driven {
+    /// As SPICE writes it after the source's nodes.
+    Written(String),
+    /// Samples it follows, in volts, and how many there are a second.
+    Samples { volts: Arc<Vec<f64>>, rate: f64 },
+}
+
 /// Evenly spaced samples of what a transient run was asked to keep.
 struct Waves {
     rate: f64,
     /// The input's voltage, what is measured, then every other probe.
     traces: Vec<(String, &'static str, Vec<f64>)>,
     outcome: Arc<Outcome>,
+    /// The hash of what was run: the netlist and what was done with it.
+    netlist: String,
 }
 
 impl Waves {
@@ -627,6 +642,9 @@ struct Bench<'a> {
     directory: &'a Path,
     analysis: &'a Analysis,
     limit: Duration,
+    /// A volume control at the driven pickup: its resistance, and how
+    /// much of it lies under the wiper.
+    volume: Option<(f64, f64)>,
 }
 
 impl Bench<'_> {
@@ -641,6 +659,10 @@ impl Bench<'_> {
     }
 
     fn netlist(&self, circuit: &Circuit, options: Options<'_>) -> Result<Netlist, RunError> {
+        let options = Options {
+            volume: self.volume,
+            ..options
+        };
         netlist(circuit, self.library, options).map_err(|problems| {
             RunError::Circuit(problems.iter().map(ToString::to_string).collect())
         })
@@ -668,6 +690,7 @@ impl Bench<'_> {
             Kind::Dc => self.dc(circuit).await,
             Kind::Tran => self.tran(circuit).await,
             Kind::Transfer => self.transfer(circuit).await,
+            Kind::Render => self.render(circuit).await,
         }
     }
 
@@ -1379,11 +1402,11 @@ impl Bench<'_> {
 
     /// What the source does for a signal, as SPICE writes it, and how
     /// long the run is if the settings do not say.
-    fn stimulus(&self, signal: &Signal, time: Option<f64>) -> Result<(String, f64), RunError> {
+    fn stimulus(&self, signal: &Signal, time: Option<f64>) -> Result<(Driven, f64), RunError> {
         let hertz = |name: &str, written| self.quantity(name, Some(written), Unit::Hertz, 0.0);
         let volts = |name: &str, written| self.quantity(name, Some(written), Unit::Volt, 0.0);
         let usual = time.unwrap_or(20e-3);
-        Ok(match signal {
+        let (written, time) = match signal {
             Signal::Sine {
                 frequency,
                 amplitude,
@@ -1433,15 +1456,7 @@ impl Bench<'_> {
             Signal::Clip { file, full_scale } => {
                 let scale =
                     self.quantity("signal.full_scale", full_scale.as_ref(), Unit::Volt, 1.0)?;
-                let path = self.directory.join("audio").join(file);
-                let bytes = std::fs::read(&path).map_err(|error| {
-                    RunError::Settings(vec![format!(
-                        "the clip `audio/{file}` cannot be read: {error}"
-                    )])
-                })?;
-                let clip = daudio_dsp::wav::read(&bytes).map_err(|error| {
-                    RunError::Settings(vec![format!("the clip `audio/{file}`: {error}")])
-                })?;
+                let (clip, _) = self.sound(file, "clip")?;
                 let length = time.unwrap_or_else(|| clip.seconds().min(LONGEST_CLIP));
                 if length > LONGEST_CLIP {
                     return Err(RunError::Settings(vec![format!(
@@ -1453,21 +1468,20 @@ impl Bench<'_> {
                 let rate = f64::from(clip.rate);
                 let samples = clip.mono();
                 let count = ((length * rate).ceil() as usize + 1).min(samples.len());
-                let mut written = String::from("DC 0 PWL(");
-                for (n, sample) in samples[..count].iter().enumerate() {
-                    if n % 4 == 0 {
-                        written.push_str("\n+");
-                    }
-                    written.push_str(&format!(
-                        " {:e} {:.6e}",
-                        n as f64 / rate,
-                        f64::from(*sample) * scale
-                    ));
-                }
-                written.push(')');
-                (written, length)
+                let volts = samples[..count]
+                    .iter()
+                    .map(|sample| f64::from(*sample) * scale)
+                    .collect();
+                return Ok((
+                    Driven::Samples {
+                        volts: Arc::new(volts),
+                        rate,
+                    },
+                    length,
+                ));
             }
-        })
+        };
+        Ok((Driven::Written(written), time))
     }
 
     /// A transient run, and evenly spaced samples of the input, of what
@@ -1475,10 +1489,16 @@ impl Bench<'_> {
     async fn waves(
         &self,
         circuit: &Circuit,
-        stimulus: &str,
+        driven: &Driven,
         time: f64,
         rate: f64,
     ) -> Result<Waves, RunError> {
+        // A source that follows samples is given them as the run goes;
+        // in the netlist it is one that can take them.
+        let stimulus = match driven {
+            Driven::Written(written) => written.as_str(),
+            Driven::Samples { .. } => "DC 0 PWL(0 0 1 0)",
+        };
         let analysis = self.analysis;
         let port = input_port(circuit, analysis.input.as_deref())?;
         let made = self.netlist(
@@ -1528,8 +1548,17 @@ impl Bench<'_> {
                 max_step: Some(step),
             }),
             save,
+            follow: match driven {
+                Driven::Written(_) => None,
+                Driven::Samples { volts, rate } => Some(Follow {
+                    source: made.map.inputs[&port.name].to_ascii_lowercase(),
+                    rate: *rate,
+                    samples: volts.clone(),
+                }),
+            },
             ..Deck::default()
         };
+        let hash = daudio_core::netlist::hash_of(&format!("{}\n{}", made.hash(), deck.key()));
         let outcome = self.run(made, deck).await?;
         let plot = outcome
             .plots
@@ -1551,6 +1580,7 @@ impl Bench<'_> {
             rate,
             traces,
             outcome,
+            netlist: hash,
         })
     }
 
@@ -1972,7 +2002,71 @@ pub async fn run_on(
     for (control, setting) in &analysis.controls {
         hold(&mut circuit, control, setting).map_err(settings)?;
     }
-    let limit = amount("limit", analysis.limit.as_ref(), Unit::Second, 60.0).map_err(settings)?;
+    // What drives the input and what the output drives, where this
+    // analysis says other than the circuit does.
+    if let Some(driver) = &analysis.driver {
+        let name = input_port(&circuit, analysis.input.as_deref())?
+            .name
+            .clone();
+        for port in circuit.ports.iter_mut().filter(|port| port.name == name) {
+            port.source = Some(driver.clone());
+        }
+    }
+    if let Some(load) = &analysis.load {
+        let named = analysis.output.as_deref();
+        let is_output = |port: &&mut Port| port.kind == "output";
+        let found = match named {
+            Some(name)
+                if circuit
+                    .ports
+                    .iter()
+                    .any(|p| p.kind == "output" && p.name == name) =>
+            {
+                circuit
+                    .ports
+                    .iter_mut()
+                    .filter(is_output)
+                    .find(|port| port.name == name)
+            }
+            _ => circuit.ports.iter_mut().find(is_output),
+        };
+        match found {
+            Some(port) => port.load = Some(load.clone()),
+            None => {
+                return Err(settings(
+                    "`load` is what an output port drives, and the circuit has no output port"
+                        .to_owned(),
+                ));
+            }
+        }
+    }
+    let volume = match &analysis.volume {
+        None => None,
+        Some(volume) => {
+            let port = input_port(&circuit, analysis.input.as_deref())?;
+            if port
+                .source
+                .as_ref()
+                .is_none_or(|source| source.kind != "pickup")
+            {
+                return Err(settings(format!(
+                    "`volume` is a guitar's volume control, and the source at `{}` is not a \
+                     pickup: give `driver` as one, {{\"kind\": \"pickup\", \"resistance\": \
+                     \"6k\", \"inductance\": \"2.5\", \"capacitance\": \"500p\"}}",
+                    port.name
+                )));
+            }
+            let pot = amount("volume.pot", Some(&volume.pot), Unit::Ohm, 0.0).map_err(settings)?;
+            Some((pot, volume.at))
+        }
+    };
+    // A render of twenty seconds takes minutes.
+    let usual = if analysis.kind == Kind::Render {
+        900.0
+    } else {
+        60.0
+    };
+    let limit = amount("limit", analysis.limit.as_ref(), Unit::Second, usual).map_err(settings)?;
     let bench = Bench {
         runner,
         library,
@@ -1980,6 +2074,7 @@ pub async fn run_on(
         directory,
         analysis,
         limit: Duration::from_secs_f64(limit.clamp(0.1, 3600.0)),
+        volume,
     };
     let mut report = Report {
         project: project.clone(),
@@ -1989,12 +2084,17 @@ pub async fn run_on(
         notes: Vec::new(),
         warnings: Vec::new(),
         tables: Vec::new(),
+        audio: Vec::new(),
         cached: true,
         seconds: 0.0,
     };
     let mut take = |part: Part, at: Option<&str>| {
         report.cached &= part.cached;
         report.seconds += part.seconds;
+        report.audio.extend(part.audio.map(|sound| Rendered {
+            at: at.map(str::to_owned),
+            ..sound
+        }));
         for note in part.notes {
             if !report.notes.contains(&note) {
                 report.notes.push(note);

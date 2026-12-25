@@ -9,7 +9,7 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::circuit::{Setting, Unit, parse_quantity};
+use crate::circuit::{LOAD_KINDS, SOURCE_KINDS, Setting, Termination, Unit, parse_quantity};
 
 /// The version of the file this build reads and writes.
 pub const FORMAT: u32 = 1;
@@ -62,16 +62,19 @@ pub enum Kind {
     Transfer,
     /// Noise at the output, and referred to the input.
     Noise,
+    /// A clip of sound through the circuit, written as sound.
+    Render,
 }
 
 impl Kind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Op,
         Self::Ac,
         Self::Tran,
         Self::Dc,
         Self::Transfer,
         Self::Noise,
+        Self::Render,
     ];
 
     pub fn name(self) -> &'static str {
@@ -82,6 +85,7 @@ impl Kind {
             Self::Dc => "dc",
             Self::Transfer => "transfer",
             Self::Noise => "noise",
+            Self::Render => "render",
         }
     }
 
@@ -94,6 +98,7 @@ impl Kind {
             Self::Dc => "DC sweep",
             Self::Transfer => "transfer curve",
             Self::Noise => "noise",
+            Self::Render => "rendered audio",
         }
     }
 
@@ -102,11 +107,38 @@ impl Kind {
     fn fields(self) -> &'static [&'static str] {
         match self {
             Self::Op => &[],
-            Self::Ac => &["input", "output", "reference", "start", "stop", "points"],
-            Self::Noise => &["input", "output", "start", "stop", "points"],
+            Self::Ac => &[
+                "input",
+                "output",
+                "reference",
+                "start",
+                "stop",
+                "points",
+                "driver",
+                "load",
+                "volume",
+            ],
+            Self::Noise => &[
+                "input", "output", "start", "stop", "points", "driver", "load", "volume",
+            ],
             Self::Dc => &["source", "output", "start", "stop", "points"],
-            Self::Tran => &["input", "output", "signal", "time", "rate"],
-            Self::Transfer => &["input", "output", "signal"],
+            Self::Tran => &[
+                "input", "output", "signal", "time", "rate", "driver", "load", "volume",
+            ],
+            Self::Transfer => &["input", "output", "signal", "driver", "load", "volume"],
+            Self::Render => &[
+                "input",
+                "output",
+                "signal",
+                "time",
+                "rate",
+                "driver",
+                "load",
+                "volume",
+                "oversample",
+                "cabinet",
+                "output_full_scale",
+            ],
         }
     }
 }
@@ -154,6 +186,29 @@ pub enum Signal {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         full_scale: Option<Amount>,
     },
+}
+
+/// A guitar's volume control: a potentiometer across the pickup, its
+/// wiper to the cable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Volume {
+    /// The potentiometer's resistance: `500k` with humbuckers, `250k`
+    /// with single coils.
+    pub pot: Amount,
+    /// How much of that resistance lies under the wiper, from 0 (silent)
+    /// to 1 (full up). It is the resistance, not the knob's angle: an
+    /// audio taper at half way is near 0.1.
+    pub at: f64,
+}
+
+/// Whether a file's name stays inside the project's `audio/`.
+fn in_audio(file: &str) -> bool {
+    !file.is_empty()
+        && !file.starts_with(['/', '\\'])
+        && !file
+            .split(['/', '\\'])
+            .any(|part| part == ".." || part.is_empty())
 }
 
 /// The same analysis at each of several settings of one control.
@@ -213,6 +268,28 @@ pub struct Analysis {
     pub rate: Option<Amount>,
     /// The simulator's relative tolerance, where its usual 0.001 is too
     /// coarse: distortion far below a percent needs 1e-5 or less.
+    /// What drives the input for this analysis, in place of the input
+    /// port's own source.
+    #[serde(default, skip_serializing_if = "none")]
+    pub driver: Option<Termination>,
+    /// What the output drives for this analysis, in place of the output
+    /// port's own load.
+    #[serde(default, skip_serializing_if = "none")]
+    pub load: Option<Termination>,
+    /// A pickup's volume control.
+    #[serde(default, skip_serializing_if = "none")]
+    pub volume: Option<Volume>,
+    /// How many times the rate of the sound a render is simulated at.
+    #[serde(default, skip_serializing_if = "none")]
+    pub oversample: Option<u32>,
+    /// A cabinet's impulse response, a WAV in the project's `audio/`,
+    /// applied to a render after the simulation.
+    #[serde(default, skip_serializing_if = "none")]
+    pub cabinet: Option<String>,
+    /// The voltage at the output that a full-scale sample of a render
+    /// stands for; the clip's own full scale if not said.
+    #[serde(default, skip_serializing_if = "none")]
+    pub output_full_scale: Option<Amount>,
     #[serde(default, skip_serializing_if = "none")]
     pub reltol: Option<f64>,
     /// How long a run may take before it is stopped; a minute if not said.
@@ -256,6 +333,12 @@ impl Analysis {
             signal: None,
             time: None,
             rate: None,
+            driver: None,
+            load: None,
+            volume: None,
+            oversample: None,
+            cabinet: None,
+            output_full_scale: None,
             reltol: None,
             limit: None,
             controls: BTreeMap::new(),
@@ -290,7 +373,16 @@ impl Analysis {
             ("time", self.time.is_some()),
         ];
         let applies = self.kind.fields();
-        for (field, is_set) in set.into_iter().chain([("rate", self.rate.is_some())]) {
+        let more = [
+            ("rate", self.rate.is_some()),
+            ("driver", self.driver.is_some()),
+            ("load", self.load.is_some()),
+            ("volume", self.volume.is_some()),
+            ("oversample", self.oversample.is_some()),
+            ("cabinet", self.cabinet.is_some()),
+            ("output_full_scale", self.output_full_scale.is_some()),
+        ];
+        for (field, is_set) in set.into_iter().chain(more) {
             if is_set && !applies.contains(&field) {
                 found.push(format!(
                     "`{field}` means nothing to {} analysis ({})",
@@ -319,6 +411,46 @@ impl Analysis {
         check("time", self.time.as_ref(), Unit::Second, true);
         check("rate", self.rate.as_ref(), Unit::Hertz, true);
         check("limit", self.limit.as_ref(), Unit::Second, true);
+        check(
+            "output_full_scale",
+            self.output_full_scale.as_ref(),
+            Unit::Volt,
+            true,
+        );
+        // What is found while `check` still holds the list.
+        let mut later = Vec::new();
+        for (name, termination, kinds) in [
+            ("driver", &self.driver, &SOURCE_KINDS[..]),
+            ("load", &self.load, &LOAD_KINDS[..]),
+        ] {
+            let Some(termination) = termination else {
+                continue;
+            };
+            for (part, written, unit) in [
+                ("resistance", &termination.resistance, Unit::Ohm),
+                ("inductance", &termination.inductance, Unit::Henry),
+                ("capacitance", &termination.capacitance, Unit::Farad),
+            ] {
+                let written = written.as_deref().map(Amount::from);
+                check(&format!("{name}.{part}"), written.as_ref(), unit, false);
+            }
+            if !kinds.contains(&termination.kind.as_str()) {
+                later.push(format!(
+                    "`{name}.kind` is `{}`; it is one of {}",
+                    termination.kind,
+                    kinds.join(", ")
+                ));
+            }
+        }
+        if let Some(volume) = &self.volume {
+            check("volume.pot", Some(&volume.pot), Unit::Ohm, true);
+            if !(0.0..=1.0).contains(&volume.at) {
+                later.push(format!(
+                    "`volume.at` is {}; it is from 0 (silent) to 1 (full up)",
+                    volume.at
+                ));
+            }
+        }
         match &self.signal {
             Some(Signal::Sine {
                 frequency,
@@ -349,18 +481,32 @@ impl Analysis {
             }
             Some(Signal::Clip { file, full_scale }) => {
                 check("signal.full_scale", full_scale.as_ref(), Unit::Volt, true);
-                let inside = !file.is_empty()
-                    && !file.starts_with(['/', '\\'])
-                    && !file
-                        .split(['/', '\\'])
-                        .any(|part| part == ".." || part.is_empty());
-                if !inside {
+                if !in_audio(file) {
                     found.push(format!(
                         "`signal.file` is `{file}`; name a WAV file in the project's `audio/`"
                     ));
                 }
             }
             None => {}
+        }
+        found.append(&mut later);
+        if let Some(cabinet) = self.cabinet.as_deref().filter(|file| !in_audio(file)) {
+            found.push(format!(
+                "`cabinet` is `{cabinet}`; name a WAV file in the project's `audio/`"
+            ));
+        }
+        if self.kind == Kind::Render && !matches!(self.signal, Some(Signal::Clip { .. })) {
+            found.push(
+                "a render plays a clip through the circuit: give `signal` as \
+                 {\"kind\": \"clip\", \"file\": a WAV in the project's `audio/`}"
+                    .to_owned(),
+            );
+        }
+        if self
+            .oversample
+            .is_some_and(|times| ![1, 2, 4, 8].contains(&times))
+        {
+            found.push("`oversample` is 1, 2, 4 or 8".to_owned());
         }
         if let Some(Signal::Burst { cycles: 0, .. }) = &self.signal {
             found.push("`signal.cycles` must be at least 1".to_owned());
@@ -428,6 +574,18 @@ impl Analysis {
         if let Some(output) = &self.output {
             said.push(format!("at {output}"));
         }
+        if let Some(driver) = &self.driver {
+            said.push(format!("from a {} source", driver.kind));
+        }
+        if let Some(volume) = &self.volume {
+            said.push(format!("volume at {}", volume.at));
+        }
+        if let Some(load) = &self.load {
+            said.push(format!("into a {} load", load.kind));
+        }
+        if let Some(cabinet) = &self.cabinet {
+            said.push(format!("then cabinet {cabinet}"));
+        }
         for (control, setting) in &self.controls {
             said.push(format!("{control} at {setting}"));
         }
@@ -482,10 +640,12 @@ impl Analyses {
     }
 
     /// One of every kind with its usual settings, named after the kind.
-    /// They are there without being written down.
+    /// They are there without being written down. A render has none: it
+    /// plays a clip, and only the project can say which.
     pub fn usual() -> Vec<Analysis> {
         Kind::ALL
             .iter()
+            .filter(|kind| **kind != Kind::Render)
             .map(|kind| Analysis::new(kind.name(), *kind))
             .collect()
     }

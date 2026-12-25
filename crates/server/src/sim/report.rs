@@ -167,6 +167,34 @@ impl Table {
     }
 }
 
+/// Sound a render wrote into the cache: 32-bit floating point, one
+/// channel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rendered {
+    /// The setting of a sweep it is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// The clip that was played, in the project's `audio/`.
+    pub clip: String,
+    /// The clip as it went in: the source's own voltage, at the same rate
+    /// and length as what came out.
+    pub input: String,
+    /// What came out, through the cabinet if there is one.
+    pub output: String,
+    /// What came out before the cabinet, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cabinet: Option<String>,
+    /// Samples a second.
+    pub rate: u32,
+    pub seconds: f64,
+    /// The voltage a full-scale sample of `input` stands for.
+    pub full_scale: f64,
+    /// The voltage a full-scale sample of what came out stands for.
+    pub output_full_scale: f64,
+}
+
 /// The answer to one analysis.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
@@ -184,6 +212,9 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<Warning>,
     pub tables: Vec<Table>,
+    /// The sound a render wrote: one for each setting of a sweep.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<Rendered>,
     /// Whether every run behind it was kept from before.
     pub cached: bool,
     pub seconds: f64,

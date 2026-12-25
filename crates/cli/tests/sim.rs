@@ -614,3 +614,146 @@ fn every_analysis_runs_on_a_reference_circuit() {
         );
     });
 }
+
+/// A clip goes into a project by the command and by the tool, plays
+/// through the circuit as a `render`, and a run in the backend can be
+/// stopped.
+#[test]
+fn a_clip_is_added_rendered_and_a_run_can_be_stopped() {
+    let home = Home::with("overdrive");
+    let audio =
+        |arguments: &[&str]| home.run(&[&["audio", "--project", "overdrive"], arguments].concat());
+    // None yet; the ones that come with the app are offered.
+    let said = audio(&[]).unwrap();
+    assert!(said.starts_with("overdrive:\nno clips yet\n"), "{said}");
+    for name in ["guitar", "bass", "music"] {
+        assert!(said.contains(&format!("\n  {name}: ")), "{said}");
+    }
+    assert_eq!(
+        audio(&["add", "guitar"]).unwrap(),
+        "overdrive: audio/guitar.wav"
+    );
+    // Again is no change, and no error.
+    assert_eq!(
+        audio(&["add", "guitar"]).unwrap(),
+        "overdrive: audio/guitar.wav"
+    );
+    let clip = home.project("overdrive").join("audio/guitar.wav");
+    assert!(clip.is_file());
+    let said = audio(&["list"]).unwrap();
+    assert!(
+        said.starts_with("overdrive:\nguitar.wav: 6.00 s, 48000 Hz, 1 channel\n"),
+        "{said}"
+    );
+    // A file of the user's own, by its path; and what is no sound.
+    let own = home.dir.path().join("take one.wav");
+    fs::copy(&clip, &own).unwrap();
+    assert_eq!(
+        audio(&["add", own.to_str().unwrap()]).unwrap(),
+        "overdrive: audio/take one.wav"
+    );
+    let not = home.dir.path().join("notes.wav");
+    fs::write(&not, "not sound").unwrap();
+    let refused = audio(&["add", not.to_str().unwrap()]).unwrap_err();
+    assert!(refused.contains("notes.wav"), "{refused}");
+    assert!(!home.project("overdrive").join("audio/notes.wav").exists());
+    let refused = audio(&["add", "piano"]).unwrap_err();
+    assert!(
+        refused.contains("is not a clip that comes with the app (guitar, bass, music)"),
+        "{refused}"
+    );
+
+    // The tools do the same.
+    let said = home.tools(&[
+        (
+            "audio_add",
+            json!({ "project": "overdrive", "from": "bass" }),
+        ),
+        ("audio_list", json!({ "project": "overdrive" })),
+        ("sim_cancel", json!({ "project": "overdrive" })),
+    ]);
+    assert_eq!(both(&said[0]), Ok("overdrive: audio/bass.wav\n"));
+    let listed = said[1].as_ref().unwrap();
+    assert!(
+        listed.starts_with("overdrive:\nbass.wav: 6.00 s, 48000 Hz, 1 channel\nguitar.wav: "),
+        "{listed}"
+    );
+    // With no backend there is no run of its to stop.
+    assert!(
+        said[2]
+            .as_ref()
+            .unwrap_err()
+            .contains("no backend is running"),
+        "{:?}",
+        said[2]
+    );
+    let refused = home
+        .run(&["sim", "cancel", "--project", "overdrive"])
+        .unwrap_err();
+    assert!(refused.contains("stopped with Ctrl-C"), "{refused}");
+
+    // With one, nothing is going, and it says so.
+    home.with_backend(|| {
+        assert_eq!(
+            home.run(&["sim", "cancel", "--project", "overdrive"])
+                .unwrap(),
+            "overdrive: no run was going"
+        );
+    });
+
+    if !ngspice() {
+        return;
+    }
+    // A tenth of a second of the guitar through the pedal, from a pickup.
+    let settings = r#"{"name": "riff", "kind": "render", "time": "0.1", "oversample": 2,
+        "signal": {"kind": "clip", "file": "guitar.wav"},
+        "driver": {"kind": "pickup", "resistance": "8k", "inductance": "3", "capacitance": "500p"}}"#;
+    let said = home
+        .run(&[
+            "sim",
+            "run",
+            "--project",
+            "overdrive",
+            "--settings",
+            settings,
+        ])
+        .unwrap();
+    assert!(
+        said.starts_with("overdrive, riff: rendered audio\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains("\n100 ms of `guitar.wav` at 48.0 kHz, simulated at 96.0 kHz\n"),
+        "{said}"
+    );
+    // The sound it names is there, and is of that length.
+    let file = said
+        .lines()
+        .find_map(|line| line.strip_prefix("sound: "))
+        .unwrap_or_else(|| panic!("{said}"));
+    // 4801 samples of 32 bits, and a header.
+    let bytes = fs::read(file).unwrap().len();
+    assert!((4801 * 4..4801 * 4 + 200).contains(&bytes), "{bytes}");
+    assert!(
+        Path::new(file).starts_with(home.dir.path().join("Devel/dreamer-audio-projects/.cache")),
+        "{file}"
+    );
+    // The tool runs the same and is answered from what was kept.
+    let said = home.tools(&[(
+        "sim_run",
+        json!({ "project": "overdrive", "settings": serde_json::from_str::<Value>(settings).unwrap() }),
+    )]);
+    let again = said[0].as_ref().unwrap();
+    assert!(
+        again.starts_with("overdrive, riff: rendered audio (kept from an earlier run)\n"),
+        "{again}"
+    );
+    // The same file, whichever way its directory is spelled.
+    let name = Path::new(file).file_name().unwrap().to_str().unwrap();
+    assert!(
+        again
+            .lines()
+            .any(|line| line.starts_with("sound: ") && line.ends_with(name)),
+        "{again}"
+    );
+}

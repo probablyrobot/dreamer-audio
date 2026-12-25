@@ -27,14 +27,23 @@ pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` an
     `signal` at the input for `time`, sampled at `rate`), `dc` (the direct voltage of `source`, \
     an input or supply port, swept from `start` to `stop` in `points`), `transfer` (the output \
     against the input over one cycle of a sine `signal`: where a stage clips), `noise` (at the \
-    output and referred to the input, from `start` to `stop`). Any kind: `input` (the port \
+    output and referred to the input, from `start` to `stop`), `render` (a clip `signal` \
+    through the circuit, written as sound: simulated at `oversample` times `rate` (4 times \
+    48 kHz), for `time` or the clip's length; `output_full_scale` is the voltage a full-scale \
+    sample of what is written stands for, the clip's own if not said; `cabinet`, a WAV in the \
+    project's audio/, is an impulse response applied after the simulation). Any kind: `input` (the port \
     driven), `output` (an output port, a probe or a net; the first output port if not said), \
     `controls` to hold for this analysis ({\"RV1\": 0.8, \"SW1\": \"2\"}), `sweep` to run it at \
     several settings of one control ({\"control\": \"RV1\", \"steps\": 5} or {\"control\": \
     \"SW1\"} or with `values`; a `tran` with a sine can sweep the signal too, {\"control\": \
     \"amplitude\", \"values\": [\"10m\", \"100m\", \"1\"]} or \"frequency\", for distortion \
     against level or frequency), `reltol` (1e-5 or less for distortion far below a percent), \
-    `limit` (seconds a run may take). Signals: {\"kind\": \"sine\", \"frequency\", \
+    `limit` (seconds a run may take), `driver` and `load` to put another source or load on \
+    the ports for this analysis ({\"kind\": \"pickup\", \"resistance\": \"8k\", \
+    \"inductance\": \"3\", \"capacitance\": \"500p\"} or \"line\" or \"ideal\"; {\"kind\": \
+    \"resistive\" or \"speaker\", \"resistance\": \"8\"}), `volume` for a guitar's volume \
+    control after a pickup ({\"pot\": \"500k\", \"at\": 0.5}, `at` being the part of the \
+    resistance under the wiper). Signals: {\"kind\": \"sine\", \"frequency\", \
     \"amplitude\"}, {\"kind\": \"two_tone\", \"frequencies\": [f1, f2], \"amplitude\"}, \
     {\"kind\": \"step\", \"from\", \"to\"}, {\"kind\": \"burst\", \"frequency\", \"amplitude\", \
     \"cycles\"}, {\"kind\": \"clip\", \"file\" (a WAV in the project's audio/), \"full_scale\"}. \
@@ -53,7 +62,8 @@ pub enum SimCommand {
     },
     /// List the project's analyses: those in its analysis.json, and the
     /// usual one of each kind (op, ac, tran, dc, transfer, noise), which
-    /// are there without being written down. Also the controls an
+    /// are there without being written down; a `render` needs a clip, so
+    /// there is none until one is kept. Also the controls an
     /// analysis can hold or sweep.
     List,
     /// Keep an analysis in the project's analysis.json, replacing the one
@@ -87,6 +97,10 @@ pub enum SimCommand {
         #[arg(long, value_name = "DIR")]
         csv: Option<PathBuf>,
     },
+    /// Stop the project's runs that are going or waiting in the backend:
+    /// a long render, a sweep. Says how many it stopped. Needs the
+    /// backend running; a run made without one is stopped with Ctrl-C.
+    Cancel,
 }
 
 /// The netlist of a project's circuit, or what keeps it from being
@@ -237,6 +251,42 @@ pub(crate) async fn analysed(
     }
 }
 
+/// Stops a project's runs in the running backend; how many it stopped.
+pub(crate) async fn cancelled(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+) -> Result<(ProjectPath, u64), Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let mut body = json!({});
+            if let Some(project) = chosen {
+                body["project"] = json!(project);
+            }
+            let answer = client::post(&info, "/api/sim/cancel", &body)
+                .await
+                .map_err(without_status)?;
+            Ok((
+                serde_json::from_value(answer["project"].clone())?,
+                answer["cancelled"].as_u64().unwrap_or(0),
+            ))
+        }
+        Backend::None(_) => Err(
+            "no backend is running, so no run of its is going: a run made from the command \
+             line is stopped with Ctrl-C"
+                .into(),
+        ),
+    }
+}
+
+/// `stopped 1 run` or `no run was going`.
+pub(crate) fn cancelled_text(count: u64) -> String {
+    match count {
+        0 => "no run was going".to_owned(),
+        1 => "stopped 1 run".to_owned(),
+        more => format!("stopped {more} runs"),
+    }
+}
+
 /// A report as text: what it found, and up to `rows` rows of each table.
 pub(crate) fn report_text(report: &Report, rows: Option<usize>) -> String {
     let mut text = report.text();
@@ -309,6 +359,14 @@ pub async fn run(
             };
             let (project, said) = set(&projects, target.project(), parsed(&settings)?).await?;
             answer(&target, &project, &said);
+        }
+        SimCommand::Cancel => {
+            let (project, count) = cancelled(&projects, target.project()).await?;
+            if target.json() {
+                println!("{:#}", json!({ "project": project, "cancelled": count }));
+            } else {
+                println!("{project}: {}", cancelled_text(count));
+            }
         }
         SimCommand::Remove { name } => {
             let (project, said) = remove(&projects, target.project(), &name).await?;

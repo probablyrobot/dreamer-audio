@@ -1,5 +1,6 @@
 //! `daudio`: the program the user and the agent run.
 
+mod audio;
 mod bom;
 mod circuit;
 mod doctor;
@@ -118,6 +119,16 @@ enum Command {
     },
     /// The bill of materials: what to buy to build the project's
     /// circuit, with what each part must withstand.
+    /// The clips of a project: sound to play through its circuit
+    #[command(after_help = audio::ABOUT)]
+    Audio {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        target: circuit::Target,
+        #[command(subcommand)]
+        command: Option<audio::AudioCommand>,
+    },
     Bom {
         #[command(flatten)]
         place: Where,
@@ -250,6 +261,11 @@ fn main() -> ExitCode {
                 json,
                 command,
             } => parts::run(command, place.projects(), json).await,
+            Command::Audio {
+                place,
+                target,
+                command,
+            } => audio::run(command, target, place.projects()).await,
             Command::Bom {
                 place,
                 target,

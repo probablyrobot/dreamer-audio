@@ -140,7 +140,7 @@ impl Netlist {
 }
 
 /// How the netlist is wanted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options<'a> {
     /// What the driven input's source does, as SPICE writes it after the
     /// source's nodes. One that begins `V=` is an expression of `time`,
@@ -153,6 +153,11 @@ pub struct Options<'a> {
     /// subcircuit is to be readable, which is what its dissipation is
     /// worked out from. It puts a source of no voltage at each pin.
     pub pin_currents: bool,
+    /// A volume control between the driven input's pickup and its cable:
+    /// the potentiometer's resistance in ohms, and how much of it lies
+    /// under the wiper, from 0 to 1. It means nothing to a source that
+    /// is not a pickup.
+    pub volume: Option<(f64, f64)>,
 }
 
 impl Default for Options<'_> {
@@ -161,6 +166,7 @@ impl Default for Options<'_> {
             stimulus: "DC 0 AC 1",
             input: None,
             pin_currents: false,
+            volume: None,
         }
     }
 }
@@ -436,8 +442,18 @@ impl<'a> Writer<'a> {
                     if let Some(henries) = inductance.filter(|_| source.kind == "pickup") {
                         series.push(('L', henries));
                     }
+                    // They end at the net, or at the top of a volume
+                    // control whose wiper is the net.
+                    let volume = self
+                        .options
+                        .volume
+                        .filter(|_| driven && source.kind == "pickup");
+                    let end = match volume {
+                        Some(_) => self.inner(&format!("{}_hot", port.name), origin.clone()),
+                        None => node.clone(),
+                    };
                     let mut from = if series.is_empty() {
-                        node.clone()
+                        end.clone()
                     } else {
                         self.inner(&format!("{}_emf", port.name), origin.clone())
                     };
@@ -445,7 +461,7 @@ impl<'a> Writer<'a> {
                     let last = series.len().saturating_sub(1);
                     for (index, (letter, value)) in series.into_iter().enumerate() {
                         let to = if index == last {
-                            node.clone()
+                            end.clone()
                         } else {
                             self.inner(&format!("{}_coil", port.name), origin.clone())
                         };
@@ -457,6 +473,23 @@ impl<'a> Writer<'a> {
                         self.lines
                             .push(format!("{part} {from} {to} {}", num(value)));
                         from = to;
+                    }
+                    if let Some((pot, at)) = volume {
+                        let ground = "0".to_owned();
+                        // No part of it is nothing: a wiper at an end
+                        // still has the track's contact under it.
+                        for (what, a, b, ohms) in [
+                            ("over", &end, &node, pot * (1.0 - at)),
+                            ("under", &node, &ground, pot * at),
+                        ] {
+                            let part = self.element(
+                                'R',
+                                &format!("R_{}_volume_{what}", port.name),
+                                origin.clone(),
+                            );
+                            self.lines
+                                .push(format!("{part} {a} {b} {}", num(ohms.max(1e-3))));
+                        }
                     }
                     if let Some(farads) = source
                         .capacitance

@@ -15,6 +15,7 @@ use daudio_server::client;
 use daudio_server::render;
 use serde_json::{Value, json};
 
+use crate::audio;
 use crate::bom;
 use crate::circuit;
 use crate::models;
@@ -143,6 +144,43 @@ pub fn tools() -> Value {
                     "rows": { "type": "integer", "minimum": 2, "maximum": 2000, "description":
                         "How many rows of each table to give, evenly spread [default: 12]." },
                 },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sim_cancel",
+            "description": "Stop a project's runs that are going or waiting in the backend: a \
+                long render, a sweep. Says how many it stopped. Needs the backend running.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "audio_list",
+            "description": format!("The clips of a project, and the ones that come with the \
+                app. {}", audio::ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "audio_add",
+            "description": "Put a clip in a project's `audio/`: one that comes with the app by \
+                its name (`guitar`, `bass`, `music`), or a WAV file by its path. A clip of \
+                that name that is already there is left as it is. Answers with the file's \
+                name there, to give as a `render` analysis's signal.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "from": { "type": "string", "description":
+                        "`guitar`, `bass`, `music`, or the path of a WAV file." },
+                },
+                "required": ["from"],
                 "additionalProperties": false,
             },
         },
@@ -826,6 +864,22 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let rows = arguments["rows"].as_u64().map_or(12, |rows| rows as usize);
                 let report = sim::analysed(projects, project.as_ref(), which).await?;
                 sim::report_text(&report, Some(rows.clamp(2, 2000)))
+            }
+            "sim_cancel" => {
+                let project = project_of(arguments)?;
+                let (project, count) = sim::cancelled(projects, project.as_ref()).await?;
+                format!("{project}: {}\n", sim::cancelled_text(count))
+            }
+            "audio_list" => {
+                let project = project_of(arguments)?;
+                let (project, _, text) = audio::listed(projects, project.as_ref()).await?;
+                format!("{project}:\n{text}")
+            }
+            "audio_add" => {
+                let project = project_of(arguments)?;
+                let from = arguments["from"].as_str().ok_or("give `from`")?;
+                let (project, file) = audio::added(projects, project.as_ref(), from).await?;
+                format!("{project}: audio/{file}\n")
             }
             "sim_set" => {
                 let project = project_of(arguments)?;
