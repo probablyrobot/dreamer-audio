@@ -7,14 +7,96 @@
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
-    <main id="page">
+  <body class="pane">
+    <main id="page" class="analysis-pane">
       <header>
         <h1>Analysis</h1>
         <p class="project" data-project></p>
       </header>
       <p class="run" data-run></p>
       <p class="state" data-state role="status"></p>
+      <nav class="tabs" data-tabs aria-label="Views"></nav>
+
+      <section class="view" data-view="scope" hidden>
+        <div class="view-top">
+          <h2>Scope</h2>
+          <span class="from" data-from></span>
+          <label>against <select data-compare></select></label>
+        </div>
+        <canvas data-plot aria-label="Signals over time"></canvas>
+        <p class="readout" data-readout></p>
+        <p class="figures" data-figures></p>
+      </section>
+
+      <section class="view" data-view="response" hidden>
+        <div class="view-top">
+          <h2>Response</h2>
+          <span class="from" data-from></span>
+          <label>against <select data-compare></select></label>
+        </div>
+        <canvas data-plot aria-label="Gain over frequency"></canvas>
+        <canvas data-plot="phase" class="lesser" aria-label="Phase over frequency"></canvas>
+        <p class="readout" data-readout></p>
+        <p class="figures" data-figures></p>
+      </section>
+
+      <section class="view" data-view="spectrum" hidden>
+        <div class="view-top">
+          <h2>Spectrum</h2>
+          <span class="from" data-from></span>
+          <label>
+            window
+            <select data-window>
+              <option value="blackman-harris">Blackman-Harris</option>
+              <option value="hann">Hann</option>
+              <option value="flat-top">flat top</option>
+              <option value="hamming">Hamming</option>
+              <option value="none">none</option>
+            </select>
+          </label>
+          <label>
+            in
+            <select data-unit>
+              <option>dBV</option>
+              <option>dBu</option>
+            </select>
+          </label>
+          <label>against <select data-compare></select></label>
+        </div>
+        <canvas data-plot aria-label="Level over frequency"></canvas>
+        <p class="readout" data-readout></p>
+        <p class="figures" data-figures></p>
+      </section>
+
+      <section class="view" data-view="distortion" hidden>
+        <div class="view-top">
+          <h2>Distortion</h2>
+          <span class="from" data-from></span>
+          <label>against <select data-compare></select></label>
+        </div>
+        <canvas data-plot aria-label="Distortion over level or frequency"></canvas>
+        <p class="readout" data-readout></p>
+        <p class="figures" data-figures></p>
+      </section>
+
+      <section class="view" data-view="spectrogram" hidden>
+        <div class="view-top">
+          <h2>Spectrogram</h2>
+          <span class="from" data-from></span>
+          <label>
+            block
+            <select data-block>
+              <option>256</option>
+              <option selected>1024</option>
+              <option>4096</option>
+            </select>
+          </label>
+        </div>
+        <canvas data-plot aria-label="Level over time and frequency"></canvas>
+        <p class="readout" data-readout></p>
+        <p class="figures" data-figures></p>
+      </section>
+
       <ul class="report" data-report></ul>
       <table class="readings" data-probes hidden></table>
     </main>

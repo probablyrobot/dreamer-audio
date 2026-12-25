@@ -90,6 +90,21 @@ pub fn unwrapped(phases: &[f64]) -> Vec<f64> {
     out
 }
 
+/// Phases along a sweep with the whole turns put back, as [`unwrapped`],
+/// and the whole of it turned so that the phase at `anchor` is as it was
+/// given: for drawing a phase that was wrapped as one line, through the
+/// value it has where it matters.
+pub fn unwrapped_about(phases: &[f64], anchor: usize) -> Vec<f64> {
+    let mut whole = unwrapped(phases);
+    if let (Some(given), Some(found)) = (phases.get(anchor), whole.get(anchor)) {
+        let turned = given - found;
+        for phase in &mut whole {
+            *phase += turned;
+        }
+    }
+    whole
+}
+
 /// How long each frequency takes to come through, in seconds: how fast
 /// the phase (in radians, wrapped or not) falls as the frequency rises.
 /// A pure delay gives the same at every frequency. Adjacent points must
@@ -226,6 +241,11 @@ mod tests {
             .collect();
         let whole = unwrapped(&delayed);
         assert!((whole[300] + TAU * 10.0).abs() < 1e-9, "{}", whole[300]);
+        // About a point, it passes through that point's own value.
+        let about = unwrapped_about(&delayed, 250);
+        assert_eq!(about[250], delayed[250]);
+        assert!((about[300] - about[0] - (whole[300] - whole[0])).abs() < 1e-9);
+        assert!(unwrapped_about(&[], 3).is_empty());
         for delay in group_delay(&frequencies, &delayed) {
             assert!((delay - 1e-3).abs() < 1e-12, "{delay}");
         }

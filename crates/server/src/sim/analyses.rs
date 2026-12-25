@@ -337,6 +337,186 @@ fn sweep_settings(circuit: &Circuit, sweep: &Sweep) -> Result<Vec<Setting>, Stri
     })
 }
 
+/// What a sweep can step that is not a control of the circuit: the
+/// amplitude or the frequency of the sine a `tran` drives it with.
+const SIGNAL_SWEEPS: [&str; 2] = ["amplitude", "frequency"];
+
+/// One step of a sweep of the signal.
+struct SignalStep {
+    /// `amplitude at 100m`.
+    at: String,
+    /// The value as it was written.
+    value: String,
+    amplitude: f64,
+    frequency: f64,
+    analysis: Analysis,
+}
+
+/// The analysis at each value of a sweep of its signal.
+fn signal_steps(analysis: &Analysis, sweep: &Sweep) -> Result<Vec<SignalStep>, String> {
+    let control = sweep.control.as_str();
+    if analysis.kind != Kind::Tran {
+        return Err(format!(
+            "`{control}` sweeps the sine of a `tran`; this is {}",
+            analysis.kind.phrase()
+        ));
+    }
+    let (frequency, amplitude) = match &analysis.signal {
+        None => ("1k".into(), "100m".into()),
+        Some(Signal::Sine {
+            frequency,
+            amplitude,
+        }) => (frequency.clone(), amplitude.clone()),
+        Some(_) => {
+            return Err(format!(
+                "`{control}` sweeps a sine; this analysis's signal is not one"
+            ));
+        }
+    };
+    let Some(values) = sweep.values.as_ref().filter(|values| !values.is_empty()) else {
+        let example = if control == "amplitude" {
+            r#"["10m", "30m", "100m", "300m", "1"]"#
+        } else {
+            r#"[100, "1k", "10k"]"#
+        };
+        return Err(format!(
+            "a sweep of `{control}` needs its `values`: {example}"
+        ));
+    };
+    let mut steps = Vec::new();
+    for value in values {
+        let written = match value {
+            Setting::Rotation(number) => number.to_string(),
+            Setting::Position(text) => text.clone(),
+        };
+        let (unit, name) = if control == "amplitude" {
+            (Unit::Volt, "an amplitude")
+        } else {
+            (Unit::Hertz, "a frequency")
+        };
+        let read = |text: &str, unit: Unit| {
+            parse_quantity(text, unit).filter(|value| value.is_finite() && *value > 0.0)
+        };
+        let Some(stepped) = read(&written, unit) else {
+            return Err(format!("`{written}` is not {name} to sweep to"));
+        };
+        let (frequency, amplitude) = if control == "amplitude" {
+            (
+                frequency.clone(),
+                daudio_core::analysis::Amount(written.clone()),
+            )
+        } else {
+            (
+                daudio_core::analysis::Amount(written.clone()),
+                amplitude.clone(),
+            )
+        };
+        let mut analysis = analysis.clone();
+        analysis.sweep = None;
+        let hertz = read(&frequency.0, Unit::Hertz).unwrap_or(1000.0);
+        // Long enough for ten cycles of a low tone to settle and be read.
+        if analysis.time.is_none() && hertz < 1000.0 {
+            analysis.time = Some(daudio_core::analysis::Amount((20.0 / hertz).to_string()));
+        }
+        let volts = read(&amplitude.0, Unit::Volt).unwrap_or(0.1);
+        analysis.signal = Some(Signal::Sine {
+            frequency,
+            amplitude,
+        });
+        steps.push(SignalStep {
+            at: format!("{control} at {written}"),
+            value: written,
+            amplitude: if control == "amplitude" {
+                stepped
+            } else {
+                volts
+            },
+            frequency: if control == "frequency" {
+                stepped
+            } else {
+                hertz
+            },
+            analysis,
+        });
+    }
+    Ok(steps)
+}
+
+/// Distortion at each step of a sweep of the signal, gathered from what
+/// each run found.
+#[derive(Default)]
+struct Distortion {
+    rows: Vec<String>,
+    unit: String,
+    /// input, frequency, output, thd, even, odd, second, third.
+    columns: [Vec<f64>; 8],
+}
+
+impl Distortion {
+    fn add(&mut self, step: &SignalStep, part: &Part) {
+        let found = part
+            .tables
+            .iter()
+            .find(|table| table.name == "harmonics")
+            .and_then(|table| table.columns.first());
+        let harmonics = found.map(|column| tone::Harmonics {
+            fundamental: column.values.first().copied().unwrap_or(0.0),
+            harmonics: column.values.iter().skip(1).copied().collect(),
+        });
+        if let Some(column) = found {
+            self.unit.clone_from(&column.unit);
+        }
+        let of = |read: &dyn Fn(&tone::Harmonics) -> Option<f64>| {
+            harmonics.as_ref().and_then(read).unwrap_or(f64::NAN)
+        };
+        let values = [
+            step.amplitude,
+            step.frequency,
+            of(&|h| Some(h.fundamental)),
+            of(&|h| Some(h.thd() * 100.0)),
+            of(&|h| Some(h.even() * 100.0)),
+            of(&|h| Some(h.odd() * 100.0)),
+            of(&|h| h.level(2)),
+            of(&|h| h.level(3)),
+        ];
+        self.rows.push(step.value.clone());
+        for (column, value) in self.columns.iter_mut().zip(values) {
+            column.push(value);
+        }
+    }
+
+    /// One row a step: what went in, what came out, and how distorted.
+    fn table(self) -> Option<Table> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let unit = if self.unit.is_empty() {
+            "V"
+        } else {
+            &self.unit
+        };
+        let names = [
+            ("input", "V"),
+            ("frequency", "Hz"),
+            ("output", unit),
+            ("thd", "%"),
+            ("even", "%"),
+            ("odd", "%"),
+            ("second", "dB"),
+            ("third", "dB"),
+        ];
+        Some(Table {
+            name: "distortion".to_owned(),
+            rows: self.rows,
+            columns: names
+                .into_iter()
+                .zip(self.columns)
+                .map(|((name, unit), values)| Column::new(name, unit, values))
+                .collect(),
+        })
+    }
+}
+
 /// What one run of an analysis found.
 struct Part {
     /// The one thing to say of it in a list of several.
@@ -1845,6 +2025,28 @@ pub async fn run_on(
     };
     match &analysis.sweep {
         None => take(bench.one(&circuit).await?, None),
+        Some(sweep) if SIGNAL_SWEEPS.contains(&sweep.control.as_str()) => {
+            let stepped = signal_steps(analysis, sweep).map_err(settings)?;
+            let benches: Vec<Bench<'_>> = stepped
+                .iter()
+                .map(|step| Bench {
+                    analysis: &step.analysis,
+                    ..bench
+                })
+                .collect();
+            let parts =
+                futures_util::future::join_all(benches.iter().map(|bench| bench.one(&circuit)))
+                    .await;
+            let mut distortion = Distortion::default();
+            for (step, part) in stepped.iter().zip(parts) {
+                let part = part?;
+                distortion.add(step, &part);
+                take(part, Some(&step.at));
+            }
+            if let Some(table) = distortion.table() {
+                report.tables.push(table);
+            }
+        }
         Some(sweep) => {
             let mut held = Vec::new();
             for setting in sweep_settings(&circuit, sweep).map_err(settings)? {

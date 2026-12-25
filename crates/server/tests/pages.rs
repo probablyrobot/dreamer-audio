@@ -895,17 +895,31 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
     // The analysis pane has the same run: what it said, and what the
     // probes the circuit has read.
     let mut page = browser.open(&url("analysis"), 700, 500).await;
-    page.wait_for("document.querySelectorAll('[data-probes] tr').length === 2")
+    page.wait_for("document.querySelector('[data-report]').children.length > 0")
         .await;
+    let built = dsp_for_pages();
+    if built {
+        page.wait_for("document.querySelectorAll('[data-probes] tr').length === 2")
+            .await;
+    } else {
+        // What the run said is there without the analysis code, and
+        // the pane says what is missing.
+        let state = page
+            .eval("document.querySelector('[data-state]').textContent")
+            .await;
+        assert!(state.as_str().unwrap().contains("tools/build-web.sh"));
+    }
     assert_eq!(
         page.eval("document.querySelector('[data-run]').textContent")
             .await,
         "rest: operating point"
     );
-    let probe = page
-        .eval("document.querySelector(\"[data-probes] tr[data-probe='ic'] td\").textContent")
-        .await;
-    assert!(probe.as_str().unwrap().ends_with("µA"), "{probe}");
+    if built {
+        let probe = page
+            .eval("document.querySelector(\"[data-probes] tr[data-probe='ic'] td\").textContent")
+            .await;
+        assert!(probe.as_str().unwrap().ends_with("µA"), "{probe}");
+    }
     let lines = page
         .eval("document.querySelector('[data-report]').innerText")
         .await;
@@ -915,5 +929,455 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
         "{lines}"
     );
     page.shot("results-analysis").await;
+    server.shutdown().await.unwrap();
+}
+
+/// Whether the DSP crate is built for the pages; said when not.
+fn dsp_for_pages() -> bool {
+    let built = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../web/pkg/daudio_dsp_wasm.js"
+    );
+    let found = std::path::Path::new(built).exists();
+    if !found {
+        assert!(
+            std::env::var("DAUDIO_PAGE_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_PAGE_TESTS=required, and web/pkg is not built: run tools/build-web.sh"
+        );
+        eprintln!("skipped: web/pkg is not built; run tools/build-web.sh");
+        return false;
+    }
+    // Built from the crates as they are now, not as they once were.
+    let changed = |path: &std::path::Path| fs::metadata(path).unwrap().modified().unwrap();
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let newest = ["crates/dsp/src", "crates/dsp-wasm/src"]
+        .into_iter()
+        .flat_map(|directory| fs::read_dir(root.join(directory)).unwrap())
+        .map(|entry| changed(&entry.unwrap().path()))
+        .max()
+        .unwrap();
+    assert!(
+        changed(std::path::Path::new(built)) >= newest,
+        "web/pkg is older than the DSP crate: run tools/build-web.sh"
+    );
+    true
+}
+
+/// A column of a report's table, as numbers.
+fn column_of(report: &serde_json::Value, table: &str, column: &str) -> Vec<f64> {
+    let table = report["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["name"] == table)
+        .unwrap_or_else(|| panic!("no table `{table}`"));
+    let column = table["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["name"] == column)
+        .unwrap_or_else(|| panic!("no column `{column}`"));
+    column["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_f64().unwrap_or(f64::NAN))
+        .collect()
+}
+
+/// A percentage as the pane says one.
+fn percent(ratio: f64) -> String {
+    let value = ratio * 100.0;
+    if value < 0.1 {
+        format!("{value:.3} %")
+    } else if value < 10.0 {
+        format!("{value:.2} %")
+    } else {
+        format!("{value:.1} %")
+    }
+}
+
+#[tokio::test]
+async fn the_analysis_pane_draws_each_view_and_reads_out_what_the_dsp_crate_finds() {
+    use daudio_core::results::eng;
+    use daudio_dsp::fft::{Window, spectrum};
+    use daudio_dsp::{dbu, dbv, response, spectrogram, tone};
+
+    if !ngspice() || !dsp_for_pages() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let file = store.directory(&made).join("circuit.json");
+    fs::write(&file, fixture("overdrive.json")).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let run = |settings: serde_json::Value| {
+        let info = info.clone();
+        async move {
+            client::post(&info, "/api/sim/run", &json!({ "settings": settings }))
+                .await
+                .unwrap()
+        }
+    };
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+
+    // Nothing has run: the pane says so and shows no view.
+    let mut page = browser.open(&url, 900, 640).await;
+    page.wait_for(
+        "document.querySelector('[data-state]').textContent.startsWith('Nothing has run')",
+    )
+    .await;
+    let shown = "[...document.querySelectorAll('[data-view]')].filter((v) => !v.hidden).map((v) => v.dataset.view)";
+    assert_eq!(page.eval(shown).await, json!([]));
+
+    // A frequency response.
+    let ac = run(json!({ "name": "band", "kind": "ac" })).await;
+    page.wait_for("window.daudioAnalysis?.drawn.response !== undefined")
+        .await;
+    assert_eq!(page.eval(shown).await, json!(["response"]));
+    let frequencies = column_of(&ac, "response", "frequency");
+    let gain = column_of(&ac, "response", "gain");
+    let phase = column_of(&ac, "response", "phase");
+    let band = response::band(&frequencies, &gain, 3.0).unwrap();
+    let text = |view: &str, part: &str| {
+        format!("document.querySelector('[data-view=\"{view}\"] [data-{part}]').textContent")
+    };
+    assert_eq!(
+        page.eval(&text("response", "figures")).await,
+        format!(
+            "{:+.1} dB at {}, −3 dB at {} and {}",
+            band.peak,
+            eng(band.peak_at, "Hz"),
+            eng(band.low.unwrap(), "Hz"),
+            eng(band.high.unwrap(), "Hz")
+        )
+        .as_str()
+    );
+    let from = page.eval(&text("response", "from")).await;
+    assert!(from.as_str().unwrap().starts_with("from band, "), "{from}");
+    assert!(!from.as_str().unwrap().contains("stale"));
+    // The cursor at 2 kHz, between two points of the sweep.
+    page.eval("window.daudioAnalysis.plots.response.setCursor(2000)")
+        .await;
+    let radians: Vec<f64> = phase.iter().map(|degrees| degrees.to_radians()).collect();
+    let delay = response::group_delay(&frequencies, &radians);
+    assert_eq!(
+        page.eval(&text("response", "readout")).await,
+        format!(
+            "{} · {:+.1} dB, {:.1}°, delay {}",
+            eng(2000.0, "Hz"),
+            response::at(&frequencies, &gain, 2000.0).unwrap(),
+            response::at(&frequencies, &phase, 2000.0).unwrap(),
+            eng(response::at(&frequencies, &delay, 2000.0).unwrap(), "s")
+        )
+        .as_str()
+    );
+    // The phase's plot has the same cursor.
+    assert_eq!(
+        page.eval("window.daudioAnalysis.plots.phase.cursor.x")
+            .await,
+        2000
+    );
+    page.shot("analysis-response").await;
+
+    // A sine through it: the scope, the spectrum and the spectrogram,
+    // as tabs in a pane this short, the scope first.
+    let sine = run(json!({
+        "name": "sine", "kind": "tran",
+        "signal": { "kind": "sine", "frequency": "1k", "amplitude": "100m" }
+    }))
+    .await;
+    page.wait_for("window.daudioAnalysis.drawn.scope !== undefined")
+        .await;
+    assert_eq!(page.eval(shown).await, json!(["scope"]));
+    assert_eq!(
+        page.eval("[...document.querySelectorAll('[data-tabs] button')].map((b) => b.textContent)")
+            .await,
+        json!(["Scope", "Response", "Spectrum", "Spectrogram"])
+    );
+    let time = column_of(&sine, "waveforms", "time");
+    let names: Vec<String> = sine["tables"][0]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| column["name"].as_str().unwrap().to_owned())
+        .collect();
+    let input = column_of(&sine, "waveforms", &names[1]);
+    let output = column_of(&sine, "waveforms", &names[2]);
+    let rate = (time.len() - 1) as f64 / (time[time.len() - 1] - time[0]);
+    // The cursor on a sample reads the sample.
+    let sample = 777;
+    page.eval(&format!(
+        "window.daudioAnalysis.plots.scope.setCursor({})",
+        time[sample]
+    ))
+    .await;
+    // The input, the output, and the probe the circuit has.
+    assert_eq!(names[1..], ["in", "out", "clipped"]);
+    let probe = column_of(&sine, "waveforms", &names[3]);
+    assert_eq!(
+        page.eval(&text("scope", "readout")).await,
+        format!(
+            "{} · in {} · out {} · clipped {}",
+            eng(time[sample], "s"),
+            eng(input[sample], "V"),
+            eng(output[sample], "V"),
+            eng(probe[sample], "V")
+        )
+        .as_str()
+    );
+    let figures = page.eval(&text("scope", "figures")).await;
+    let said: Vec<String> = [("in", &input), ("out", &output), ("clipped", &probe)]
+        .into_iter()
+        .map(|(name, samples)| {
+            let level = daudio_dsp::level::level(samples);
+            format!(
+                "{name}: {} rms, {} peak, crest {:.2}",
+                eng(level.ac_rms, "V"),
+                eng(level.peak(), "V"),
+                level.crest()
+            )
+        })
+        .collect();
+    assert_eq!(figures, said.join(" · ").as_str());
+    // A pointer over the plot reads out too.
+    page.hover("[data-view='scope'] [data-plot]").await;
+    page.wait_for(&format!(
+        "{}.includes('{}')",
+        text("scope", "readout"),
+        names[2]
+    ))
+    .await;
+    page.shot("analysis-scope").await;
+
+    // The spectrum, with the tone's harmonics marked and measured.
+    page.click("[data-tab='spectrum']").await;
+    page.wait_for("window.daudioAnalysis.drawn.spectrum !== undefined")
+        .await;
+    assert_eq!(page.eval(shown).await, json!(["spectrum"]));
+    let measured = tone::measure(&output, rate, 1000.0, 9).unwrap();
+    let harmonics = &measured.harmonics;
+    let figures = page.eval(&text("spectrum", "figures")).await;
+    let figures = figures.as_str().unwrap();
+    let said = format!(
+        "{}: {} peak, {:+.1} dBV · THD {} · THD+N {} · even {} · odd {} · \
+         H2 {:+.1} dB, H3 {:+.1} dB, H4 {:+.1} dB, H5 {:+.1} dB",
+        eng(1000.0, "Hz"),
+        eng(harmonics.fundamental, "V"),
+        dbv(harmonics.fundamental / 2f64.sqrt()),
+        percent(harmonics.thd()),
+        percent(measured.thd_and_noise),
+        percent(harmonics.even()),
+        percent(harmonics.odd()),
+        harmonics.level(2).unwrap(),
+        harmonics.level(3).unwrap(),
+        harmonics.level(4).unwrap(),
+        harmonics.level(5).unwrap()
+    );
+    assert_eq!(figures, said);
+    // It is what the run itself reported.
+    let reported = column_of(&sine, "harmonics", "level");
+    assert!((harmonics.level(3).unwrap() - reported[2]).abs() < 1e-9);
+    assert_eq!(
+        page.eval("window.daudioAnalysis.plots.spectrum.marks.map((mark) => mark.label)")
+            .await,
+        json!(["1", "2", "3", "4", "5", "6", "7", "8", "9"])
+    );
+    // The cursor on the third harmonic reads its bin, through the window
+    // in use; another window and another unit need no new run.
+    let read = |window: Window, unit: &str| {
+        let found = spectrum(&output, rate, window);
+        let bin = found.bin_of(3000.0);
+        let rms = found.amplitudes[bin] / 2f64.sqrt();
+        let level = if unit == "dBu" { dbu(rms) } else { dbv(rms) };
+        format!("{} · {level:+.1} {unit}", eng(found.frequency(bin), "Hz"))
+    };
+    page.eval("window.daudioAnalysis.plots.spectrum.setCursor(3000)")
+        .await;
+    assert_eq!(
+        page.eval(&text("spectrum", "readout")).await,
+        read(Window::BlackmanHarris, "dBV").as_str()
+    );
+    let choose = |view: &str, part: &str, value: &str| {
+        format!(
+            "(() => {{ const s = document.querySelector('[data-view=\"{view}\"] [data-{part}]'); \
+             s.value = '{value}'; s.dispatchEvent(new Event('change')); }})()"
+        )
+    };
+    page.eval(&choose("spectrum", "window", "flat-top")).await;
+    page.eval(&choose("spectrum", "unit", "dBu")).await;
+    page.wait_for("window.daudioAnalysis.drawn.spectrum.unit === 'dBu'")
+        .await;
+    page.eval("window.daudioAnalysis.plots.spectrum.setCursor(3000)")
+        .await;
+    assert_eq!(
+        page.eval(&text("spectrum", "readout")).await,
+        read(Window::FlatTop, "dBu").as_str()
+    );
+    // Zoomed to the harmonics, with nothing run again.
+    page.eval("window.daudioAnalysis.plots.spectrum.zoomTo([500, 12000])")
+        .await;
+    page.shot("analysis-spectrum").await;
+    assert_eq!(
+        page.eval("window.daudioAnalysis.plots.spectrum.range().x")
+            .await,
+        json!([500, 12000])
+    );
+
+    // The spectrogram.
+    page.click("[data-tab='spectrogram']").await;
+    page.wait_for("window.daudioAnalysis.drawn.spectrogram !== undefined")
+        .await;
+    let gram = spectrogram::spectrogram(&output, rate, 1024, 256, Window::Hann);
+    let figures = page.eval(&text("spectrogram", "figures")).await;
+    assert!(
+        figures.as_str().unwrap().starts_with(&format!(
+            "{}: {} blocks of 1024 samples, {} a bin",
+            names[2],
+            gram.columns.len(),
+            eng(gram.bin, "Hz")
+        )),
+        "{figures}"
+    );
+    page.eval(
+        "window.daudioAnalysis.plots.spectrogram.setCursor({ time: 0.012, frequency: 1000 })",
+    )
+    .await;
+    let amplitude = gram.columns[gram.column_at(0.012)][(1000.0 / gram.bin).round() as usize];
+    assert_eq!(
+        page.eval(&text("spectrogram", "readout")).await,
+        format!(
+            "{} · {} · {:+.1} dBV",
+            eng(0.012, "s"),
+            eng(1000.0, "Hz"),
+            dbv(amplitude / 2f64.sqrt())
+        )
+        .as_str()
+    );
+    page.shot("analysis-spectrogram").await;
+
+    // Distortion against level: a sweep of the sine's amplitude.
+    let swept = run(json!({
+        "name": "thd", "kind": "tran",
+        "sweep": { "control": "amplitude", "values": ["3m", "10m", "30m", "100m", "300m"] }
+    }))
+    .await;
+    page.wait_for("window.daudioAnalysis.drawn.distortion !== undefined")
+        .await;
+    assert_eq!(page.eval(shown).await, json!(["distortion"]));
+    let of = |name: &str| column_of(&swept, "distortion", name);
+    page.eval("window.daudioAnalysis.plots.distortion.setCursor(0.027)")
+        .await;
+    assert_eq!(
+        page.eval(&text("distortion", "readout")).await,
+        format!(
+            "{} in: {} out · THD {} · even {} · odd {} · H2 {:+.1} dB, H3 {:+.1} dB",
+            eng(0.03, "V"),
+            eng(of("output")[2], "V"),
+            percent(of("thd")[2] / 100.0),
+            percent(of("even")[2] / 100.0),
+            percent(of("odd")[2] / 100.0),
+            of("second")[2],
+            of("third")[2]
+        )
+        .as_str()
+    );
+    let from = page.eval(&text("distortion", "from")).await;
+    assert!(from.as_str().unwrap().contains(", against level"), "{from}");
+    page.shot("analysis-distortion").await;
+
+    // A change to the circuit: what is shown is stale, and says so. Then
+    // the response again, with the one from before laid under it.
+    client::post(
+        &info,
+        "/api/circuit/edit",
+        &json!({ "ops": [{ "op": "set", "ref": "C3", "field": "value", "value": "470n" }] }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(&format!("{}.includes('stale')", text("distortion", "from")))
+        .await;
+    let again = run(json!({ "name": "band", "kind": "ac" })).await;
+    page.wait_for(&format!("{shown}.join() === 'response'"))
+        .await;
+    page.wait_for(&format!(
+        "{}.startsWith('from band') && !{0}.includes('stale')",
+        text("response", "from")
+    ))
+    .await;
+    assert_eq!(
+        page.eval("window.daudioAnalysis.drawn.response.gain.length")
+            .await,
+        1
+    );
+    let options = "[...document.querySelector('[data-view=\"response\"] [data-compare]').options].map((o) => o.textContent)";
+    let offered = page.eval(options).await;
+    let offered = offered.as_array().unwrap();
+    assert_eq!(offered.len(), 2, "{offered:?}");
+    assert!(offered[1].as_str().unwrap().starts_with("band, "));
+    assert!(offered[1].as_str().unwrap().ends_with("(stale)"));
+    page.eval(
+        "(() => { const s = document.querySelector('[data-view=\"response\"] [data-compare]'); \
+         s.selectedIndex = 1; s.dispatchEvent(new Event('change')); })()",
+    )
+    .await;
+    page.wait_for("window.daudioAnalysis.drawn.response.gain.length === 2")
+        .await;
+    assert_eq!(
+        page.eval(
+            "window.daudioAnalysis.drawn.response.gain.map((trace) => trace.dashed === true)"
+        )
+        .await,
+        json!([false, true])
+    );
+    // Both are read at the cursor: after, then before.
+    page.eval("window.daudioAnalysis.plots.response.setCursor(100)")
+        .await;
+    let readout = page.eval(&text("response", "readout")).await;
+    let readout = readout.as_str().unwrap();
+    let after = response::at(
+        &column_of(&again, "response", "frequency"),
+        &column_of(&again, "response", "gain"),
+        100.0,
+    )
+    .unwrap();
+    let before = response::at(&frequencies, &gain, 100.0).unwrap();
+    assert!((after - before).abs() > 0.1, "{after} and {before}");
+    assert!(readout.contains(&format!("{after:+.1} dB")), "{readout}");
+    assert!(readout.contains(&format!("{before:+.1} dB")), "{readout}");
+    page.shot("analysis-compare").await;
+
+    // In a tall pane every view is there at once, under one another.
+    let mut page = browser.open(&url, 900, 1700).await;
+    page.wait_for("window.daudioAnalysis?.drawn.spectrogram !== undefined")
+        .await;
+    page.wait_for(&format!("{shown}.length === 5")).await;
+    assert_eq!(
+        page.eval(shown).await,
+        json!(["scope", "response", "spectrum", "distortion", "spectrogram"])
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-tabs]').hidden")
+            .await,
+        true
+    );
+    page.shot("analysis-stacked").await;
     server.shutdown().await.unwrap();
 }

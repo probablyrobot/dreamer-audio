@@ -1,6 +1,6 @@
 # Signal analysis
 
-Every number the workbench reports about a signal is worked out in one crate, `crates/dsp` (`daudio-dsp`). The backend calls it natively; the analysis pane will run the same code as WebAssembly. It has no threads, files or clocks, depends on nothing, and takes samples as `f64` (sound read from a file is `f32`).
+Every number the workbench reports about a signal is worked out in one crate, `crates/dsp` (`daudio-dsp`). The backend calls it natively; the analysis pane runs the same code as WebAssembly: `crates/dsp-wasm` gives the pages what they need of it, and `tools/build-web.sh` builds that into `web/pkg/`. It has no threads, files or clocks, depends on nothing, and takes samples as `f64` (sound read from a file is `f32`).
 
 | Module | What it gives |
 | --- | --- |

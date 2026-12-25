@@ -90,6 +90,33 @@ impl Harmonics {
     }
 }
 
+/// A tone measured in a run: its harmonics, and its distortion and noise.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measured {
+    /// How many samples, at the end of the run, it was measured over.
+    pub samples: usize,
+    pub harmonics: Harmonics,
+    /// See [`thd_and_noise`].
+    pub thd_and_noise: f64,
+}
+
+/// A tone of a known frequency measured as the workbench measures one:
+/// over the most whole cycles that fit in the second half of the run, so
+/// that what its start stirred up has had time to settle. None for a run
+/// shorter than two cycles.
+pub fn measure(samples: &[f64], rate: f64, frequency: f64, orders: usize) -> Option<Measured> {
+    let window = whole_cycles(rate, frequency, samples.len() / 2);
+    if window == 0 || !frequency.is_finite() || frequency <= 0.0 {
+        return None;
+    }
+    let block = &samples[samples.len() - window..];
+    Some(Measured {
+        samples: window,
+        harmonics: harmonics(block, rate, frequency, orders),
+        thd_and_noise: thd_and_noise(block, rate, frequency),
+    })
+}
+
 /// Everything in a signal that is not its tone or its mean, against the
 /// tone, as a ratio of root mean squares: distortion and noise together.
 /// The samples should span whole cycles (see [`whole_cycles`]); the tone
@@ -351,6 +378,19 @@ mod tests {
         assert!((harmonics.thd() / 0.003 - 1.0).abs() < 0.01);
         assert_eq!(thd_and_noise(&[], rate, 1000.0), 0.0);
         assert_eq!(thd_and_noise(&[0.0; 96], rate, 1000.0), 0.0);
+        // Measured as a run is: over the whole cycles of its second half.
+        let found = measure(&samples[..2000], rate, 1000.0, 5).unwrap();
+        assert_eq!(found.samples, 960);
+        assert_eq!(
+            found.harmonics,
+            super::harmonics(&samples[1040..2000], rate, 1000.0, 5)
+        );
+        assert_eq!(
+            found.thd_and_noise,
+            thd_and_noise(&samples[1040..2000], rate, 1000.0)
+        );
+        assert_eq!(measure(&samples[..150], rate, 1000.0, 5), None);
+        assert_eq!(measure(&samples, rate, 0.0, 5), None);
     }
 
     #[test]

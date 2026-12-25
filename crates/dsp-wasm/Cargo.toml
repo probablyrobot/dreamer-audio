@@ -1,0 +1,20 @@
+[package]
+name = "daudio-dsp-wasm"
+description = "The DSP crate as the analysis pane calls it: built to WebAssembly with wasm-bindgen."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+daudio-core.workspace = true
+daudio-dsp.workspace = true
+wasm-bindgen = "0.2"
+
+[lints]
+workspace = true
