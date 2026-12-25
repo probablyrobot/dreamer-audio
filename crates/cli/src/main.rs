@@ -1,5 +1,6 @@
 //! `daudio`: the program the user and the agent run.
 
+mod bom;
 mod circuit;
 mod doctor;
 mod dream;
@@ -113,6 +114,16 @@ enum Command {
         json: bool,
         #[command(subcommand)]
         command: parts::PartsCommand,
+    },
+    /// The bill of materials: what to buy to build the project's
+    /// circuit, with what each part must withstand.
+    Bom {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        target: bom::Target,
+        #[command(subcommand)]
+        command: Option<bom::BomCommand>,
     },
     /// References: where a part's ratings, a model or a circuit came
     /// from, recorded with what was fetched.
@@ -235,6 +246,11 @@ fn main() -> ExitCode {
                 json,
                 command,
             } => parts::run(command, place.projects(), json).await,
+            Command::Bom {
+                place,
+                target,
+                command,
+            } => bom::run(command, target, place.projects()).await,
             Command::Ref {
                 place,
                 whose,

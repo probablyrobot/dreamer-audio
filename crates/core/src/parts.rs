@@ -211,7 +211,7 @@ pub fn params() -> impl Iterator<Item = &'static Param> {
 }
 
 /// The unit of the value of a component of this kind.
-fn value_unit(kind: &str) -> Option<Unit> {
+pub fn value_unit(kind: &str) -> Option<Unit> {
     match kind {
         "resistor" | "potentiometer" | "trimmer" => Some(Unit::Ohm),
         "capacitor" | "capacitor_polarized" => Some(Unit::Farad),
