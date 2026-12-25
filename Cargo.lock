@@ -280,6 +280,7 @@ dependencies = [
  "clap",
  "daudio-core",
  "daudio-server",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

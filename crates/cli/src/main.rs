@@ -1,5 +1,6 @@
 //! `daudio`: the program the user and the agent run.
 
+mod doctor;
 mod dream;
 mod up;
 
@@ -36,6 +37,9 @@ enum Command {
     /// Open the workbench window in Dreamer, starting the backend if it is
     /// not running. Run again, it selects the open window.
     Up(Up),
+    /// Say what is missing on this machine, each with the command that
+    /// fixes it. Exits 1 when something needed is missing.
+    Doctor(Doctor),
 }
 
 /// Which backend: there is one per projects repository.
@@ -86,6 +90,23 @@ struct Up {
 }
 
 #[derive(Args)]
+struct Doctor {
+    #[command(flatten)]
+    place: Where,
+    /// The harness `daudio up` would run, as a command line.
+    #[arg(
+        long,
+        env = "DAUDIO_HARNESS",
+        value_name = "COMMAND",
+        default_value = "claude"
+    )]
+    harness: String,
+    /// Print the answer as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
 struct Status_ {
     #[command(flatten)]
     place: Where,
@@ -96,6 +117,10 @@ struct Status_ {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // The doctor is the one command that must work when little else does.
+    if let Command::Doctor(args) = &cli.command {
+        return doctor(args);
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -105,6 +130,7 @@ fn main() -> ExitCode {
             Command::Serve(args) => serve(args).await,
             Command::Status(args) => status(args).await,
             Command::Stop(args) => stop(args).await,
+            Command::Doctor(_) => unreachable!("handled before the runtime starts"),
             Command::Up(args) => match args.place.projects() {
                 Ok(projects) => up::up(&projects, &args.harness)
                     .await
@@ -119,6 +145,28 @@ fn main() -> ExitCode {
             eprintln!("{}: {error}", daudio_core::PROGRAM);
             ExitCode::FAILURE
         }
+    }
+}
+
+fn doctor(args: &Doctor) -> ExitCode {
+    let projects = match args.place.projects() {
+        Ok(projects) => projects,
+        Err(error) => {
+            eprintln!("{}: {error}", daudio_core::PROGRAM);
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = doctor::examine(&projects, &args.harness);
+    if args.json {
+        let text = serde_json::to_string_pretty(&report).expect("a report serializes");
+        println!("{text}");
+    } else {
+        report.print();
+    }
+    if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
