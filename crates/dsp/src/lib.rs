@@ -4,9 +4,12 @@
 //! It must keep building for `wasm32-unknown-unknown`: no threads, files or
 //! clocks here.
 
+pub mod fft;
 pub mod level;
 pub mod resample;
 pub mod response;
+pub mod signal;
+pub mod spectrogram;
 pub mod tone;
 pub mod wav;
 

@@ -39,6 +39,9 @@ jobs:
         env:
           # The page tests drive the runner's Chrome, headless.
           DAUDIO_PAGE_TESTS: required
+      # The same tests as WebAssembly, in the runner's Node.
+      - name: test dsp as WebAssembly
+        run: cargo test --locked -p daudio-dsp --target wasm32-unknown-unknown
 
   # The tests that run a simulation, against the ngspice the workbench is
   # measured against. The job above has no ngspice, and skips them with a

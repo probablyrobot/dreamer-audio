@@ -1,0 +1,5 @@
+# `cargo test -p daudio-dsp --target wasm32-unknown-unknown` runs the DSP
+# crate's tests as WebAssembly, in Node. Cargo runs a package's tests from
+# the package's directory, which is where the runner is.
+[target.wasm32-unknown-unknown]
+runner = ["node", "wasm-test.mjs"]

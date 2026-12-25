@@ -1,5 +1,6 @@
-//! Reading WAV files: uncompressed samples, whole numbers of 8 to 32 bits
-//! or 32-bit and 64-bit floating point.
+//! Reading and writing WAV files: uncompressed samples, whole numbers of 8
+//! to 32 bits or 32-bit and 64-bit floating point. Written: 16 or 24 bits,
+//! or 32-bit floating point.
 
 /// Sound as it was read: every channel, with full scale at 1.
 #[derive(Debug, Clone, PartialEq)]
@@ -108,6 +109,66 @@ pub fn read(bytes: &[u8]) -> Result<Wav, String> {
     Err("it has no samples".to_owned())
 }
 
+/// How samples are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// Whole numbers of 16 bits: what everything plays.
+    Pcm16,
+    /// Whole numbers of 24 bits.
+    Pcm24,
+    /// Floating point of 32 bits: exactly what was computed, and it may
+    /// pass full scale.
+    Float32,
+}
+
+/// A WAV file's bytes. Channels of unequal length are written as far as
+/// the shortest goes. Whole numbers are rounded to the nearest and held
+/// at full scale; nothing is added to them.
+pub fn write(wav: &Wav, format: Format) -> Vec<u8> {
+    let (tag, width): (u16, usize) = match format {
+        Format::Pcm16 => (1, 2),
+        Format::Pcm24 => (1, 3),
+        Format::Float32 => (3, 4),
+    };
+    let channels = wav.channels.len();
+    let frames = wav.channels.iter().map(Vec::len).min().unwrap_or(0);
+    let length = frames * channels * width;
+    let mut bytes = Vec::with_capacity(44 + length);
+    bytes.extend(b"RIFF");
+    bytes.extend((36 + length as u32).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16u32.to_le_bytes());
+    bytes.extend(tag.to_le_bytes());
+    bytes.extend((channels as u16).to_le_bytes());
+    bytes.extend(wav.rate.to_le_bytes());
+    bytes.extend((wav.rate * (channels * width) as u32).to_le_bytes());
+    bytes.extend(((channels * width) as u16).to_le_bytes());
+    bytes.extend(((width * 8) as u16).to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend((length as u32).to_le_bytes());
+    for frame in 0..frames {
+        for channel in &wav.channels {
+            let sample = channel[frame];
+            match format {
+                Format::Pcm16 => {
+                    let whole = (f64::from(sample) * 32_768.0)
+                        .round()
+                        .clamp(-32_768.0, 32_767.0);
+                    bytes.extend((whole as i16).to_le_bytes());
+                }
+                Format::Pcm24 => {
+                    let whole = (f64::from(sample) * 8_388_608.0)
+                        .round()
+                        .clamp(-8_388_608.0, 8_388_607.0);
+                    bytes.extend(&(whole as i32).to_le_bytes()[..3]);
+                }
+                Format::Float32 => bytes.extend(sample.to_le_bytes()),
+            }
+        }
+    }
+    bytes
+}
+
 #[cfg(test)]
 mod tests {
     fn file(tag: u16, channels: u16, bits: u16, data: &[u8]) -> Vec<u8> {
@@ -166,5 +227,57 @@ mod tests {
             super::read(b"RIFF\0\0\0\0WAVE").unwrap_err(),
             "it has no samples"
         );
+    }
+    #[test]
+    fn what_is_written_reads_back() {
+        use super::{Format, Wav, read, write};
+        let wav = Wav {
+            rate: 44_100,
+            channels: vec![
+                vec![0.0, 0.5, -0.5, 0.999, -1.0, 1.5],
+                vec![0.25, -0.25, 0.125, 0.0, 1.0, -1.5, 0.7],
+            ],
+        };
+        // Floating point comes back as it went, past full scale too, and
+        // as far as the shorter channel goes.
+        let bytes = write(&wav, Format::Float32);
+        assert_eq!(bytes.len(), 44 + 6 * 2 * 4);
+        let back = read(&bytes).unwrap();
+        assert_eq!(back.rate, 44_100);
+        assert_eq!(back.channels[0], wav.channels[0]);
+        assert_eq!(back.channels[1], wav.channels[1][..6]);
+        // Whole numbers come back within half a step, held at full scale.
+        for (format, step) in [
+            (Format::Pcm16, 1.0 / 32_768.0),
+            (Format::Pcm24, 1.0 / 8_388_608.0),
+        ] {
+            let back = read(&write(&wav, format)).unwrap();
+            for (channel, made) in back.channels.iter().zip(&wav.channels) {
+                for (found, made) in channel.iter().zip(made) {
+                    let held = made.clamp(-1.0, 1.0 - step as f32);
+                    assert!(
+                        (f64::from(*found) - f64::from(held)).abs() <= step / 2.0 + 1e-9,
+                        "{format:?}: {found} for {made}"
+                    );
+                }
+            }
+        }
+        // The header says what a player needs.
+        let bytes = write(&wav, Format::Pcm24);
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize,
+            bytes.len() - 8
+        );
+        assert_eq!(u16::from_le_bytes(bytes[32..34].try_into().unwrap()), 6);
+        assert_eq!(u16::from_le_bytes(bytes[34..36].try_into().unwrap()), 24);
+        let empty = write(
+            &Wav {
+                rate: 48_000,
+                channels: Vec::new(),
+            },
+            Format::Pcm16,
+        );
+        assert_eq!(empty.len(), 44);
     }
 }

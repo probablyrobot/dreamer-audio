@@ -74,6 +74,108 @@ pub fn at(frequencies: &[f64], values: &[f64], frequency: f64) -> Option<f64> {
     Some(values[after - 1] + along * (values[after] - values[after - 1]))
 }
 
+/// Phases in radians along a sweep, with the whole turns put back: each
+/// is brought to within half a turn of the one before.
+pub fn unwrapped(phases: &[f64]) -> Vec<f64> {
+    use std::f64::consts::TAU;
+    let mut out = Vec::with_capacity(phases.len());
+    let mut turns = 0.0;
+    for (n, phase) in phases.iter().enumerate() {
+        if n > 0 {
+            let step = phase - phases[n - 1];
+            turns -= (step / TAU).round() * TAU;
+        }
+        out.push(phase + turns);
+    }
+    out
+}
+
+/// How long each frequency takes to come through, in seconds: how fast
+/// the phase (in radians, wrapped or not) falls as the frequency rises.
+/// A pure delay gives the same at every frequency. Adjacent points must
+/// be less than half a turn apart.
+pub fn group_delay(frequencies: &[f64], phases: &[f64]) -> Vec<f64> {
+    use std::f64::consts::TAU;
+    let count = frequencies.len().min(phases.len());
+    let phases = unwrapped(&phases[..count]);
+    (0..count)
+        .map(|n| {
+            let (before, after) = (n.saturating_sub(1), (n + 1).min(count - 1));
+            if before == after {
+                return 0.0;
+            }
+            -(phases[after] - phases[before]) / (TAU * (frequencies[after] - frequencies[before]))
+        })
+        .collect()
+}
+
+/// What a circuit did to a signal, frequency by frequency.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Response {
+    pub frequencies: Vec<f64>,
+    /// The gain at each, in decibels.
+    pub gain: Vec<f64>,
+    /// The phase at each, in radians, from -π to π.
+    pub phase: Vec<f64>,
+}
+
+/// The response of whatever turned `input` into `output`, at each of
+/// `frequencies`, from a signal that holds them all: a sweep, or noise.
+/// Each is read over a band `octaves` wide about it (a twelfth is a
+/// usual choice), which steadies it; a response that turns within that
+/// band is smoothed by as much. The output is taken to hold nothing but
+/// what the input made: noise of its own reads as gain. A frequency the input does not hold
+/// reads as whatever the arithmetic leaves, so ask only within the sweep.
+pub fn of_signal(
+    input: &[f64],
+    output: &[f64],
+    rate: f64,
+    frequencies: &[f64],
+    octaves: f64,
+) -> Response {
+    use crate::fft::{Complex, fft};
+    let size = input.len().max(output.len()).max(2).next_power_of_two();
+    let transformed = |samples: &[f64]| {
+        let mut data = vec![Complex::ZERO; size];
+        for (slot, sample) in data.iter_mut().zip(samples) {
+            slot.re = *sample;
+        }
+        fft(&mut data);
+        data
+    };
+    let (x, y) = (transformed(input), transformed(output));
+    let bin = rate / size as f64;
+    let half = 2f64.powf(octaves.max(0.0) / 2.0);
+    let mut response = Response {
+        frequencies: frequencies.to_vec(),
+        gain: Vec::with_capacity(frequencies.len()),
+        phase: Vec::with_capacity(frequencies.len()),
+    };
+    for frequency in frequencies {
+        let nearest = ((frequency / bin).round() as usize).clamp(1, size / 2);
+        let low = ((frequency / half / bin).ceil() as usize).clamp(1, nearest);
+        let high = ((frequency * half / bin).floor() as usize).clamp(nearest, size / 2);
+        // The gain is the power that came out over the power that went
+        // in; the phase is that of the two taken together. A mean of the
+        // ratio itself would lose gain to any delay, whose phase turns
+        // across the band.
+        let (mut cross, mut went_in, mut came_out) = (Complex::ZERO, 0.0, 0.0);
+        for k in low..=high {
+            cross = cross.plus(y[k].times(x[k].conjugate()));
+            went_in += x[k].re * x[k].re + x[k].im * x[k].im;
+            came_out += y[k].re * y[k].re + y[k].im * y[k].im;
+        }
+        let gain = if went_in > 0.0 {
+            (came_out / went_in).sqrt()
+        } else {
+            0.0
+        };
+        response.gain.push(crate::decibels(gain));
+        response.phase.push(cross.angle());
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +211,119 @@ mod tests {
         assert!(found.high.is_some());
         assert_eq!(band(&[], &[], 3.0), None);
         assert_eq!(at(&[], &[], 1.0), None);
+    }
+    #[test]
+    fn a_delay_and_a_low_pass_take_as_long_as_they_should() {
+        use std::f64::consts::TAU;
+        let frequencies: Vec<f64> = (0..=300)
+            .map(|n| 10f64.powf(1.0 + f64::from(n) / 100.0))
+            .collect();
+        // A delay of a millisecond: the phase falls a turn each kilohertz,
+        // and is given wrapped.
+        let delayed: Vec<f64> = frequencies
+            .iter()
+            .map(|f| crate::fft::wrapped(-TAU * f * 1e-3))
+            .collect();
+        let whole = unwrapped(&delayed);
+        assert!((whole[300] + TAU * 10.0).abs() < 1e-9, "{}", whole[300]);
+        for delay in group_delay(&frequencies, &delayed) {
+            assert!((delay - 1e-3).abs() < 1e-12, "{delay}");
+        }
+        // A first-order low-pass at 1 kHz: 1/(2π·1000) at low frequencies,
+        // half of it at the corner, falling away above.
+        let corner = 1000.0;
+        let phases: Vec<f64> = frequencies.iter().map(|f| -(f / corner).atan()).collect();
+        let found = group_delay(&frequencies, &phases);
+        let exact = |f: f64| 1.0 / (TAU * corner) / (1.0 + (f / corner).powi(2));
+        for (frequency, delay) in frequencies.iter().zip(&found).skip(1).take(298) {
+            assert!(
+                (delay / exact(*frequency) - 1.0).abs() < 2e-3,
+                "{frequency}: {delay} for {}",
+                exact(*frequency)
+            );
+        }
+        assert!((found[200] / (0.5 / (TAU * corner)) - 1.0).abs() < 2e-3);
+        assert_eq!(group_delay(&[100.0], &[0.3]), [0.0]);
+        assert!(group_delay(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_sweep_through_a_known_filter_reads_as_the_filter() {
+        use crate::signal::Sweep;
+        use std::f64::consts::TAU;
+        let rate = 48_000.0;
+        let input = Sweep {
+            start: 20.0,
+            stop: 20_000.0,
+            seconds: 4.0,
+        }
+        .samples(rate, 0.02);
+        // y[n] = a x[n] + (1 - a) y[n-1], delayed by five samples.
+        let a = 0.2;
+        let mut output = vec![0.0; input.len() + 5];
+        let mut held = 0.0;
+        for (n, sample) in input.iter().enumerate() {
+            held = a * sample + (1.0 - a) * held;
+            output[n + 5] = held;
+        }
+        let exact = |frequency: f64| {
+            let turn = TAU * frequency / rate;
+            // a / (1 - (1 - a) e^(-jω)), then e^(-5jω).
+            let (re, im) = (1.0 - (1.0 - a) * turn.cos(), (1.0 - a) * turn.sin());
+            (
+                20.0 * (a / re.hypot(im)).log10(),
+                crate::fft::wrapped(-im.atan2(re) - 5.0 * turn),
+            )
+        };
+        let frequencies = [50.0, 200.0, 1000.0, 3000.0, 8000.0, 15_000.0];
+        let found = of_signal(&input, &output, rate, &frequencies, 1.0 / 12.0);
+        for (n, frequency) in frequencies.iter().enumerate() {
+            let (gain, phase) = exact(*frequency);
+            // Each is the mean over a twelfth of an octave, and a sweep
+            // holds more of the lower half of any band than of the upper:
+            // where the filter falls 6 dB an octave that reads 0.03 dB
+            // high and a third of a degree early.
+            assert!(
+                (found.gain[n] - gain).abs() < 0.05,
+                "{frequency}: {} for {gain}",
+                found.gain[n]
+            );
+            let off = crate::fft::wrapped(found.phase[n] - phase).to_degrees();
+            assert!(off.abs() < 0.5, "{frequency}: {off}°");
+        }
+        // Its -3 dB point is where the filter's is.
+        let dense: Vec<f64> = (0..=120)
+            .map(|n| 100.0 * 10f64.powf(f64::from(n) / 60.0))
+            .collect();
+        let swept = of_signal(&input, &output, rate, &dense, 1.0 / 12.0);
+        let corner = band(&swept.frequencies, &swept.gain, 3.0)
+            .unwrap()
+            .high
+            .unwrap();
+        let made = band(
+            &dense,
+            &dense.iter().map(|f| exact(*f).0).collect::<Vec<f64>>(),
+            3.0,
+        )
+        .unwrap()
+        .high
+        .unwrap();
+        assert!((corner / made - 1.0).abs() < 2e-3, "{corner} for {made}");
+        // Its group delay is the filter's and the five samples: nine
+        // samples at the bottom, falling towards five at the top. Within a
+        // tenth of a sample, the phase being read over bands.
+        let delay = group_delay(&swept.frequencies, &swept.phase);
+        let phases: Vec<f64> = dense.iter().map(|f| exact(*f).1).collect();
+        let made = group_delay(&dense, &phases);
+        for n in [5, 40, 80, 110] {
+            assert!(
+                ((delay[n] - made[n]) * rate).abs() < 0.1,
+                "{}: {} for {}",
+                dense[n],
+                delay[n] * rate,
+                made[n] * rate
+            );
+        }
+        assert!((made[1] * rate - 9.0).abs() < 0.05 && made[110] * rate < 6.0);
     }
 }

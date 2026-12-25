@@ -86,4 +86,4 @@ An analysis says only what differs from its kind's usual settings. One of each k
 - **A transfer curve** is the sixth cycle of the sine, a thousand points. If the output leads or lags the input the curve is a loop, and the answer says so instead of reading a slope from it.
 - **Noise** includes the source's own resistance, as it does on the bench.
 
-Signal measurements (level, harmonics, the band of a response, resampling, reading WAV) are in `crates/dsp`, which the analysis pane will use as WebAssembly for the same numbers.
+Signal measurements (level, harmonics, the band of a response, resampling, reading WAV; all of them in [dsp.md](dsp.md)) are in `crates/dsp`, which the analysis pane will use as WebAssembly for the same numbers.
