@@ -259,7 +259,8 @@ impl Check<'_> {
                         at,
                         format!(
                             "\"{text}\" is not a transformer's value; write its primary and \
-                             secondary impedance, such as 3.4k:8"
+                             secondary impedance, such as 3.4k:8, and its primary inductance after \
+                             them where it is known: 3.4k:8 40H"
                         ),
                     );
                 }

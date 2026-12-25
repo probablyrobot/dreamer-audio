@@ -1,0 +1,22 @@
+* One half of a JFET-input audio op-amp in the range of a TL072: 100 dB,
+* 3 MHz, 13 V/us, 1.4 mA from its supplies.
+* Written for dreamer-audio's tests; it is no vendor's model.
+*
+* Pins: output, inverting input, non-inverting input, V-, V+.
+.subckt TL072_CLASS out inn inp vn vp
+Rin inp inn 1T
+Cin inp inn 3p
+Iq vp vn 1.4m
+Bref ref 0 V=(V(vp)+V(vn))/2
+Bgm ref x I=1.38m*tanh(1.45*V(inp,inn))
+Rx x ref 50Meg
+Cx x ref 106p
+Vhi vp hi 2.2
+Dhi x hi TL072_CLASS_CLAMP
+Vlo lo vn 2.2
+Dlo lo x TL072_CLASS_CLAMP
+Eo xo 0 x 0 1
+Ro xo out 120
+.ends TL072_CLASS
+
+.model TL072_CLASS_CLAMP D(IS=1e-14 N=0.05 RS=1)

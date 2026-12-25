@@ -7,6 +7,7 @@
 //! unchanged file.
 
 mod dump;
+mod models;
 mod search;
 
 use std::fmt;
@@ -19,7 +20,10 @@ pub use search::{Hit, SearchSource};
 /// The migrations, in order. Migration `n` (from 1) takes the schema from
 /// version `n - 1` to `n`; the version is SQLite's `user_version`. Never
 /// change one that has shipped: add another.
-const MIGRATIONS: [&str; 1] = [include_str!("migrations/0001-search.sql")];
+const MIGRATIONS: [&str; 2] = [
+    include_str!("migrations/0001-search.sql"),
+    include_str!("migrations/0002-models.sql"),
+];
 
 /// `dAud`, in the file's header: this is a dreamer-audio database.
 const APPLICATION_ID: i32 = 0x6441_7564;

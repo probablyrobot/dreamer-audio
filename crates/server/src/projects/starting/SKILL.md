@@ -28,6 +28,8 @@ Name nets for what they are (`in`, `out`, `vcc`, `vref`, `q1c`), not `n1`. Exact
 
 Write values as on a schematic: `10k`, `2.2M`, `100n`, `47u`; a potentiometer with its taper, `100k log`. `model` is the device a transistor, diode, op-amp or tube is simulated as; `part` is the real part's number. Give both when you know them.
 
+A model is not a part. `models_list` (with `for`) gives the models there are: the ones that come with the workbench are generic, each typical of a class (`QN_SMALL` for a 2N5088 or BC550C, `OPAMP_JFET` for a TL072, `TRIODE_12AX7`), and `models_show` with a part's number says which is of its class. Use the generic one to get a design working. When the result depends on the part itself (noise, distortion far below a percent, a JFET's bias), bring in the part's own with `models_import`: the text from its maker, where it came from in `source`, and `trust`. Read what the import's check says against the datasheet. For a JFET, ask the user for the pinch-off voltage and saturation current of the one on their bench and use `models_jfet`; two JFETs of one type can bias a stage volts apart. Say in your answer which models were generic.
+
 Every circuit needs its ports before it means anything: an `input` with a `source` (a guitar is `pickup`), an `output` with a `load`, and a `supply` with a `voltage`. A potentiometer or switch has a control (`control`) with the name on the panel and its setting.
 
 Changing a part's kind is `replace`, which keeps its place and its nets; say where pins go when their names differ (`{"c": "d", "b": "g", "e": "s"}`). Do not remove and add.

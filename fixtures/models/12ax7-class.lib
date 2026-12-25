@@ -1,0 +1,17 @@
+* One half of a high-mu twin triode in the range of a 12AX7, with Koren's
+* equations.
+* Written for dreamer-audio's tests; it is no vendor's model.
+*
+* Pins: cathode, grid, plate.
+.subckt TRIODE_12AX7_CLASS k g p
+Be e 0 V=V(p,k)/580*ln(1+exp(580*(1/98+V(g,k)/sqrt(310+V(p,k)*V(p,k)))))
+Re e 0 1G
+Bp p k I=2*uramp(V(e))**1.4/1100
+Rpk p k 1G
+Cgk g k 1.6p
+Cgp g p 1.7p
+Cpk p k 0.5p
+Rg g gi 2k
+Dg gi k GRID
+.model GRID D(IS=1n RS=1 CJO=10p TT=1n)
+.ends TRIODE_12AX7_CLASS

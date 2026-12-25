@@ -1148,7 +1148,10 @@ fn what_cannot_be_simulated_is_refused_with_the_part_it_is_about() {
     };
     assert_eq!(
         with_model("2N5088").unwrap_err(),
-        ["Q1.model: the model 2N5088 of Q1 is not in the model library"]
+        [
+            "Q1.model: the model 2N5088 of Q1 is not in the model library; QN_SMALL is a generic \
+             model of its class, or import the part's own"
+        ]
     );
     assert_eq!(
         with_model("D_SIGNAL").unwrap_err(),
@@ -1201,4 +1204,33 @@ fn what_cannot_be_simulated_is_refused_with_the_part_it_is_about() {
             .collect::<Vec<_>>()
     );
     assert!(!said.is_empty());
+}
+
+#[test]
+fn a_transformer_with_its_inductance_written_is_given_it() {
+    let (text, circuit) = read("tube-amp.json");
+    let assumed = netlist_of(&circuit).unwrap().text;
+    // 3.4k and a corner at 17 Hz: 32 H, a quarter of it in each half.
+    assert!(assumed.contains("L_T1_p1 pa t1_p1 8.00483442e0\n"));
+    let circuit = Circuit::from_json(&text.replace("\"3.4k:8\"", "\"3.4k:8 40H\"")).unwrap();
+    assert!(circuit.problems().is_empty());
+    let known = netlist_of(&circuit).unwrap().text;
+    assert!(known.contains("L_T1_p1 pa t1_p1 1e1\n"), "{known}");
+    // The secondary's follows from the impedances, as before.
+    assert!(known.contains("L_T1_s spk t1_s 9.41176471e-2\n"), "{known}");
+    let circuit = Circuit::from_json(&text.replace("\"3.4k:8\"", "\"3.4k:8 40\"")).unwrap();
+    assert!(
+        netlist_of(&circuit)
+            .unwrap()
+            .text
+            .contains("L_T1_p1 pa t1_p1 1e1\n")
+    );
+    let circuit = Circuit::from_json(&text.replace("\"3.4k:8\"", "\"3.4k:8 40V\"")).unwrap();
+    assert!(
+        circuit.problems()[0]
+            .to_string()
+            .contains("\"3.4k:8 40V\" is not a transformer's value"),
+        "{:?}",
+        circuit.problems()
+    );
 }

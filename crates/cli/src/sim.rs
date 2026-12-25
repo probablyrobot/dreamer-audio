@@ -8,7 +8,6 @@ use std::time::Duration;
 use clap::Subcommand;
 use daudio_core::ProjectPath;
 use daudio_core::analysis::{Analyses, Analysis};
-use daudio_core::models::Library;
 use daudio_core::netlist::{Netlist, Options, netlist};
 use daudio_server::client;
 use daudio_server::sim::{Report, Runner, analyses};
@@ -93,8 +92,9 @@ pub(crate) async fn netlist_of(
     projects: &Path,
     chosen: Option<&ProjectPath>,
 ) -> Result<(ProjectPath, Result<Netlist, Vec<String>>), Failure> {
-    let (_, project, circuit) = circuit::on_disk(projects, chosen).await?;
-    let made = netlist(&circuit, Library::generic(), Options::default())
+    let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
+    let library = daudio_server::models::library_of(store.repository())?;
+    let made = netlist(&circuit, &library, Options::default())
         .map_err(|problems| problems.iter().map(ToString::to_string).collect());
     Ok((project, made))
 }
@@ -228,7 +228,8 @@ pub(crate) async fn analysed(
                 Which::Settings(settings) => *settings,
             };
             let runner = Runner::new(store.repository().cache_dir().join("sim"), |_| {});
-            Ok(analyses::run(&runner, &directory, project, &analysis).await?)
+            let library = daudio_server::models::library_of(store.repository())?;
+            Ok(analyses::run(&runner, &library, &directory, project, &analysis).await?)
         }
     }
 }
