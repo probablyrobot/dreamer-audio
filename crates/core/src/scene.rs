@@ -995,6 +995,190 @@ impl Scene {
     }
 }
 
+/// How what a run found is styled over the drawing. Apart from `STYLE`,
+/// so that a picture file, which shows no results, does not carry it.
+pub const OVERLAY_STYLE: &str = "\
+.scene .reading path.reach{fill:none;stroke:transparent;stroke-width:0.9;stroke-linecap:round;\
+pointer-events:stroke}\
+.scene .reading rect.reach{fill:transparent;stroke:none}\
+.scene .reading .volts{font-size:0.9px;fill:var(--mark,#6cb1ff);paint-order:stroke;\
+stroke:var(--paper,#16181b);stroke-width:0.3px;stroke-linejoin:round}\
+.scene .warning .sign{fill:var(--changed,#e0a458);stroke:none}\
+.scene .warning .bang{font-size:0.8px;font-weight:700;fill:var(--paper,#16181b)}";
+
+/// What a run at rest found, as pieces to lay over the drawing of the
+/// circuit as it is now: `reading:net:NAME` for the voltage of each net
+/// that is drawn and was measured, and `warning:REF` for each warning.
+///
+/// A reading holds the voltage as text and, unseen, everything the net
+/// draws, a little wider, so that a pointer on the net is on its reading.
+/// The ground has none: it is where the others are measured from.
+pub fn overlay(
+    circuit: &Circuit,
+    point: &crate::results::OperatingPoint,
+    warnings: &[crate::results::Warning],
+) -> Vec<Item> {
+    let (_, geometry) = Scene::with_geometry(circuit);
+    // Everything drawn, as boxes: a reading or a sign goes where none is,
+    // when there is such a place.
+    let mut taken: Vec<[f64; 4]> = geometry
+        .shapes
+        .iter()
+        .filter(|shape| shape.kind != ShapeKind::Frame)
+        .map(|shape| {
+            let [x1, y1, x2, y2] = shape.bounds;
+            grown([x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)], 0.12)
+        })
+        .collect();
+    let free = |taken: &[[f64; 4]], [l, t, r, b]: [f64; 4]| {
+        !taken
+            .iter()
+            .any(|[tl, tt, tr, tb]| l < *tr && r > *tl && t < *tb && b > *tt)
+    };
+    let mut items = Vec::new();
+    for (name, volts) in &point.nets {
+        let class = circuit
+            .nets
+            .iter()
+            .find(|net| &net.name == name)
+            .map_or("signal", |net| net.class.as_str());
+        if class == "ground" {
+            continue;
+        }
+        let own = format!("net:{name}");
+        let mut wires: Vec<[f64; 4]> = geometry
+            .shapes
+            .iter()
+            .filter(|shape| shape.kind == ShapeKind::Wire && shape.owner == own)
+            .map(|shape| shape.bounds)
+            .collect();
+        let marks: Vec<[f64; 4]> = geometry
+            .shapes
+            .iter()
+            .filter(|shape| shape.mark && &shape.note == name)
+            .map(|shape| shape.bounds)
+            .collect();
+        let said = crate::results::eng(*volts, "V");
+        let length = |[x1, y1, x2, y2]: [f64; 4]| (x2 - x1).abs() + (y2 - y1).abs();
+        // Beside one of its wires, the longest first: above or below the
+        // middle of a level one, right or left of an upright one. For a
+        // net drawn only by name, beside a place its name stands.
+        let mut by_length = wires.clone();
+        by_length.sort_by(|a, b| length(*b).total_cmp(&length(*a)));
+        let mut places: Vec<([f64; 2], &str)> = Vec::new();
+        for [x1, y1, x2, y2] in by_length {
+            for part in [0.5, 0.25, 0.75] {
+                let on = [x1 + (x2 - x1) * part, y1 + (y2 - y1) * part];
+                if (y2 - y1).abs() < 1e-6 {
+                    places.push(([on[0], on[1] - 0.75], "middle"));
+                    places.push(([on[0], on[1] + 0.75], "middle"));
+                } else {
+                    places.push(([on[0] + 0.4, on[1]], "start"));
+                    places.push(([on[0] - 0.4, on[1]], "end"));
+                }
+            }
+        }
+        for [left, top, right, bottom] in &marks {
+            places.push(([right + 0.4, (top + bottom) / 2.0], "start"));
+            places.push(([left - 0.4, (top + bottom) / 2.0], "end"));
+        }
+        let Some((at, anchor)) = places
+            .iter()
+            .copied()
+            .find(|(at, anchor)| free(&taken, text_box("net-name", *at, anchor, &said)))
+            .or_else(|| places.first().copied())
+        else {
+            continue;
+        };
+        taken.push(grown(text_box("net-name", at, anchor, &said), 0.12));
+        wires.sort_by(|a, b| a.partial_cmp(b).expect("grid points"));
+        let mut body = String::new();
+        let mut bounds = text_box("net-name", at, anchor, &said);
+        if !wires.is_empty() {
+            let d: String = wires
+                .iter()
+                .map(|[x1, y1, x2, y2]| format!("M{} {}L{} {}", n(*x1), n(*y1), n(*x2), n(*y2)))
+                .collect();
+            body.push_str(&format!("<path class=\"reach\" d=\"{d}\"/>"));
+        }
+        for [left, top, right, bottom] in &marks {
+            body.push_str(&format!(
+                "<rect class=\"reach\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
+                n(*left),
+                n(*top),
+                n(right - left),
+                n(bottom - top)
+            ));
+        }
+        for wire in &wires {
+            let [x1, y1, x2, y2] = *wire;
+            bounds = join(bounds, [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)]);
+        }
+        body.push_str(&text("volts", at, anchor, &said));
+        let key = format!("reading:net:{name}");
+        items.push(Item {
+            svg: format!("<g class=\"reading\" data-key=\"{}\">{body}</g>", esc(&key)),
+            key,
+            bounds,
+        });
+    }
+    let mut marked: Vec<&str> = Vec::new();
+    for warning in warnings {
+        let reference = warning.reference.as_str();
+        let own = format!("component:{reference}");
+        let Some([left, top, right, bottom]) = geometry
+            .shapes
+            .iter()
+            .find(|shape| shape.kind == ShapeKind::Symbol && !shape.mark && shape.owner == own)
+            .map(|shape| shape.bounds)
+        else {
+            continue;
+        };
+        // One sign for a component, saying everything about it.
+        if marked.contains(&reference) {
+            continue;
+        }
+        marked.push(reference);
+        let said: Vec<&str> = warnings
+            .iter()
+            .filter(|other| other.reference == reference)
+            .map(|other| other.message.as_str())
+            .collect();
+        // At a corner of the symbol: the first with nothing there.
+        let corners = [
+            (right + 0.9, top - 0.2),
+            (left - 0.9, top - 0.2),
+            (right + 0.9, bottom + 0.4),
+            (left - 0.9, bottom + 0.4),
+        ];
+        let sign = |(x, y): (f64, f64)| [x - 0.75, y - 0.75, x + 0.75, y + 0.55];
+        let (x, y) = corners
+            .into_iter()
+            .find(|corner| free(&taken, sign(*corner)))
+            .unwrap_or(corners[0]);
+        taken.push(sign((x, y)));
+        let key = format!("warning:{reference}");
+        items.push(Item {
+            svg: format!(
+                "<g class=\"warning\" data-key=\"{}\"><title>{}</title>\
+                 <path class=\"sign\" d=\"M{} {}L{} {}L{} {}Z\"/>{}</g>",
+                esc(&key),
+                esc(&said.join("\n")),
+                n(x),
+                n(y - 0.75),
+                n(x + 0.75),
+                n(y + 0.55),
+                n(x - 0.75),
+                n(y + 0.55),
+                text("bang", [x, y + 0.12], "middle", "!")
+            ),
+            key,
+            bounds: [x - 0.75, y - 0.75, x + 0.75, y + 0.55],
+        });
+    }
+    items
+}
+
 /// The colours of a picture file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {

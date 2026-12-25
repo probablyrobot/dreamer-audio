@@ -1234,3 +1234,74 @@ fn a_transformer_with_its_inductance_written_is_given_it() {
         circuit.problems()
     );
 }
+
+#[test]
+fn what_a_run_found_lies_over_the_drawing_where_nothing_else_is() {
+    use daudio_core::results::{OperatingPoint, Warning};
+    use daudio_core::scene::{self, Scene, ShapeKind};
+
+    let (_, circuit) = read("booster.json");
+    let point = OperatingPoint {
+        nets: [
+            ("b", 0.64),
+            ("c", 4.5),
+            ("gnd", 0.0),
+            ("vcc", 9.0),
+            ("gone", 1.0),
+        ]
+        .into_iter()
+        .map(|(net, volts)| (net.to_owned(), volts))
+        .collect(),
+        ..OperatingPoint::default()
+    };
+    let warnings = [
+        Warning {
+            reference: "Q1".to_owned(),
+            message: "Q1 is saturated".to_owned(),
+        },
+        Warning {
+            reference: "Q1".to_owned(),
+            message: "Q1 is <hot>".to_owned(),
+        },
+        Warning {
+            reference: "Q9".to_owned(),
+            message: "Q9 is not in the circuit".to_owned(),
+        },
+    ];
+    let items = scene::overlay(&circuit, &point, &warnings);
+    // A reading for each net that is drawn and was measured, but the
+    // ground; one sign for a component, however much is said of it.
+    let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "reading:net:b",
+            "reading:net:c",
+            "reading:net:vcc",
+            "warning:Q1"
+        ]
+    );
+    let c = &items[1].svg;
+    assert!(
+        c.contains(">4.50 V</text>") && c.contains("class=\"reach\""),
+        "{c}"
+    );
+    let sign = &items[3].svg;
+    assert!(
+        sign.contains("<title>Q1 is saturated\nQ1 is &lt;hot&gt;</title>"),
+        "{sign}"
+    );
+
+    // Nothing of it lies on a symbol or a label of the drawing, nor on
+    // another piece of itself.
+    let (_, geometry) = Scene::with_geometry(&circuit);
+    let over = |a: [f64; 4], b: [f64; 4]| a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+    let sign = items[3].bounds;
+    for shape in &geometry.shapes {
+        if matches!(shape.kind, ShapeKind::Symbol | ShapeKind::Label) {
+            assert!(!over(sign, shape.bounds), "the sign is on {shape:?}");
+        }
+    }
+    // The same circuit and the same run give the same pieces.
+    assert_eq!(items, scene::overlay(&circuit, &point, &warnings));
+}

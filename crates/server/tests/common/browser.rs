@@ -331,6 +331,27 @@ impl Page<'_> {
         .await;
     }
 
+    /// Moves the mouse to a point on the first path matching the selector,
+    /// `along` of the way down it: the middle of a wire's box need not be
+    /// on the wire.
+    pub async fn hover_on_path(&mut self, selector: &str, along: f64) {
+        let quoted = serde_json::to_string(selector).unwrap();
+        let at = self
+            .eval(&format!(
+                "(() => {{ const e = document.querySelector({quoted}); if (!e) return null; \
+                 const p = e.getPointAtLength(e.getTotalLength() * {along}); \
+                 const m = e.getScreenCTM(); \
+                 return [p.x * m.a + p.y * m.c + m.e, p.x * m.b + p.y * m.d + m.f]; }})()"
+            ))
+            .await;
+        assert!(at.is_array(), "nothing matches `{selector}`");
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": at[0], "y": at[1] }),
+        )
+        .await;
+    }
+
     pub async fn reload(&mut self) {
         self.call("Page.reload", json!({})).await;
     }

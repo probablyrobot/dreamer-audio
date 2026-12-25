@@ -35,6 +35,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/circuit/redo", post(redo_circuit))
         .route("/api/circuit/summary", get(circuit_summary))
         .route("/api/sim/run", post(sim_run))
+        .route("/api/sim/last", get(sim_last))
         .route("/api/models", get(models_list))
         .route("/api/models/import", post(models_import))
         .route("/api/models/remove", post(models_remove))
@@ -192,9 +193,44 @@ async fn circuit(
             "lint": daudio_core::layout::lint(&circuit),
             "scene": Scene::of(&circuit),
             "style": scene::STYLE,
+            "results": results(&shared, &project, &circuit),
+            "results_style": scene::OVERLAY_STYLE,
         }),
         Err(error) => json!({ "project": project, "error": error }),
     }))
+}
+
+/// What the last run at rest found of a project's circuit, laid over the
+/// circuit as it is now, or null when none has run. `stale` when the
+/// circuit is no longer the one that was measured.
+fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
+    let Some(found) = shared
+        .at_rest
+        .lock()
+        .expect("results lock")
+        .get(project)
+        .cloned()
+    else {
+        return Value::Null;
+    };
+    json!({
+        "name": found.name,
+        "with": found.with,
+        "at": found.at,
+        "stale": stamp(shared, circuit).as_deref() != Some(found.stamp.as_str()),
+        "nets": found.point.nets,
+        "components": found.point.components,
+        "warnings": found.warnings,
+        "items": scene::overlay(circuit, &found.point, &found.warnings),
+    })
+}
+
+/// What says whether a circuit is still the one a run measured: the hash
+/// of its netlist. None for a circuit that has none.
+fn stamp(shared: &Shared, circuit: &Circuit) -> Option<String> {
+    use daudio_core::netlist::{Options, netlist};
+    let library = shared.library().ok()?;
+    Some(netlist(circuit, &library, Options::default()).ok()?.hash())
 }
 
 #[derive(Deserialize)]
@@ -302,10 +338,68 @@ async fn sim_run(
     let library = shared
         .library()
         .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
-    let report = analyses::run(&shared.runner, &library, &directory, &project, &analysis)
-        .await
-        .map_err(|error| refused(&error))?;
+    let (_, circuit) = circuits::read(&file).map_err(|error| {
+        refused(&RunError::Io(format!(
+            "the circuit cannot be read: {error}"
+        )))
+    })?;
+    let stamp = stamp(&shared, &circuit);
+    let report = analyses::run_on(
+        &shared.runner,
+        &library,
+        circuit,
+        &directory,
+        &project,
+        &analysis,
+    )
+    .await
+    .map_err(|error| refused(&error))?;
+    // What it found at rest goes on the drawing, until another does.
+    if let (Some(point), Some(stamp)) = (report.at_rest(), stamp) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
+        let found = crate::sim::AtRest {
+            name: report.name.clone(),
+            with: analysis
+                .controls
+                .iter()
+                .map(|(control, setting)| format!("{control} at {setting}"))
+                .collect(),
+            at,
+            stamp,
+            point,
+            warnings: report.warnings.clone(),
+        };
+        shared
+            .at_rest
+            .lock()
+            .expect("results lock")
+            .insert(project.clone(), found);
+    }
+    shared
+        .reports
+        .lock()
+        .expect("reports lock")
+        .insert(project.clone(), report.clone());
+    shared.emit(Event::ResultsChanged { project });
     Ok(Json(json!(report)))
+}
+
+/// What the last run of a project reported, or null when none has run
+/// since the backend started.
+async fn sim_last(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, _) = read_circuit(&shared, of.project)?;
+    let report = shared
+        .reports
+        .lock()
+        .expect("reports lock")
+        .get(&project)
+        .cloned();
+    Ok(Json(json!({ "project": project, "report": report })))
 }
 
 fn import_error(error: &crate::models::ImportError) -> Response {

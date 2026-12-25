@@ -2,6 +2,7 @@
 //! settings, has ngspice run what it needs, and answers with a few lines
 //! to read and the numbers behind them.
 
+use daudio_core::results::{OperatingPoint, Reading, Warning};
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::path::Path;
@@ -342,6 +343,7 @@ struct Part {
     headline: String,
     summary: Vec<String>,
     notes: Vec<String>,
+    warnings: Vec<Warning>,
     tables: Vec<Table>,
     cached: bool,
     seconds: f64,
@@ -353,6 +355,7 @@ impl Part {
             headline: String::new(),
             summary: Vec::new(),
             notes: Vec::new(),
+            warnings: Vec::new(),
             tables: Vec::new(),
             cached: true,
             seconds: 0.0,
@@ -703,6 +706,27 @@ impl Bench<'_> {
             part.headline
                 .push_str(&format!("; {} rests at {}", port.name, eng(volts, "V")));
         }
+
+        let point = OperatingPoint {
+            nets: nets
+                .iter()
+                .map(|(net, volts)| ((*net).to_owned(), *volts))
+                .collect(),
+            components: rows
+                .iter()
+                .zip(currents.iter().zip(&powers))
+                .map(|(reference, (current, power))| {
+                    (
+                        reference.clone(),
+                        Reading {
+                            current: Some(*current).filter(|value| value.is_finite()),
+                            power: Some(*power).filter(|value| value.is_finite()),
+                        },
+                    )
+                })
+                .collect(),
+        };
+        part.warnings = daudio_core::results::warnings(circuit, &point);
 
         part.tables.push(Table {
             name: "nets".to_owned(),
@@ -1783,6 +1807,7 @@ pub async fn run_on(
         kind: analysis.kind,
         summary: Vec::new(),
         notes: Vec::new(),
+        warnings: Vec::new(),
         tables: Vec::new(),
         cached: true,
         seconds: 0.0,
@@ -1799,8 +1824,15 @@ pub async fn run_on(
             None => {
                 report.summary = part.summary;
                 report.tables = part.tables;
+                report.warnings = part.warnings;
             }
             Some(at) => {
+                report
+                    .warnings
+                    .extend(part.warnings.into_iter().map(|mut warning| {
+                        warning.message = format!("with {at}, {}", warning.message);
+                        warning
+                    }));
                 report.summary.push(format!("{at}: {}", part.headline));
                 report
                     .tables

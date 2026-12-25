@@ -1,12 +1,17 @@
 // The circuit canvas: the selected project's circuit, drawn from the
 // pieces the backend makes of it. Read only. A change replaces only the
-// pieces that differ.
+// pieces that differ. What the last run at rest found lies over it, in
+// pieces the backend makes too.
 import { events, hasToken, request } from "./lib/bench.js";
 import { fit, pan, pointAt, zoom } from "./lib/view.js";
 
 const root = document.getElementById("page");
 const canvas = root.querySelector("[data-canvas]");
 const sceneGroup = root.querySelector("[data-scene]");
+const overlayGroup = root.querySelector("[data-overlay]");
+const resultsLine = root.querySelector("[data-results]");
+const voltages = root.querySelector("[data-voltages]");
+const resultsStyle = document.querySelector("[data-results-style]");
 const projectName = root.querySelector("[data-project]");
 const problems = root.querySelector("[data-problems]");
 const state = root.querySelector("[data-state]");
@@ -16,8 +21,11 @@ const sceneStyle = document.querySelector("[data-scene-style]");
 let project = null;
 let circuit = null;
 let scene = null;
-// key -> { svg, node }: what is drawn now.
+// key -> { svg, node }: what is drawn now, and what lies over it.
 const drawn = new Map();
+const laid = new Map();
+// What the last run at rest found, or null.
+let results = null;
 let view = { x: 0, y: 0, w: 100, h: 100 };
 // Whether the user has moved the view since it was last fitted.
 let moved = false;
@@ -58,38 +66,71 @@ function flash(node) {
   setTimeout(() => node.classList.remove("changed"), 2500);
 }
 
-// Draws the scene, touching only the pieces whose markup differs from what
-// is there. `announce` highlights them for a moment.
-function draw(items, announce) {
+// Draws pieces into a group, touching only the ones whose markup differs
+// from what is there. `announce` highlights them for a moment.
+function draw(items, announce, group = sceneGroup, pieces = drawn) {
   const keys = new Set(items.map((item) => item.key));
-  for (const [key, piece] of drawn) {
+  for (const [key, piece] of pieces) {
     if (!keys.has(key)) {
       piece.node.remove();
-      drawn.delete(key);
+      pieces.delete(key);
     }
   }
   let before = null;
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
-    let piece = drawn.get(item.key);
+    let piece = pieces.get(item.key);
     if (!piece || piece.svg !== item.svg) {
       const node = parse(item.svg);
       if (piece) piece.node.replaceWith(node);
       piece = { svg: item.svg, node };
-      drawn.set(item.key, piece);
+      pieces.set(item.key, piece);
       if (announce) flash(node);
     }
     // In the scene's order; a node already in place is not moved.
-    if (piece.node.parentNode !== sceneGroup || piece.node.nextSibling !== before) {
-      sceneGroup.insertBefore(piece.node, before);
+    if (piece.node.parentNode !== group || piece.node.nextSibling !== before) {
+      group.insertBefore(piece.node, before);
     }
     before = piece.node;
   }
 }
 
+// When a run was, as the time of day, or the day when it was not today.
+function when(at) {
+  const date = new Date(at);
+  const today = new Date().toDateString() === date.toDateString();
+  return today
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+// Lays what the last run at rest found over the drawing, and says which
+// run it was. Stale ones stay, dimmed: they are of a circuit that has
+// changed since.
+function lay(found) {
+  results = found ?? null;
+  draw(results?.items ?? [], false, overlayGroup, laid);
+  overlayGroup.classList.toggle("stale", results?.stale === true);
+  voltages.hidden = results === null;
+  if (results === null) {
+    resultsLine.textContent = "";
+    resultsLine.title = "";
+    return;
+  }
+  const held = results.with.length === 0 ? "" : ` with ${results.with.join(", ")}`;
+  const count = results.warnings.length;
+  const warned = count === 0 ? "" : ` · ${count} warning${count === 1 ? "" : "s"}`;
+  resultsLine.textContent = results.stale
+    ? `from ${results.name}${held}, ${when(results.at)} · stale: the circuit has changed since${warned}`
+    : `from ${results.name}${held}, ${when(results.at)}${warned}`;
+  resultsLine.classList.toggle("stale", results.stale);
+  resultsLine.title = results.warnings.map((warning) => warning.message).join("\n");
+}
+
 function clear(message) {
   for (const piece of drawn.values()) piece.node.remove();
   drawn.clear();
+  lay(null);
   scene = null;
   circuit = null;
   pinned = null;
@@ -123,39 +164,35 @@ async function load(announce) {
   scene = answer.scene;
   if (sceneStyle.textContent !== answer.style) sceneStyle.textContent = answer.style;
   draw(scene.items, announce && !first);
+  if (resultsStyle.textContent !== answer.results_style) {
+    resultsStyle.textContent = answer.results_style;
+  }
+  lay(answer.results);
   state.textContent = circuit.components.length === 0 ? "Nothing in this circuit yet." : "";
   const count = answer.problems.length;
   problems.textContent = count === 0 ? "" : `${count} problem${count === 1 ? "" : "s"}`;
   problems.title = answer.problems.map((problem) => `${problem.at}: ${problem.message}`).join("\n");
   if (first || !moved) fitAll();
-  if (pinned && !drawn.has(pinned)) pinned = null;
+  if (pinned && !drawn.has(pinned) && !laid.has(pinned)) pinned = null;
   describe(pinned);
 }
 
-// What is known about a component, for the panel.
-function describe(key) {
-  for (const node of sceneGroup.querySelectorAll(".selected")) node.classList.remove("selected");
-  const reference = key?.startsWith("component:") ? key.slice("component:".length) : null;
-  const component = circuit?.components.find((candidate) => candidate.ref === reference);
-  if (!component) {
-    info.hidden = true;
-    info.replaceChildren();
-    return;
-  }
-  drawn.get(key)?.node.classList.add("selected");
-  const stage = circuit.stages.find((candidate) => candidate.id === component.stage);
-  const control = circuit.controls.find((candidate) => component.ref.startsWith(candidate.ref));
-  const rows = [
-    [component.ref, component.kind.replaceAll("_", " ")],
-    ["value", component.value],
-    ["model", component.model],
-    ["part", component.part],
-    ["stage", stage?.name],
-    [control?.name, control === undefined ? undefined : String(control.setting)],
-    ...Object.entries(component.pins).map(([pin, net]) => [`pin ${pin}`, net ?? "not connected"]),
-  ].filter(([term, value]) => term && value !== undefined && value !== null);
+// A number as an engineer writes it: 4.50 V, 1.20 mW.
+function eng(value, unit) {
+  if (!Number.isFinite(value)) return undefined;
+  if (Math.abs(value) < 5e-15) return `0 ${unit}`;
+  const prefixes = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"], [1e-9, "n"], [1e-12, "p"]];
+  const [scale, prefix] =
+    prefixes.find(([size]) => Math.abs(value) >= size * 0.9995) ?? prefixes.at(-1);
+  const scaled = value / scale;
+  const digits = Math.abs(scaled) < 9.995 ? 2 : Math.abs(scaled) < 99.95 ? 1 : 0;
+  return `${scaled.toFixed(digits)} ${prefix}${unit}`;
+}
+
+function rows(pairs) {
+  const kept = pairs.filter(([term, value]) => term && value !== undefined && value !== null);
   info.replaceChildren(
-    ...rows.flatMap(([term, value]) => {
+    ...kept.flatMap(([term, value]) => {
       const dt = document.createElement("dt");
       dt.textContent = term;
       const dd = document.createElement("dd");
@@ -163,7 +200,60 @@ function describe(key) {
       return [dt, dd];
     }),
   );
-  info.hidden = false;
+  info.hidden = kept.length === 0;
+}
+
+// What is known about a component or, where a run measured it, a net, for
+// the panel.
+function describe(key) {
+  for (const node of sceneGroup.querySelectorAll(".selected")) node.classList.remove("selected");
+  const old = results?.stale ? " (stale)" : "";
+  if (key?.startsWith("reading:net:")) {
+    const net = key.slice("reading:net:".length);
+    const known = circuit?.nets.find((candidate) => candidate.name === net);
+    rows([
+      [net, known?.class ?? "signal"],
+      [`at rest${old}`, eng(results?.nets[net], "V")],
+    ]);
+    return;
+  }
+  const reference = key?.startsWith("component:")
+    ? key.slice("component:".length)
+    : key?.startsWith("warning:")
+      ? key.slice("warning:".length)
+      : null;
+  const component = circuit?.components.find((candidate) => candidate.ref === reference);
+  if (!component) {
+    info.hidden = true;
+    info.replaceChildren();
+    return;
+  }
+  key = `component:${reference}`;
+  const reading = results?.components[reference];
+  const warned = (results?.warnings ?? []).filter((warning) => warning.ref === reference);
+  drawn.get(key)?.node.classList.add("selected");
+  const stage = circuit.stages.find((candidate) => candidate.id === component.stage);
+  const control = circuit.controls.find((candidate) => component.ref.startsWith(candidate.ref));
+  rows([
+    [component.ref, component.kind.replaceAll("_", " ")],
+    ["value", component.value],
+    ["model", component.model],
+    ["part", component.part],
+    ["stage", stage?.name],
+    [control?.name, control === undefined ? undefined : String(control.setting)],
+    ...Object.entries(component.pins).map(([pin, net]) => {
+      const volts = eng(results?.nets[net], "V");
+      return [`pin ${pin}`, net === null ? "not connected" : volts ? `${net}, ${volts}` : net];
+    }),
+    [`carries${old}`, eng(reading?.current, "A")],
+    [`dissipates${old}`, eng(reading?.power, "W")],
+    ...warned.map((warning) => [`warning${old}`, warning.message]),
+  ]);
+}
+
+function showVoltages(all) {
+  overlayGroup.classList.toggle("all", all);
+  voltages.setAttribute("aria-pressed", String(all));
 }
 
 // Brings one piece into view and marks it for a moment.
@@ -187,10 +277,14 @@ function keyOf(target) {
   return target.closest?.("[data-key]")?.dataset.key ?? null;
 }
 
+// What the panel can say something of.
+function described(key) {
+  return key && /^(component|warning|reading):/.test(key) ? key : null;
+}
+
 canvas.addEventListener("pointerover", (event) => {
   if (pinned) return;
-  const key = keyOf(event.target);
-  describe(key?.startsWith("component:") ? key : null);
+  describe(described(keyOf(event.target)));
 });
 
 let drag = null;
@@ -215,7 +309,8 @@ canvas.addEventListener("pointerup", (event) => {
   // A press without a drag is a click: it pins a component's details, or
   // lets go of them.
   if (drag && drag.travelled <= 3) {
-    pinned = drag.key?.startsWith("component:") ? drag.key : null;
+    const key = described(drag.key);
+    pinned = key?.startsWith("warning:") ? `component:${key.slice("warning:".length)}` : key;
     describe(pinned);
   }
   drag = null;
@@ -251,14 +346,18 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "f" || event.key === "0") fitAll();
   else if (event.key === "+" || event.key === "=") show(zoom(view, 1.25, centre, limits()));
   else if (event.key === "-") show(zoom(view, 0.8, centre, limits()));
+  else if (event.key === "v" && results) showVoltages(!overlayGroup.classList.contains("all"));
   else if (event.key === "Escape") describe((pinned = null));
   else if (moves[event.key]) show(pan(view, ...moves[event.key], pane()));
   else return;
-  if (event.key !== "f" && event.key !== "0" && event.key !== "Escape") moved = true;
+  if (!["f", "0", "v", "Escape"].includes(event.key)) moved = true;
   event.preventDefault();
 });
 
 root.querySelector("[data-fit]").addEventListener("click", fitAll);
+voltages.addEventListener("click", () =>
+  showVoltages(!overlayGroup.classList.contains("all")),
+);
 new ResizeObserver(() => {
   if (!scene) return;
   if (moved) show(fit([view.x, view.y, view.x + view.w, view.y + view.h], pane()));
@@ -279,6 +378,8 @@ if (!hasToken()) {
         }
       } else if (event.type === "circuit.changed" && event.data.project === project) {
         load(true);
+      } else if (event.type === "results.changed" && event.data.project === project) {
+        load(false);
       } else if (event.type === "circuit.show") {
         pointAtPiece(event.data.key);
       }

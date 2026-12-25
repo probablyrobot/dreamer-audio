@@ -28,6 +28,11 @@ pub enum Event {
     /// A project's circuit file changed. Ask for the circuit again.
     #[serde(rename = "circuit.changed")]
     CircuitChanged { project: ProjectPath },
+    /// A run of a project's circuit gave its report. Ask for the last
+    /// report again, and for the circuit: what a run at rest found comes
+    /// with it.
+    #[serde(rename = "results.changed")]
+    ResultsChanged { project: ProjectPath },
     /// Someone points at a piece of the selected project's circuit: the
     /// canvas brings it into view. `key` is a scene key, `component:Q3`.
     #[serde(rename = "circuit.show")]

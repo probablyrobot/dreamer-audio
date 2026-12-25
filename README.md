@@ -211,6 +211,7 @@ The circuit pane draws the selected project's circuit and redraws when its file 
 
 - Drag or scroll to move, pinch or Ctrl-scroll to zoom, `F` to fit the whole circuit, `+` `-` and the arrows from the keyboard.
 - Point at a component to see its value, model, stage and nets; click to keep that open, `Esc` to let go.
+- After `daudio sim run` of an `op` analysis, what it found lies over the drawing: point at a net for its voltage, or press **Voltages** (`V`) for all of them; a component's panel says what it carries and dissipates; a sign marks a transistor that is saturated or cut off and an op-amp output at a rail. The top line says which run it is from, and calls it stale once the circuit is no longer the one measured.
 - `daudio show Q3` brings a component into view from anywhere; a stage (`daudio show "tone stack"`), a net, a port or a probe works the same way.
 
 A component with no position in the file is still drawn, in a plain grid by stage, and each of its pins names its net. Wires, dots where they meet, ground and supply symbols come from the file ([docs/circuit-file.md](docs/circuit-file.md)).
