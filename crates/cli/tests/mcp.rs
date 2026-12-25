@@ -179,7 +179,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         assert_eq!(
             names,
             [
-                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_picture", "circuit_kinds",
+                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_picture", "sim_netlist", "circuit_kinds",
                 "circuit_edit", "circuit_undo", "circuit_redo", "circuit_show"
             ]
         );
@@ -366,6 +366,30 @@ fn without_the_window_the_tools_work_on_a_named_project() {
         )
         .unwrap_err(),
         "there is no stage `tone` in `buffer`; it has no stages"
+    );
+
+    // The netlist, under its hash; or why there is none.
+    let made = mcp
+        .call("sim_netlist", json!({ "project": "buffer" }))
+        .unwrap();
+    let (first, rest) = made.split_once('\n').unwrap();
+    assert!(
+        first.starts_with("buffer: netlist ") && first.len() == 16 + 32,
+        "{first}"
+    );
+    assert!(
+        rest.starts_with("* buffer\n") && rest.contains("\nR1 "),
+        "{rest}"
+    );
+    mcp.call(
+        "circuit_edit",
+        json!({ "project": "buffer", "ops": [{ "op": "add", "ref": "Q1", "kind": "npn", "model": "BC549" }] }),
+    )
+    .unwrap();
+    assert_eq!(
+        mcp.call("sim_netlist", json!({ "project": "buffer" }))
+            .unwrap_err(),
+        "buffer cannot be simulated:\nQ1.model: the model BC549 of Q1 is not in the model library"
     );
 
     // What needs the window says so, and how the user starts it.

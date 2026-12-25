@@ -1,0 +1,131 @@
+* Tube guitar amplifier
+* Models
+.model D_GRID D(IS=1n RS=1 CJO=10p TT=1n)
+.subckt PENTODE_EL34 p g2 g k
+.param mu=11 ex=1.35 kg1=650 kp=60 kvb=24 kg2=4200
+Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))
+Re1 e1 0 1G
+Bg1 p k I=2*uramp(V(e1))**ex/kg1*atan(V(p,k)/kvb)
+Bg2 g2 k I=uramp(V(g2,k)/mu+V(g,k))**ex/kg2
+Rpk p k 1G
+Cgk g k 15p
+Cgp g p 1p
+Cpk p k 8p
+Rgi g gi 1k
+Dgi gi k D_GRID
+.ends PENTODE_EL34
+.subckt TRIODE_12AX7 p g k
+.param mu=100 ex=1.4 kg1=1060 kp=600 kvb=300
+Be1 e1 0 V=V(p,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(p,k)*V(p,k)))))
+Re1 e1 0 1G
+Bg1 p k I=2*uramp(V(e1))**ex/kg1
+Rpk p k 1G
+Cgk g k 1.6p
+Cgp g p 1.7p
+Cpk p k 0.46p
+Rgi g gi 2k
+Dgi gi k D_GRID
+.ends TRIODE_12AX7
+* Supplies, source and load
+V_in in_emf 0 DC 0 AC 1
+R_in in_emf in_coil 6e3
+L_in in_coil in 2.5e0
+C_in in 0 5e-10
+R_spk_coil spk spk_coil 6.4e0
+L_spk_coil spk_coil spk_cone 6e-4
+R_spk_cone spk_cone 0 4e1
+L_spk_cone spk_cone 0 1.8e-2
+C_spk_cone spk_cone 0 3.5e-4
+V_Bp raw 0 DC 4.7e2
+V_bias braw 0 DC -4.6e1
+* Components
+C1 bp f1e 5e-5
+C2 sc f2e 5e-5
+C3 pi 0 3.2e-5
+C4 pre 0 3.2e-5
+C5 bias 0 2.2e-5
+C6 k1a 0 6.8e-7
+C7 p1a v1a 2.2e-8
+C8 v1a w1a 5e-10
+C9 k1b 0 3.3e-4
+C10 p1b v1b 2.2e-8
+C11 w1a g2a 4.7e-10
+C12 k2b ts1 4.7e-10
+C13 ts2 ts3 2.2e-8
+C14 ts2 ts4 2.2e-8
+C15 tsw g3a 2.2e-8
+C16 g3b nfb 1e-7
+C17 p3a p3b 4.7e-11
+C18 pr1 0 1e-7
+C19 p3a go1 2.2e-8
+C20 p3b go2 2.2e-8
+C21 pa pb 4.7e-10
+L1 bp lch 5e0
+R1 raw bp 7.5e1
+R2 f1e 0 8e-1
+R3 lch sc 1.1e2
+R4 f2e 0 8e-1
+R5 sc pi 1e4
+R6 pi pre 1e4
+R7 bp 0 2.2e5
+R8 braw bias 1.5e4
+R9 bias 0 2.2e5
+R10 in 0 1e6
+R11 in g1a 6.8e4
+R12 pre p1a 1e5
+R13 k1a 0 2.7e3
+R14 in g1b 6.8e4
+R15 pre p1b 1e5
+R16 k1b 0 8.2e2
+R17 w1a g2a 4.7e5
+R18 w1b g2a 4.7e5
+R19 pre p2a 1e5
+R20 k2a 0 8.2e2
+R21 k2b 0 1e5
+R22 k2b ts2 3.3e4
+R23 g3a tj 1e6
+R24 g3b tj 1e6
+R25 k3 tj 4.7e2
+R26 tj nfb 1e4
+R27 pi p3a 8.2e4
+R28 pi p3b 1e5
+R29 spk nfb 2.7e4
+R30 nfb 0 5e3
+R31 go1 bias 2.2e5
+R32 go2 bias 2.2e5
+R33 go1 g4 5.6e3
+R34 go2 g5 5.6e3
+R35 sc s4 1e3
+R36 sc s5 1e3
+R37 k4 0 1e0
+R38 k5 0 1e0
+R39 pa pb 1.5e5
+RV1_lo 0 w1a 6.00001e5
+RV1_hi w1a v1a 4.00001e5
+RV2_lo 0 w1b 3.00001e5
+RV2_hi w1b v1b 7.00001e5
+RV3_lo ts3 tsw 1.50001e5
+RV3_hi tsw ts1 1.00001e5
+RV4_lo ts3 ts4 5.00001e5
+RV4_hi ts4 ts4 5.00001e5
+RV5_lo ts4 0 1.2501e4
+RV5_hi 0 0 1.2501e4
+RV6_lo 0 pr1 2.501e3
+RV6_hi pr1 nfb 2.501e3
+L_T1_p1 pa t1_p1 8.00483442e0
+R_T1_p1 t1_p1 bp 4.505e1
+L_T1_p2 bp t1_p2 8.00483442e0
+R_T1_p2 t1_p2 pb 4.505e1
+L_T1_s spk t1_s 7.5339618e-2
+R_T1_s t1_s 0 4e-1
+K_T1_1 L_T1_p1 L_T1_p2 9.997e-1
+K_T1_2 L_T1_p1 L_T1_s 9.995e-1
+K_T1_3 L_T1_p2 L_T1_s 9.995e-1
+X_V1a p1a g1a k1a TRIODE_12AX7
+X_V1b p1b g1b k1b TRIODE_12AX7
+X_V2a p2a g2a k2a TRIODE_12AX7
+X_V2b pre p2a k2b TRIODE_12AX7
+X_V3a p3a g3a k3 TRIODE_12AX7
+X_V3b p3b g3b k3 TRIODE_12AX7
+X_V4 pa s4 g4 k4 PENTODE_EL34
+X_V5 pb s5 g5 k5 PENTODE_EL34

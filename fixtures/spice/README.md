@@ -8,7 +8,7 @@ Three circuits of the kinds the workbench is for, as SPICE netlists. They are te
 | `tube-amp.cir` | 50 W tube guitar amplifier: two input triodes, gain stage and cathode follower, tone stack, long-tailed-pair phase inverter, push-pull EL34s, output transformer, loudspeaker, supply filter chain | 6 triodes, 2 pentodes; 96 equations |
 | `power-amp.cir` | Hi-fi power amplifier: complementary cascoded differential inputs, buffered and cascoded voltage amplifier, triple emitter follower with 14 output pairs, current limiting | 55 transistors; 287 equations |
 
-Each file is the circuit alone: no source, no analysis and no `.end`. A test bench includes `models/generic.lib` and the circuit, drives node `in`, and reads node `out` (the pedal) or `spk` (the amplifiers). `tools/ngspice-bench.py` is one such bench.
+Each file is the circuit alone: no source, no analysis and no `.end`. A test bench includes `crates/core/models/generic.lib` (the models that come with the app) and the circuit, drives node `in`, and reads node `out` (the pedal) or `spk` (the amplifiers). `tools/ngspice-bench.py` is one such bench.
 
 ## Sources
 
@@ -20,7 +20,7 @@ Each file is the circuit alone: no source, no analysis and no `.end`. A test ben
 
 ## Models
 
-`models/generic.lib` holds parameter sets written for this repository, in the range of the part families named in its comments. They are not vendor models and do not claim to match a datasheet.
+`crates/core/models/generic.lib` holds parameter sets written for this repository, in the range of the part families named in its comments. They are not vendor models and do not claim to match a datasheet.
 
 ## Checked with ngspice 47
 

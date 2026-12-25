@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::circuit;
 use crate::projects::{Backend, backend, without_status};
+use crate::sim;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -103,6 +104,14 @@ pub fn tools() -> Value {
                 },
                 "additionalProperties": false,
             },
+        },
+        {
+            "name": "sim_netlist",
+            "description": "The SPICE netlist the simulator is given for a circuit: its models, \
+                supplies, source, load and components, with no analysis. Or, if the circuit \
+                cannot be simulated, why: a part with a model the library does not have, a net \
+                that floats. Read it when a result surprises you.",
+            "inputSchema": only_project,
         },
         {
             "name": "circuit_kinds",
@@ -330,6 +339,21 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     format!("{project}: reads well\n")
                 } else {
                     format!("{project}:\n{}\n", found.join("\n"))
+                }
+            }
+            "sim_netlist" => {
+                let project = project_of(arguments)?;
+                match sim::netlist_of(projects, project.as_ref()).await? {
+                    (project, Ok(made)) => {
+                        format!("{project}: netlist {}\n{}", made.hash(), made.text)
+                    }
+                    (project, Err(problems)) => {
+                        return Err(format!(
+                            "{project} cannot be simulated:\n{}",
+                            problems.join("\n")
+                        )
+                        .into());
+                    }
                 }
             }
             "circuit_kinds" => circuit::kinds_text(),

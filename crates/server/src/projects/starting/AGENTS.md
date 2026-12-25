@@ -25,6 +25,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | give the user a schematic to take away | | `daudio circuit render --pdf FILE` (or `--svg`) |
 | lay it out, or one stage of it | `circuit_edit` with `tidy` | `daudio circuit tidy [STAGE]` |
 | put a part beside another | `circuit_edit` with `place` | `daudio circuit place R4 right-of R3` |
+| read the netlist the simulator is given, or why there is none | `sim_netlist` | `daudio sim netlist` |
 | list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
 | take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |

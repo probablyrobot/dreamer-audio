@@ -1,0 +1,202 @@
+* Hi-fi power amplifier
+* Models
+.model D_SIGNAL D(IS=2.5n N=1.75 RS=0.6 BV=100 IBV=100u CJO=4p M=0.33 VJ=0.5 TT=6n)
+.model D_Z12 D(IS=1n N=1.2 RS=4 BV=12 IBV=5m CJO=60p)
+.model D_Z5 D(IS=1n N=1.2 RS=6 BV=5.1 IBV=5m CJO=120p)
+.model QN_DRIVER NPN(IS=1p BF=150 NF=1 VAF=250 IKF=4 ISE=5p NE=1.6 BR=5 VAR=40
++ RB=5 RE=0.05 RC=0.08 CJE=900p VJE=0.7 MJE=0.35 CJC=120p VJC=0.6 MJC=0.4 TF=4n TR=400n XTB=1.6)
+.model QN_HV NPN(IS=10f BF=160 NF=1 VAF=260 IKF=0.3 ISE=20f NE=1.5 BR=4 VAR=40
++ RB=60 RE=0.3 RC=1.5 CJE=18p VJE=0.7 MJE=0.33 CJC=3.5p VJC=0.6 MJC=0.33 TF=650p TR=100n XTB=1.5)
+.model QN_POWER NPN(IS=6p BF=120 NF=1 VAF=300 IKF=18 ISE=30p NE=1.6 BR=4 VAR=40
++ RB=3 RE=0.012 RC=0.03 CJE=9n VJE=0.7 MJE=0.35 CJC=600p VJC=0.6 MJC=0.42 TF=5n TR=600n XTB=1.6)
+.model QN_SMALL NPN(IS=20f BF=450 NF=1 VAF=100 IKF=0.1 ISE=50f NE=1.5 BR=6 VAR=30
++ RB=120 RE=0.5 RC=1 CJE=11p VJE=0.7 MJE=0.33 CJC=4p VJC=0.55 MJC=0.33 TF=450p TR=50n XTB=1.5)
+.model QP_DRIVER PNP(IS=1.2p BF=140 NF=1 VAF=200 IKF=4 ISE=6p NE=1.6 BR=5 VAR=35
++ RB=5 RE=0.05 RC=0.09 CJE=1n VJE=0.7 MJE=0.35 CJC=200p VJC=0.6 MJC=0.4 TF=5n TR=450n XTB=1.6)
+.model QP_HV PNP(IS=12f BF=140 NF=1 VAF=180 IKF=0.3 ISE=25f NE=1.5 BR=4 VAR=35
++ RB=70 RE=0.3 RC=1.8 CJE=20p VJE=0.7 MJE=0.33 CJC=5p VJC=0.6 MJC=0.33 TF=750p TR=120n XTB=1.5)
+.model QP_POWER PNP(IS=7p BF=110 NF=1 VAF=250 IKF=18 ISE=35p NE=1.6 BR=4 VAR=35
++ RB=3 RE=0.012 RC=0.035 CJE=10n VJE=0.7 MJE=0.35 CJC=1n VJC=0.6 MJC=0.42 TF=6n TR=650n XTB=1.6)
+.model QP_SMALL PNP(IS=25f BF=380 NF=1 VAF=70 IKF=0.1 ISE=60f NE=1.5 BR=6 VAR=25
++ RB=150 RE=0.5 RC=1.2 CJE=13p VJE=0.7 MJE=0.33 CJC=6p VJC=0.55 MJC=0.33 TF=550p TR=60n XTB=1.5)
+* Supplies, source and load
+V_in in_emf 0 DC 0 AC 1
+R_in in_emf in 6e2
+R_spk spk 0 8e0
+V_Vp vpr 0 DC 8e1
+V_Vn vnr 0 DC -8e1
+V_sense_idle en1 r37_sense DC 0
+* Components
+C1 vpp 0 1e-2
+C2 vnn 0 1e-2
+C3 cm1 0 1e-4
+C4 cm2 0 1e-4
+C5 zp 0 1e-5
+C6 zn 0 1e-5
+C7 cz1 vpf 1e-6
+C8 cz2 vnf 1e-6
+C9 in i1 4.7e-6
+C10 inp 0 4.7e-10
+C11 vat ld1 3.3e-11
+C12 vab ld3 3.3e-11
+C13 vat vab 1e-6
+C14 dr1 dr2 1e-6
+C15 fg 0 2.2e-4
+C16 zb 0 1e-7
+D1 0 zp D_Z12
+D2 zn 0 D_Z12
+D3 cz1 vpf D_Z5
+D4 vnf cz2 D_Z5
+D5 vat pc1 D_SIGNAL
+D6 pc2 vab D_SIGNAL
+L1 out spk 2e-6
+Q1 vpp cm1 vpf QN_HV
+Q2 vnn cm2 vnf QP_HV
+Q3 c1 inp e1 QN_SMALL
+Q4 c2 fbn e2 QN_SMALL
+Q5 ld1 zp c1 QN_HV
+Q6 ld2 zp c2 QN_HV
+Q7 tn cb5 ce5 QN_HV
+Q8 cb5 ce5 vnf QN_SMALL
+Q9 c6 inp e6 QP_SMALL
+Q10 c7 fbn e7 QP_SMALL
+Q11 ld3 zn c6 QP_HV
+Q12 ld4 zn c7 QP_HV
+Q13 tp cb10 ce10 QP_HV
+Q14 cb10 ce10 vpf QP_SMALL
+Q15 0 ld1 vb1 QP_HV
+Q16 vc1 vb1 ve13 QP_HV
+Q17 vat cz1 vc1 QP_HV
+Q18 0 ld3 vb2 QN_HV
+Q19 vc2 vb2 ve14 QN_HV
+Q20 vab cz2 vc2 QN_HV
+Q21 vat vbm vab QN_HV
+Q22 vpp vat pd1 QN_HV
+Q23 vnn vab pd2 QP_HV
+Q24 vpp pd1 dr1 QN_DRIVER
+Q25 vnn pd2 dr2 QP_DRIVER
+Q26 pc1 sn out QN_SMALL
+Q27 pc2 sp out QP_SMALL
+Q28 vpp bn1 en1 QN_POWER
+Q29 vnn bp1 ep1 QP_POWER
+Q30 vpp bn2 en2 QN_POWER
+Q31 vnn bp2 ep2 QP_POWER
+Q32 vpp bn3 en3 QN_POWER
+Q33 vnn bp3 ep3 QP_POWER
+Q34 vpp bn4 en4 QN_POWER
+Q35 vnn bp4 ep4 QP_POWER
+Q36 vpp bn5 en5 QN_POWER
+Q37 vnn bp5 ep5 QP_POWER
+Q38 vpp bn6 en6 QN_POWER
+Q39 vnn bp6 ep6 QP_POWER
+Q40 vpp bn7 en7 QN_POWER
+Q41 vnn bp7 ep7 QP_POWER
+Q42 vpp bn8 en8 QN_POWER
+Q43 vnn bp8 ep8 QP_POWER
+Q44 vpp bn9 en9 QN_POWER
+Q45 vnn bp9 ep9 QP_POWER
+Q46 vpp bn10 en10 QN_POWER
+Q47 vnn bp10 ep10 QP_POWER
+Q48 vpp bn11 en11 QN_POWER
+Q49 vnn bp11 ep11 QP_POWER
+Q50 vpp bn12 en12 QN_POWER
+Q51 vnn bp12 ep12 QP_POWER
+Q52 vpp bn13 en13 QN_POWER
+Q53 vnn bp13 ep13 QP_POWER
+Q54 vpp bn14 en14 QN_POWER
+Q55 vnn bp14 ep14 QP_POWER
+R1 vpr vpp 5e-2
+R2 vnr vnn 5e-2
+R3 vpp cm1 1e3
+R4 vnn cm2 1e3
+R5 vpf zp 3.3e4
+R6 vnf zn 3.3e4
+R7 cz1 0 3.9e4
+R8 cz2 0 3.9e4
+R9 in 0 1e5
+R10 i1 inp 1e3
+R11 inp 0 2.2e4
+R12 e1 tn 1e2
+R13 e2 tn 1e2
+R14 vpf ld1 1.5e3
+R15 vpf ld2 1.5e3
+R16 ce5 vnf 2.2e2
+R17 0 cb5 3.9e4
+R18 e6 tp 1e2
+R19 e7 tp 1e2
+R20 ld3 vnf 1.5e3
+R21 ld4 vnf 1.5e3
+R22 vpf ce10 2.2e2
+R23 cb10 0 3.9e4
+R24 vpf vb1 1.5e3
+R25 vpf ve13 1e2
+R26 vb2 vnf 1.5e3
+R27 ve14 vnf 1e2
+R28 vat vbm 4e3
+R29 vbm vab 1e3
+R30 pd1 pd2 6.8e2
+R31 dr1 dr2 4.7e1
+R32 en1 sn 2.2e2
+R33 sn out 1e3
+R34 ep1 sp 2.2e2
+R35 sp out 1e3
+R36 dr1 bn1 2.2e0
+R37 r37_sense out 2.2e-1
+R38 dr2 bp1 2.2e0
+R39 ep1 out 2.2e-1
+R40 dr1 bn2 2.2e0
+R41 en2 out 2.2e-1
+R42 dr2 bp2 2.2e0
+R43 ep2 out 2.2e-1
+R44 dr1 bn3 2.2e0
+R45 en3 out 2.2e-1
+R46 dr2 bp3 2.2e0
+R47 ep3 out 2.2e-1
+R48 dr1 bn4 2.2e0
+R49 en4 out 2.2e-1
+R50 dr2 bp4 2.2e0
+R51 ep4 out 2.2e-1
+R52 dr1 bn5 2.2e0
+R53 en5 out 2.2e-1
+R54 dr2 bp5 2.2e0
+R55 ep5 out 2.2e-1
+R56 dr1 bn6 2.2e0
+R57 en6 out 2.2e-1
+R58 dr2 bp6 2.2e0
+R59 ep6 out 2.2e-1
+R60 dr1 bn7 2.2e0
+R61 en7 out 2.2e-1
+R62 dr2 bp7 2.2e0
+R63 ep7 out 2.2e-1
+R64 dr1 bn8 2.2e0
+R65 en8 out 2.2e-1
+R66 dr2 bp8 2.2e0
+R67 ep8 out 2.2e-1
+R68 dr1 bn9 2.2e0
+R69 en9 out 2.2e-1
+R70 dr2 bp9 2.2e0
+R71 ep9 out 2.2e-1
+R72 dr1 bn10 2.2e0
+R73 en10 out 2.2e-1
+R74 dr2 bp10 2.2e0
+R75 ep10 out 2.2e-1
+R76 dr1 bn11 2.2e0
+R77 en11 out 2.2e-1
+R78 dr2 bp11 2.2e0
+R79 ep11 out 2.2e-1
+R80 dr1 bn12 2.2e0
+R81 en12 out 2.2e-1
+R82 dr2 bp12 2.2e0
+R83 ep12 out 2.2e-1
+R84 dr1 bn13 2.2e0
+R85 en13 out 2.2e-1
+R86 dr2 bp13 2.2e0
+R87 ep13 out 2.2e-1
+R88 dr1 bn14 2.2e0
+R89 en14 out 2.2e-1
+R90 dr2 bp14 2.2e0
+R91 ep14 out 2.2e-1
+R92 out fbn 2.2e4
+R93 fbn fg 1e3
+R94 out zb 1e1
+R95 out spk 4.7e0

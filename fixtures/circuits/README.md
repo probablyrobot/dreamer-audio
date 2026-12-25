@@ -21,6 +21,8 @@ None of them is placed yet: no component has a position, and no net has wires. P
 
 `cargo test -p daudio-core` checks all of this; `daudio circuit format --check fixtures/circuits/*.json` checks that they are written the one way.
 
-`pictures/` holds each circuit as the canvas draws it (`Scene::to_svg`). The booster is placed and wired by hand. The other three are placed and wired by `daudio circuit tidy` and nothing else.
+`pictures/` holds each circuit as the canvas draws it (`Scene::to_svg`). `netlists/` holds the SPICE netlist generated from each circuit.
+
+The booster is placed and wired by hand. The other three are placed and wired by `daudio circuit tidy` and nothing else.
 
 `built/booster.ops.json` is the list of operations that makes the booster from an empty project, and `built/booster.summary.txt` what `daudio circuit read` prints for it.

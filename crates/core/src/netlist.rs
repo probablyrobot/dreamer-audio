@@ -1,0 +1,1021 @@
+//! A SPICE netlist from a circuit: the same circuit gives the same text,
+//! byte for byte, so a run can be kept under its hash.
+//!
+//! The text is the circuit alone: its models, its supplies, what drives
+//! its input, what loads its output, and its components. It has no
+//! analysis and no `.end`; whoever runs it adds those.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::TAU;
+
+use crate::circuit::{
+    Circuit, Component, ControlKind, Problem, Setting, Taper, Unit, kind_named, parse_pot,
+    parse_quantity, parse_ratio, split_reference,
+};
+use crate::models::{Library, ModelKind};
+
+/// The least resistance of a potentiometer's track, at either end.
+const POT_END: f64 = 1.0;
+/// A closed and an open switch contact.
+const SWITCH_ON: f64 = 0.01;
+const SWITCH_OFF: f64 = 1e9;
+/// What holds a pin that is left unconnected on purpose.
+const OPEN_PIN: f64 = 1e9;
+/// A logarithmic potentiometer has a tenth of its resistance at half its
+/// rotation.
+const LOG_BASE: f64 = 81.0;
+/// A transformer whose value gives only its impedances: its primary
+/// inductance puts the low corner here, its windings lose this share of
+/// each impedance, and this much of the flux is shared.
+const TRANSFORMER_CORNER: f64 = 16.9;
+const PRIMARY_LOSS: f64 = 0.0265;
+const SECONDARY_LOSS: f64 = 0.05;
+const COUPLING: f64 = 0.9995;
+const HALVES_COUPLING: f64 = 0.9997;
+
+/// What a name in the netlist stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    Component(String),
+    Port(String),
+    Probe(String),
+}
+
+impl std::fmt::Display for Origin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Component(reference) => write!(f, "{reference}"),
+            Self::Port(name) => write!(f, "the port {name}"),
+            Self::Probe(name) => write!(f, "the probe {name}"),
+        }
+    }
+}
+
+/// From the netlist's names back to the circuit's. Every key is in small
+/// letters, as ngspice prints names.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NameMap {
+    /// Node to net.
+    pub nodes: BTreeMap<String, String>,
+    /// A node that is inside something, to what it is inside.
+    pub inner: BTreeMap<String, Origin>,
+    /// Element to what it is, or is part of.
+    pub elements: BTreeMap<String, Origin>,
+    /// Probe to what to read: `v(out)`, `v(pa,pb)`, `i(v_sense_idle)`.
+    pub probes: BTreeMap<String, String>,
+    /// Input port to the source that drives it.
+    pub inputs: BTreeMap<String, String>,
+    /// Output port to its node.
+    pub outputs: BTreeMap<String, String>,
+}
+
+impl NameMap {
+    /// The node of a net.
+    pub fn node_of(&self, net: &str) -> Option<&str> {
+        self.nodes
+            .iter()
+            .find(|(_, name)| name.as_str() == net)
+            .map(|(node, _)| node.as_str())
+    }
+
+    /// The net a node is, as ngspice names it: `out`, `V(out)`.
+    pub fn net_of(&self, node: &str) -> Option<&str> {
+        self.nodes.get(&bare(node)).map(String::as_str)
+    }
+
+    /// What an element or a node inside something belongs to, as ngspice
+    /// names it: `q1`, `d.x_u1a.dhi`, `x_v1a.e1`, `v(rv1_w)`.
+    pub fn origin_of(&self, name: &str) -> Option<&Origin> {
+        let name = bare(name);
+        if let Some(origin) = self.elements.get(&name).or_else(|| self.inner.get(&name)) {
+            return Some(origin);
+        }
+        // Inside a subcircuit: the first part that is one of ours.
+        name.split(['.', ':'])
+            .find_map(|part| self.elements.get(part))
+    }
+}
+
+/// A name without the `v( )` or `i( )` around it, in small letters.
+fn bare(name: &str) -> String {
+    let name = name.trim().to_ascii_lowercase();
+    match name.split_once('(') {
+        Some((_, inside)) => inside.trim_end_matches(')').trim().to_owned(),
+        None => name,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Netlist {
+    /// Lines ending in a newline; the first is the title.
+    pub text: String,
+    pub map: NameMap,
+}
+
+impl Netlist {
+    /// 32 hexadecimal digits that are the same for the same text, here
+    /// and on any other computer (FNV-1a, 128 bits). It is a name for a
+    /// cache, not a seal.
+    pub fn hash(&self) -> String {
+        let mut hash: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        for byte in self.text.bytes() {
+            hash ^= u128::from(byte);
+            hash = hash.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+        }
+        format!("{hash:032x}")
+    }
+}
+
+/// How the netlist is wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options<'a> {
+    /// What the first input's source does, as SPICE writes it after the
+    /// source's nodes.
+    pub stimulus: &'a str,
+}
+
+impl Default for Options<'_> {
+    fn default() -> Self {
+        Self {
+            stimulus: "DC 0 AC 1",
+        }
+    }
+}
+
+/// A number as SPICE reads it, to nine digits: the same on every
+/// computer, whatever its arithmetic does with the last ones.
+fn num(value: f64) -> String {
+    let written = format!("{value:.8e}");
+    match written.split_once('e') {
+        Some((digits, power)) if digits.contains('.') => {
+            let digits = digits.trim_end_matches('0').trim_end_matches('.');
+            format!("{digits}e{power}")
+        }
+        _ => written,
+    }
+}
+
+/// How far along its track a potentiometer's wiper is, from pin 1.
+fn travel(turn: f64, taper: Taper) -> f64 {
+    let log = |turn: f64| (LOG_BASE.powf(turn) - 1.0) / (LOG_BASE - 1.0);
+    match taper {
+        Taper::Linear => turn,
+        Taper::Logarithmic => log(turn),
+        Taper::ReverseLogarithmic => 1.0 - log(1.0 - turn),
+    }
+}
+
+/// Names that differ even where capitals are not told from small letters.
+#[derive(Default)]
+struct Names {
+    taken: BTreeSet<String>,
+}
+
+impl Names {
+    /// `wanted`, made of letters, digits and `_`, with a number after it
+    /// if it is taken.
+    fn give(&mut self, wanted: &str) -> String {
+        let clean: String = wanted
+            .chars()
+            .map(|c| match c {
+                c if c.is_ascii_alphanumeric() || c == '_' => c,
+                '+' => 'p',
+                '-' => 'n',
+                _ => '_',
+            })
+            .collect();
+        let mut name = clean.clone();
+        let mut count = 1;
+        while !self.taken.insert(name.to_ascii_lowercase()) {
+            count += 1;
+            name = format!("{clean}_{count}");
+        }
+        name
+    }
+}
+
+/// Nets joined by what lets a direct current through.
+struct Joined {
+    parent: Vec<usize>,
+}
+
+impl Joined {
+    fn find(&mut self, mut at: usize) -> usize {
+        while self.parent[at] != at {
+            self.parent[at] = self.parent[self.parent[at]];
+            at = self.parent[at];
+        }
+        at
+    }
+
+    fn join(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.find(a), self.find(b));
+        self.parent[a] = b;
+    }
+}
+
+struct Writer<'a> {
+    circuit: &'a Circuit,
+    library: &'a Library,
+    options: Options<'a>,
+    /// Net to node.
+    nodes: BTreeMap<&'a str, String>,
+    node_names: Names,
+    element_names: Names,
+    map: NameMap,
+    lines: Vec<String>,
+    models: BTreeSet<String>,
+    problems: Vec<Problem>,
+    /// Component to the node that stands in for its first pin, where a
+    /// probe reads the current through it.
+    sensed: BTreeMap<&'a str, String>,
+}
+
+impl<'a> Writer<'a> {
+    fn refuse(&mut self, at: impl Into<String>, message: impl Into<String>) {
+        self.problems.push(Problem {
+            at: at.into(),
+            message: message.into(),
+        });
+    }
+
+    /// An element's name: the reference itself where it starts with the
+    /// letter SPICE wants, that letter before it otherwise.
+    fn element(&mut self, letter: char, name: &str, origin: Origin) -> String {
+        let wanted = if name
+            .chars()
+            .next()
+            .is_some_and(|first| first.eq_ignore_ascii_case(&letter))
+        {
+            name.to_owned()
+        } else {
+            format!("{letter}_{name}")
+        };
+        let given = self.element_names.give(&wanted);
+        self.map.elements.insert(given.to_ascii_lowercase(), origin);
+        given
+    }
+
+    /// A node inside something.
+    fn inner(&mut self, wanted: &str, origin: Origin) -> String {
+        let given = self.node_names.give(&wanted.to_ascii_lowercase());
+        self.map.inner.insert(given.clone(), origin);
+        given
+    }
+
+    fn node(&self, net: &str) -> String {
+        self.nodes
+            .get(net)
+            .cloned()
+            .unwrap_or_else(|| "0".to_owned())
+    }
+
+    /// The node on a pin. A pin left unconnected on purpose gets a node
+    /// of its own, held by a large resistance so that it has a voltage.
+    fn pin(&mut self, component: &'a Component, pin: &str) -> String {
+        match component.pins.get(pin) {
+            Some(Some(net)) => self.node(net),
+            _ => {
+                let origin = Origin::Component(component.reference.clone());
+                let node = self.inner(&format!("nc_{}_{pin}", component.reference), origin.clone());
+                let name = self.element('R', &format!("nc_{}_{pin}", component.reference), origin);
+                self.lines
+                    .push(format!("{name} {node} 0 {}", num(OPEN_PIN)));
+                node
+            }
+        }
+    }
+
+    /// The setting of a control, by its device.
+    fn setting(&self, reference: &str) -> Option<&'a Setting> {
+        let device = split_reference(reference).map_or(reference, |(device, _)| device);
+        self.circuit
+            .controls
+            .iter()
+            .find(|control| control.reference == device)
+            .map(|control| &control.setting)
+    }
+
+    fn ports(&mut self) {
+        let circuit = self.circuit;
+        let mut first_input = true;
+        for port in &circuit.ports {
+            let origin = Origin::Port(port.name.clone());
+            let node = self.node(&port.net);
+            let ohms = |text: &Option<String>| {
+                text.as_deref()
+                    .and_then(|text| parse_quantity(text, Unit::Ohm))
+            };
+            match port.kind.as_str() {
+                "supply" => {
+                    let volts = port
+                        .voltage
+                        .as_deref()
+                        .and_then(|text| parse_quantity(text, Unit::Volt))
+                        .unwrap_or(0.0);
+                    let name = self.element('V', &format!("V_{}", port.name), origin.clone());
+                    match ohms(&port.resistance).filter(|ohms| *ohms > 0.0) {
+                        None => self
+                            .lines
+                            .push(format!("{name} {node} 0 DC {}", num(volts))),
+                        Some(ohms) => {
+                            let behind = self.inner(&format!("{}_emf", port.name), origin.clone());
+                            self.lines
+                                .push(format!("{name} {behind} 0 DC {}", num(volts)));
+                            let series = self.element('R', &format!("R_{}", port.name), origin);
+                            self.lines
+                                .push(format!("{series} {behind} {node} {}", num(ohms)));
+                        }
+                    }
+                }
+                "input" => {
+                    let Some(source) = &port.source else { continue };
+                    let stimulus = if std::mem::take(&mut first_input) {
+                        self.options.stimulus
+                    } else {
+                        "DC 0"
+                    };
+                    let name = self.element('V', &format!("V_{}", port.name), origin.clone());
+                    self.map.inputs.insert(port.name.clone(), name.clone());
+                    let resistance = ohms(&source.resistance).filter(|ohms| *ohms > 0.0);
+                    let inductance = source
+                        .inductance
+                        .as_deref()
+                        .and_then(|text| parse_quantity(text, Unit::Henry))
+                        .filter(|henries| *henries > 0.0);
+                    // The source, then what is in series with it, to the net.
+                    let mut series = Vec::new();
+                    if let Some(ohms) = resistance {
+                        series.push(('R', ohms));
+                    }
+                    if let Some(henries) = inductance.filter(|_| source.kind == "pickup") {
+                        series.push(('L', henries));
+                    }
+                    let mut from = if series.is_empty() {
+                        node.clone()
+                    } else {
+                        self.inner(&format!("{}_emf", port.name), origin.clone())
+                    };
+                    self.lines.push(format!("{name} {from} 0 {stimulus}"));
+                    let last = series.len().saturating_sub(1);
+                    for (index, (letter, value)) in series.into_iter().enumerate() {
+                        let to = if index == last {
+                            node.clone()
+                        } else {
+                            self.inner(&format!("{}_coil", port.name), origin.clone())
+                        };
+                        let part = self.element(
+                            letter,
+                            &format!("{letter}_{}", port.name),
+                            origin.clone(),
+                        );
+                        self.lines
+                            .push(format!("{part} {from} {to} {}", num(value)));
+                        from = to;
+                    }
+                    if let Some(farads) = source
+                        .capacitance
+                        .as_deref()
+                        .and_then(|text| parse_quantity(text, Unit::Farad))
+                    {
+                        let part = self.element('C', &format!("C_{}", port.name), origin);
+                        self.lines.push(format!("{part} {node} 0 {}", num(farads)));
+                    }
+                }
+                "output" => {
+                    self.map.outputs.insert(port.name.clone(), node.clone());
+                    let Some(load) = &port.load else { continue };
+                    let Some(ohms) = ohms(&load.resistance) else {
+                        continue;
+                    };
+                    if load.kind == "speaker" {
+                        // A voice coil and the cone's resonance, scaled
+                        // from an 8 ohm driver to this impedance.
+                        let scale = ohms / 8.0;
+                        let coil = self.inner(&format!("{}_coil", port.name), origin.clone());
+                        let cone = self.inner(&format!("{}_cone", port.name), origin.clone());
+                        for (letter, what, from, to, value) in [
+                            ('R', "coil", &node, &coil, 6.4 * scale),
+                            ('L', "coil", &coil, &cone, 0.6e-3 * scale),
+                            ('R', "cone", &cone, &"0".to_owned(), 40.0 * scale),
+                            ('L', "cone", &cone, &"0".to_owned(), 18e-3 * scale),
+                            ('C', "cone", &cone, &"0".to_owned(), 350e-6 / scale),
+                        ] {
+                            let part = self.element(
+                                letter,
+                                &format!("{letter}_{}_{what}", port.name),
+                                origin.clone(),
+                            );
+                            self.lines
+                                .push(format!("{part} {from} {to} {}", num(value)));
+                        }
+                    } else {
+                        let part = self.element('R', &format!("R_{}", port.name), origin.clone());
+                        self.lines.push(format!("{part} {node} 0 {}", num(ohms)));
+                        if let Some(farads) = load
+                            .capacitance
+                            .as_deref()
+                            .and_then(|text| parse_quantity(text, Unit::Farad))
+                        {
+                            let part = self.element('C', &format!("C_{}", port.name), origin);
+                            self.lines.push(format!("{part} {node} 0 {}", num(farads)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The model a component is simulated with, if the library has it and
+    /// it is of the right sort: `Ok(true)` for a subcircuit.
+    fn model(&mut self, component: &'a Component, device: &[&str], pins: usize) -> Option<bool> {
+        let reference = &component.reference;
+        let phrase = kind_named(&component.kind).map_or("a component", |kind| kind.phrase);
+        let Some(name) = component.model.as_deref() else {
+            self.refuse(
+                format!("{reference}.model"),
+                format!("{reference} has no model, and {phrase} cannot be simulated without one"),
+            );
+            return None;
+        };
+        let Some(model) = self.library.get(name) else {
+            self.refuse(
+                format!("{reference}.model"),
+                format!("the model {name} of {reference} is not in the model library"),
+            );
+            return None;
+        };
+        let fits = match &model.kind {
+            ModelKind::Device(kind) => device.contains(&kind.as_str()),
+            ModelKind::Subcircuit(has) => has.len() == pins,
+        };
+        if !fits {
+            let is = match &model.kind {
+                ModelKind::Device(kind) => format!("a .model of type {kind}"),
+                ModelKind::Subcircuit(has) => format!("a subcircuit with {} pins", has.len()),
+            };
+            let wants = if device.is_empty() {
+                format!("a subcircuit with {pins} pins")
+            } else {
+                format!(
+                    "a .model of type {}, or a subcircuit with {pins} pins",
+                    device.join(" or ")
+                )
+            };
+            self.refuse(
+                format!("{reference}.model"),
+                format!("the model {name} is {is}; {reference} is {phrase} and needs {wants}"),
+            );
+            return None;
+        }
+        self.models.insert(model.name.to_ascii_uppercase());
+        Some(matches!(model.kind, ModelKind::Subcircuit(_)))
+    }
+
+    /// An op-amp's supply pin: its own, or that of another section of the
+    /// same device.
+    fn shared_pin(&mut self, component: &'a Component, pin: &str) -> String {
+        if let Some(Some(net)) = component.pins.get(pin) {
+            return self.node(net);
+        }
+        let device = split_reference(&component.reference).map(|(device, _)| device);
+        let other = self.circuit.components.iter().find_map(|other| {
+            let same = split_reference(&other.reference).map(|(device, _)| device) == device;
+            match other.pins.get(pin) {
+                Some(Some(net)) if same && other.kind == component.kind => Some(net.as_str()),
+                _ => None,
+            }
+        });
+        match other {
+            Some(net) => self.node(net),
+            None => {
+                self.refuse(
+                    format!("{}.pins.{pin}", component.reference),
+                    format!(
+                        "no section of {} has its {pin} pin connected, so it has no supply",
+                        device.unwrap_or(&component.reference)
+                    ),
+                );
+                "0".to_owned()
+            }
+        }
+    }
+
+    fn component(&mut self, component: &'a Component) {
+        let reference = component.reference.as_str();
+        let origin = Origin::Component(reference.to_owned());
+        let Some(kind) = kind_named(&component.kind) else {
+            return;
+        };
+        let value = component.value.as_deref().unwrap_or_default();
+        // Two-pin parts with a value, and devices with a model, are one
+        // element with the pins in the kind's order.
+        let mut nodes: Vec<String> = Vec::new();
+        let listed: &[&str] = match kind.name {
+            "pentode" => &["p", "g2", "g1", "k"],
+            "opamp" => &["+", "-"],
+            _ => kind.pins,
+        };
+        for (index, pin) in listed.iter().enumerate() {
+            let node = match self.sensed.get(reference) {
+                Some(node) if index == 0 => node.clone(),
+                _ => self.pin(component, pin),
+            };
+            nodes.push(node);
+        }
+        let plain = |letter: char, unit: Unit, writer: &mut Self, nodes: &[String]| {
+            let Some(amount) = parse_quantity(value, unit) else {
+                return;
+            };
+            let name = writer.element(letter, reference, origin.clone());
+            writer
+                .lines
+                .push(format!("{name} {} {}", nodes.join(" "), num(amount)));
+        };
+        let device = |letter: char, types: &[&str], writer: &mut Self, mut nodes: Vec<String>| {
+            let Some(subcircuit) = writer.model(component, types, nodes.len()) else {
+                return;
+            };
+            let model = component.model.as_deref().unwrap_or_default();
+            let letter = if subcircuit { 'X' } else { letter };
+            if letter == 'M' {
+                // The body is on the source.
+                nodes.push(nodes[2].clone());
+            }
+            let name = writer.element(letter, reference, origin.clone());
+            writer
+                .lines
+                .push(format!("{name} {} {model}", nodes.join(" ")));
+        };
+        match kind.name {
+            "resistor" => plain('R', Unit::Ohm, self, &nodes),
+            "capacitor" | "capacitor_polarized" => plain('C', Unit::Farad, self, &nodes),
+            "inductor" => plain('L', Unit::Henry, self, &nodes),
+            "voltage_source" | "current_source" => {
+                let (letter, unit) = if kind.name == "voltage_source" {
+                    ('V', Unit::Volt)
+                } else {
+                    ('I', Unit::Ampere)
+                };
+                if let Some(amount) = parse_quantity(value, unit) {
+                    let name = self.element(letter, reference, origin);
+                    self.lines
+                        .push(format!("{name} {} DC {}", nodes.join(" "), num(amount)));
+                }
+            }
+            "potentiometer" | "trimmer" => {
+                let Some((ohms, taper)) = parse_pot(value) else {
+                    return;
+                };
+                let turn = match self.setting(reference) {
+                    Some(Setting::Rotation(turn)) => turn.clamp(0.0, 1.0),
+                    _ => 0.5,
+                };
+                let along = travel(turn, taper);
+                for (end, from, to, share) in [("lo", 0, 1, along), ("hi", 1, 2, 1.0 - along)] {
+                    let name = self.element('R', &format!("{reference}_{end}"), origin.clone());
+                    self.lines.push(format!(
+                        "{name} {} {} {}",
+                        nodes[from],
+                        nodes[to],
+                        num(share * ohms + POT_END)
+                    ));
+                }
+            }
+            "switch_spst" | "switch_spdt" => {
+                let position = match self.setting(reference) {
+                    Some(Setting::Position(position)) => position.as_str(),
+                    _ => match kind.control {
+                        Some(ControlKind::Positions(positions)) => positions[0],
+                        _ => "",
+                    },
+                };
+                let contacts: &[(&str, usize, usize, &str)] = if kind.name == "switch_spst" {
+                    &[("", 0, 1, "on")]
+                } else {
+                    &[("_1", 0, 1, "1"), ("_2", 0, 2, "2")]
+                };
+                for (suffix, from, to, closed_at) in contacts {
+                    let name = self.element('R', &format!("{reference}{suffix}"), origin.clone());
+                    let ohms = if position == *closed_at {
+                        SWITCH_ON
+                    } else {
+                        SWITCH_OFF
+                    };
+                    self.lines.push(format!(
+                        "{name} {} {} {}",
+                        nodes[*from],
+                        nodes[*to],
+                        num(ohms)
+                    ));
+                }
+            }
+            "transformer" => self.transformer(component, &nodes),
+            "diode" | "led" | "zener" => device('D', &["D"], self, nodes),
+            "npn" => device('Q', &["NPN"], self, nodes),
+            "pnp" => device('Q', &["PNP"], self, nodes),
+            "jfet_n" => device('J', &["NJF"], self, nodes),
+            "jfet_p" => device('J', &["PJF"], self, nodes),
+            "mosfet_n" => device('M', &["NMOS"], self, nodes),
+            "mosfet_p" => device('M', &["PMOS"], self, nodes),
+            "opamp" => {
+                // Non-inverting, inverting, V+, V-, output.
+                nodes.push(self.shared_pin(component, "v+"));
+                nodes.push(self.shared_pin(component, "v-"));
+                nodes.push(self.pin(component, "out"));
+                device('X', &[], self, nodes);
+            }
+            "triode" | "pentode" | "rectifier_tube" => device('X', &[], self, nodes),
+            _ => {}
+        }
+    }
+
+    /// Coupled windings with their resistance: a primary in one piece or
+    /// in halves about its centre tap, and the same of the secondary.
+    fn transformer(&mut self, component: &'a Component, nodes: &[String]) {
+        let reference = component.reference.as_str();
+        let origin = Origin::Component(reference.to_owned());
+        let Some((primary, secondary)) = component.value.as_deref().and_then(parse_ratio) else {
+            return;
+        };
+        let henries = primary / (TAU * TRANSFORMER_CORNER);
+        let tap = |pin: &str| match component.pins.get(pin) {
+            Some(Some(net)) => Some(self.node(net)),
+            _ => None,
+        };
+        let sides = [
+            (
+                "p",
+                &nodes[0],
+                &nodes[1],
+                tap("pct"),
+                henries,
+                primary * PRIMARY_LOSS,
+            ),
+            (
+                "s",
+                &nodes[2],
+                &nodes[3],
+                tap("sct"),
+                henries * secondary / primary,
+                secondary * SECONDARY_LOSS,
+            ),
+        ];
+        // Each winding: its name, and which side it is of.
+        let mut windings: Vec<(String, &str)> = Vec::new();
+        for (side, start, end, tap, henries, ohms) in sides {
+            // A half has a quarter of the whole's inductance.
+            let pieces: Vec<(String, String, String, f64, f64)> = match tap {
+                None => vec![(side.to_owned(), start.clone(), end.clone(), henries, ohms)],
+                Some(tap) => vec![
+                    (
+                        format!("{side}1"),
+                        start.clone(),
+                        tap.clone(),
+                        henries / 4.0,
+                        ohms / 2.0,
+                    ),
+                    (
+                        format!("{side}2"),
+                        tap,
+                        end.clone(),
+                        henries / 4.0,
+                        ohms / 2.0,
+                    ),
+                ],
+            };
+            for (piece, from, to, henries, ohms) in pieces {
+                let between = self.inner(&format!("{reference}_{piece}"), origin.clone());
+                let coil = self.element('L', &format!("L_{reference}_{piece}"), origin.clone());
+                let loss = self.element('R', &format!("R_{reference}_{piece}"), origin.clone());
+                self.lines
+                    .push(format!("{coil} {from} {between} {}", num(henries)));
+                self.lines
+                    .push(format!("{loss} {between} {to} {}", num(ohms)));
+                windings.push((coil, side));
+            }
+        }
+        let mut count = 0;
+        for first in 0..windings.len() {
+            for second in first + 1..windings.len() {
+                count += 1;
+                let same_side = windings[first].1 == windings[second].1;
+                let name = self.element('K', &format!("K_{reference}_{count}"), origin.clone());
+                self.lines.push(format!(
+                    "{name} {} {} {}",
+                    windings[first].0,
+                    windings[second].0,
+                    num(if same_side { HALVES_COUPLING } else { COUPLING })
+                ));
+            }
+        }
+    }
+
+    /// Refuses every group of nets that nothing holds at a voltage: a
+    /// direct current has no way from them to the ground.
+    fn floating(&mut self) {
+        let circuit = self.circuit;
+        let nets: Vec<&str> = self.nodes.keys().copied().collect();
+        let index: BTreeMap<&str, usize> = nets
+            .iter()
+            .enumerate()
+            .map(|(at, net)| (*net, at))
+            .collect();
+        let ground = nets.len();
+        let mut joined = Joined {
+            parent: (0..=ground).collect(),
+        };
+        for (net, node) in &self.nodes {
+            if node == "0" {
+                joined.join(index[net], ground);
+            }
+        }
+        for port in &circuit.ports {
+            let held = match port.kind.as_str() {
+                "supply" => true,
+                "input" => port.source.is_some(),
+                _ => port.load.is_some(),
+            };
+            if let (true, Some(at)) = (held, index.get(port.net.as_str())) {
+                joined.join(*at, ground);
+            }
+        }
+        for component in &circuit.components {
+            let at = |pin: &str| match component.pins.get(pin) {
+                Some(Some(net)) => index.get(net.as_str()).copied(),
+                _ => None,
+            };
+            // Pins a direct current passes between, and pins the model
+            // itself holds.
+            let (groups, held): (&[&[&str]], &[&str]) = match component.kind.as_str() {
+                "resistor" | "inductor" | "voltage_source" | "switch_spst" => {
+                    (&[&["1", "2", "+", "-"]], &[])
+                }
+                "potentiometer" | "trimmer" => (&[&["1", "2", "3"]], &[]),
+                "switch_spdt" => (&[&["c", "1", "2"]], &[]),
+                "transformer" => (&[&["p1", "pct", "p2"], &["s1", "sct", "s2"]], &[]),
+                "diode" | "led" | "zener" => (&[&["a", "k"]], &[]),
+                "npn" | "pnp" => (&[&["c", "b", "e"]], &[]),
+                "jfet_n" | "jfet_p" => (&[&["d", "g", "s"]], &[]),
+                "mosfet_n" | "mosfet_p" => (&[&["d", "s"]], &[]),
+                "opamp" => (&[&["+", "-"]], &["out", "v+", "v-"]),
+                "triode" => (&[&["p", "g", "k"]], &[]),
+                "pentode" => (&[&["p", "g2", "g1", "k"]], &[]),
+                "rectifier_tube" => (&[&["p1", "p2", "k"]], &[]),
+                _ => (&[], &[]),
+            };
+            for group in groups {
+                let mut there = group.iter().filter_map(|pin| at(pin));
+                if let Some(first) = there.next() {
+                    for other in there {
+                        joined.join(first, other);
+                    }
+                }
+            }
+            for pin in held {
+                if let Some(at) = at(pin) {
+                    joined.join(at, ground);
+                }
+            }
+        }
+        let held = joined.find(ground);
+        let mut islands: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+        for (at, net) in nets.iter().enumerate() {
+            let root = joined.find(at);
+            if root != held {
+                islands.entry(root).or_default().push(net);
+            }
+        }
+        let mut islands: Vec<Vec<&str>> = islands.into_values().collect();
+        islands.sort();
+        for island in islands {
+            let mut on: Vec<&str> = circuit
+                .components
+                .iter()
+                .filter(|component| {
+                    component
+                        .pins
+                        .values()
+                        .flatten()
+                        .any(|net| island.contains(&net.as_str()))
+                })
+                .map(|component| component.reference.as_str())
+                .collect();
+            on.sort_by(|a, b| crate::circuit::natural_order(a, b));
+            let (what, verb) = if island.len() == 1 {
+                (format!("the net {}", island[0]), "floats")
+            } else {
+                (format!("the nets {}", island.join(", ")), "float")
+            };
+            self.refuse(
+                format!("nets.{}", island[0]),
+                format!(
+                    "{what} {verb}: no direct current can reach the ground from there, so the \
+                     voltage is not defined. On it: {}. Give it a resistor to ground or to a \
+                     net that has one",
+                    on.join(", ")
+                ),
+            );
+        }
+    }
+}
+
+/// The netlist of a circuit, or everything that keeps it from being
+/// simulated, each with the component or net it is about.
+pub fn netlist(
+    circuit: &Circuit,
+    library: &Library,
+    options: Options<'_>,
+) -> Result<Netlist, Vec<Problem>> {
+    // What is wrong with the circuit itself comes first: a netlist of a
+    // circuit with an open pin would only say so less clearly.
+    let problems = circuit.problems();
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    let mut writer = Writer {
+        circuit,
+        library,
+        options,
+        nodes: BTreeMap::new(),
+        node_names: Names::default(),
+        element_names: Names::default(),
+        map: NameMap::default(),
+        lines: Vec::new(),
+        models: BTreeSet::new(),
+        problems: Vec::new(),
+        sensed: BTreeMap::new(),
+    };
+    // The ground is node 0; every other net keeps its name where SPICE
+    // can read it.
+    writer.node_names.give("0");
+    let ground: BTreeSet<&str> = circuit
+        .nets
+        .iter()
+        .filter(|net| net.class == "ground")
+        .map(|net| net.name.as_str())
+        .collect();
+    if ground.is_empty() {
+        // The checks let a circuit wait for its ground; a simulation
+        // cannot.
+        return Err(vec![Problem {
+            at: "nets".to_owned(),
+            message: "there is no ground net, and every voltage is measured from one; give \
+                      a net the class ground"
+                .to_owned(),
+        }]);
+    }
+    let mut nets: BTreeSet<&str> = circuit.nets.iter().map(|net| net.name.as_str()).collect();
+    nets.extend(
+        circuit
+            .components
+            .iter()
+            .flat_map(|component| component.pins.values().flatten().map(String::as_str)),
+    );
+    nets.extend(circuit.ports.iter().map(|port| port.net.as_str()));
+    for net in nets {
+        let node = if ground.contains(net) {
+            "0".to_owned()
+        } else {
+            let node = writer.node_names.give(&net.to_ascii_lowercase());
+            writer.map.nodes.insert(node.clone(), net.to_owned());
+            node
+        };
+        writer.nodes.insert(net, node);
+    }
+    writer.floating();
+
+    let title: String = if circuit.name.trim().is_empty() {
+        "circuit".to_owned()
+    } else {
+        circuit
+            .name
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    writer.lines.push("* Supplies, source and load".to_owned());
+    writer.ports();
+
+    // A probe of a current reads a source of no voltage in series with
+    // the component's first pin.
+    for probe in &circuit.probes {
+        let origin = Origin::Probe(probe.name.clone());
+        if let Some(net) = &probe.net {
+            let plus = writer.node(net);
+            let reads = match &probe.minus {
+                Some(minus) => format!("v({plus},{})", writer.node(minus)),
+                None => format!("v({plus})"),
+            };
+            writer.map.probes.insert(probe.name.clone(), reads);
+        } else if let Some(through) = &probe.through {
+            let Some(component) = circuit.components.iter().find(|c| &c.reference == through)
+            else {
+                continue;
+            };
+            let Some(first) = kind_named(&component.kind).and_then(|kind| kind.pins.first()) else {
+                continue;
+            };
+            if writer.sensed.contains_key(through.as_str()) {
+                continue;
+            }
+            let outside = writer.pin(component, first);
+            let inside = writer.inner(&format!("{through}_sense"), origin.clone());
+            let name = writer.element('V', &format!("V_sense_{}", probe.name), origin);
+            writer.lines.push(format!("{name} {outside} {inside} DC 0"));
+            writer.map.probes.insert(
+                probe.name.clone(),
+                format!("i({})", name.to_ascii_lowercase()),
+            );
+            writer.sensed.insert(component.reference.as_str(), inside);
+        }
+    }
+    // A second probe through the same component reads the first's source.
+    for probe in &circuit.probes {
+        if let (Some(through), false) =
+            (&probe.through, writer.map.probes.contains_key(&probe.name))
+        {
+            let other = circuit.probes.iter().find_map(|other| {
+                (other.through.as_ref() == Some(through))
+                    .then(|| writer.map.probes.get(&other.name).cloned())
+                    .flatten()
+            });
+            if let Some(reads) = other {
+                writer.map.probes.insert(probe.name.clone(), reads);
+            }
+        }
+    }
+
+    writer.lines.push("* Components".to_owned());
+    for component in &circuit.components {
+        writer.component(component);
+    }
+    if !writer.problems.is_empty() {
+        return Err(writer.problems);
+    }
+
+    let mut text = format!("* {title}\n");
+    let models = library.with_needs(writer.models.iter().map(String::as_str));
+    if !models.is_empty() {
+        text.push_str("* Models\n");
+        for model in models {
+            text.push_str(&model.text);
+        }
+    }
+    for line in &writer.lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    Ok(Netlist {
+        text,
+        map: writer.map,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_short_and_the_same_everywhere() {
+        for (value, written) in [
+            (4700.0, "4.7e3"),
+            (1.0, "1e0"),
+            (22e-9, "2.2e-8"),
+            (-46.0, "-4.6e1"),
+            (0.0, "0e0"),
+            (8.004_834_415_864_56, "8.00483442e0"),
+            (1.0 / 3.0, "3.33333333e-1"),
+        ] {
+            assert_eq!(num(value), written);
+        }
+    }
+
+    #[test]
+    fn a_logarithmic_track_has_a_tenth_at_half_way() {
+        for (turn, taper, along) in [
+            (0.0, Taper::Logarithmic, 0.0),
+            (0.5, Taper::Logarithmic, 0.1),
+            (1.0, Taper::Logarithmic, 1.0),
+            (0.5, Taper::ReverseLogarithmic, 0.9),
+            (0.3, Taper::Linear, 0.3),
+        ] {
+            assert!(
+                (travel(turn, taper) - along).abs() < 1e-12,
+                "{turn} {taper:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_differ_where_capitals_do_not_count() {
+        let mut names = Names::default();
+        assert_eq!(names.give("out"), "out");
+        assert_eq!(names.give("OUT"), "OUT_2");
+        assert_eq!(names.give("B+"), "Bp");
+        assert_eq!(names.give("b-"), "bn");
+        assert_eq!(names.give("a.b"), "a_b");
+        assert_eq!(names.give("a_b"), "a_b_2");
+    }
+}

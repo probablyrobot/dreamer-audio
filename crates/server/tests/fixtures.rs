@@ -68,7 +68,11 @@ fn count(circuit: &str, kind: char) -> usize {
 
 #[test]
 fn every_reference_circuit_uses_only_models_the_library_defines() {
-    let library = std::fs::read_to_string(spice().join("models/generic.lib")).unwrap();
+    let library = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../core/models/generic.lib"
+    ))
+    .unwrap();
     let defined = defined(&library);
     for name in ["overdrive.cir", "tube-amp.cir", "power-amp.cir"] {
         let circuit = std::fs::read_to_string(spice().join(name)).unwrap();
