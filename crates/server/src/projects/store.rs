@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use daudio_core::{NameError, Node, NodeKind, ProjectOp, ProjectOpResult, ProjectPath};
 
 use super::Repository;
+use crate::db::SearchSource;
 
 /// The file that makes a directory a project.
 pub const CIRCUIT_FILE: &str = "circuit.json";
@@ -371,6 +372,30 @@ impl Store {
     }
 
     /// Errors unless `path` is a project.
+    /// What the search index is built from: every project's notes and the
+    /// words of its parts.
+    pub fn search_sources(&self) -> io::Result<Vec<SearchSource>> {
+        let tree = self.tree()?;
+        Ok(tree
+            .iter()
+            .flat_map(Node::projects)
+            .map(|path| {
+                let directory = self.directory(path);
+                let notes = fs::read_to_string(directory.join("notes.md")).unwrap_or_default();
+                let parts = fs::read_to_string(directory.join(CIRCUIT_FILE))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                    .map(|circuit| part_words(&circuit))
+                    .unwrap_or_default();
+                SearchSource {
+                    path: path.clone(),
+                    notes,
+                    parts,
+                }
+            })
+            .collect())
+    }
+
     pub fn must_be_project(&self, path: &ProjectPath) -> Result<(), ProjectError> {
         match self.kind(path) {
             Some(NodeKind::Project) => Ok(()),
@@ -518,6 +543,27 @@ fn timestamp(time: SystemTime) -> String {
         rest % 3_600 / 60,
         rest % 60
     )
+}
+
+/// The text of a circuit's parts: every string in each part, such as its
+/// reference, value and part name, in the file's order. A circuit that
+/// cannot be read has none.
+fn part_words(circuit: &serde_json::Value) -> String {
+    fn collect(value: &serde_json::Value, words: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) => words.push(text.clone()),
+            serde_json::Value::Array(items) => items.iter().for_each(|item| collect(item, words)),
+            serde_json::Value::Object(fields) => {
+                fields.values().for_each(|field| collect(field, words));
+            }
+            _ => {}
+        }
+    }
+    let mut words = Vec::new();
+    if let Some(parts) = circuit.get("parts") {
+        collect(parts, &mut words);
+    }
+    words.join(" ")
 }
 
 #[cfg(test)]

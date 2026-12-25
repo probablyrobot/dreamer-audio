@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 use daudio_core::{Node, NodeKind, ProjectOp, ProjectOpResult, ProjectPath};
 use daudio_server::client::{self, Status};
+use daudio_server::db::Database;
 use daudio_server::git::Git;
 use daudio_server::projects::{Change, Committed, Initialized, Repository, Store, Versions};
 use daudio_server::runtime;
@@ -81,6 +82,21 @@ pub enum Projects {
     /// Fetch, then fast-forward or push. Stops, changing nothing, when
     /// both sides have new commits.
     Sync,
+    /// Find projects by the words of their names, notes and parts. Needs
+    /// the backend running: it keeps the index.
+    Search {
+        #[arg(required = true)]
+        words: Vec<String>,
+        /// Print the results as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the database as text. This is what `git diff` shows for
+    /// `bench.sqlite`; git runs it with a file of its own.
+    Dump {
+        /// The database file [default: the repository's bench.sqlite]
+        file: Option<PathBuf>,
+    },
     /// Select a project for every pane. Needs the backend running.
     Select {
         /// The project, or nothing with --none.
@@ -118,6 +134,8 @@ pub async fn run(command: Projects, projects: &Path) -> Result<(), Failure> {
         }
         Projects::Remote { url } => return remote(projects, url.as_deref()).await,
         Projects::Sync => return sync(projects).await,
+        Projects::Search { words, json } => return search(projects, &words.join(" "), json).await,
+        Projects::Dump { file } => return dump(projects, file),
         Projects::New {
             name,
             folder,
@@ -230,6 +248,64 @@ fn print_tree(nodes: &[Node], depth: usize, selected: Option<&ProjectPath>) {
         println!("{mark} {}{}{slash}", "  ".repeat(depth), node.name);
         print_tree(&node.children, depth + 1, selected);
     }
+}
+
+async fn search(projects: &Path, query: &str, as_json: bool) -> Result<(), Failure> {
+    let Backend::Running(info) = backend(projects).await? else {
+        return Err(
+            "the backend is not running, and it keeps the search index; start it with \
+             `daudio up`"
+                .into(),
+        );
+    };
+    let query: String = url_encoded(query);
+    let found = client::get(&info, &format!("/api/search?q={query}")).await?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&found)?);
+        return Ok(());
+    }
+    let hits = found["hits"].as_array().cloned().unwrap_or_default();
+    if hits.is_empty() {
+        println!("nothing found");
+    }
+    for hit in hits {
+        let path = hit["path"].as_str().unwrap_or_default();
+        let excerpt = hit["excerpt"]
+            .as_str()
+            .unwrap_or_default()
+            .replace('\n', " ");
+        println!("{path}\n    {excerpt}");
+    }
+    Ok(())
+}
+
+/// Percent-encodes everything but letters and digits.
+fn url_encoded(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(byte).to_string(),
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+fn dump(projects: &Path, file: Option<PathBuf>) -> Result<(), Failure> {
+    let file = match file {
+        Some(file) => file,
+        None => match Repository::open(projects)? {
+            Some(repository) => repository.database(),
+            None => {
+                return Err(format!("{} is not a projects repository", projects.display()).into());
+            }
+        },
+    };
+    // git gives an empty file for a database that was not there.
+    if std::fs::metadata(&file)?.len() == 0 {
+        return Ok(());
+    }
+    // Read only: showing a diff must not change or migrate anything.
+    print!("{}", Database::open_read_only(&file)?.dump()?);
+    Ok(())
 }
 
 fn versions(projects: &Path) -> Result<Versions, Failure> {
@@ -391,7 +467,7 @@ fn init(directory: Option<PathBuf>) -> Result<(), Failure> {
             }
         }
         Initialized::AlreadyThere(repository) => println!(
-            "{} is a projects repository already; nothing was changed",
+            "{} is a projects repository already; nothing in it was changed",
             repository.root().display()
         ),
     }

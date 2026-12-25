@@ -538,12 +538,14 @@ async fn the_versions_status_is_served_and_a_refresh_is_announced() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|group| group["project"].as_str().unwrap())
+        .map(|group| group["project"].as_str().unwrap_or("-"))
         .collect();
-    assert_eq!(changed, ["amp", "pedals/fuzz"]);
-    assert_eq!(status["changes"][0]["change"], "added");
+    // The database the backend made on starting is outside the projects.
+    assert_eq!(changed, ["-", "amp", "pedals/fuzz"]);
+    assert_eq!(status["changes"][0]["files"][0]["path"], "bench.sqlite");
+    assert_eq!(status["changes"][1]["change"], "added");
     assert_eq!(
-        status["changes"][0]["files"][1],
+        status["changes"][1]["files"][1],
         json!({ "path": "projects/amp/circuit.json", "change": "added" })
     );
 

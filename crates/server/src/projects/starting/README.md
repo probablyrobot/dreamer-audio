@@ -14,7 +14,7 @@ Open the workbench with `daudio up`.
 | `projects/…/<project>/analysis.json` | Which analyses to run, and their settings. |
 | `projects/…/<project>/audio/` | Input clips to play through the circuit. |
 | `projects/…/<project>/refs/` | Datasheets, models and schematics fetched for the project. |
-| `bench.sqlite` | The parts catalogue, references and where they came from, the search index, and the measurement history. `git diff` shows it as text. |
+| `bench.sqlite` | The parts catalogue, references and where they came from, the search index, and the measurement history. `git diff` shows it as text, once `daudio projects init` has been run in a clone. |
 | `.cache/` | Rendered audio and waveforms. Not versioned: it is made again when needed. |
 | `.trash/` | Deleted projects, each with the time it was deleted. Not versioned. Nothing empties it but you. |
 | `daudio.toml` | Marks this directory as a projects repository. |
@@ -22,3 +22,7 @@ Open the workbench with `daudio up`.
 ## Versions
 
 This is an ordinary git repository. Nothing is committed or pushed unless you ask: `daudio projects commit` and `daudio projects sync`, or git itself.
+
+## The database on two machines
+
+`bench.sqlite` is one binary file. If it changed on two machines between syncs, `daudio projects sync` stops and changes nothing, and git cannot merge the two. Pick one side's file (`git checkout --ours bench.sqlite` or `--theirs` during the merge or rebase), finish with git, and sync again. The search index in it is rebuilt from the project files the next time the workbench starts, so nothing of it is lost by picking a side. Syncing before you start on another machine avoids this.

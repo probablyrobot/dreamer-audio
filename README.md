@@ -43,6 +43,8 @@ daudio projects sync
 
 The projects repository is an ordinary git repository, and these are the commands for it. `status` shows what changed since the last commit, by project. `commit` takes one project (or folder) with the database, or everything; without `-m` its message is written from what changed. `sync` fetches, then fast-forwards or pushes; when both sides have new commits it stops, changes nothing, and says what to do. Nothing is committed or pushed unless you run these.
 
+`bench.sqlite` in the repository is the one database: so far the search index over project names, notes and parts (`daudio projects search WORDS`). It is versioned with the projects, and `git diff` shows it as text, through `daudio projects dump`. An unchanged library leaves the file unchanged, byte for byte.
+
 ```sh
 daudio up
 ```

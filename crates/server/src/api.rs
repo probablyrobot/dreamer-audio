@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -25,6 +25,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/projects", get(projects))
         .route("/api/projects/op", post(project_op))
         .route("/api/project/select", post(select_project))
+        .route("/api/search", get(search))
         .route("/api/versions", get(versions))
         .route("/api/versions/refresh", post(versions_refresh))
         .route("/api/shutdown", post(shutdown))
@@ -124,6 +125,32 @@ async fn select_project(
     }
     shared.select(body.project.clone());
     Ok(Json(json!({ "project": body.project })))
+}
+
+#[derive(Deserialize)]
+struct Search {
+    #[serde(default)]
+    q: String,
+}
+
+/// Projects whose name, notes or parts have every word of `q`, best first.
+async fn search(
+    State(shared): State<Arc<Shared>>,
+    Query(search): Query<Search>,
+) -> Result<Json<Value>, Response> {
+    let hits = shared
+        .database
+        .lock()
+        .expect("database lock")
+        .search(&search.q, 50)
+        .map_err(|error| {
+            refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "database",
+                &error.to_string(),
+            )
+        })?;
+    Ok(Json(json!({ "hits": hits })))
 }
 
 /// The branch, the remote and how far apart they are, and what changed

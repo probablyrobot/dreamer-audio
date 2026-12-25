@@ -58,7 +58,7 @@ fn init_with_no_directory_makes_the_default_one() {
 
     let again = home.daudio(&["projects", "init"]);
     assert!(again.status.success());
-    assert!(text(&again.stdout).contains("nothing was changed"));
+    assert!(text(&again.stdout).contains("nothing in it was changed"));
 }
 
 #[test]
@@ -367,4 +367,128 @@ fn status_commit_remote_and_sync_from_the_command_line() {
         serde_json::json!({ "ahead": 0, "behind": 0 })
     );
     assert_eq!(status["changes"], serde_json::json!([]));
+}
+
+impl Home {
+    /// Runs git in the default projects repository, with `daudio` on its
+    /// path as it is for a user who installed it.
+    fn git(&self, arguments: &[&str]) -> String {
+        let bin = std::path::Path::new(env!("CARGO_BIN_EXE_daudio"))
+            .parent()
+            .unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(bin.to_owned())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let output = Command::new("git")
+            .args(arguments)
+            .current_dir(self.path("Devel/dreamer-audio-projects"))
+            .env("PATH", path)
+            .env("HOME", self.dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    }
+
+    /// Runs `work` with the backend serving the default repository.
+    fn while_serving(&self, work: impl FnOnce()) {
+        let mut serve = self
+            .command()
+            .arg("serve")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let ready = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.daudio(&["status"]).status.success()
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        self.daudio(&["stop"]);
+        serve.wait().unwrap();
+        assert!(ready, "the backend did not start");
+        result.unwrap();
+    }
+}
+
+#[test]
+fn git_diff_shows_the_database_as_text() {
+    let home = Home::new();
+    home.projects(&["init"]).unwrap();
+    assert_eq!(
+        home.git(&["config", "--local", "diff.daudio-sqlite.textconv"])
+            .trim(),
+        "daudio projects dump"
+    );
+    assert!(
+        home.git(&["check-attr", "diff", "bench.sqlite"])
+            .contains("diff: daudio-sqlite")
+    );
+
+    home.projects(&["new", "fuzz", "--folder", "pedals"])
+        .unwrap();
+    home.while_serving(|| {
+        let found = home.projects(&["search", "fuz"]).unwrap();
+        assert!(found.starts_with("pedals/fuzz\n"), "{found}");
+        assert_eq!(
+            home.projects(&["search", "nothing", "here"]).unwrap(),
+            "nothing found"
+        );
+    });
+    let root = home.path("Devel/dreamer-audio-projects");
+    assert!(root.join("bench.sqlite").is_file());
+    assert!(!root.join("bench.sqlite-journal").exists());
+    home.projects(&["commit"]).unwrap();
+    assert_eq!(home.git(&["status", "--porcelain"]), "");
+
+    // A second run changes nothing, so git sees nothing.
+    home.while_serving(|| {});
+    assert_eq!(home.git(&["status", "--porcelain"]), "");
+
+    // A changed row is shown as a changed line of text.
+    home.while_serving(|| {
+        home.projects(&["rename", "pedals/fuzz", "octave"]).unwrap();
+    });
+    let diff = home.git(&["diff", "--", "bench.sqlite"]);
+    assert!(!diff.contains("Binary files"), "{diff}");
+    assert!(
+        diff.contains("\n-INSERT INTO \"search\" VALUES('pedals/fuzz', 'fuzz', "),
+        "{diff}"
+    );
+    assert!(
+        diff.contains("\n+INSERT INTO \"search\" VALUES('pedals/octave', 'octave', "),
+        "{diff}"
+    );
+
+    // The dump is also there to read, and reading changes nothing.
+    let before = fs::read(root.join("bench.sqlite")).unwrap();
+    let dump = home.projects(&["dump"]).unwrap();
+    assert!(
+        dump.starts_with("-- dreamer-audio database, schema 1"),
+        "{dump}"
+    );
+    assert_eq!(fs::read(root.join("bench.sqlite")).unwrap(), before);
+    assert!(
+        home.projects(&["search", "x"])
+            .unwrap_err()
+            .contains("is not running")
+    );
+}
+
+#[test]
+fn init_on_a_clone_sets_the_diff_for_it() {
+    let home = Home::new();
+    home.projects(&["init"]).unwrap();
+    home.git(&["clone", "--quiet", ".", "../clone"]);
+    let clone = home.path("Devel/clone");
+    let out = home.projects(&["init", clone.to_str().unwrap()]).unwrap();
+    assert!(out.contains("is a projects repository already"), "{out}");
+    let config = fs::read_to_string(clone.join(".git/config")).unwrap();
+    assert!(
+        config.contains("textconv = daudio projects dump"),
+        "{config}"
+    );
 }
