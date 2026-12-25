@@ -9,13 +9,14 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
-use daudio_core::circuit::Circuit;
+use daudio_core::circuit::{Circuit, CircuitOp};
 use daudio_core::scene::{self, Scene};
 use daudio_core::{Event, ProjectOp, ProjectOpResult, ProjectPath};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::circuits::{self, EditError};
 use crate::guard::{self, refuse};
 use crate::projects::{self, ProjectError};
 use crate::{Shared, wait_for_stop};
@@ -29,6 +30,10 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/project/select", post(select_project))
         .route("/api/circuit", get(circuit))
         .route("/api/circuit/show", post(show))
+        .route("/api/circuit/edit", post(edit_circuit))
+        .route("/api/circuit/undo", post(undo_circuit))
+        .route("/api/circuit/redo", post(redo_circuit))
+        .route("/api/circuit/summary", get(circuit_summary))
         .route("/api/search", get(search))
         .route("/api/symbols", get(symbols))
         .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
@@ -225,6 +230,130 @@ async fn show(
     };
     shared.emit(Event::Show { key: key.clone() });
     Ok(Json(json!({ "project": project, "key": key })))
+}
+
+/// The project a request means, which must be one, and its circuit file.
+fn circuit_file(
+    shared: &Shared,
+    project: Option<ProjectPath>,
+) -> Result<(ProjectPath, std::path::PathBuf), Response> {
+    let Some(project) = project.or_else(|| shared.selected()) else {
+        return Err(refuse(
+            StatusCode::NOT_FOUND,
+            "no_project",
+            "no project is selected",
+        ));
+    };
+    shared
+        .store
+        .must_be_project(&project)
+        .map_err(|error| project_error(&error))?;
+    let file = shared
+        .store
+        .directory(&project)
+        .join(projects::CIRCUIT_FILE);
+    Ok((project, file))
+}
+
+fn edit_error(error: &EditError) -> Response {
+    let status = match error {
+        EditError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        EditError::Unreadable(_) | EditError::History(_) => StatusCode::CONFLICT,
+        EditError::Refused(_) | EditError::Problems(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    refuse(status, error.code(), &error.to_string())
+}
+
+fn edited(project: &ProjectPath, edited: &circuits::Edited) -> Json<Value> {
+    Json(json!({
+        "project": project,
+        "changes": edited.changes,
+        "problems": edited.problems,
+        "changed": edited.before != edited.after,
+    }))
+}
+
+#[derive(Deserialize)]
+struct Edit {
+    #[serde(default)]
+    project: Option<ProjectPath>,
+    ops: Vec<CircuitOp>,
+    /// Refuse a change that adds a problem.
+    #[serde(default)]
+    strict: bool,
+}
+
+/// Changes a project's circuit: see `CircuitOp`. All of the operations or
+/// none; the answer says what each did and what the checks now find.
+async fn edit_circuit(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<Edit>,
+) -> Result<Json<Value>, Response> {
+    let (project, file) = circuit_file(&shared, body.project)?;
+    // One change at a time: the lock is held from the read to the write.
+    let mut history = shared.history.lock().expect("history lock");
+    let made = circuits::edit(&file, &body.ops, body.strict).map_err(|error| edit_error(&error))?;
+    history.made(&project, &made);
+    Ok(edited(&project, &made))
+}
+
+#[derive(Deserialize)]
+struct Step {
+    #[serde(default)]
+    project: Option<ProjectPath>,
+}
+
+fn step(shared: &Shared, body: Step, again: bool) -> Result<Json<Value>, Response> {
+    let (project, file) = circuit_file(shared, body.project)?;
+    let made = shared
+        .history
+        .lock()
+        .expect("history lock")
+        .step(&project, &file, again)
+        .map_err(|error| edit_error(&error))?;
+    Ok(edited(&project, &made))
+}
+
+/// Takes back the last change made to a project's circuit through here.
+async fn undo_circuit(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<Step>,
+) -> Result<Json<Value>, Response> {
+    step(&shared, body, false)
+}
+
+async fn redo_circuit(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<Step>,
+) -> Result<Json<Value>, Response> {
+    step(&shared, body, true)
+}
+
+#[derive(Deserialize)]
+struct Summary {
+    project: Option<ProjectPath>,
+    /// A component or a net, for that in full.
+    item: Option<String>,
+}
+
+/// A project's circuit as text: the whole briefly, or one item in full.
+async fn circuit_summary(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<Summary>,
+) -> Result<Json<Value>, Response> {
+    let (project, file) = circuit_file(&shared, of.project)?;
+    let (_, circuit) = circuits::read(&file).map_err(|error| edit_error(&error))?;
+    let text = match &of.item {
+        None => circuit.summary(),
+        Some(item) => circuit.detail(item).ok_or_else(|| {
+            refuse(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                &format!("there is no component or net `{item}` in `{project}`"),
+            )
+        })?,
+    };
+    Ok(Json(json!({ "project": project, "text": text })))
 }
 
 /// The symbol library, with the sizes everything is drawn at.

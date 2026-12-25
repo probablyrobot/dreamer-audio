@@ -6,6 +6,7 @@
 
 mod api;
 mod assets;
+pub mod circuits;
 pub mod client;
 pub mod db;
 pub mod git;
@@ -105,6 +106,8 @@ pub(crate) struct Shared {
     pub web: WebSource,
     pub events: broadcast::Sender<Event>,
     pub selected: Mutex<Option<ProjectPath>>,
+    /// What can be undone in each project's circuit, until the backend stops.
+    pub history: Mutex<circuits::History>,
     pub stop: watch::Sender<bool>,
     /// How many WebSocket connections are open.
     pub connections: AtomicUsize,
@@ -232,6 +235,7 @@ impl Server {
             web: config.web,
             events,
             selected: Mutex::new(None),
+            history: Mutex::new(circuits::History::default()),
             stop,
             connections: AtomicUsize::new(0),
         });

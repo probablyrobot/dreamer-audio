@@ -170,12 +170,12 @@ pub async fn run(command: Projects, projects: &Path) -> Result<(), Failure> {
 }
 
 /// The backend for this projects repository, if one is running.
-enum Backend {
+pub(crate) enum Backend {
     Running(daudio_core::ServerInfo),
     None(Store),
 }
 
-async fn backend(projects: &Path) -> Result<Backend, Failure> {
+pub(crate) async fn backend(projects: &Path) -> Result<Backend, Failure> {
     match client::status(&runtime::default_runtime_dir()?, projects).await? {
         Status::Running(info) => Ok(Backend::Running(info)),
         Status::NotAnswering(info) => Err(format!(
@@ -207,7 +207,7 @@ async fn apply(projects: &Path, op: &ProjectOp) -> Result<ProjectOpResult, Failu
 }
 
 /// The backend's message, without the HTTP status the client adds.
-fn without_status(error: std::io::Error) -> Failure {
+pub(crate) fn without_status(error: std::io::Error) -> Failure {
     let text = error.to_string();
     match text.rfind(" (") {
         Some(at) if text.ends_with(')') => text[..at].to_owned().into(),
@@ -280,7 +280,7 @@ async fn search(projects: &Path, query: &str, as_json: bool) -> Result<(), Failu
 }
 
 /// Percent-encodes everything but letters and digits.
-fn url_encoded(text: &str) -> String {
+pub(crate) fn url_encoded(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(byte).to_string(),

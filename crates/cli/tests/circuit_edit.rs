@@ -1,0 +1,349 @@
+//! `daudio circuit` changing a project's circuit, in a temporary home:
+//! through a backend the test starts, and on disk with none running.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use tempfile::TempDir;
+
+struct Home {
+    dir: TempDir,
+}
+
+impl Home {
+    fn new() -> Self {
+        let home = Self {
+            dir: TempDir::new().unwrap(),
+        };
+        home.run(&["projects", "init"]).unwrap();
+        home.run(&["projects", "new", "booster"]).unwrap();
+        home
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_daudio"));
+        command
+            .env("HOME", self.dir.path())
+            .env("DAUDIO_CONFIG_DIR", self.dir.path().join("config"))
+            .env("DAUDIO_RUNTIME_DIR", self.dir.path().join("run"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("DAUDIO_PROJECTS")
+            .env_remove("XDG_CONFIG_HOME");
+        command
+    }
+
+    /// What a command printed, or what it said when it failed.
+    fn run(&self, arguments: &[&str]) -> Result<String, String> {
+        let output = self.command().args(arguments).output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+        if output.status.success() {
+            Ok(text(&output.stdout))
+        } else {
+            Err(text(&output.stderr))
+        }
+    }
+
+    /// `daudio circuit WORDS`, the words split at spaces.
+    fn circuit(&self, words: &str) -> Result<String, String> {
+        let mut arguments = vec!["circuit"];
+        arguments.extend(words.split(' '));
+        self.run(&arguments)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.dir
+            .path()
+            .join("Devel/dreamer-audio-projects/projects/booster/circuit.json")
+    }
+
+    /// Runs `check` with a backend running, and stops it whatever happens.
+    fn with_backend(&self, check: impl FnOnce()) {
+        let mut serve = self
+            .command()
+            .arg("serve")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let ready = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.run(&["status"]).is_ok()
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert!(ready, "the backend did not start");
+            check();
+        }));
+        let _ = self.run(&["stop"]);
+        serve.wait().unwrap();
+        result.unwrap();
+    }
+}
+
+fn fixture(name: &str) -> String {
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/circuits/");
+    fs::read_to_string(format!("{directory}{name}")).unwrap()
+}
+
+/// The booster, one command a line: nothing but `daudio circuit`.
+const BOOSTER: &str = "\
+add-stage gain Gain_stage
+add-stage out Volume
+add C1 capacitor 100n 1=in 2=b --stage gain --at 12,20
+add C2 capacitor 100n 1=c 2=o --stage gain --at 26,17
+add C3 capacitor 1n 1=sw 2=out --stage out --at 41,17 --rot 270
+add Q1 npn c=c b=b e=gnd --model QN_SMALL --part 2N5088 --stage gain --at 20,20
+add R1 resistor 2.2M --stage gain
+connect vcc R1.1
+connect b R1.2
+move R1 16,14
+rotate R1 270
+add R2 resistor 10k 1=vcc 2=c --stage gain --at 21,14 --rot 270
+add RV1 potentiometer 100k_log 1=gnd 2=out 3=o --stage out --at 34,20 --rot 270 --mirror
+add SW1 switch_spst 1=o 2=sw --stage out --at 37,14
+net-class vcc supply
+wire b 15,20,16,20 16,20,18,20 16,17,16,20
+wire c 21,17,21,18 21,17,23,17
+flag gnd 21,22
+flag gnd 34,23
+wire in 6,20,9,20
+wire o 29,17,34,17 34,17,34,14 34,14,35,14
+wire out 36,20,41,20 41,20,45,20
+wire sw 39,14,41,14
+wire vcc 16,11,21,11 16,8,16,11
+control RV1 0.7 --name Volume
+control SW1 off --name Bright
+add-port in input in --source pickup --resistance 6k --inductance 2.5 --capacitance 500p --at 6,20
+add-port out output out --load resistive --resistance 1M --at 45,20
+add-port 9V supply vcc --voltage 9 --at 16,8
+add-probe out --net out --at 38,20
+add-probe ic --through R2";
+
+/// Builds the booster in the selected project with commands only. Words
+/// with a space in them are written with `_` above.
+fn build(home: &Home, project: &[&str]) {
+    let described = home.run(
+        &[
+            &["circuit", "describe", "--name", "Booster", "--description"][..],
+            &["One transistor, a volume control and a bright switch."],
+            project,
+        ]
+        .concat(),
+    );
+    assert_eq!(described.unwrap(), "described the circuit");
+    for line in BOOSTER.lines() {
+        let mut arguments = vec!["circuit"];
+        let spaced: Vec<String> = line.split(' ').map(|word| word.replace('_', " ")).collect();
+        // `switch_spst` and `add-stage` keep their own spelling.
+        let words: Vec<&str> = line
+            .split(' ')
+            .zip(&spaced)
+            .map(|(word, spaced)| {
+                if word == "Gain_stage" || word == "100k_log" {
+                    spaced.as_str()
+                } else {
+                    word
+                }
+            })
+            .collect();
+        arguments.extend(words);
+        arguments.extend(project);
+        home.run(&arguments)
+            .unwrap_or_else(|error| panic!("{line}: {error}"));
+    }
+}
+
+#[test]
+fn the_booster_is_built_with_commands_only_through_the_backend() {
+    let home = Home::new();
+    home.with_backend(|| {
+        home.run(&["projects", "select", "booster"]).unwrap();
+        build(&home, &[]);
+        assert_eq!(
+            fs::read_to_string(home.file()).unwrap(),
+            fixture("booster.json")
+        );
+
+        // Reading it back: the whole, a component, a net.
+        assert_eq!(
+            home.circuit("read").unwrap() + "\n",
+            fixture("built/booster.summary.txt")
+        );
+        assert!(
+            home.circuit("read Q1")
+                .unwrap()
+                .starts_with("Q1 is an NPN transistor\n  model: QN_SMALL")
+        );
+        assert_eq!(
+            home.circuit("read vcc").unwrap(),
+            "vcc is a supply net\n  on it: R1.1 R2.1 port 9V\n  wires: 16,11,21,11 16,8,16,11"
+        );
+        assert_eq!(
+            home.circuit("read Q9").unwrap_err(),
+            "daudio: there is no component or net `Q9` in `booster`"
+        );
+
+        // A change says what it did; undo and redo take it back and make
+        // it again, and the file is the fixture once more.
+        assert_eq!(
+            home.circuit("set R2 value 22k").unwrap(),
+            "R2: value is 22k"
+        );
+        assert_eq!(
+            home.circuit("remove RV1").unwrap().lines().next().unwrap(),
+            "removed RV1, and its control"
+        );
+        assert_ne!(
+            fs::read_to_string(home.file()).unwrap(),
+            fixture("booster.json")
+        );
+        assert_eq!(
+            home.circuit("undo").unwrap(),
+            "took back:\nremoved RV1, and its control"
+        );
+        assert_eq!(
+            home.circuit("undo").unwrap(),
+            "took back:\nR2: value is 22k"
+        );
+        assert_eq!(
+            fs::read_to_string(home.file()).unwrap(),
+            fixture("booster.json")
+        );
+        assert_eq!(
+            home.circuit("redo").unwrap(),
+            "made again:\nR2: value is 22k"
+        );
+        assert!(
+            fs::read_to_string(home.file())
+                .unwrap()
+                .contains("\"value\": \"22k\"")
+        );
+        assert_eq!(
+            home.circuit("undo").unwrap(),
+            "took back:\nR2: value is 22k"
+        );
+        // A new change ends what could be made again.
+        home.circuit("set R2 part MF25").unwrap();
+        assert_eq!(
+            home.circuit("redo").unwrap_err(),
+            "daudio: there is nothing to redo"
+        );
+        home.circuit("undo").unwrap();
+
+        // A refusal names the operation and changes nothing.
+        assert_eq!(
+            home.circuit("connect x Q1.d").unwrap_err(),
+            "daudio: an NPN transistor has no pin \"d\"; its pins are c, b, e; nothing was changed"
+        );
+        // Several as one: the second cannot be made, so neither is.
+        let batch = home.dir.path().join("batch.json");
+        fs::write(
+            &batch,
+            r#"[{"op":"set","ref":"R1","field":"value","value":"1M"},{"op":"remove","ref":"R9"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            home.run(&["circuit", "apply", batch.to_str().unwrap()])
+                .unwrap_err(),
+            "daudio: change 2 of 2 (remove): there is no component R9; nothing was changed"
+        );
+        // A change that leaves a problem is made and says so; strictly, it
+        // is refused.
+        let strict = home.circuit("set R1 value big --strict").unwrap_err();
+        assert!(
+            strict.starts_with(
+                "daudio: the change would leave the circuit with a new problem: R1.value: "
+            ),
+            "{strict}"
+        );
+        assert!(strict.ends_with("; nothing was changed"));
+        assert_eq!(
+            fs::read_to_string(home.file()).unwrap(),
+            fixture("booster.json")
+        );
+        let loose = home.circuit("set R1 value big").unwrap();
+        assert!(
+            loose.starts_with("R1: value is big\nproblem: R1.value: "),
+            "{loose}"
+        );
+        home.circuit("undo").unwrap();
+
+        // Something else writes the file: undo will not throw that away.
+        home.circuit("set R2 value 22k").unwrap();
+        let by_hand = fs::read_to_string(home.file())
+            .unwrap()
+            .replace("2.2M", "1M");
+        fs::write(home.file(), by_hand).unwrap();
+        let refused = home.circuit("undo").unwrap_err();
+        assert!(
+            refused.contains("was changed by something else since"),
+            "{refused}"
+        );
+        assert!(
+            fs::read_to_string(home.file())
+                .unwrap()
+                .contains("\"value\": \"1M\"")
+        );
+    });
+}
+
+#[test]
+fn the_same_commands_work_on_disk_when_no_backend_runs() {
+    let home = Home::new();
+    let project = ["--project", "booster"];
+    build(&home, &project);
+    assert_eq!(
+        fs::read_to_string(home.file()).unwrap(),
+        fixture("booster.json")
+    );
+    // Nothing is left beside the file by the way it is written.
+    let beside: Vec<String> = fs::read_dir(home.file().parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert_eq!(beside, Vec::<String>::new());
+
+    assert_eq!(
+        home.circuit("read RV1 --project booster")
+            .unwrap()
+            .lines()
+            .next(),
+        Some("RV1 is a potentiometer")
+    );
+    assert_eq!(
+        home.circuit("set R1 value 1M").unwrap_err(),
+        "daudio: no backend is running to say which project is selected; name one with --project"
+    );
+    let undo = home.circuit("undo --project booster").unwrap_err();
+    assert!(
+        undo.starts_with("daudio: undo needs the running backend"),
+        "{undo}"
+    );
+    assert!(
+        home.circuit("kinds")
+            .unwrap()
+            .contains("npn              c b e")
+    );
+
+    // Standard input is a batch too.
+    use std::io::Write as _;
+    let mut apply = home
+        .command()
+        .args(["circuit", "apply", "--project", "booster", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    apply
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"[{"op":"rename_net","from":"o","to":"wiper"},{"op":"mirror","ref":"Q1","mirror":true}]"#)
+        .unwrap();
+    let output = apply.wait_with_output().unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["changes"][0], "renamed the net o to wiper");
+    assert_eq!(answer["changed"], true);
+    assert_eq!(answer["problems"], serde_json::json!([]));
+}

@@ -1,0 +1,37 @@
+Booster: One transistor, a volume control and a bright switch.
+8 components, 8 nets, 2 controls, 3 ports, 2 probes
+
+Stage gain: Gain stage
+  C1 capacitor 100n  1=in 2=b
+  C2 capacitor 100n  1=c 2=o
+  Q1 npn QN_SMALL 2N5088  c=c b=b e=gnd
+  R1 resistor 2.2M  1=vcc 2=b
+  R2 resistor 10k  1=vcc 2=c
+
+Stage out: Volume
+  C3 capacitor 1n  1=sw 2=out
+  RV1 potentiometer 100k log  1=gnd 2=out 3=o
+  SW1 switch_spst  1=o 2=sw
+
+Nets
+  b: C1.2 Q1.b R1.2
+  c: C2.1 Q1.c R2.2
+  gnd (ground): Q1.e RV1.1
+  in: C1.1 port in
+  o: C2.2 RV1.3 SW1.1
+  out: C3.2 RV1.2 port out
+  sw: C3.1 SW1.2
+  vcc (supply): R1.1 R2.1 port 9V
+
+Controls
+  RV1 Volume: 0.7
+  SW1 Bright: off
+
+Ports
+  in input on in, source pickup R=6k L=2.5 C=500p
+  out output on out, load resistive R=1M
+  9V supply on vcc, 9 V
+
+Probes
+  out: on out
+  ic: through R2
