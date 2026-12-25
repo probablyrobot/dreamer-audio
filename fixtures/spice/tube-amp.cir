@@ -1,0 +1,124 @@
+* Tube guitar amplifier: a 50 W head in the style of the Marshall JTM45 / 1987.
+* Two input triodes (bright and normal channels) mixed into a gain stage and
+* cathode follower, treble-middle-bass tone stack, long-tailed-pair phase
+* inverter, push-pull EL34 pair, output transformer into a loudspeaker load,
+* negative feedback with a presence control, and the supply's filter chain.
+* Nodes: in (driven by the test bench), spk (loudspeaker terminal).
+* See README.md for sources.
+
+.param vol1=0.6 vol2=0.3 treble=0.6 bass=0.5 middle=0.5 presence=0.5 vbias=-46
+
+* --- Supply ---------------------------------------------------------------
+* The rectified secondary as a DC source behind its resistance, so the rails
+* sag under load without a mains-frequency source in every run.
+VB raw 0 DC 470
+RSAG raw bp 75
+CF1 bp f1e 50u
+RF1 f1e 0 0.8
+LCH bp lch 5
+RCH lch sc 110
+CF2 sc f2e 50u
+RF2 f2e 0 0.8
+RD1 sc pi 10k
+CF3 pi 0 32u
+RD2 pi pre 10k
+CF4 pre 0 32u
+RBL1 bp 0 220k
+VBIAS braw 0 DC {vbias}
+RBS1 braw bias 15k
+CBS1 bias 0 22u
+RBS2 bias 0 220k
+
+* --- Channel inputs -------------------------------------------------------
+RJ1 in 0 1Meg
+RG1 in g1a 68k
+XV1A p1a g1a k1a TRIODE_12AX7
+RP1A pre p1a 100k
+RK1A k1a 0 2.7k
+CK1A k1a 0 680n
+CC1A p1a v1a 22n
+RV1AT v1a w1a {(1-vol1)*1Meg+1}
+RV1AB w1a 0 {vol1*1Meg+1}
+CBR1 v1a w1a 500p
+
+RG2 in g1b 68k
+XV1B p1b g1b k1b TRIODE_12AX7
+RP1B pre p1b 100k
+RK1B k1b 0 820
+CK1B k1b 0 330u
+CC1B p1b v1b 22n
+RV1BT v1b w1b {(1-vol2)*1Meg+1}
+RV1BB w1b 0 {vol2*1Meg+1}
+
+* --- Mixer, second gain stage, cathode follower ---------------------------
+RMX1 w1a g2a 470k
+CMX1 w1a g2a 470p
+RMX2 w1b g2a 470k
+XV2A p2a g2a k2a TRIODE_12AX7
+RP2A pre p2a 100k
+RK2A k2a 0 820
+XV2B pre p2a k2b TRIODE_12AX7
+RK2B k2b 0 100k
+
+* --- Tone stack -----------------------------------------------------------
+CT1 k2b ts1 470p
+RSL k2b ts2 33k
+CT2 ts2 ts3 22n
+CT3 ts2 ts4 22n
+RTRA ts1 tsw {(1-treble)*250k+1}
+RTRB tsw ts3 {treble*250k+1}
+RBAS ts3 ts4 {bass*1Meg+1}
+RMID ts4 0 {middle*25k+1}
+
+* --- Phase inverter -------------------------------------------------------
+CPI1 tsw g3a 22n
+RGL3A g3a tj 1Meg
+XV3A p3a g3a k3 TRIODE_12AX7
+XV3B p3b g3b k3 TRIODE_12AX7
+RGL3B g3b tj 1Meg
+CPI2 g3b nfb 100n
+RK3 k3 tj 470
+RTAIL tj nfb 10k
+RP3A pi p3a 82k
+RP3B pi p3b 100k
+CPI3 p3a p3b 47p
+* Feedback from the loudspeaker terminal, and presence
+RNFB spk nfb 27k
+RPRA nfb pr1 {(1-presence)*5k+1}
+RPRB pr1 0 {presence*5k+1}
+CPR pr1 0 100n
+RNF2 nfb 0 5k
+
+* --- Output stage ---------------------------------------------------------
+CO1 p3a go1 22n
+CO2 p3b go2 22n
+RGL1 go1 bias 220k
+RGL2 go2 bias 220k
+RGS1 go1 g4 5.6k
+RGS2 go2 g5 5.6k
+XV4 pa s4 g4 k4 PENTODE_EL34
+XV5 pb s5 g5 k5 PENTODE_EL34
+RSC1 sc s4 1k
+RSC2 sc s5 1k
+RK4 k4 0 1
+RK5 k5 0 1
+
+* --- Output transformer: 3.4 kohm plate to plate into 8 ohm ---------------
+LP1 pa ota 8
+RP1 ota bp 45
+LP2 otb pb 8
+RP2 bp otb 45
+LS1 sec 0 75.3m
+RS1 sec spk 0.4
+KOT1 LP1 LP2 0.9997
+KOT2 LP1 LS1 0.9995
+KOT3 LP2 LS1 0.9995
+CPP pa pb 470p
+RSN pa pb 150k
+
+* --- Loudspeaker: voice coil and its fundamental resonance ----------------
+RVC spk vc1 6.4
+LVC vc1 vc2 0.6m
+RRES vc2 0 40
+LRES vc2 0 18m
+CRES vc2 0 350u
