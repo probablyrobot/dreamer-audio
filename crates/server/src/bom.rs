@@ -95,7 +95,18 @@ pub fn of(
     catalogue: &[Part],
     point: Option<&OperatingPoint>,
 ) -> Result<Bom, BomError> {
-    Ok(derive(circuit, catalogue, &kept(directory)?, point))
+    let mut kept = kept(directory)?;
+    // The box and what is on its panels are in no schematic: they are
+    // lines of the bill while there is a box, and a line the project
+    // keeps under the same name (to give it a price) goes before them.
+    if let Ok(enclosure) = crate::enclosure::kept(directory) {
+        for line in enclosure.hardware() {
+            if !kept.extras.iter().any(|extra| extra.id == line.id) {
+                kept.extras.push(line);
+            }
+        }
+    }
+    Ok(derive(circuit, catalogue, &kept, point))
 }
 
 /// Runs the project's analysis at rest, for what its parts must

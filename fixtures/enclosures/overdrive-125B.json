@@ -1,0 +1,101 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "material": "AL-DIECAST",
+  "finish": "powder",
+  "board": {
+    "at": [
+      3000,
+      22000
+    ],
+    "under": 11000,
+    "tall": 12000
+  },
+  "items": [
+    {
+      "what": "RV1",
+      "kind": "control",
+      "panel": "top",
+      "at": [
+        53000,
+        33000
+      ]
+    },
+    {
+      "what": "RV2",
+      "kind": "control",
+      "panel": "top",
+      "at": [
+        33000,
+        33000
+      ]
+    },
+    {
+      "what": "RV3",
+      "kind": "control",
+      "panel": "top",
+      "at": [
+        13000,
+        33000
+      ]
+    },
+    {
+      "what": "footswitch",
+      "kind": "footswitch",
+      "panel": "top",
+      "at": [
+        33000,
+        101000
+      ]
+    },
+    {
+      "what": "lamp",
+      "kind": "lamp",
+      "panel": "top",
+      "at": [
+        33000,
+        46500
+      ]
+    },
+    {
+      "what": "9V",
+      "kind": "socket",
+      "panel": "back",
+      "at": [
+        33000,
+        19750
+      ]
+    },
+    {
+      "what": "in",
+      "kind": "jack",
+      "panel": "back",
+      "at": [
+        11000,
+        19750
+      ]
+    },
+    {
+      "what": "out",
+      "kind": "jack",
+      "panel": "back",
+      "at": [
+        55000,
+        19750
+      ]
+    }
+  ],
+  "legends": [
+    {
+      "panel": "top",
+      "at": [
+        33000,
+        24000
+      ],
+      "text": "OVERDRIVE"
+    }
+  ]
+}

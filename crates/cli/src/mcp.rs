@@ -19,6 +19,7 @@ use crate::audio;
 use crate::board;
 use crate::bom;
 use crate::circuit;
+use crate::enclosure;
 use crate::heat;
 use crate::measure;
 use crate::models;
@@ -1000,6 +1001,9 @@ fn sound_tools(project: &Value) -> Value {
 
 /// The tools of the parts catalogue and its references.
 fn catalogue_tools() -> Value {
+    let enclosure_op: Value =
+        serde_json::from_str(include_str!("../../../schema/enclosure-op.schema.json"))
+            .expect("the schema of enclosure operations is JSON");
     let project = json!({ "type": "string", "description": PROJECT });
     json!([
         {
@@ -1155,6 +1159,64 @@ fn catalogue_tools() -> Value {
                     "ops": { "type": "array", "minItems": 1, "items": { "type": "object" } },
                 },
                 "required": ["ops"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_show",
+            "description": format!("The box a project's circuit lives in: its shape, material, \
+                weight and cost, what is on each panel, and what is left to do and wrong with \
+                it. `try` makes changes for this answer only and keeps nothing, to see what \
+                another material or place would do before deciding. {}", enclosure::ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "try": { "type": "array", "items": { "type": "object" }, "description":
+                        "Changes as `enclosure_edit` takes them, made for this answer only." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_edit",
+            "description": "Change a project's enclosure, with a list of changes applied all \
+                or none. Lengths are micrometres; a place on a panel is from its top left \
+                corner as it is seen from outside. Start with `box` or `shape`, then \
+                `material`, then `place_all`, and move what the check says is wrong with \
+                `place`. Then read enclosure_show for what is left.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "ops": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "description": enclosure_op["description"],
+                            "oneOf": enclosure_op["oneOf"],
+                        },
+                    },
+                },
+                "required": ["ops"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_export",
+            "description": "Write the drawings a project's enclosure is made from into a \
+                directory on this computer: each panel's drilling template as a PDF at full \
+                size, the legends as artwork, and for a box cut from sheet or board its flat \
+                pattern as SVG and DXF (cuts on the layer CUT, bends on BEND). Read \
+                enclosure_show first: the drawings are the box as it is, right or wrong.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "directory": { "type": "string", "description":
+                        "Where the files go, by its whole path; it is made if it is not there." },
+                },
+                "required": ["directory"],
                 "additionalProperties": false,
             },
         },
@@ -1976,6 +2038,35 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                         .map_err(|error| format!("`ops` is not a list of changes: {error}"))?;
                 let (project, said) = bom::edit(projects, project.as_ref(), &ops).await?;
                 format!("{project}: {}\n", said.join("; "))
+            }
+            "enclosure_show" => {
+                let project = project_of(arguments)?;
+                let tries: Vec<daudio_core::enclosure::EnclosureOp> = match &arguments["try"] {
+                    Value::Null => Vec::new(),
+                    tries => serde_json::from_value(tries.clone())
+                        .map_err(|error| format!("`try` is not a list of changes: {error}"))?,
+                };
+                let (project, found, check, tried) =
+                    enclosure::shown(projects, project.as_ref(), &tries).await?;
+                enclosure::shown_text(&project, &found, &check, &tried)
+            }
+            "enclosure_edit" => {
+                let project = project_of(arguments)?;
+                let ops: Vec<daudio_core::enclosure::EnclosureOp> =
+                    serde_json::from_value(arguments["ops"].clone())
+                        .map_err(|error| format!("`ops` is not a list of changes: {error}"))?;
+                let (project, said) = enclosure::edit(projects, project.as_ref(), &ops).await?;
+                format!("{project}: {}\n", said.join("; "))
+            }
+            "enclosure_export" => {
+                let project = project_of(arguments)?;
+                let directory = arguments["directory"].as_str().unwrap_or_default();
+                if directory.is_empty() {
+                    return Err("`directory` is where the files go; give its whole path".into());
+                }
+                let (project, wrote) =
+                    enclosure::export(projects, project.as_ref(), Path::new(directory)).await?;
+                enclosure::exported_text(&project, &wrote)
             }
             "heat_show" => {
                 let project = project_of(arguments)?;

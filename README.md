@@ -241,6 +241,20 @@ daudio heat show --try '{"op": "ambient", "celsius": 45}'
 
 A device is `fine`, `warm`, `over` or `unknown`; what no record states is said, not guessed. The schematic pane shows the same over the drawing (**Heat**, `H`). It is a chain of thermal resistances, good to some ten kelvin, and every answer says what it rests on.
 
+## Enclosures
+
+The box the circuit lives in (`docs/enclosures.md`): a standard die-cast box or one of your own size, its material, and what comes through its panels.
+
+```sh
+daudio enclosure box 125B                    # or: shape folded 430x200x60 --thickness 1.5
+daudio enclosure material AL-DIECAST --finish powder
+daudio enclosure place-all                   # the circuit's controls, jacks, tubes; a pedal's footswitch and lamp
+daudio enclosure                             # the panels, the weight, what is left to do and wrong
+daudio enclosure export ~/made/overdrive     # drilling templates at full size, legends, the flat pattern
+```
+
+It says what does not fit, what is in another's way behind the panels, a box that screens nothing, and what a build fed from the mains is missing. The hole sizes are the usual ones for such parts: measure the parts in hand before drilling. The box and its hardware are lines of the bill of materials.
+
 ## Searching the web
 
 With a key for [Parallel](https://parallel.ai) or [Exa](https://exa.ai) in the environment (`PARALLEL_API_KEY`, `EXA_API_KEY`), `daudio search` looks for parts, datasheets, models and schematics, and the agent gets the same as tools (`docs/search.md`). Without one nothing changes: the agent uses its own tools.

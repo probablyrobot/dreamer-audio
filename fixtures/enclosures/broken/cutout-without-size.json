@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "items": [
+    {
+      "what": "meter",
+      "kind": "cutout",
+      "panel": "top",
+      "at": [
+        20000,
+        30000
+      ]
+    }
+  ]
+}

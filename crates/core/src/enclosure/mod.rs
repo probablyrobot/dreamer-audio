@@ -1,0 +1,1691 @@
+//! The box a circuit lives in: what `enclosure.json` holds, the one way
+//! it is written, what is changed by an operation, and what is left to
+//! do or wrong with it. No I/O.
+//!
+//! A box is a standard die-cast one (the sizes boards have templates
+//! for) or a parametric one: a tray folded from sheet, an extrusion with
+//! end panels, a cabinet of boards. It has a material, which is a record
+//! of the catalogue, and things that come through its panels: the
+//! circuit's controls, its ports as jacks and sockets, its tubes, and
+//! whatever else is drilled or cut. Which controls and ports there are
+//! is read from the circuit each time and never copied here.
+//!
+//! Lengths are whole micrometres. The box is `size` across, from back to
+//! front, and high. Its panels are `top`, `bottom`, `front`, `back`,
+//! `left` and `right`, each seen from outside: the top with its back
+//! edge up, the sides with the top's edge up. A place on a panel is from
+//! its top left corner as it is seen. A pedal's face is its top, and its
+//! jacks' end its back.
+
+mod draw;
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use serde::{Deserialize, Serialize};
+
+use crate::board::{Board, Key, enclosure_named, said};
+use crate::bom::{Extra, money, money_text};
+use crate::circuit::{Circuit, Unit, natural_order, parse_quantity, split_reference};
+use crate::parts::Part;
+
+pub use draw::{BEND_RADIUS, Flat, K_FACTOR, Sheet, bend_deduction};
+
+/// The name of a project's enclosure file.
+pub const FILE: &str = "enclosure.json";
+pub const FORMAT: u32 = 1;
+/// The kind of a catalogue part that is a material.
+pub const MATERIAL: &str = crate::parts::CATALOGUE_ONLY[1];
+/// The names of a box's panels.
+pub const PANELS: [&str; 6] = ["top", "bottom", "front", "back", "left", "right"];
+/// How thick the wall of a die-cast box is taken to be.
+pub const CAST_WALL: i32 = 2_000;
+/// The voltage above which a supply is taken to mean equipment fed from
+/// the mains, unless the enclosure says.
+pub const HAZARDOUS: f64 = 60.0;
+/// How near a wall or another thing the board may come.
+pub const CLEARANCE: i32 = 1_000;
+/// What a finish is called. All but `bare` cover the surface with
+/// something that does not conduct.
+pub const FINISHES: [&str; 5] = ["bare", "painted", "powder", "anodised", "varnished"];
+
+/// What comes through a panel, with the hole it usually takes, how wide
+/// it is behind the panel and how far it reaches in. These are the usual
+/// sizes of such parts and no maker's: an item may say its own, and the
+/// part in hand is measured before anything is drilled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemKind {
+    pub name: &'static str,
+    pub about: &'static str,
+    /// A round hole's diameter, or a cut-out's width and height.
+    pub drill: i32,
+    pub cut: Option<[i32; 2]>,
+    pub body: i32,
+    pub behind: i32,
+}
+
+const fn item_kind(
+    name: &'static str,
+    about: &'static str,
+    drill: i32,
+    body: i32,
+    behind: i32,
+) -> ItemKind {
+    ItemKind {
+        name,
+        about,
+        drill,
+        cut: None,
+        body,
+        behind,
+    }
+}
+
+pub const ITEM_KINDS: [ItemKind; 15] = [
+    item_kind(
+        "control",
+        "a 16 mm potentiometer's bush",
+        7_200,
+        17_000,
+        25_000,
+    ),
+    item_kind(
+        "switch",
+        "a miniature toggle switch's bush",
+        6_400,
+        13_000,
+        20_000,
+    ),
+    item_kind("jack", "a 6.35 mm jack's bush", 9_500, 16_000, 21_000),
+    item_kind(
+        "socket",
+        "a supply socket for a panel",
+        12_000,
+        14_000,
+        15_000,
+    ),
+    item_kind("footswitch", "a footswitch's bush", 12_000, 18_000, 25_000),
+    item_kind("lamp", "a 5 mm LED in its bezel", 8_000, 9_000, 12_000),
+    item_kind(
+        "tube_noval",
+        "a nine-pin tube's socket",
+        19_000,
+        28_000,
+        20_000,
+    ),
+    item_kind(
+        "tube_octal",
+        "an octal tube's socket",
+        28_600,
+        38_000,
+        20_000,
+    ),
+    ItemKind {
+        cut: Some([27_500, 20_000]),
+        ..item_kind(
+            "mains",
+            "a mains inlet (IEC C14, screwed on)",
+            0,
+            31_000,
+            25_000,
+        )
+    },
+    item_kind("fuse", "a panel fuse holder", 12_700, 15_000, 35_000),
+    item_kind("bond", "an M4 earth stud", 4_200, 8_000, 6_000),
+    item_kind("mount", "an M3 screw", 3_200, 6_000, 0),
+    item_kind("vent", "holes for air", 4_000, 0, 0),
+    item_kind("hole", "a hole", 3_200, 0, 0),
+    item_kind("cutout", "a cut-out", 0, 0, 0),
+];
+
+pub fn item_kind_named(name: &str) -> Option<&'static ItemKind> {
+    ITEM_KINDS.iter().find(|kind| kind.name == name)
+}
+
+/// The box.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Shape {
+    /// A standard die-cast box, by its template's name: `125B`.
+    Box { name: String },
+    /// A tray folded from one sheet: the top and four flanges, open
+    /// underneath. An amplifier's chassis.
+    Folded { size: [i32; 3], thickness: i32 },
+    /// A length of extrusion, closed round its top, bottom and sides,
+    /// with a panel at the front and one at the back.
+    Extrusion { size: [i32; 3], thickness: i32 },
+    /// Six boards: a cabinet of wood or a box of acrylic.
+    Cabinet { size: [i32; 3], thickness: i32 },
+}
+
+impl Shape {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Box { .. } => "box",
+            Self::Folded { .. } => "folded",
+            Self::Extrusion { .. } => "extrusion",
+            Self::Cabinet { .. } => "cabinet",
+        }
+    }
+
+    /// Across, from back to front, and high; none for a box no template
+    /// is called.
+    pub fn size(&self) -> Option<[i32; 3]> {
+        match self {
+            Self::Box { name } => enclosure_named(name).map(|known| known.outer),
+            Self::Folded { size, .. }
+            | Self::Extrusion { size, .. }
+            | Self::Cabinet { size, .. } => Some(*size),
+        }
+    }
+
+    pub fn thickness(&self) -> i32 {
+        match self {
+            Self::Box { .. } => CAST_WALL,
+            Self::Folded { thickness, .. }
+            | Self::Extrusion { thickness, .. }
+            | Self::Cabinet { thickness, .. } => *thickness,
+        }
+    }
+
+    /// The panels it has. A folded tray has no bottom.
+    pub fn panels(&self) -> &'static [&'static str] {
+        match self {
+            Self::Folded { .. } => &["top", "front", "back", "left", "right"],
+            _ => &PANELS,
+        }
+    }
+
+    /// A panel's width and height as it is seen.
+    pub fn panel(&self, name: &str) -> Option<[i32; 2]> {
+        let [x, y, z] = self.size()?;
+        if !self.panels().contains(&name) {
+            return None;
+        }
+        Some(match name {
+            "top" | "bottom" => [x, y],
+            "front" | "back" => [x, z],
+            _ => [y, z],
+        })
+    }
+
+    fn said(&self) -> String {
+        let size = self.size().map_or_else(
+            || "of no known size".to_owned(),
+            |[x, y, z]| {
+                let plain = |length| said(length).trim_end_matches(" mm").to_owned();
+                format!("{} by {} by {} mm", plain(x), plain(y), plain(z))
+            },
+        );
+        match self {
+            Self::Box { name } => format!("a {name} die-cast box, {size}"),
+            Self::Folded { thickness, .. } => {
+                format!("a tray folded from {} sheet, {size}", said(*thickness))
+            }
+            Self::Extrusion { thickness, .. } => format!(
+                "an extrusion of {} wall with end panels, {size}",
+                said(*thickness)
+            ),
+            Self::Cabinet { thickness, .. } => {
+                format!("a cabinet of {} boards, {size}", said(*thickness))
+            }
+        }
+    }
+}
+
+/// One thing that comes through a panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    /// What it is for: a component (`RV1`), a port (`in`), or a name of
+    /// its own (`footswitch`, `vent`).
+    pub what: String,
+    /// One of [`ITEM_KINDS`].
+    pub kind: String,
+    pub panel: String,
+    /// Its middle.
+    pub at: [i32; 2],
+    /// A round hole's diameter, where it is not its kind's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill: Option<i32>,
+    /// A cut-out's width and height; for a vent, the area its holes are
+    /// spread over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[i32; 2]>,
+    /// A vent's holes are this far apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<i32>,
+    /// How wide it is behind the panel, and how far it reaches in, where
+    /// they are not its kind's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<i32>,
+}
+
+/// One hole to make.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Opening {
+    pub panel: String,
+    pub what: String,
+    pub at: [i32; 2],
+    /// A round hole's diameter; 0 for a cut-out.
+    pub drill: i32,
+    /// A cut-out's width and height.
+    pub cut: Option<[i32; 2]>,
+}
+
+impl Item {
+    fn of_kind(&self) -> &'static ItemKind {
+        item_kind_named(&self.kind).unwrap_or(&ITEM_KINDS[13])
+    }
+
+    pub fn drill(&self) -> i32 {
+        self.drill.unwrap_or(self.of_kind().drill)
+    }
+
+    fn cut(&self) -> Option<[i32; 2]> {
+        match self.kind.as_str() {
+            "vent" => None,
+            _ => self.size.or(self.of_kind().cut),
+        }
+    }
+
+    /// How wide it is in the panel's plane, across and down, with what
+    /// is behind the panel.
+    fn footprint(&self) -> [i32; 2] {
+        if self.kind == "vent" {
+            return self.size.unwrap_or([0, 0]);
+        }
+        let body = self.body.unwrap_or(self.of_kind().body);
+        match self.cut() {
+            Some([w, h]) => [w.max(body), h.max(body)],
+            None => [self.drill().max(body); 2],
+        }
+    }
+
+    fn behind(&self) -> i32 {
+        self.behind.unwrap_or(self.of_kind().behind)
+    }
+
+    /// The holes it is: one, or a vent's many.
+    pub fn openings(&self) -> Vec<Opening> {
+        let one = |at: [i32; 2], drill: i32, cut: Option<[i32; 2]>| Opening {
+            panel: self.panel.clone(),
+            what: self.what.clone(),
+            at,
+            drill,
+            cut,
+        };
+        if self.kind != "vent" {
+            return vec![match self.cut() {
+                Some(cut) => one(self.at, 0, Some(cut)),
+                None => one(self.at, self.drill(), None),
+            }];
+        }
+        let drill = self.drill();
+        let pitch = self.pitch.unwrap_or(drill * 2).max(drill + 500);
+        let [w, h] = self.size.unwrap_or([0, 0]);
+        let count = |length: i32| ((length - drill).max(0) / pitch) + 1;
+        let (across, down) = (count(w), count(h));
+        let mut holes = Vec::new();
+        for row in 0..down {
+            for column in 0..across {
+                holes.push(one(
+                    [
+                        self.at[0] + (2 * column - (across - 1)) * pitch / 2,
+                        self.at[1] + (2 * row - (down - 1)) * pitch / 2,
+                    ],
+                    drill,
+                    None,
+                ));
+            }
+        }
+        holes
+    }
+}
+
+/// Words on a panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Legend {
+    pub panel: String,
+    /// The middle of its baseline.
+    pub at: [i32; 2],
+    pub text: String,
+    /// How tall its letters are; 3 mm if not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i32>,
+}
+
+/// Where the board sits: under the top, seen from above.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardPlace {
+    /// The corner of its outline's rectangle, on the top panel.
+    pub at: [i32; 2],
+    /// How far under the top's inside its near face is.
+    pub under: i32,
+    /// How far its tallest part stands from its far face.
+    pub tall: i32,
+}
+
+/// How far under the face a board hangs by its potentiometers, and how
+/// tall the parts on it are taken to be, unless said.
+pub const BOARD_UNDER: i32 = 11_000;
+pub const BOARD_TALL: i32 = 12_000;
+const BOARD_THICK: i32 = 1_600;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Enclosure {
+    pub format: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Shape>,
+    /// The catalogue's material it is made of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// One of [`FINISHES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<String>,
+    /// Whether it is fed from the mains, where that is not what the
+    /// circuit's supplies say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mains: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<BoardPlace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Item>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub legends: Vec<Legend>,
+}
+
+/// One change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EnclosureOp {
+    /// A standard box, by name. What is placed stays where it is.
+    Box { name: String },
+    /// A box of one's own size: `folded`, `extrusion` or `cabinet`.
+    Shape {
+        kind: String,
+        size: [i32; 3],
+        thickness: i32,
+    },
+    /// What it is made of, and its finish.
+    Material {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        finish: Option<String>,
+    },
+    /// Whether it is fed from the mains; without `powered`, as the
+    /// circuit's supplies say.
+    Mains {
+        #[serde(default)]
+        powered: Option<bool>,
+    },
+    /// Where the board sits under the top; without `at`, nowhere said.
+    Board {
+        #[serde(default)]
+        at: Option<[i32; 2]>,
+        #[serde(default)]
+        under: Option<i32>,
+        #[serde(default)]
+        tall: Option<i32>,
+    },
+    /// Puts something through a panel, or moves what is already there
+    /// under that name. Its kind is the circuit's where `what` is a
+    /// control, a port, a tube or an LED of it.
+    Place {
+        what: String,
+        panel: String,
+        at: [i32; 2],
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        drill: Option<i32>,
+        #[serde(default)]
+        size: Option<[i32; 2]>,
+        #[serde(default)]
+        pitch: Option<i32>,
+        #[serde(default)]
+        body: Option<i32>,
+        #[serde(default)]
+        behind: Option<i32>,
+    },
+    /// Places everything of the circuit that is not placed yet, the same
+    /// every time for the same box and circuit.
+    PlaceAll,
+    /// Takes something off its panel.
+    Remove { what: String },
+    /// Words on a panel, new or in place of the same words there.
+    Legend {
+        panel: String,
+        at: [i32; 2],
+        text: String,
+        #[serde(default)]
+        height: Option<i32>,
+    },
+    /// Takes words off a panel.
+    Unlegend { panel: String, text: String },
+}
+
+/// The names of the operations, as they are written.
+pub const OP_NAMES: [&str; 10] = [
+    "box",
+    "shape",
+    "material",
+    "mains",
+    "board",
+    "place",
+    "place_all",
+    "remove",
+    "legend",
+    "unlegend",
+];
+
+/// Something of the circuit that comes through a panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    pub what: String,
+    pub kind: &'static str,
+    /// What it is, in words: "the potentiometer RV1".
+    pub said: String,
+}
+
+/// A voltage as a supply port writes it.
+fn volts(text: &str) -> Option<f64> {
+    parse_quantity(text, Unit::Volt)
+}
+
+/// Whether a circuit's supplies say it is fed from the mains: one of
+/// them is above [`HAZARDOUS`].
+pub fn hazardous(circuit: &Circuit) -> bool {
+    circuit
+        .ports
+        .iter()
+        .filter(|port| port.kind == "supply")
+        .filter_map(|port| port.voltage.as_deref().and_then(volts))
+        .any(|volts| volts.abs() > HAZARDOUS)
+}
+
+/// A tube's socket, from the package its part's record states, or the
+/// usual one of its kind.
+fn socket_of(kind: &str, part: Option<&Part>) -> &'static str {
+    match part.and_then(|part| part.params.get("package")) {
+        Some(package) if package.eq_ignore_ascii_case("octal") => "tube_octal",
+        Some(package) if package.eq_ignore_ascii_case("noval") => "tube_noval",
+        _ if kind == "triode" => "tube_noval",
+        _ => "tube_octal",
+    }
+}
+
+/// What of a circuit comes through its box: its controls, its inputs and
+/// outputs as jacks, its tubes as sockets, its LEDs as lamps, and its
+/// low-voltage supply as a socket where it is not fed from the mains.
+/// One for each device, in the circuit's order.
+pub fn wanted(circuit: &Circuit, catalogue: &[Part], mains: bool) -> Vec<Wanted> {
+    let mut found: Vec<Wanted> = Vec::new();
+    let mut add = |what: &str, kind: &'static str, said: String| {
+        if !found.iter().any(|known| known.what == what) {
+            found.push(Wanted {
+                what: what.to_owned(),
+                kind,
+                said,
+            });
+        }
+    };
+    for component in &circuit.components {
+        let device = split_reference(&component.reference)
+            .map_or(component.reference.as_str(), |(device, _)| device);
+        let part = component.part.as_deref().and_then(|chosen| {
+            catalogue
+                .iter()
+                .find(|part| part.id.eq_ignore_ascii_case(chosen))
+        });
+        match component.kind.as_str() {
+            "potentiometer" => add(device, "control", format!("the potentiometer {device}")),
+            "switch_spst" | "switch_spdt" => add(device, "switch", format!("the switch {device}")),
+            "led" => add(device, "lamp", format!("the LED {device}")),
+            kind @ ("triode" | "pentode" | "rectifier_tube") => {
+                add(device, socket_of(kind, part), format!("the tube {device}"));
+            }
+            _ => {}
+        }
+    }
+    for port in &circuit.ports {
+        match port.kind.as_str() {
+            "input" | "output" => add(
+                &port.name,
+                "jack",
+                format!("the {} {}", port.kind, port.name),
+            ),
+            _ => {}
+        }
+    }
+    if !mains && let Some(port) = circuit.ports.iter().find(|port| port.kind == "supply") {
+        add(&port.name, "socket", format!("the supply {}", port.name));
+    }
+    found
+}
+
+/// What is left to do, what is wrong, and what the box comes to.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct Check {
+    /// Work to do: a line each.
+    pub left: Vec<String>,
+    /// What cannot stay as it is.
+    pub faults: Vec<String>,
+    /// What to know.
+    pub notes: Vec<String>,
+    /// Its material without its holes, in grams.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<i64>,
+    /// What that much material costs, where its record says, as money
+    /// is written, with the currency.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<String>,
+    /// Whether the box keeps hum out: none where no material says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screens: Option<bool>,
+    pub mains: bool,
+}
+
+/// A box in the enclosure's own space: across, from the back, down from
+/// the top.
+type Solid = [[i32; 2]; 3];
+
+fn meet(a: &Solid, b: &Solid) -> bool {
+    (0..3).all(|axis| a[axis][0] < b[axis][1] && b[axis][0] < a[axis][1])
+}
+
+impl Enclosure {
+    pub fn new() -> Self {
+        Self {
+            format: FORMAT,
+            ..Self::default()
+        }
+    }
+
+    /// Reads an `enclosure.json`. Why not, in words.
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let read: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        if read.format != FORMAT {
+            return Err(format!(
+                "it is in format {}, and this dreamer-audio reads format {FORMAT}",
+                read.format
+            ));
+        }
+        match read.problems().into_iter().next() {
+            Some(problem) => Err(problem),
+            None => Ok(read),
+        }
+    }
+
+    /// The one way it is written: the same bytes for the same box.
+    pub fn to_json(&self) -> String {
+        let mut sorted = self.clone();
+        sorted.format = FORMAT;
+        sorted.put_in_order();
+        let mut text = serde_json::to_string_pretty(&sorted).expect("an enclosure is JSON");
+        text.push('\n');
+        text
+    }
+
+    /// Its items and legends in the order they are written in, so that
+    /// the same box is the same however it came to be.
+    fn put_in_order(&mut self) {
+        let panel = |name: &str| PANELS.iter().position(|known| *known == name);
+        self.items.sort_by(|a, b| {
+            panel(&a.panel)
+                .cmp(&panel(&b.panel))
+                .then_with(|| natural_order(&a.what, &b.what))
+        });
+        self.legends
+            .sort_by(|a, b| (&a.panel, a.at, &a.text).cmp(&(&b.panel, b.at, &b.text)));
+    }
+
+    /// What cannot be kept, in words: what an operation refuses.
+    pub fn problems(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        match &self.shape {
+            Some(Shape::Box { name }) if enclosure_named(name).is_none() => {
+                found.push(format!(
+                    "there is no box called `{name}`; there are: {}",
+                    crate::board::enclosures()
+                        .iter()
+                        .map(|known| known.name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            Some(
+                Shape::Folded { size, thickness }
+                | Shape::Extrusion { size, thickness }
+                | Shape::Cabinet { size, thickness },
+            ) => {
+                if size
+                    .iter()
+                    .any(|length| !(10_000..=2_000_000).contains(length))
+                {
+                    found.push("a box is from 10 mm to 2 m each way".to_owned());
+                }
+                if !(300..=50_000).contains(thickness)
+                    || size.iter().any(|length| *length <= 4 * thickness)
+                {
+                    found.push(
+                        "a wall is from 0.3 mm to 50 mm thick, and less than a quarter of the box \
+                         each way"
+                            .to_owned(),
+                    );
+                }
+            }
+            _ => {}
+        }
+        if let Some(finish) = &self.finish
+            && !FINISHES.contains(&finish.as_str())
+        {
+            found.push(format!(
+                "`{finish}` is not a finish; there are: {}",
+                FINISHES.join(", ")
+            ));
+        }
+        let name = |text: &str| {
+            !text.is_empty() && text.chars().count() <= 40 && !text.chars().any(char::is_control)
+        };
+        let mut seen: Vec<&str> = Vec::new();
+        for item in &self.items {
+            if !name(&item.what) {
+                found.push("what is placed has a name of at most 40 characters".to_owned());
+            }
+            if seen.contains(&item.what.as_str()) {
+                found.push(format!("{} is placed twice", item.what));
+            }
+            seen.push(&item.what);
+            if item_kind_named(&item.kind).is_none() {
+                found.push(format!(
+                    "`{}` is not a kind of thing to place; there are: {}",
+                    item.kind,
+                    ITEM_KINDS
+                        .iter()
+                        .map(|kind| kind.name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if !PANELS.contains(&item.panel.as_str()) {
+                found.push(format!(
+                    "`{}` is not a panel; there are: {}",
+                    item.panel,
+                    PANELS.join(", ")
+                ));
+            }
+            let lengths = [item.drill, item.pitch, item.body, item.behind]
+                .into_iter()
+                .flatten()
+                .chain(item.size.into_iter().flatten());
+            if lengths
+                .into_iter()
+                .any(|length| !(0..=1_000_000).contains(&length))
+            {
+                found.push(format!("a length of {} is not one", item.what));
+            }
+            if matches!(item.kind.as_str(), "cutout" | "vent") && item.size.is_none() {
+                found.push(format!(
+                    "{} is a {} and needs its `size`, across and down",
+                    item.what, item.kind
+                ));
+            }
+        }
+        for legend in &self.legends {
+            if !name(&legend.text) || !PANELS.contains(&legend.panel.as_str()) {
+                found.push("a legend is at most 40 characters on a panel".to_owned());
+            }
+            if legend
+                .height
+                .is_some_and(|height| !(1_000..=50_000).contains(&height))
+            {
+                found.push("a legend's letters are from 1 mm to 50 mm tall".to_owned());
+            }
+        }
+        if let Some(board) = &self.board
+            && (board.under < 0 || board.tall < 0)
+        {
+            found.push("the board is under the top, and its parts stand from it".to_owned());
+        }
+        found
+    }
+
+    /// Whether it is fed from the mains.
+    pub fn is_mains(&self, circuit: &Circuit) -> bool {
+        self.mains.unwrap_or_else(|| hazardous(circuit))
+    }
+
+    /// Every hole to make.
+    pub fn openings(&self) -> Vec<Opening> {
+        self.items.iter().flat_map(Item::openings).collect()
+    }
+
+    fn material_of<'a>(&self, catalogue: &'a [Part]) -> Option<&'a Part> {
+        let chosen = self.material.as_deref()?;
+        catalogue
+            .iter()
+            .find(|part| part.kind == MATERIAL && part.id.eq_ignore_ascii_case(chosen))
+    }
+
+    /// The kind of thing `what` is, by the circuit.
+    fn kind_by(circuit: &Circuit, catalogue: &[Part], what: &str) -> Option<&'static str> {
+        // Either way it is fed: a supply's socket is one where it is
+        // asked for by name.
+        wanted(circuit, catalogue, false)
+            .into_iter()
+            .find(|known| known.what == what)
+            .map(|known| known.kind)
+    }
+
+    /// The enclosure after one change, and what the change did. Refused
+    /// is only what cannot be: a box there is none of, a panel the box
+    /// has not. A thing over the edge or in another's way is work left.
+    pub fn changed_by(
+        &self,
+        circuit: &Circuit,
+        board: Option<&Board>,
+        catalogue: &[Part],
+        op: &EnclosureOp,
+    ) -> Result<(Self, String), String> {
+        let mut next = self.clone();
+        next.format = FORMAT;
+        let said = match op {
+            EnclosureOp::Box { name } => {
+                let known = enclosure_named(name).ok_or_else(|| {
+                    format!(
+                        "there is no box called `{name}`; there are: {}",
+                        crate::board::enclosures()
+                            .iter()
+                            .map(|known| known.name)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                })?;
+                next.shape = Some(Shape::Box {
+                    name: known.name.to_owned(),
+                });
+                format!("the box is {}", next.shape.as_ref().expect("set").said())
+            }
+            EnclosureOp::Shape {
+                kind,
+                size,
+                thickness,
+            } => {
+                let (size, thickness) = (*size, *thickness);
+                next.shape = Some(match kind.as_str() {
+                    "folded" => Shape::Folded { size, thickness },
+                    "extrusion" => Shape::Extrusion { size, thickness },
+                    "cabinet" => Shape::Cabinet { size, thickness },
+                    other => {
+                        return Err(format!(
+                            "`{other}` is not a shape to size: folded, extrusion or cabinet; a \
+                             standard box is chosen by name"
+                        ));
+                    }
+                });
+                format!("the box is {}", next.shape.as_ref().expect("set").said())
+            }
+            EnclosureOp::Material { id, finish } => {
+                if let Some(id) = id {
+                    let found = catalogue
+                        .iter()
+                        .find(|part| part.id.eq_ignore_ascii_case(id))
+                        .ok_or_else(|| format!("the catalogue has no part `{id}`"))?;
+                    if found.kind != MATERIAL {
+                        return Err(format!("{} is a {}, not a material", found.id, found.kind));
+                    }
+                    next.material = Some(found.id.clone());
+                }
+                if let Some(finish) = finish {
+                    next.finish = Some(finish.clone());
+                }
+                if id.is_none() && finish.is_none() {
+                    next.material = None;
+                    next.finish = None;
+                    "the box is of no material yet".to_owned()
+                } else {
+                    format!(
+                        "the box is of {}{}",
+                        next.material.as_deref().unwrap_or("no material yet"),
+                        next.finish
+                            .as_ref()
+                            .map_or_else(String::new, |finish| format!(", {finish}"))
+                    )
+                }
+            }
+            EnclosureOp::Mains { powered } => {
+                next.mains = *powered;
+                match powered {
+                    Some(true) => "it is fed from the mains".to_owned(),
+                    Some(false) => "it is not fed from the mains".to_owned(),
+                    None => "whether it is fed from the mains is as the supplies say".to_owned(),
+                }
+            }
+            EnclosureOp::Board { at, under, tall } => match at {
+                Some(at) => {
+                    let had = next.board;
+                    next.board = Some(BoardPlace {
+                        at: *at,
+                        under: under.or(had.map(|had| had.under)).unwrap_or(BOARD_UNDER),
+                        tall: tall.or(had.map(|had| had.tall)).unwrap_or(BOARD_TALL),
+                    });
+                    format!(
+                        "the board is {} from the left and {} from the back, {} under the top",
+                        said(at[0]),
+                        said(at[1]),
+                        said(next.board.expect("set").under)
+                    )
+                }
+                None => {
+                    next.board = None;
+                    "where the board sits is not said".to_owned()
+                }
+            },
+            EnclosureOp::Place {
+                what,
+                panel,
+                at,
+                kind,
+                drill,
+                size,
+                pitch,
+                body,
+                behind,
+            } => {
+                let shape = next
+                    .shape
+                    .as_ref()
+                    .ok_or("there is no box yet: choose one, or size one")?;
+                if shape.panel(panel).is_none() {
+                    return Err(format!(
+                        "the box has no panel `{panel}`; it has: {}",
+                        shape.panels().join(", ")
+                    ));
+                }
+                let had = next.items.iter().position(|item| &item.what == what);
+                let kind = match (kind, had) {
+                    (Some(kind), _) => kind.clone(),
+                    (None, Some(had)) => next.items[had].kind.clone(),
+                    (None, None) => Self::kind_by(circuit, catalogue, what)
+                        .ok_or_else(|| {
+                            format!(
+                                "{what} is no control, port, tube or LED of the circuit: say \
+                                 its `kind`, one of {}",
+                                ITEM_KINDS
+                                    .iter()
+                                    .map(|kind| kind.name)
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        })?
+                        .to_owned(),
+                };
+                let before = had.map(|had| next.items.remove(had));
+                let keep = |new: &Option<i32>, old: fn(&Item) -> Option<i32>| {
+                    new.or(before.as_ref().and_then(old))
+                };
+                let item = Item {
+                    what: what.clone(),
+                    kind,
+                    panel: panel.clone(),
+                    at: *at,
+                    drill: keep(drill, |item| item.drill),
+                    size: size.or(before.as_ref().and_then(|item| item.size)),
+                    pitch: keep(pitch, |item| item.pitch),
+                    body: keep(body, |item| item.body),
+                    behind: keep(behind, |item| item.behind),
+                };
+                let did = format!(
+                    "{what} is on the {panel}, {} from its left and {} from its top",
+                    said(at[0]),
+                    said(at[1])
+                );
+                next.items.push(item);
+                did
+            }
+            EnclosureOp::PlaceAll => {
+                let placed = next.place_all(circuit, board, catalogue)?;
+                if placed.is_empty() {
+                    "everything of the circuit was placed already".to_owned()
+                } else {
+                    format!("placed {}", placed.join(", "))
+                }
+            }
+            EnclosureOp::Remove { what } => {
+                let before = next.items.len();
+                next.items.retain(|item| &item.what != what);
+                if next.items.len() == before {
+                    return Err(format!("{what} is not placed"));
+                }
+                format!("{what} is off its panel")
+            }
+            EnclosureOp::Legend {
+                panel,
+                at,
+                text,
+                height,
+            } => {
+                let shape = next.shape.as_ref().ok_or("there is no box yet")?;
+                if shape.panel(panel).is_none() {
+                    return Err(format!(
+                        "the box has no panel `{panel}`; it has: {}",
+                        shape.panels().join(", ")
+                    ));
+                }
+                next.legends
+                    .retain(|legend| !(&legend.panel == panel && &legend.text == text));
+                next.legends.push(Legend {
+                    panel: panel.clone(),
+                    at: *at,
+                    text: text.clone(),
+                    height: *height,
+                });
+                format!("`{text}` is written on the {panel}")
+            }
+            EnclosureOp::Unlegend { panel, text } => {
+                let before = next.legends.len();
+                next.legends
+                    .retain(|legend| !(&legend.panel == panel && &legend.text == text));
+                if next.legends.len() == before {
+                    return Err(format!("`{text}` is not written on the {panel}"));
+                }
+                format!("`{text}` is off the {panel}")
+            }
+        };
+        next.put_in_order();
+        match next.problems().into_iter().next() {
+            Some(problem) => Err(problem),
+            None => Ok((next, said)),
+        }
+    }
+
+    /// Places what of the circuit is not placed. In a standard box the
+    /// controls come through the top where the board has them, or where
+    /// its template would; the jacks and the supply through the back; a
+    /// footswitch and a lamp are added, as a pedal has them. In a box of
+    /// one's own size the controls are in a row across the front, the
+    /// input before them, the tubes in a row on the top, and what faces
+    /// the back in a row there.
+    fn place_all(
+        &mut self,
+        circuit: &Circuit,
+        board: Option<&Board>,
+        catalogue: &[Part],
+    ) -> Result<Vec<String>, String> {
+        let shape = self
+            .shape
+            .clone()
+            .ok_or("there is no box yet: choose one, or size one")?;
+        let [x, y, z] = shape.size().ok_or("the box has no known size")?;
+        let mains = self.is_mains(circuit);
+        let mut want = wanted(circuit, catalogue, mains);
+        let tenth = |length: i32| length / 100 * 100;
+        let mut places: Vec<(String, &'static str, &'static str, [i32; 2])> = Vec::new();
+        if let Shape::Box { name } = &shape {
+            let known = enclosure_named(name).ok_or("there is no such box")?;
+            // The board's own holes, where it is laid out for this box.
+            let on_board: BTreeMap<String, ([i32; 2], i32)> = board
+                .filter(|board| {
+                    board
+                        .enclosure
+                        .as_deref()
+                        .is_some_and(|its| its.eq_ignore_ascii_case(name))
+                })
+                .and_then(|board| board.panel_holes().ok())
+                .into_iter()
+                .flatten()
+                .filter(|hole| hole.panel == "face")
+                .map(|hole| (hole.what, (hole.at, hole.drill)))
+                .collect();
+            let through_top: Vec<&Wanted> = want
+                .iter()
+                .filter(|wanted| matches!(wanted.kind, "control" | "switch"))
+                .collect();
+            let usual = known.controls(through_top.len());
+            for (index, wanted) in through_top.iter().enumerate() {
+                let at = on_board.get(&wanted.what).map_or_else(
+                    || {
+                        // Seen from outside, the board is seen from its
+                        // back.
+                        [
+                            known.board_at[0] + known.board[0] - usual[index][0],
+                            known.board_at[1] + usual[index][1],
+                        ]
+                    },
+                    |(at, _)| *at,
+                );
+                places.push((wanted.what.clone(), wanted.kind, "top", at));
+            }
+            let mut lamps: Vec<String> = want
+                .iter()
+                .filter(|wanted| wanted.kind == "lamp")
+                .map(|wanted| wanted.what.clone())
+                .collect();
+            if lamps.is_empty() {
+                lamps.push("lamp".to_owned());
+            }
+            let under = crate::board::lamps_across(known.board[0], through_top.len(), lamps.len());
+            for (lamp, under) in lamps.into_iter().zip(under) {
+                let at = on_board.get(&lamp).map_or(
+                    [
+                        known.board_at[0] + known.board[0] - under[0],
+                        known.board_at[1] + under[1],
+                    ],
+                    |(at, _)| *at,
+                );
+                places.push((lamp, "lamp", "top", at));
+            }
+            places.push((
+                "footswitch".to_owned(),
+                "footswitch",
+                "top",
+                [x / 2, y - 20_000],
+            ));
+            // Seen from above the input is on the right, as a pedal has
+            // it; seen from behind that is the left.
+            let jacks = |kind: &str| -> Vec<String> {
+                circuit
+                    .ports
+                    .iter()
+                    .filter(|port| port.kind == kind)
+                    .map(|port| port.name.clone())
+                    .collect()
+            };
+            let (inputs, outputs) = (jacks("input"), jacks("output"));
+            if x >= 60_000 {
+                for (index, name) in inputs.iter().enumerate() {
+                    let at = [11_000, z / 2 + index as i32 * 18_000];
+                    places.push((name.clone(), "jack", "back", at));
+                }
+                for (index, name) in outputs.iter().enumerate() {
+                    let at = [x - 11_000, z / 2 + index as i32 * 18_000];
+                    places.push((name.clone(), "jack", "back", at));
+                }
+            } else {
+                // Too narrow for three across: through the sides, under
+                // the board's end.
+                for (index, name) in inputs.iter().enumerate() {
+                    let at = [38_000 - index as i32 * 18_000, z / 2 + 3_000];
+                    places.push((name.clone(), "jack", "right", at));
+                }
+                for (index, name) in outputs.iter().enumerate() {
+                    let at = [y - 38_000 + index as i32 * 18_000, z / 2 + 3_000];
+                    places.push((name.clone(), "jack", "left", at));
+                }
+            }
+            for wanted in want.iter().filter(|wanted| wanted.kind == "socket") {
+                places.push((wanted.what.clone(), "socket", "back", [x / 2, z / 2]));
+            }
+            for wanted in want.iter().filter(|wanted| wanted.kind.starts_with("tube")) {
+                places.push((wanted.what.clone(), wanted.kind, "top", [x / 2, y / 2]));
+            }
+            if self.board.is_none() {
+                self.board = Some(BoardPlace {
+                    at: known.board_at,
+                    under: BOARD_UNDER,
+                    tall: BOARD_TALL,
+                });
+            }
+        } else {
+            if mains {
+                for (what, kind) in [("mains", "mains"), ("fuse", "fuse"), ("earth", "bond")] {
+                    want.push(Wanted {
+                        what: what.to_owned(),
+                        kind,
+                        said: String::new(),
+                    });
+                }
+                if !want.iter().any(|wanted| wanted.kind == "lamp") {
+                    want.push(Wanted {
+                        what: "lamp".to_owned(),
+                        kind: "lamp",
+                        said: String::new(),
+                    });
+                }
+            }
+            let is_input = |what: &str| {
+                circuit
+                    .ports
+                    .iter()
+                    .any(|port| port.kind == "input" && port.name == what)
+            };
+            // Across the front: the input, the controls, the lamp.
+            let rank = |wanted: &Wanted| match wanted.kind {
+                "jack" if is_input(&wanted.what) => Some(0),
+                "control" | "switch" => Some(1),
+                "lamp" => Some(2),
+                _ => None,
+            };
+            let mut front: Vec<&Wanted> = want.iter().filter(|w| rank(w).is_some()).collect();
+            front.sort_by_key(|wanted| rank(wanted));
+            // Across the back, seen from behind: the mains, its fuse and
+            // the earth, the supply, then the outputs.
+            let behind = |wanted: &Wanted| match wanted.kind {
+                "mains" => Some(0),
+                "fuse" => Some(1),
+                "bond" => Some(2),
+                "socket" => Some(3),
+                "jack" if !is_input(&wanted.what) => Some(4),
+                _ => None,
+            };
+            let mut back: Vec<&Wanted> = want.iter().filter(|w| behind(w).is_some()).collect();
+            back.sort_by_key(|wanted| behind(wanted));
+            let tubes: Vec<&Wanted> = want
+                .iter()
+                .filter(|wanted| wanted.kind.starts_with("tube"))
+                .collect();
+            let row = |things: &[&Wanted], panel: &'static str, down: i32, places: &mut Vec<_>| {
+                let count = things.len() as i32;
+                for (index, wanted) in things.iter().enumerate() {
+                    let across = tenth((2 * index as i32 + 1) * x / (2 * count));
+                    places.push((
+                        wanted.what.clone(),
+                        wanted.kind,
+                        panel,
+                        [across, tenth(down)],
+                    ));
+                }
+            };
+            row(&front, "front", z / 2, &mut places);
+            row(&back, "back", z / 2, &mut places);
+            // A third of the way from the back, where the heat goes up
+            // behind the controls.
+            row(&tubes, "top", y / 3, &mut places);
+        }
+        let mut placed = Vec::new();
+        for (what, kind, panel, at) in places {
+            if self.items.iter().any(|item| item.what == what) {
+                continue;
+            }
+            self.items.push(Item {
+                what: what.clone(),
+                kind: kind.to_owned(),
+                panel: panel.to_owned(),
+                at,
+                drill: None,
+                size: None,
+                pitch: None,
+                body: None,
+                behind: None,
+            });
+            placed.push(what);
+        }
+        Ok(placed)
+    }
+
+    /// Where an item is in the box's own space, with what is behind the
+    /// panel.
+    fn solid(&self, item: &Item) -> Option<Solid> {
+        let [x, y, z] = self.shape.as_ref()?.size()?;
+        let [w, h] = item.footprint();
+        let (u, v) = (item.at[0], item.at[1]);
+        let deep = item.behind();
+        let span = |middle: i32, width: i32| [middle - width / 2, middle + width / 2];
+        Some(match item.panel.as_str() {
+            "top" => [span(u, w), span(v, h), [0, deep]],
+            "bottom" => [span(x - u, w), span(v, h), [z - deep, z]],
+            "front" => [span(u, w), [y - deep, y], span(v, h)],
+            "back" => [span(x - u, w), [0, deep], span(v, h)],
+            "left" => [[0, deep], span(u, w), span(v, h)],
+            "right" => [[x - deep, x], span(y - u, w), span(v, h)],
+            _ => return None,
+        })
+    }
+
+    /// What is left to do and what is wrong, with what the box comes to.
+    pub fn check(&self, circuit: &Circuit, board: Option<&Board>, catalogue: &[Part]) -> Check {
+        let mains = self.is_mains(circuit);
+        let mut check = Check {
+            mains,
+            ..Check::default()
+        };
+        let Some(shape) = &self.shape else {
+            check
+                .left
+                .push("there is no box yet: choose a standard one, or size one".to_owned());
+            return check;
+        };
+        let Some([x, y, z]) = shape.size() else {
+            check.faults.push("the box has no known size".to_owned());
+            return check;
+        };
+        let wall = shape.thickness();
+
+        // What of the circuit is not through a panel, and what is
+        // through one for something the circuit no longer has.
+        let want = wanted(circuit, catalogue, mains);
+        for wanted in &want {
+            if !self.items.iter().any(|item| item.what == wanted.what) {
+                check
+                    .left
+                    .push(format!("{} is not through any panel", wanted.said));
+            }
+        }
+        let every = wanted(circuit, catalogue, false);
+        for item in &self.items {
+            let of_circuit = matches!(
+                item.kind.as_str(),
+                "control" | "switch" | "jack" | "tube_noval" | "tube_octal"
+            );
+            if of_circuit && !every.iter().any(|wanted| wanted.what == item.what) {
+                check.left.push(format!(
+                    "{} is on the {} and the circuit has no such thing",
+                    item.what, item.panel
+                ));
+            }
+        }
+
+        // Each thing on its panel, clear of the walls behind it.
+        for item in &self.items {
+            let Some([across, down]) = shape.panel(&item.panel) else {
+                check.faults.push(format!(
+                    "{} is on the {}, which this box has not",
+                    item.what, item.panel
+                ));
+                continue;
+            };
+            let [w, h] = item.footprint();
+            let room = |at: i32, width: i32, length: i32| {
+                at - width / 2 >= wall && at + width / 2 <= length - wall
+            };
+            if !room(item.at[0], w, across) || !room(item.at[1], h, down) {
+                check.faults.push(format!(
+                    "{} is too near the edge of the {}: it is {} wide behind the panel, and the \
+                     wall is {}",
+                    item.what,
+                    item.panel,
+                    said(w.max(h)),
+                    said(wall)
+                ));
+            }
+        }
+        // No two in each other's way, on one panel or round a corner.
+        let mut solids: Vec<(&Item, Solid)> = self
+            .items
+            .iter()
+            .filter_map(|item| Some((item, self.solid(item)?)))
+            .collect();
+        // In the order they are written in, so that the same box says
+        // the same thing however it came to be.
+        let panel = |name: &str| PANELS.iter().position(|known| *known == name);
+        solids.sort_by(|(a, _), (b, _)| {
+            panel(&a.panel)
+                .cmp(&panel(&b.panel))
+                .then_with(|| natural_order(&a.what, &b.what))
+        });
+        for (index, (one, first)) in solids.iter().enumerate() {
+            for (other, second) in &solids[index + 1..] {
+                if meet(first, second) {
+                    check.faults.push(if one.panel == other.panel {
+                        format!(
+                            "{} and {} are in each other's way on the {}",
+                            one.what, other.what, one.panel
+                        )
+                    } else {
+                        format!(
+                            "{} on the {} and {} on the {} meet behind the panels",
+                            one.what, one.panel, other.what, other.panel
+                        )
+                    });
+                }
+            }
+        }
+
+        // The board: inside the walls, its parts above the floor, and
+        // clear of what does not sit on it.
+        match (board.and_then(Board::extent), &self.board) {
+            (Some([left, top, right, bottom]), Some(place)) => {
+                let board = board.expect("it has an extent");
+                let (wide, long) = (right - left, bottom - top);
+                let solid: Solid = [
+                    [place.at[0], place.at[0] + wide],
+                    [place.at[1], place.at[1] + long],
+                    [
+                        wall + place.under,
+                        wall + place.under + BOARD_THICK + place.tall,
+                    ],
+                ];
+                let inside = wall + CLEARANCE;
+                if solid[0][0] < inside
+                    || solid[0][1] > x - inside
+                    || solid[1][0] < inside
+                    || solid[1][1] > y - inside
+                {
+                    check.faults.push(format!(
+                        "the board, {} by {}, does not fit inside the walls with {} to spare",
+                        said(wide),
+                        said(long),
+                        said(CLEARANCE)
+                    ));
+                }
+                let floor = if shape.panels().contains(&"bottom") {
+                    z - wall
+                } else {
+                    z
+                };
+                if solid[2][1] > floor {
+                    check.faults.push(format!(
+                        "the board's parts reach {} under the top, and the box is {} deep inside",
+                        said(solid[2][1] - wall),
+                        said(floor - wall)
+                    ));
+                }
+                // What is soldered to the board is not in its way.
+                let on_board = |what: &str| {
+                    board.parts.iter().any(|placed| {
+                        matches!(placed.key(), Some(Key::Part(name)) if name == what)
+                            && board
+                                .footprint(&placed.footprint)
+                                .is_some_and(|footprint| footprint.panel.is_some())
+                    })
+                };
+                for (item, body) in &solids {
+                    if item.behind() > 0 && !on_board(&item.what) && meet(body, &solid) {
+                        check.faults.push(format!(
+                            "{} on the {} is in the board's way",
+                            item.what, item.panel
+                        ));
+                    }
+                }
+            }
+            (Some(_), None) => check.left.push(
+                "where the board sits in the box is not said, so its fit is not checked".to_owned(),
+            ),
+            _ => {}
+        }
+        if let (Some(board), Shape::Box { name }) = (board, shape)
+            && let Some(its) = &board.enclosure
+            && !its.eq_ignore_ascii_case(name)
+        {
+            check.left.push(format!(
+                "the board is laid out for a {its}, and the box is a {name}"
+            ));
+        }
+
+        // The material: weight, cost, and whether it screens.
+        let has = |kind: &str| self.items.iter().any(|item| item.kind == kind);
+        match self.material_of(catalogue) {
+            None => check.left.push(match &self.material {
+                Some(id) => format!("the catalogue has no material `{id}`"),
+                None => "the box is of no material yet".to_owned(),
+            }),
+            Some(material) => {
+                let conducts = material
+                    .params
+                    .get("conducts")
+                    .map(|text| text.eq_ignore_ascii_case("yes"));
+                // Its panels' area less its holes, times its wall, in
+                // cubic millimetres; grams by the density in kg/m³.
+                let mut area: i64 = shape
+                    .panels()
+                    .iter()
+                    .filter_map(|name| shape.panel(name))
+                    .map(|[w, h]| i64::from(w) * i64::from(h))
+                    .sum();
+                for opening in self.openings() {
+                    area -= match opening.cut {
+                        Some([w, h]) => i64::from(w) * i64::from(h),
+                        None => {
+                            (std::f64::consts::FRAC_PI_4 * f64::from(opening.drill).powi(2)) as i64
+                        }
+                    };
+                }
+                let cubic_mm = area as f64 / 1e6 * f64::from(wall) / 1e3;
+                match material.number("density") {
+                    Some(density) => {
+                        let grams = (cubic_mm * density / 1e6).round() as i64;
+                        check.weight = Some(grams);
+                        let per_kg = material
+                            .params
+                            .get("cost_per_kg")
+                            .and_then(|text| money(text));
+                        match (per_kg, material.params.get("cost_currency")) {
+                            (Some(per_kg), Some(currency)) => {
+                                // To the hundredth: the weight is not
+                                // known more nearly than that.
+                                let amount = (per_kg * grams + 500) / 1000;
+                                check.cost = Some(format!(
+                                    "{} {currency}",
+                                    money_text((amount + 50) / 100 * 100)
+                                ));
+                            }
+                            _ if matches!(shape, Shape::Box { .. }) => {}
+                            _ => check.notes.push(format!(
+                                "{}'s record states no `cost_per_kg` with its `cost_currency`: \
+                                 what the material costs is not said",
+                                material.id
+                            )),
+                        }
+                    }
+                    None => check.notes.push(format!(
+                        "{}'s record states no `density`: the box's weight is not said",
+                        material.id
+                    )),
+                }
+                check.screens = conducts;
+                let hears = circuit.ports.iter().any(|port| port.kind == "input");
+                match conducts {
+                    Some(false) if hears => check.faults.push(format!(
+                        "{} does not conduct, so the box screens nothing and the input will pick \
+                         up hum: line it with foil or conductive paint joined to the circuit's \
+                         ground, or choose a metal",
+                        material.id
+                    )),
+                    Some(true) => {
+                        let insulated = self
+                            .finish
+                            .as_deref()
+                            .is_some_and(|finish| finish != "bare");
+                        if mains && !has("bond") {
+                            check.left.push(
+                                "a metal box fed from the mains has a protective earth: place an \
+                                 earth stud (`bond`) beside the inlet"
+                                    .to_owned(),
+                            );
+                        } else if !mains && !has("bond") && !has("jack") {
+                            check.left.push(
+                                "nothing joins the metal box to the circuit's ground: a jack with \
+                                 a metal bush, or an earth stud (`bond`)"
+                                    .to_owned(),
+                            );
+                        }
+                        if insulated {
+                            check.notes.push(format!(
+                                "the {} finish does not conduct: clear it from under whatever \
+                                 joins the box to ground",
+                                self.finish.as_deref().unwrap_or_default()
+                            ));
+                        }
+                    }
+                    Some(false) => {}
+                    None => check.notes.push(format!(
+                        "{}'s record does not say whether it `conducts`: screening is not checked",
+                        material.id
+                    )),
+                }
+                if mains && conducts == Some(false) {
+                    check.notes.push(
+                        "a box that does not conduct gives no protective earth: every metal part \
+                         that can be touched (a chassis, shafts, jacks) is earthed by wire, or the \
+                         build is double insulated"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+        if mains {
+            for (kind, text) in [
+                (
+                    "mains",
+                    "it is fed from the mains and has no mains inlet (`mains`)",
+                ),
+                (
+                    "fuse",
+                    "it is fed from the mains and has no fuse holder (`fuse`)",
+                ),
+            ] {
+                if !has(kind) {
+                    check.left.push(text.to_owned());
+                }
+            }
+            check.notes.push(
+                "mains: creepage and clearance of the wiring, the fuse's rating and the earth's \
+                 continuity are not checked here; they are checked on the build"
+                    .to_owned(),
+            );
+        }
+        check
+    }
+
+    /// The box and the hardware on its panels, as lines for the bill of
+    /// materials: what is in no schematic.
+    pub fn hardware(&self) -> Vec<Extra> {
+        let Some(shape) = &self.shape else {
+            return Vec::new();
+        };
+        let line = |id: &str, description: String, quantity: usize| Extra {
+            id: id.to_owned(),
+            description,
+            quantity: u32::try_from(quantity).unwrap_or(u32::MAX),
+            note: String::new(),
+            price: None,
+        };
+        let material = self.material.as_deref().unwrap_or("no material yet");
+        let mut lines = vec![line(
+            "enclosure",
+            match shape {
+                Shape::Box { name } => format!("{name} die-cast enclosure ({material})"),
+                other => format!("{}, of {material}", other.said()),
+            },
+            1,
+        )];
+        for (id, kind, what) in [
+            ("knob", "control", "knob for a 6 mm shaft"),
+            ("jack-socket", "jack", "6.35 mm jack socket for a panel"),
+            ("supply-socket", "socket", "supply socket for a panel"),
+            ("footswitch", "footswitch", "footswitch"),
+            ("lamp-bezel", "lamp", "bezel for a 5 mm LED"),
+            (
+                "tube-socket-noval",
+                "tube_noval",
+                "nine-pin tube socket for a chassis",
+            ),
+            (
+                "tube-socket-octal",
+                "tube_octal",
+                "octal tube socket for a chassis",
+            ),
+            ("mains-inlet", "mains", "mains inlet, IEC C14"),
+            ("fuse-holder", "fuse", "panel fuse holder with its fuse"),
+            (
+                "earth-stud",
+                "bond",
+                "M4 earth stud with a toothed washer and a tag",
+            ),
+        ] {
+            let count = self.items.iter().filter(|item| item.kind == kind).count();
+            if count > 0 {
+                lines.push(line(id, what.to_owned(), count));
+            }
+        }
+        lines
+    }
+
+    /// As a command and a tool say it.
+    pub fn text(&self, check: &Check) -> String {
+        let mut text = String::new();
+        match &self.shape {
+            Some(shape) => {
+                let _ = writeln!(text, "{}", shape.said());
+            }
+            None => text.push_str("no box yet\n"),
+        }
+        let _ = writeln!(
+            text,
+            "material: {}{}",
+            self.material.as_deref().unwrap_or("none yet"),
+            self.finish
+                .as_ref()
+                .map_or_else(String::new, |finish| format!(", {finish}"))
+        );
+        if let Some(grams) = check.weight {
+            let _ = writeln!(
+                text,
+                "weight: about {} g of material{}",
+                grams,
+                check
+                    .cost
+                    .as_ref()
+                    .map_or_else(String::new, |cost| format!(", {cost}"))
+            );
+        }
+        if let Some(screens) = check.screens {
+            let _ = writeln!(
+                text,
+                "screening: {}",
+                if screens {
+                    "the box conducts, and screens what is in it"
+                } else {
+                    "the box does not conduct, and screens nothing"
+                }
+            );
+        }
+        if check.mains {
+            text.push_str("fed from the mains\n");
+        }
+        for panel in PANELS {
+            let on: Vec<&Item> = self
+                .items
+                .iter()
+                .filter(|item| item.panel == panel)
+                .collect();
+            if on.is_empty() {
+                continue;
+            }
+            let _ = writeln!(text, "{panel}:");
+            for item in on {
+                let hole = match (item.kind.as_str(), item.cut()) {
+                    ("vent", _) => {
+                        format!("{} holes of {}", item.openings().len(), said(item.drill()))
+                    }
+                    (_, Some([w, h])) => format!("a cut-out of {} by {}", said(w), said(h)),
+                    _ => format!("a hole of {}", said(item.drill())),
+                };
+                let _ = writeln!(
+                    text,
+                    "  {} ({}): {hole}, {} from the left, {} from the top",
+                    item.what,
+                    item.kind,
+                    said(item.at[0]),
+                    said(item.at[1])
+                );
+            }
+        }
+        for legend in &self.legends {
+            let _ = writeln!(text, "legend on the {}: {}", legend.panel, legend.text);
+        }
+        for (title, lines) in [
+            ("left to do", &check.left),
+            ("wrong", &check.faults),
+            ("to know", &check.notes),
+        ] {
+            if !lines.is_empty() {
+                let _ = writeln!(text, "{title}:");
+                for line in lines {
+                    let _ = writeln!(text, "  {line}");
+                }
+            }
+        }
+        if check.left.is_empty() && check.faults.is_empty() && self.shape.is_some() {
+            text.push_str("nothing is left to do, and nothing is wrong\n");
+        }
+        text
+    }
+}

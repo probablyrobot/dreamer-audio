@@ -12,6 +12,7 @@ pub mod bom;
 pub mod circuits;
 pub mod client;
 pub mod db;
+pub mod enclosure;
 pub mod fetch;
 pub mod generator;
 pub mod git;

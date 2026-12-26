@@ -1232,6 +1232,153 @@
    "model": "",
    "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
    "alternates": []
+  },
+  {
+   "id": "AL-DIECAST",
+   "manufacturer": "any",
+   "number": "aluminium, die-cast",
+   "kind": "material",
+   "params": {
+    "conducts": "yes",
+    "density": "2700",
+    "emissivity_anodised": "0.8",
+    "emissivity_bare": "0.1",
+    "emissivity_painted": "0.9",
+    "thermal_conductivity": "100"
+   },
+   "model": "",
+   "notes": "What the standard pedal boxes are cast from. A class of material, not one maker's product: the usual figures for it, to within a few percent. Its record states no cost: add `cost_per_kg` and `cost_currency` from what you pay.",
+   "alternates": []
+  },
+  {
+   "id": "AL-SHEET",
+   "manufacturer": "any",
+   "number": "aluminium sheet",
+   "kind": "material",
+   "params": {
+    "conducts": "yes",
+    "density": "2700",
+    "emissivity_anodised": "0.8",
+    "emissivity_bare": "0.1",
+    "emissivity_painted": "0.9",
+    "thermal_conductivity": "200"
+   },
+   "model": "",
+   "notes": "A class of material, not one maker's product: the usual figures for it, to within a few percent. Its record states no cost: add `cost_per_kg` and `cost_currency` from what you pay.",
+   "alternates": []
+  },
+  {
+   "id": "STEEL-SHEET",
+   "manufacturer": "any",
+   "number": "mild steel sheet",
+   "kind": "material",
+   "params": {
+    "conducts": "yes",
+    "density": "7850",
+    "emissivity_bare": "0.3",
+    "emissivity_painted": "0.9",
+    "thermal_conductivity": "50"
+   },
+   "model": "",
+   "notes": "Magnetic, so it also turns away the field of a transformer, which aluminium does not. A class of material, not one maker's product: the usual figures for it, to within a few percent. Its record states no cost: add `cost_per_kg` and `cost_currency` from what you pay.",
+   "alternates": []
+  },
+  {
+   "id": "PLYWOOD-BIRCH",
+   "manufacturer": "any",
+   "number": "birch plywood",
+   "kind": "material",
+   "params": {
+    "conducts": "no",
+    "density": "680",
+    "emissivity_bare": "0.9",
+    "emissivity_painted": "0.9",
+    "thermal_conductivity": "0.13"
+   },
+   "model": "",
+   "notes": "A class of material, not one maker's product: the usual figures for it, to within a few percent. Its record states no cost: add `cost_per_kg` and `cost_currency` from what you pay.",
+   "alternates": []
+  },
+  {
+   "id": "PINE",
+   "manufacturer": "any",
+   "number": "pine board",
+   "kind": "material",
+   "params": {
+    "conducts": "no",
+    "density": "500",
+    "emissivity_bare": "0.9",
+    "emissivity_painted": "0.9",
+    "thermal_conductivity": "0.12"
+   },
+   "model": "",
+   "notes": "A class of material, not one maker's product: the usual figures for it, to within a few percent. Its record states no cost: add `cost_per_kg` and `cost_currency` from what you pay.",
+   "alternates": []
+  },
+  {
+   "id": "ACRYLIC",
+   "manufacturer": "any",
+   "number": "acrylic sheet",
+   "kind": "material",
+   "params": {
+    "conducts": "no",
+    "density": "1190",
+    "emissivity_bare": "0.9",
+    "emissivity_painted": "0.9",
+    "thermal_conductivity": "0.19"
+   },
+   "model": "",
+   "notes": "A class of material, not one maker's product: the usual figures for it, to within a few percent. Its record states no cost: add `cost_per_kg` and `cost_currency` from what you pay.",
+   "alternates": []
+  },
+  {
+   "id": "AL-EXTRUDED",
+   "manufacturer": "any",
+   "number": "aluminium, extruded",
+   "kind": "material",
+   "params": {
+    "conducts": "yes",
+    "density": "2700",
+    "emissivity_anodised": "0.8",
+    "emissivity_bare": "0.1",
+    "emissivity_painted": "0.9",
+    "thermal_conductivity": "200"
+   },
+   "model": "",
+   "notes": "What extruded cases and their heatsink profiles are made of. A class of material, not one maker's product: the usual figures for it, to within a few percent. Its record states no cost: add `cost_per_kg` and `cost_currency` from what you pay.",
+   "alternates": []
+  },
+  {
+   "id": "STAINLESS-SHEET",
+   "manufacturer": "any",
+   "number": "stainless steel sheet",
+   "kind": "material",
+   "params": {
+    "conducts": "yes",
+    "density": "8000",
+    "emissivity_bare": "0.3",
+    "emissivity_painted": "0.9",
+    "thermal_conductivity": "16"
+   },
+   "model": "",
+   "notes": "The usual grade is not magnetic: it screens as aluminium does, and carries heat far worse. A class of material, not one maker's product: the usual figures for it, to within a few percent. Its record states no cost: add `cost_per_kg` and `cost_currency` from what you pay.",
+   "alternates": []
+  },
+  {
+   "id": "PLASTIC-PRINTED",
+   "manufacturer": "any",
+   "number": "printed plastic (PLA, PETG, ABS)",
+   "kind": "material",
+   "params": {
+    "conducts": "no",
+    "density": "1200",
+    "emissivity_bare": "0.9",
+    "emissivity_painted": "0.9",
+    "thermal_conductivity": "0.2"
+   },
+   "model": "",
+   "notes": "Printed solid; a part printed with infill weighs less. It softens well under 100 °C: mind what is warm inside it. A class of material, not one maker's product: the usual figures for it, to within a few percent. Its record states no cost: add `cost_per_kg` and `cost_currency` from what you pay.",
+   "alternates": []
   }
  ]
 }

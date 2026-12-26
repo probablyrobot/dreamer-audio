@@ -1,0 +1,430 @@
+//! `daudio enclosure`: a box is chosen or sized, what comes through its
+//! panels is placed, what is left and wrong is said, and its drawings
+//! are written, from the command line and through the tools. Everything
+//! is in a temporary home, and nothing here needs a backend or ngspice.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct Home {
+    dir: TempDir,
+    /// The ngspice to run, if not the computer's.
+    ngspice: Option<PathBuf>,
+}
+
+impl Home {
+    /// A projects repository with one project, holding a reference
+    /// circuit.
+    fn with(circuit: &str) -> Self {
+        let home = Self {
+            dir: TempDir::new().unwrap(),
+            ngspice: None,
+        };
+        home.run(&["projects", "init"]).unwrap();
+        home.run(&["projects", "new", circuit]).unwrap();
+        let fixture = format!(
+            "{}/../../fixtures/circuits/{circuit}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        fs::copy(fixture, home.project(circuit).join("circuit.json")).unwrap();
+        home
+    }
+
+    fn project(&self, name: &str) -> PathBuf {
+        self.dir
+            .path()
+            .join("Devel/dreamer-audio-projects/projects")
+            .join(name)
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_daudio"));
+        command
+            .env("HOME", self.dir.path())
+            .env("DAUDIO_CONFIG_DIR", self.dir.path().join("config"))
+            .env("DAUDIO_RUNTIME_DIR", self.dir.path().join("run"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("DAUDIO_PROJECTS")
+            .env_remove("DAUDIO_NGSPICE")
+            .env_remove("XDG_CONFIG_HOME");
+        if let Some(ngspice) = &self.ngspice {
+            command.env("DAUDIO_NGSPICE", ngspice);
+        }
+        command
+    }
+
+    fn run(&self, arguments: &[&str]) -> Result<String, String> {
+        let output = self.command().args(arguments).output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+        if output.status.success() {
+            Ok(text(&output.stdout))
+        } else {
+            Err(text(&output.stderr))
+        }
+    }
+
+    /// Runs a command on the home's one project: no backend is running
+    /// to say which is selected.
+    fn on(&self, arguments: &[&str]) -> Result<String, String> {
+        let project = fs::read_dir(
+            self.dir
+                .path()
+                .join("Devel/dreamer-audio-projects/projects"),
+        )
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| entry.path().join("circuit.json").exists())
+        .unwrap()
+        .file_name()
+        .into_string()
+        .unwrap();
+        let mut all = arguments.to_vec();
+        all.extend(["--project", &project]);
+        self.run(&all)
+    }
+
+    /// Calls tools of `daudio mcp`, one after the other: what each said,
+    /// or what it said when it failed.
+    fn tools(&self, calls: &[(&str, Value)]) -> Vec<Result<String, String>> {
+        let mut child = self
+            .command()
+            .arg("mcp")
+            .current_dir(self.dir.path().join("Devel/dreamer-audio-projects"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut request = |id: usize, method: &str, params: Value| -> Value {
+            writeln!(
+                stdin,
+                "{}",
+                json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+            )
+            .unwrap();
+            stdin.flush().unwrap();
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line}"))
+        };
+        request(
+            0,
+            "initialize",
+            json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0" } }),
+        );
+        let answers = calls
+            .iter()
+            .enumerate()
+            .map(|(id, (name, arguments))| {
+                let answer = request(
+                    id + 1,
+                    "tools/call",
+                    json!({ "name": name, "arguments": arguments }),
+                );
+                let result = &answer["result"];
+                let text = result["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{answer}"))
+                    .to_owned();
+                if result["isError"] == true {
+                    Err(text)
+                } else {
+                    Ok(text)
+                }
+            })
+            .collect();
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        answers
+    }
+}
+
+/// What a tool said, either way, to compare with text.
+fn both(said: &Result<String, String>) -> Result<&str, &str> {
+    said.as_ref().map(String::as_str).map_err(String::as_str)
+}
+
+/// A PDF's page, across and down, in millimetres.
+fn page_of(pdf: &[u8]) -> [f64; 2] {
+    assert!(pdf.starts_with(b"%PDF-"));
+    let text = String::from_utf8_lossy(pdf);
+    let at = text.find("/MediaBox").expect("a page with no size");
+    let numbers: Vec<f64> = text[at..]
+        .split(['[', ']'])
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .map(|number| number.parse().unwrap())
+        .collect();
+    [numbers[2] / 72.0 * 25.4, numbers[3] / 72.0 * 25.4]
+}
+
+fn fixture(name: &str) -> String {
+    let file = format!(
+        "{}/../../fixtures/enclosures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    fs::read_to_string(file).unwrap()
+}
+
+#[test]
+fn the_overdrive_gets_a_125b_and_its_drilling_template() {
+    let home = Home::with("overdrive");
+    let file = home.project("overdrive").join("enclosure.json");
+    // Nothing yet, and no file made to say so.
+    let said = home.on(&["enclosure"]).unwrap();
+    assert!(said.contains("no box yet"), "{said}");
+    assert!(
+        said.contains("there is no box yet: choose a standard one, or size one"),
+        "{said}"
+    );
+    assert!(!file.exists());
+
+    assert_eq!(
+        home.on(&["enclosure", "box", "125b"]).unwrap(),
+        "overdrive: the box is a 125B die-cast box, 66 by 121 by 39.5 mm"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "material", "al-diecast", "--finish", "powder"])
+            .unwrap(),
+        "overdrive: the box is of AL-DIECAST, powder"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "place-all"]).unwrap(),
+        "overdrive: placed RV1, RV2, RV3, lamp, footswitch, in, out, 9V"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "legend", "top", "33,24", "OVERDRIVE"])
+            .unwrap(),
+        "overdrive: `OVERDRIVE` is written on the top"
+    );
+    // What is kept is the reference enclosure, byte for byte.
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        fixture("overdrive-125B.json")
+    );
+    // The same change again writes nothing.
+    let written = fs::metadata(&file).unwrap().modified().unwrap();
+    home.on(&["enclosure", "place-all"]).unwrap();
+    home.on(&["enclosure", "box", "125B"]).unwrap();
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), written);
+
+    let said = home.on(&["enclosure"]).unwrap();
+    for line in [
+        "a 125B die-cast box, 66 by 121 by 39.5 mm",
+        "material: AL-DIECAST, powder",
+        "screening: the box conducts, and screens what is in it",
+        "  RV1 (control): a hole of 7.2 mm, 53 mm from the left, 33 mm from the top",
+        "  footswitch (footswitch): a hole of 12 mm, 33 mm from the left, 101 mm from the top",
+        "  in (jack): a hole of 9.5 mm, 11 mm from the left, 19.75 mm from the top",
+        "legend on the top: OVERDRIVE",
+        "nothing is left to do, and nothing is wrong",
+    ] {
+        assert!(
+            said.lines().any(|said| said == line),
+            "no `{line}` in:\n{said}"
+        );
+    }
+
+    // Its drawings, into a directory that is named.
+    let out = home.dir.path().join("out");
+    let said = home
+        .on(&["enclosure", "export", out.to_str().unwrap()])
+        .unwrap();
+    assert!(said.starts_with("overdrive: wrote 3 files\n"), "{said}");
+    let mut names: Vec<String> = fs::read_dir(&out)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "overdrive-legend-top.svg",
+            "overdrive-panel-back.pdf",
+            "overdrive-panel-top.pdf"
+        ]
+    );
+    // Each template is a page of A4, so that a millimetre on it is one.
+    for name in &names[1..] {
+        let pdf = fs::read(out.join(name)).unwrap();
+        let [across, down] = page_of(&pdf);
+        assert!(
+            (across - 210.0).abs() < 0.05 && (down - 297.0).abs() < 0.05,
+            "{name}: {across} by {down}"
+        );
+        // Kept where asked, to be looked at and measured by hand.
+        if let Some(shots) = std::env::var_os("DAUDIO_PAGE_SHOTS") {
+            fs::create_dir_all(&shots).unwrap();
+            fs::write(PathBuf::from(&shots).join(name), &pdf).unwrap();
+        }
+    }
+    // Nothing of them was written into the project.
+    let mut kept: Vec<String> = fs::read_dir(home.project("overdrive"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".pdf") || name.ends_with(".svg"))
+        .collect();
+    kept.sort();
+    assert_eq!(kept, Vec::<String>::new());
+
+    // The box and what is on it are in the bill, and nothing is kept for
+    // that.
+    let bill = home.on(&["bom", "show", "--no-run"]).unwrap();
+    for line in [
+        "1 x enclosure: 125B die-cast enclosure (AL-DIECAST)",
+        "3 x knob: knob for a 6 mm shaft",
+        "2 x jack-socket: 6.35 mm jack socket for a panel",
+        "1 x footswitch: footswitch",
+    ] {
+        assert!(
+            bill.lines().any(|said| said == line),
+            "no `{line}` in:\n{bill}"
+        );
+    }
+    assert!(!home.project("overdrive").join("bom.json").exists());
+
+    // Something wrong is said, and is a failure to a script that asks.
+    home.on(&["enclosure", "place", "RV3", "top", "6,33"])
+        .unwrap();
+    let output = home
+        .command()
+        .args(["enclosure", "show", "--project", "overdrive"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stdout).contains(
+        "RV3 is too near the edge of the top: it is 17 mm wide behind the panel, and the wall \
+         is 2 mm"
+    ));
+    // What cannot be is refused, and nothing is changed by it.
+    let before = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        home.on(&["enclosure", "box", "1590Z"]).unwrap_err(),
+        "daudio: there is no box called `1590Z`; there are: 1590A, 1590B, 125B, 1590BB"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "place", "RV1", "top", "here"])
+            .unwrap_err(),
+        "daudio: `here` is not a place across and down: 30,20, in millimetres"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
+fn the_tube_amplifier_gets_a_folded_chassis_through_the_tools() {
+    let home = Home::with("tube-amp");
+    let out = home.dir.path().join("made");
+    let said = home.tools(&[
+        (
+            "enclosure_edit",
+            json!({ "project": "tube-amp", "ops": [
+                { "op": "shape", "kind": "folded", "size": [430000, 200000, 60000],
+                  "thickness": 1500 },
+                { "op": "material", "id": "STEEL-SHEET", "finish": "powder" },
+                { "op": "place_all" },
+            ] }),
+        ),
+        ("enclosure_show", json!({ "project": "tube-amp" })),
+        // Plywood, for this answer only.
+        (
+            "enclosure_show",
+            json!({ "project": "tube-amp",
+                    "try": [{ "op": "material", "id": "PLYWOOD-BIRCH" }] }),
+        ),
+        // All or none: the second change cannot be, so the first is not
+        // made either.
+        (
+            "enclosure_edit",
+            json!({ "project": "tube-amp", "ops": [
+                { "op": "remove", "what": "fuse" },
+                { "op": "place", "what": "vent", "kind": "vent", "panel": "bottom",
+                  "at": [0, 0], "size": [10000, 10000] },
+            ] }),
+        ),
+        (
+            "enclosure_export",
+            json!({ "project": "tube-amp", "directory": out }),
+        ),
+    ]);
+    assert_eq!(
+        both(&said[0]),
+        Ok(
+            "tube-amp: the box is a tray folded from 1.5 mm sheet, 430 by 200 by 60 mm; the box \
+             is of STEEL-SHEET, powder; placed in, RV1, RV2, RV3, RV4, RV5, RV6, lamp, mains, \
+             fuse, earth, spk, V1, V2, V3, V4, V5\n"
+        )
+    );
+    let steel = said[1].as_ref().unwrap();
+    for line in [
+        "a tray folded from 1.5 mm sheet, 430 by 200 by 60 mm",
+        "screening: the box conducts, and screens what is in it",
+        "fed from the mains",
+        "  mains (mains): a cut-out of 27.5 mm by 20 mm, 53.7 mm from the left, 30 mm from the top",
+        "nothing is left to do, and nothing is wrong",
+    ] {
+        assert!(
+            steel.lines().any(|said| said == line),
+            "no `{line}` in:\n{steel}"
+        );
+    }
+    let plywood = said[2].as_ref().unwrap();
+    for piece in [
+        "tried, not kept: the box is of PLYWOOD-BIRCH, powder",
+        "screening: the box does not conduct, and screens nothing",
+        "PLYWOOD-BIRCH does not conduct, so the box screens nothing",
+    ] {
+        assert!(plywood.contains(piece), "no `{piece}` in:\n{plywood}");
+    }
+    // Far lighter in plywood than in steel.
+    let weight = |text: &str| -> u32 {
+        text.lines()
+            .find_map(|line| line.strip_prefix("weight: about "))
+            .and_then(|rest| rest.split(' ').next())
+            .and_then(|grams| grams.parse().ok())
+            .unwrap_or_else(|| panic!("no weight in:\n{text}"))
+    };
+    assert!(
+        weight(plywood) * 10 < weight(steel),
+        "{} and {}",
+        weight(plywood),
+        weight(steel)
+    );
+    assert_eq!(
+        both(&said[3]),
+        Err(
+            "change 2: the box has no panel `bottom`; it has: top, front, back, left, right; \
+             nothing was changed"
+        )
+    );
+    // What was tried and what was refused are not kept.
+    assert_eq!(
+        fs::read_to_string(home.project("tube-amp").join("enclosure.json")).unwrap(),
+        fixture("tube-amp-chassis.json")
+    );
+
+    let wrote = said[4].as_ref().unwrap();
+    assert!(wrote.starts_with("tube-amp: wrote 5 files\n"), "{wrote}");
+    // The flat pattern is the one kept with the fixtures.
+    for ending in ["svg", "dxf"] {
+        assert_eq!(
+            fs::read_to_string(out.join(format!("tube-amp-flat.{ending}"))).unwrap(),
+            fixture(&format!("drawn/tube-amp-chassis-flat.{ending}"))
+        );
+    }
+    // A panel wider than a page gets a page as wide as it needs, still
+    // in millimetres: 430 mm and a margin of 15 each side.
+    let [across, down] = page_of(&fs::read(out.join("tube-amp-panel-front.pdf")).unwrap());
+    assert!(
+        (across - 460.0).abs() < 0.05 && (down - 297.0).abs() < 0.05,
+        "{across} by {down}"
+    );
+}

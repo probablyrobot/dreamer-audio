@@ -92,7 +92,7 @@ daudio bom remove-extra enclosure
 
 - `devices` is by device (`V1`, not `V1a`). One of which nothing is kept is not written, and a project that keeps nothing has no file.
 - `prices` is by a line's key: `part:` and the part's id for a chosen part, `any:`, the kind and the value for an unchosen one. So every 10k resistor with no part chosen has one price, and choosing a part for one gives it another line and another price.
-- `extras` are lines for what is in no schematic: an enclosure, knobs, sockets, a battery clip.
+- `extras` are lines for what is in no schematic: an enclosure, knobs, sockets, a battery clip. Once the project has an [enclosure](enclosures.md), the box and what is on its panels are lines of the list without being kept (`enclosure`, `knob`, `jack-socket`, `footswitch` and the rest): keep a line of the same name only to give it a price or a description of your own, and it goes before the derived one.
 
 A price is a snapshot: an amount as text with at most four places, a currency of three capital letters, the day it was read and where. The workbench looks no price up. Money is counted in whole ten-thousandths, never in floating point. The totals are by currency, over the fitted lines and the extras, each with the day of its oldest price and the number of lines that have none.
 

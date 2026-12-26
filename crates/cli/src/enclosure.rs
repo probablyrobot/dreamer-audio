@@ -1,0 +1,435 @@
+//! `daudio enclosure`: the box a project's circuit lives in, what comes
+//! through its panels, what is left to do and wrong with it, and the
+//! drawings it is made from.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Args, Subcommand};
+use daudio_core::ProjectPath;
+use daudio_core::board::mm;
+use daudio_core::enclosure::{Check, Enclosure, EnclosureOp};
+use daudio_core::scene::Picture;
+use daudio_server::enclosure;
+use daudio_server::parts;
+use daudio_server::render;
+use serde_json::json;
+
+use crate::circuit;
+
+type Failure = Box<dyn std::error::Error>;
+
+/// What an enclosure is and how it is read, for the command's help and
+/// the tools'.
+pub(crate) const ABOUT: &str = "An enclosure is the box the circuit lives in, kept in the \
+    project's enclosure.json. It is a standard die-cast box by name (1590A, 1590B, 125B, \
+    1590BB) or one of your own size: `folded` (a tray folded from one sheet, open underneath: \
+    an amplifier's chassis), `extrusion` (closed round, with a front and a back panel) or \
+    `cabinet` (six boards). Its size is across, from back to front, and high. Its panels are \
+    top, bottom, front, back, left and right, each seen from outside (the top with its back \
+    edge up, the sides with the top's edge up), and a place on one is from its top left corner \
+    as seen. A pedal's face is its top and its jacks' end its back. What comes through a panel \
+    is a thing of the circuit (a potentiometer or a switch by its reference, an input or \
+    output or supply by its port's name, a tube, an LED) or a thing of its own with a kind: \
+    control, switch, jack, socket, footswitch, lamp, tube_noval, tube_octal, mains, fuse, bond \
+    (an earth stud), mount, vent, hole, cutout. Each kind has a usual hole and a usual size \
+    behind the panel, which are not any maker's: measure the part in hand before drilling, and \
+    say `drill`, `body` and `behind` where it differs. Place-all puts everything of the \
+    circuit that is not yet placed where such a build usually has it, and moves nothing. The \
+    material is a part of the catalogue of kind `material` (`daudio parts search --kind \
+    material`): its `density` gives the weight, `cost_per_kg` with `cost_currency` the \
+    material's cost where its record states them, and `conducts` whether the box screens. \
+    What is checked: everything of the circuit is through a panel; nothing is too near an \
+    edge, in another's way behind the panels or in the board's; the board fits inside the \
+    walls with its parts above the floor; a box that does not conduct screens nothing, and an \
+    input in one hums; a metal box is joined to ground; and a circuit with a supply over 60 V \
+    is taken to be fed from the mains (say otherwise with `mains`), which wants an inlet, a \
+    fuse and, in metal, an earth stud. The box and what is on its panels are lines of the bill \
+    of materials. Lengths are millimetres in the command and micrometres in a change written \
+    as JSON.";
+
+#[derive(Args)]
+pub struct Target {
+    /// The project [default: the selected one]
+    #[arg(long, global = true, value_name = "PATH")]
+    project: Option<ProjectPath>,
+    /// Print the answer as JSON.
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+pub enum EnclosureCommand {
+    /// Print the box, what is on its panels, and what is left to do and
+    /// wrong. This is what `daudio enclosure` alone does.
+    #[command(after_help = ABOUT)]
+    Show {
+        /// A change to try without keeping it, as `enclosure_edit` takes
+        /// them: '{"op": "material", "id": "PLYWOOD-BIRCH"}'. May be
+        /// given more than once.
+        #[arg(long = "try", value_name = "JSON")]
+        tries: Vec<String>,
+    },
+    /// Choose a standard die-cast box: 1590A, 1590B, 125B, 1590BB.
+    Box { name: String },
+    /// Size a box of one's own.
+    Shape {
+        /// folded, extrusion or cabinet
+        kind: String,
+        /// Across, from back to front, and high, in millimetres:
+        /// 430x200x60
+        #[arg(value_name = "WxDxH")]
+        size: String,
+        /// How thick its sheet, wall or boards are, in millimetres.
+        #[arg(long, value_name = "MM")]
+        thickness: f64,
+    },
+    /// What it is made of: a material of the catalogue, and its finish
+    /// (bare, painted, powder, anodised, varnished). With neither, none.
+    Material {
+        #[arg(value_name = "ID")]
+        id: Option<String>,
+        #[arg(long)]
+        finish: Option<String>,
+    },
+    /// Whether it is fed from the mains: yes, no, or auto for what the
+    /// circuit's supplies say.
+    Mains {
+        #[arg(value_parser = ["yes", "no", "auto"])]
+        powered: String,
+    },
+    /// Where the board sits under the top: its corner from the top's
+    /// left and back edges. With --none, not said.
+    Board {
+        #[arg(value_name = "X,Y", required_unless_present = "none")]
+        at: Option<String>,
+        /// How far under the top's inside its near face is [default: 11]
+        #[arg(long, value_name = "MM")]
+        under: Option<f64>,
+        /// How far its tallest part stands from it [default: 12]
+        #[arg(long, value_name = "MM")]
+        tall: Option<f64>,
+        #[arg(long, conflicts_with_all = ["at", "under", "tall"])]
+        none: bool,
+    },
+    /// Put something through a panel, or move what is there.
+    Place {
+        /// A control, port, tube or LED of the circuit, or a name of
+        /// its own with --kind.
+        what: String,
+        /// top, bottom, front, back, left or right
+        panel: String,
+        /// Its middle, from the panel's left and top as it is seen from
+        /// outside, in millimetres.
+        #[arg(value_name = "X,Y")]
+        at: String,
+        #[arg(long)]
+        kind: Option<String>,
+        /// The hole's diameter, where it is not its kind's.
+        #[arg(long, value_name = "MM")]
+        drill: Option<f64>,
+        /// A cut-out's width and height, or the area a vent's holes are
+        /// spread over: 60x30
+        #[arg(long, value_name = "WxH")]
+        size: Option<String>,
+        /// How far apart a vent's holes are.
+        #[arg(long, value_name = "MM")]
+        pitch: Option<f64>,
+        /// How wide it is behind the panel.
+        #[arg(long, value_name = "MM")]
+        body: Option<f64>,
+        /// How far it reaches in behind the panel.
+        #[arg(long, value_name = "MM")]
+        behind: Option<f64>,
+    },
+    /// Place everything of the circuit that is not placed yet.
+    PlaceAll,
+    /// Take something off its panel.
+    Remove { what: String },
+    /// Write words on a panel: the middle of their baseline.
+    Legend {
+        panel: String,
+        #[arg(value_name = "X,Y")]
+        at: String,
+        text: String,
+        /// How tall the letters are [default: 3]
+        #[arg(long, value_name = "MM")]
+        height: Option<f64>,
+    },
+    /// Take words off a panel.
+    Unlegend { panel: String, text: String },
+    /// Write the drawings the box is made from into a directory: each
+    /// panel's drilling template as a PDF at full size, the legends as
+    /// artwork, and for a box cut from sheet or board its flat pattern
+    /// as SVG and DXF.
+    Export {
+        #[arg(value_name = "DIRECTORY")]
+        directory: PathBuf,
+    },
+}
+
+/// Lengths in millimetres with an `x` or a comma between them.
+fn lengths<const N: usize>(text: &str, what: &str) -> Result<[i32; N], Failure> {
+    let read: Vec<i32> = text
+        .split(['x', 'X', ','])
+        .filter_map(|piece| piece.trim().parse::<f64>().ok())
+        .filter(|length| length.is_finite() && length.abs() <= 10_000.0)
+        .map(mm)
+        .collect();
+    read.try_into()
+        .map_err(|_| format!("`{text}` is not {what}, in millimetres").into())
+}
+
+/// The project's enclosure with what is left and wrong. `tries` are
+/// changes made for this answer only.
+pub(crate) async fn shown(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    tries: &[EnclosureOp],
+) -> Result<(ProjectPath, Enclosure, Check, Vec<String>), Failure> {
+    let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let directory = store.directory(&project);
+    let board = enclosure::board(&directory);
+    let (found, tried) = enclosure::changed(
+        &enclosure::kept(&directory)?,
+        &circuit,
+        board.as_ref(),
+        &catalogue,
+        tries,
+    )?;
+    let check = found.check(&circuit, board.as_ref(), &catalogue);
+    Ok((project, found, check, tried))
+}
+
+/// Changes the project's enclosure, all or none. What each change did.
+pub(crate) async fn edit(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    ops: &[EnclosureOp],
+) -> Result<(ProjectPath, Vec<String>), Failure> {
+    let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let said = enclosure::edit(&store.directory(&project), &circuit, &catalogue, ops)?;
+    Ok((project, said))
+}
+
+/// The enclosure as a command and a tool say it.
+pub(crate) fn shown_text(
+    project: &ProjectPath,
+    found: &Enclosure,
+    check: &Check,
+    tried: &[String],
+) -> String {
+    let mut text = format!("{project}:\n");
+    if !tried.is_empty() {
+        text.push_str(&format!("tried, not kept: {}\n", tried.join("; ")));
+    }
+    text.push_str(&found.text(check));
+    text
+}
+
+/// Writes the drawings into `directory`, which is made if it is not
+/// there. What was written: each file with what it is.
+pub(crate) async fn export(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    directory: &Path,
+) -> Result<(ProjectPath, Vec<(String, String)>), Failure> {
+    let (project, found, _, _) = shown(projects, chosen, &[]).await?;
+    if found.shape.is_none() {
+        return Err("the project has no box yet: `daudio enclosure box 125B` chooses one".into());
+    }
+    let name = project.name().unwrap_or("enclosure").to_owned();
+    let millimetres = |size: [i32; 2]| [f64::from(size[0]) / 1000.0, f64::from(size[1]) / 1000.0];
+    let mut files: Vec<(String, String, Vec<u8>)> = Vec::new();
+    for sheet in found.sheets() {
+        let picture = Picture {
+            svg: sheet.svg,
+            size: millimetres(sheet.size),
+        };
+        files.push((
+            format!("{name}-panel-{}.pdf", sheet.name),
+            format!("the {}'s drilling template, to print at 100 %", sheet.name),
+            render::pdf_full_size(&picture)?,
+        ));
+    }
+    for sheet in found.legend_art() {
+        files.push((
+            format!("{name}-legend-{}.svg", sheet.name),
+            format!("the words on the {}, at full size", sheet.name),
+            sheet.svg.into_bytes(),
+        ));
+    }
+    if let Some(flat) = found.flat() {
+        files.push((
+            format!("{name}-flat.svg"),
+            flat.about.clone(),
+            flat.svg.into_bytes(),
+        ));
+        files.push((
+            format!("{name}-flat.dxf"),
+            "the same in millimetres, cuts on the layer CUT and bends on BEND".to_owned(),
+            flat.dxf.into_bytes(),
+        ));
+    }
+    if files.is_empty() {
+        return Err(
+            "there is nothing to draw yet: nothing is on a panel (`daudio enclosure place-all`)"
+                .into(),
+        );
+    }
+    std::fs::create_dir_all(directory)
+        .map_err(|error| format!("{} cannot be made: {error}", directory.display()))?;
+    let mut wrote = Vec::new();
+    for (file, about, bytes) in files {
+        let path = directory.join(&file);
+        std::fs::write(&path, bytes)
+            .map_err(|error| format!("{} cannot be written: {error}", path.display()))?;
+        wrote.push((path.display().to_string(), about));
+    }
+    Ok((project, wrote))
+}
+
+/// What was written, as a command and a tool say it.
+pub(crate) fn exported_text(project: &ProjectPath, wrote: &[(String, String)]) -> String {
+    let mut text = format!("{project}: wrote {} files\n", wrote.len());
+    for (file, about) in wrote {
+        text.push_str(&format!("  {file}: {about}\n"));
+    }
+    text.push_str(
+        "the hole sizes are the usual ones for such parts: measure the parts in hand before \
+         drilling, and hold a ruler to a printed template's line\n",
+    );
+    text
+}
+
+pub async fn run(
+    command: Option<EnclosureCommand>,
+    target: Target,
+    projects: std::io::Result<PathBuf>,
+) -> Result<ExitCode, Failure> {
+    let projects = projects?;
+    let chosen = target.project.as_ref();
+    let length = |length: Option<f64>| length.map(mm);
+    let op = match command.unwrap_or(EnclosureCommand::Show { tries: Vec::new() }) {
+        EnclosureCommand::Show { tries } => {
+            let tries: Vec<EnclosureOp> = tries
+                .iter()
+                .map(|text| {
+                    serde_json::from_str(text)
+                        .map_err(|error| format!("`{text}` is not a change to try: {error}"))
+                })
+                .collect::<Result<_, _>>()?;
+            let (project, found, check, tried) = shown(&projects, chosen, &tries).await?;
+            if target.json {
+                println!(
+                    "{:#}",
+                    json!({ "project": project, "enclosure": found, "check": check,
+                        "tried": tried })
+                );
+            } else {
+                print!("{}", shown_text(&project, &found, &check, &tried));
+            }
+            // Something wrong is an answer, and also a failure to a
+            // script that asks.
+            return Ok(if check.faults.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            });
+        }
+        EnclosureCommand::Export { directory } => {
+            let (project, wrote) = export(&projects, chosen, &directory).await?;
+            if target.json {
+                let files: Vec<_> = wrote
+                    .iter()
+                    .map(|(file, about)| json!({ "file": file, "about": about }))
+                    .collect();
+                println!("{:#}", json!({ "project": project, "files": files }));
+            } else {
+                print!("{}", exported_text(&project, &wrote));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        EnclosureCommand::Box { name } => EnclosureOp::Box { name },
+        EnclosureCommand::Shape {
+            kind,
+            size,
+            thickness,
+        } => EnclosureOp::Shape {
+            kind,
+            size: lengths(
+                &size,
+                "a size across, from back to front and high: 430x200x60",
+            )?,
+            thickness: mm(thickness),
+        },
+        EnclosureCommand::Material { id, finish } => EnclosureOp::Material { id, finish },
+        EnclosureCommand::Mains { powered } => EnclosureOp::Mains {
+            powered: match powered.as_str() {
+                "yes" => Some(true),
+                "no" => Some(false),
+                _ => None,
+            },
+        },
+        EnclosureCommand::Board {
+            at,
+            under,
+            tall,
+            none,
+        } => EnclosureOp::Board {
+            at: match at.filter(|_| !none) {
+                Some(at) => Some(lengths(&at, "a place across and down: 12,8")?),
+                None => None,
+            },
+            under: length(under),
+            tall: length(tall),
+        },
+        EnclosureCommand::Place {
+            what,
+            panel,
+            at,
+            kind,
+            drill,
+            size,
+            pitch,
+            body,
+            behind,
+        } => EnclosureOp::Place {
+            what,
+            panel,
+            at: lengths(&at, "a place across and down: 30,20")?,
+            kind,
+            drill: length(drill),
+            size: match size {
+                Some(size) => Some(lengths(&size, "a width and a height: 60x30")?),
+                None => None,
+            },
+            pitch: length(pitch),
+            body: length(body),
+            behind: length(behind),
+        },
+        EnclosureCommand::PlaceAll => EnclosureOp::PlaceAll,
+        EnclosureCommand::Remove { what } => EnclosureOp::Remove { what },
+        EnclosureCommand::Legend {
+            panel,
+            at,
+            text,
+            height,
+        } => EnclosureOp::Legend {
+            panel,
+            at: lengths(&at, "a place across and down: 30,20")?,
+            text,
+            height: length(height),
+        },
+        EnclosureCommand::Unlegend { panel, text } => EnclosureOp::Unlegend { panel, text },
+    };
+    let (project, said) = edit(&projects, chosen, &[op]).await?;
+    if target.json {
+        println!("{:#}", json!({ "project": project, "result": said }));
+    } else {
+        println!("{project}: {}", said.join("; "));
+    }
+    Ok(ExitCode::SUCCESS)
+}

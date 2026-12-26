@@ -6,6 +6,7 @@ mod bom;
 mod circuit;
 mod doctor;
 mod dream;
+mod enclosure;
 mod heat;
 mod mcp;
 mod measure;
@@ -200,6 +201,16 @@ enum Command {
         #[command(subcommand)]
         command: Option<heat::HeatCommand>,
     },
+    /// The enclosure: the box, what comes through its panels, its
+    /// material, and the drawings it is made from.
+    Enclosure {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        target: enclosure::Target,
+        #[command(subcommand)]
+        command: Option<enclosure::EnclosureCommand>,
+    },
     /// References: where a part's ratings, a model or a circuit came
     /// from, recorded with what was fetched.
     Ref {
@@ -360,6 +371,11 @@ fn main() -> ExitCode {
                 target,
                 command,
             } => heat::run(command, target, place.projects()).await,
+            Command::Enclosure {
+                place,
+                target,
+                command,
+            } => enclosure::run(command, target, place.projects()).await,
             Command::Ref {
                 place,
                 whose,
