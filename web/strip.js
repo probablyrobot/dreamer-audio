@@ -34,6 +34,11 @@ export function strip(root, { project, sound, held }) {
   let moved = false;
   let resting = 0;
   let failed = "";
+  // The runs made here because a knob moved: while one is asked for,
+  // and after that as the one that came next after the run it made
+  // again, of its name and kind.
+  let asking = 0;
+  let remade = [];
 
   const made = knobs(find("knobs"), { project, onState: show });
 
@@ -71,7 +76,13 @@ export function strip(root, { project, sound, held }) {
       if (!newest?.stale) continue;
       const playing = sound()?.state().playback;
       const wasHeard = playing?.playing && playing.a.id.split(/[.:]/)[0] === String(newest.id);
-      await request("/api/sim/run", { project: project(), again: newest.id });
+      asking += 1;
+      try {
+        await request("/api/sim/run", { project: project(), again: newest.id });
+        remade = [...remade.slice(-11), { name: newest.name, kind: newest.kind, after: newest.id }];
+      } finally {
+        asking -= 1;
+      }
       if (wasHeard) {
         // The sound that was playing was that render's: the new one's
         // takes its place, the same side heard and matched as it was.
@@ -170,5 +181,17 @@ export function strip(root, { project, sound, held }) {
     show();
   });
 
-  return { refresh: made.refresh, changed, knobs: made, state: () => ({ ...made.state(), doing: root.dataset.doing }) };
+  // Whether a run of a list is one that only follows a knob: the pane
+  // leaves the view it shows for such a one.
+  const follows = (run, list) =>
+    asking > 0 ||
+    remade.some(
+      (was) =>
+        run.name === was.name &&
+        run.kind === was.kind &&
+        run.id > was.after &&
+        !list.some((other) => other.id > was.after && other.id < run.id && other.name === was.name && other.kind === was.kind),
+    );
+
+  return { refresh: made.refresh, changed, follows, knobs: made, state: () => ({ ...made.state(), doing: root.dataset.doing }) };
 }

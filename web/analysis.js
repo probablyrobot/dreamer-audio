@@ -629,6 +629,13 @@ function listRuns() {
 // How tall a view is at the least with its plot, its heading and its
 // lines: what the pane must have for each before it shows them all.
 const VIEW_ROOM = 250;
+// How much less room there may be before views that stand under each
+// other go back to tabs: what is above them grows and shrinks by a line
+// as it says what is going on, and the pane must not change its whole
+// arrangement for that.
+const VIEW_GIVE = 80;
+// The view that is shown where there are tabs.
+let showing = null;
 
 // Tabs when the pane is short, every view under the last when there is
 // room for them under what is above the views. The room is the
@@ -638,13 +645,15 @@ const VIEW_ROOM = 250;
 function layout(views) {
   const above = tabs.previousElementSibling;
   const start = above ? above.offsetTop + above.offsetHeight : 0;
-  const stacked = views.length > 1 && window.innerHeight - start >= VIEW_ROOM * views.length;
+  const give = root.classList.contains("stacked") ? VIEW_GIVE : 0;
+  const stacked = views.length > 1 && window.innerHeight - start >= VIEW_ROOM * views.length - give;
   root.classList.toggle("stacked", stacked);
   const first = runs.find((run) => run.id === pinned) ?? runs[0];
   const newest = first ? firstView(first) : null;
   const active = [chosen, newest, views[0]?.view].find((view) =>
     views.some((entry) => entry.view === view),
   );
+  showing = active ?? null;
   tabs.hidden = stacked || views.length < 2;
   // The same tabs are kept, and only which is down is said again: a
   // draw comes whenever a run ends or the pane is resized, and a tab
@@ -732,6 +741,8 @@ function say(kept) {
   runLine.textContent = `${report.name}: ${PHRASES[report.kind] ?? report.kind}${
     report.cached ? " (kept from an earlier run)" : ""
   }`;
+  // The header keeps its one line: what does not fit is in the title.
+  runLine.title = runLine.textContent;
   lines.replaceChildren(
     ...report.summary.map((text) => line(text)),
     ...(report.warnings ?? []).map((warning) => line(warning.message, "warning")),
@@ -779,9 +790,14 @@ async function load() {
     if (mine !== asked) return;
     probeOrder = new Map((drawing?.circuit?.probes ?? []).map((probe, n) => [probe.name, n]));
     // A run of another kind than the last takes the pane to its own
-    // view; the same analysis run again leaves the view chosen.
+    // view; the same analysis run again leaves the view chosen. So
+    // does a run that only follows a knob, as the strip makes them one
+    // after the other: the view that is shown stays, and is not
+    // changed under whoever is turning.
     const [newest, last] = [answer.runs[0], runs[0]];
-    if (newest && last && newest.id !== last.id && shape(newest) !== shape(last)) chosen = null;
+    if (newest && last && newest.id !== last.id && shape(newest) !== shape(last)) {
+      chosen = controls?.follows(newest, answer.runs) ? (chosen ?? showing) : null;
+    }
     // A new run is what there is to look at, whatever was brought back.
     if (newest && last && newest.id !== last.id) pinned = null;
     runs = answer.runs;

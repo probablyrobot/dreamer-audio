@@ -863,8 +863,6 @@ body.pane {
 
 .analysis-pane .bar .lamp {
   flex: 1 1 14ch;
-  overflow: visible;
-  white-space: normal;
 }
 
 .analysis-pane .bar .showing {
@@ -967,6 +965,22 @@ body.pane {
   gap: 0.3rem;
 }
 
+/* What the source bar is doing has its room whatever it says, so that
+   a second counted or a word changed wraps nothing after it. Only why
+   a thing failed is as long as it needs to be: it stays until the next
+   press. */
+.analysis-pane .source .source-line .lamp {
+  flex: 1 1 26ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.analysis-pane .source .source-line .lamp[data-lamp="bad"] {
+  overflow: visible;
+  white-space: normal;
+}
+
 /* The level of what is heard: a bar for the root mean square and a
    mark for the highest sample, over sixty decibels. */
 .analysis-pane .meter {
@@ -999,7 +1013,9 @@ body.pane {
 }
 
 .analysis-pane .source .figure {
-  min-width: 17ch;
+  /* As wide as its figures at their longest, so that a digit more
+     wraps nothing. */
+  min-width: 30ch;
   color: var(--ink);
   font-family: var(--mono);
   font-size: 0.94em;
@@ -1378,11 +1394,29 @@ body.pane {
 }
 
 /* Where a view's run is from, and that it is stale: as long as it
-   needs to be, on as many lines as the pane's width makes of it. */
+   needs to be, on as many lines as the pane's width makes of it. It
+   has a row to itself, so that growing by its last words moves nothing
+   beside it. */
 .analysis-pane .view-top .from {
-  flex: 1 1 12ch;
+  flex: 1 1 100%;
   min-width: 0;
   white-space: normal;
+}
+
+/* What stands in the controls strip while a run is going has its room
+   kept while none is: the strip's state is as wide as its longest
+   word, and a key that comes and goes is only not seen. A press that
+   starts a run then moves nothing under the strip. */
+.analysis-pane .controls .view-top .from {
+  flex: 0 0 30ch;
+  white-space: nowrap;
+}
+
+.analysis-pane .source [data-source-cancel][hidden],
+.analysis-pane .controls [data-controls-cancel][hidden],
+.analysis-pane .controls .knob .reset[hidden] {
+  display: inline-block;
+  visibility: hidden;
 }
 
 .analysis-pane .view-top label[hidden] {
