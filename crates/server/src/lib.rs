@@ -40,13 +40,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
-use daudio_core::{Event, ProjectPath, ServerInfo};
+use daudio_core::{Event, ProjectOp, ProjectOpResult, ProjectPath, ServerInfo};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 pub use assets::WebSource;
-use projects::{Effect, InitError, Repository, Store};
+use projects::{Effect, InitError, ProjectError, Repository, Store};
 use runtime::{RuntimeFiles, ServeLock};
 
 /// The version of the backend, which is the version of the workspace.
@@ -124,6 +124,10 @@ pub(crate) struct Shared {
     pub web: WebSource,
     pub events: broadcast::Sender<Event>,
     pub selected: Mutex<Option<ProjectPath>>,
+    /// Held while the tree is changed and the selection follows, and
+    /// while what changed behind the backend's back is looked at: see
+    /// `tree_changed_by`.
+    changing: Mutex<()>,
     /// Where the selection is remembered for the next backend: beside the
     /// lock, never in the projects repository.
     pub files: RuntimeFiles,
@@ -206,9 +210,21 @@ impl Shared {
         }
     }
 
+    /// One change to the tree, with the selection following what it
+    /// pointed at, as one step. The watcher sees the files of a rename
+    /// change too: were it to look between the rename and the selection's
+    /// following, it would find the selected project gone from where it
+    /// was and select none, and the selection would be lost.
+    pub fn tree_changed_by(&self, op: &ProjectOp) -> Result<ProjectOpResult, ProjectError> {
+        let _one = self.changing.lock().expect("tree lock");
+        let (result, effect) = self.store.apply(op)?;
+        self.tree_changed(&effect);
+        Ok(result)
+    }
+
     /// After the tree changed: the selection follows what it pointed at,
     /// and every page is told to read the tree again.
-    pub fn tree_changed(&self, effect: &Effect) {
+    fn tree_changed(&self, effect: &Effect) {
         let selected = self.selected();
         let follows = match (&selected, effect) {
             (Some(selected), Effect::Relocated(from, to)) => selected.rebased(from, to),
@@ -250,6 +266,7 @@ impl Shared {
     /// After the tree changed behind the backend's back: a selected project
     /// that is no longer there is no longer selected.
     pub fn tree_changed_outside(&self) {
+        let _one = self.changing.lock().expect("tree lock");
         let gone = self
             .selected()
             .is_some_and(|selected| self.store.must_be_project(&selected).is_err());
@@ -328,6 +345,7 @@ impl Server {
             web: config.web,
             events,
             selected: Mutex::new(remembered),
+            changing: Mutex::new(()),
             files: files.clone(),
             history: Mutex::new(circuits::History::default()),
             runner,
