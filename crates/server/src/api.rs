@@ -331,7 +331,11 @@ struct Highlight {
     project: Option<ProjectPath>,
     /// References of components or of devices: `R1`, `V1a`, `V1`. None
     /// lets go of whatever was picked out.
+    #[serde(default)]
     refs: Vec<String>,
+    /// A net of the circuit, picked out in place of components.
+    #[serde(default)]
+    net: Option<String>,
     /// The pane that picked them: `bom`, `circuit`.
     from: String,
 }
@@ -378,20 +382,45 @@ async fn highlight(
             devices.push(device);
         }
     }
-    let keys: Vec<String> = circuit
+    let mut keys: Vec<String> = circuit
         .components
         .iter()
         .filter(|component| devices.contains(&device_of(&component.reference)))
         .map(|component| format!("component:{}", component.reference))
         .collect();
+    let net = body.net.map(|net| net.trim().to_owned());
+    if let Some(net) = &net {
+        let known = circuit.nets.iter().any(|known| &known.name == net)
+            || circuit.ports.iter().any(|port| &port.net == net)
+            || circuit
+                .components
+                .iter()
+                .any(|component| component.pins.values().any(|on| on.as_ref() == Some(net)));
+        if !known || !devices.is_empty() {
+            return Err(refuse(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                &if known {
+                    "a net is picked out alone, without components".to_owned()
+                } else {
+                    format!(
+                        "there is no net `{}` in `{project}`",
+                        net.replace(|c: char| c.is_control(), " ")
+                    )
+                },
+            ));
+        }
+        keys.push(format!("net:{net}"));
+    }
     shared.emit(Event::Highlight {
         project: project.clone(),
         devices: devices.clone(),
         keys: keys.clone(),
+        net: net.clone(),
         from: body.from,
     });
     Ok(Json(
-        json!({ "project": project, "devices": devices, "keys": keys }),
+        json!({ "project": project, "devices": devices, "keys": keys, "net": net }),
     ))
 }
 
@@ -1572,14 +1601,31 @@ fn board_of(
 /// there, for a project that has no board yet.
 async fn board_view(
     State(shared): State<Arc<Shared>>,
-    Query(of): Query<OfProject>,
+    Query(of): Query<OfBoard>,
 ) -> Result<Json<Value>, Response> {
+    use daudio_core::board::scene::{STYLE, Seen, drawing};
+    let back = match of.side.as_deref() {
+        None | Some("front") => false,
+        Some("back") => true,
+        Some(_) => {
+            return Err(refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "refused",
+                "`side` is front or back",
+            ));
+        }
+    };
     let (project, directory, catalogue) = board_of(&shared, of.project)?;
     match crate::boards::view(&directory, &catalogue) {
         Ok(view) => {
+            let circuit =
+                crate::boards::circuit(&directory).map_err(|error| board_error(&error))?;
+            let seen = Seen { back, layers: None };
             let mut answer = serde_json::to_value(&view).expect("a view is plain data");
             answer["project"] = json!(project);
             answer["exists"] = json!(true);
+            answer["scene"] = json!(drawing(&view.board, &circuit, &catalogue, seen));
+            answer["style"] = json!(STYLE);
             Ok(Json(answer))
         }
         Err(crate::boards::BoardError::Missing) => {
@@ -1587,6 +1633,13 @@ async fn board_view(
         }
         Err(error) => Err(board_error(&error)),
     }
+}
+
+#[derive(Deserialize)]
+struct OfBoard {
+    project: Option<ProjectPath>,
+    /// The side it is seen from: `front` unless `back`.
+    side: Option<String>,
 }
 
 fn board_edited(project: &ProjectPath, edited: &crate::boards::Edited) -> Json<Value> {

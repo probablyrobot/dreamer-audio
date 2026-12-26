@@ -112,8 +112,12 @@ impl Home {
                     json!({ "name": name, "arguments": arguments }),
                 );
                 let result = &answer["result"];
-                let text = result["content"][0]["text"]
-                    .as_str()
+                // A picture's answer is the image, then what it shows.
+                let text = result["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find_map(|part| part["text"].as_str())
                     .unwrap_or_else(|| panic!("{answer}"))
                     .to_owned();
                 if result["isError"] == true {
@@ -458,4 +462,115 @@ fn a_new_board_and_its_tools_work_on_a_project_named_to_them() {
             .contains("/nowhere/x.kicad_mod: ")
     );
     assert!(made[5].as_ref().unwrap_err().contains("`50` is not a size"));
+}
+
+/// A picture of the board, by the command and by the tool: the pane's
+/// pieces in a file, from either side, with only the layers asked for.
+#[test]
+fn a_board_is_rendered_to_files_and_shown_to_the_agent() {
+    let home = Home::new();
+    // No board, no picture.
+    let refused = home.board(&["render"]).unwrap_err();
+    assert!(refused.contains("no board"), "{refused}");
+    let answers = home.tools(&[("board_picture", json!({ "project": "booster" }))]);
+    assert!(answers[0].as_ref().unwrap_err().contains("no board"));
+
+    home.board(&["new", "--size", "50x30"]).unwrap();
+    let out = home.dir.path().join("out");
+    fs::create_dir(&out).unwrap();
+    let file = |name: &str| out.join(name).display().to_string();
+    let said = home
+        .board(&[
+            "render",
+            "--svg",
+            &file("board.svg"),
+            "--png",
+            &file("board.png"),
+            "--pdf",
+            &file("board.pdf"),
+        ])
+        .unwrap();
+    assert_eq!(said.lines().count(), 3, "{said}");
+    assert!(said.starts_with("booster: wrote "), "{said}");
+    let svg = fs::read_to_string(out.join("board.svg")).unwrap();
+    for wanted in [
+        "data-key=\"edge\"",
+        "data-key=\"part:Q1\"",
+        "data-key=\"port:in\"",
+        "data-key=\"pad:gnd\"",
+        "data-key=\"tray\"",
+        // The sheet's corner says whose it is and from which side.
+        "<text class=\"title\"",
+        "from the front",
+        // Dark on white unless asked.
+        "fill=\"#ffffff\"",
+    ] {
+        assert!(svg.contains(wanted), "{wanted}");
+    }
+    assert!(!svg.contains("var(--"));
+    assert!(
+        fs::read(out.join("board.png"))
+            .unwrap()
+            .starts_with(b"\x89PNG")
+    );
+    assert!(
+        fs::read(out.join("board.pdf"))
+            .unwrap()
+            .starts_with(b"%PDF")
+    );
+
+    // With no file it prints the picture; from the back, in the pane's
+    // colours, without the title block.
+    let printed = home
+        .board(&["render", "--back", "--dark", "--no-title"])
+        .unwrap();
+    assert!(printed.starts_with("<svg "), "{printed}");
+    assert!(printed.contains("fill=\"#11151a\"") && !printed.contains("class=\"title\""));
+    assert!(printed.contains(" behind"));
+    assert_ne!(printed, svg);
+
+    // Only a layer the board has.
+    home.board(&["render", "--layer", "back"]).unwrap();
+    let refused = home.board(&["render", "--layer", "inner1"]).unwrap_err();
+    assert!(
+        refused.contains("no layer `inner1`") && refused.contains("front, back"),
+        "{refused}"
+    );
+    let refused = home.board(&["render", "--scale", "0"]).unwrap_err();
+    assert!(refused.contains("--scale"), "{refused}");
+
+    // The tool answers with the image and a line saying what it shows.
+    let answers = home.tools(&[
+        ("board_picture", json!({ "project": "booster" })),
+        (
+            "board_picture",
+            json!({ "project": "booster", "side": "back", "layers": ["back"] }),
+        ),
+        (
+            "board_picture",
+            json!({ "project": "booster", "side": "top" }),
+        ),
+        (
+            "board_picture",
+            json!({ "project": "booster", "layers": ["inner3"] }),
+        ),
+    ]);
+    let front = answers[0].as_ref().unwrap();
+    assert!(
+        front.starts_with("booster: the board from the front, ") && front.contains(" pixels, "),
+        "{front}"
+    );
+    assert!(
+        answers[1]
+            .as_ref()
+            .unwrap()
+            .starts_with("booster: the board from the back, ")
+    );
+    assert!(answers[2].as_ref().unwrap_err().contains("front or back"));
+    assert!(
+        answers[3]
+            .as_ref()
+            .unwrap_err()
+            .contains("no layer `inner3`")
+    );
 }

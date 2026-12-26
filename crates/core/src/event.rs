@@ -64,12 +64,15 @@ pub enum Event {
     /// or in the bill of materials, or none any more. Every pane marks
     /// them; `from` is the pane that picked them, which already has.
     /// `devices` are what is bought (`V1`), `keys` the scene's pieces
-    /// (`component:V1a`, `component:V1b`).
+    /// (`component:V1a`, `component:V1b`). `net` is there when a net is
+    /// picked out, and then nothing else is.
     #[serde(rename = "circuit.highlight")]
     Highlight {
         project: ProjectPath,
         devices: Vec<String>,
         keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<String>,
         from: String,
     },
     /// Someone points at a piece of the selected project's circuit: the

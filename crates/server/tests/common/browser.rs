@@ -259,6 +259,9 @@ impl Page<'_> {
             "End" => ("End", 35),
             "/" => ("Slash", 191),
             "f" => ("KeyF", 70),
+            "s" => ("KeyS", 83),
+            "b" => ("KeyB", 66),
+            "x" => ("KeyX", 88),
             other => panic!("no key `{other}` in the test keyboard"),
         };
         for kind in ["rawKeyDown", "keyUp"] {

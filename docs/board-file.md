@@ -106,4 +106,30 @@ An operation refuses only what cannot be carried out (a footprint there is none 
 
 `daudio board new` starts a board: `fill`, a pad for each ground net, and a rectangle for the edge if `--size` is given. Placing, routing and the rule check are their own steps and come after.
 
-Each command is a tool for the agent: `board_read`, `board_left`, `board_new`, `board_edit` (a list of operations), `board_footprints`, `board_import`.
+## Looking at it
+
+The circuit pane draws the board as it draws the schematic: **Board** at its top, or `B`, and **Schematic** or `S` to go back. What is picked in one view, a component or a net, is picked in the other, and in the bill of materials.
+
+| | |
+| --- | --- |
+| The edge | The board's outline. |
+| Copper | Tracks and zones, coloured by layer: the near side lies over the far one. |
+| Pads | Gold; one nothing is connected to is paler. A pad with a hole is on every layer. |
+| Outlines and names | What is printed. On the side that is not looked at they are dim, and words read backwards, as through the board. |
+| Thin lines | The connections still to make. |
+| A dashed box under the board | What has no place yet, set out in rows. Nothing there is connected yet. |
+
+`X`, or **From the back**, turns the board over: everything is mirrored left to right. Each copper layer, the print and the unrouted lines can be hidden. Pointing at a thing says what it is and what it measures: a part's footprint, place and the room it takes, with each pad's pins and net; a net's tracks, their length and widths; a connection's length; the board's size. The status line gives where the pointer is in millimetres. The pane remembers, for each project, which view it was in and how the board was seen.
+
+`daudio board render` writes the same drawing to a file, as `daudio circuit render` does the schematic's:
+
+```sh
+daudio board render --png board.png                    # 20 pixels to a millimetre unless --scale says
+daudio board render --pdf board.pdf --no-title
+daudio board render --back --layer back --svg back.svg  # from the back, only the back's copper
+daudio board render --dark                              # the pane's colours; prints the SVG
+```
+
+The drawing is made in `crates/core/src/board/scene.rs`, in millimetres, as pieces with a key each: `edge`, `copper:front:vcc`, `part:U1`, `port:in`, `pad:gnd`, `via:30000,25000`, `hole:3000,3000`, `air:mid`, `text:0`, `tray`. `GET /api/board` gives them (`scene`, with `?side=back` for the other side) beside the board itself.
+
+Each command is a tool for the agent: `board_picture` (the drawing as an image), `board_read`, `board_left`, `board_new`, `board_edit` (a list of operations), `board_footprints`, `board_import`.
