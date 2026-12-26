@@ -144,6 +144,13 @@ impl Circuit {
                 quoted(&self.description)
             ));
         }
+        if let Some(origin) = &self.origin {
+            let mut fields = vec![text("source", &origin.source), text("how", &origin.how)];
+            if !origin.checked.is_empty() {
+                fields.push(text("checked", &origin.checked));
+            }
+            out.push_str(&format!("  \"origin\": {},\n", line(fields)));
+        }
         let stages = self
             .stages
             .iter()

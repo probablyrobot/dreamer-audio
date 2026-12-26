@@ -43,13 +43,16 @@ pub enum Projects {
         /// The folder to make it in, made if it is not there [default: the top]
         #[arg(long, default_value = "")]
         folder: Folder,
-        /// Start from this built-in template instead of an empty circuit.
+        /// Start from this built-in template instead of an empty circuit;
+        /// `daudio projects templates` lists them.
         #[arg(long, conflicts_with = "from")]
         template: Option<String>,
         /// Start as a copy of this project.
         #[arg(long, value_name = "PROJECT")]
         from: Option<ProjectPath>,
     },
+    /// List what a new project can start from with `new --template`.
+    Templates,
     /// Make an empty folder.
     Mkdir { path: ProjectPath },
     /// Give a project or folder another name.
@@ -148,6 +151,12 @@ pub async fn run(command: Projects, projects: &Path) -> Result<(), Failure> {
             return Ok(());
         }
         Projects::List { json } => return list(projects, json).await,
+        Projects::Templates => {
+            for (name, about) in daudio_server::projects::templates_about() {
+                println!("{name}: {about}");
+            }
+            return Ok(());
+        }
         Projects::Select { path, .. } => return select(projects, path).await,
         Projects::Status { json } => return status(projects, json),
         Projects::Commit { message, project } => {

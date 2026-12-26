@@ -118,6 +118,9 @@ impl Circuit {
             "" => writeln!(out, "{title}"),
             description => writeln!(out, "{title}: {description}"),
         };
+        if let Some(origin) = &self.origin {
+            let _ = writeln!(out, "{}", origin.said());
+        }
         let nets = self.net_names();
         let _ = writeln!(
             out,

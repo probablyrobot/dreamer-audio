@@ -25,6 +25,49 @@
     },
     {
       "type": "object",
+      "description": "Say where the circuit came from, for one that is somebody else's: read from a file, or transcribed from a drawing. A transcription is unverified until `checked`; saying the origin again makes it unverified again.",
+      "properties": {
+        "op": {
+          "const": "origin"
+        },
+        "source": {
+          "type": "string",
+          "description": "The address it was read at, or its title and author."
+        },
+        "how": {
+          "enum": [
+            "file",
+            "transcribed"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "source",
+        "how"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Say what was held against the circuit's source and agreed, after a run: the voltages at rest, the gain. Only then is a transcription no longer unverified.",
+      "properties": {
+        "op": {
+          "const": "checked"
+        },
+        "what": {
+          "type": "string",
+          "description": "What was compared, with the figures: collector of Q2 at -4.6 V against -4.5 V."
+        }
+      },
+      "required": [
+        "op",
+        "what"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
       "description": "Add a component. Pins not named start unconnected.",
       "properties": {
         "op": {

@@ -451,7 +451,14 @@ pub(crate) async fn file(
         }
     }
 
-    let made = circuit::change(projects, Some(&project), &imported.read.ops, false).await?;
+    // Where it came from goes into the circuit itself: a file is what
+    // its source gives, so nothing of it is unverified.
+    let mut ops = imported.read.ops.clone();
+    ops.push(CircuitOp::Origin {
+        source: source.map_or_else(|| called.clone(), str::to_owned),
+        how: "file".to_owned(),
+    });
+    let made = circuit::change(projects, Some(&project), &ops, false).await?;
     imported.problems = made["problems"]
         .as_array()
         .into_iter()

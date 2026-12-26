@@ -688,6 +688,25 @@ impl Circuit {
                 format!("{} is not a format this build reads", self.format),
             );
         }
+        if let Some(origin) = &self.origin {
+            if origin.source.trim().is_empty() {
+                check.report(
+                    "origin.source",
+                    "is empty; say where the circuit came from: an address, or a title and its \
+                     author",
+                );
+            }
+            if !super::ORIGINS.contains(&origin.how.as_str()) {
+                check.report(
+                    "origin.how",
+                    format!(
+                        "`{}` is not a way a circuit comes here; it is {}",
+                        origin.how,
+                        super::ORIGINS.join(" or ")
+                    ),
+                );
+            }
+        }
         check.stages();
         check.components();
         check.nets();

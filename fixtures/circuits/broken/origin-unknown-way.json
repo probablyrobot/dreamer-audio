@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "name": "Booster",
+  "description": "One transistor, a volume control and a bright switch.",
+  "origin": {"source": "a drawing in a magazine", "how": "copied"},
+  "stages": [
+    {"id": "gain", "name": "Gain stage"},
+    {"id": "out", "name": "Volume"}
+  ],
+  "components": [
+    {"ref": "C1", "kind": "capacitor", "value": "100n", "pins": {"1": "in", "2": "b"}, "stage": "gain", "at": [12, 20]},
+    {"ref": "C2", "kind": "capacitor", "value": "100n", "pins": {"1": "c", "2": "o"}, "stage": "gain", "at": [26, 17]},
+    {"ref": "C3", "kind": "capacitor", "value": "1n", "pins": {"1": "sw", "2": "out"}, "stage": "out", "at": [41, 17], "rot": 270},
+    {"ref": "Q1", "kind": "npn", "model": "QN_SMALL", "part": "2N5088", "pins": {"c": "c", "b": "b", "e": "gnd"}, "stage": "gain", "at": [20, 20]},
+    {"ref": "R1", "kind": "resistor", "value": "2.2M", "pins": {"1": "vcc", "2": "b"}, "stage": "gain", "at": [16, 14], "rot": 270},
+    {"ref": "R2", "kind": "resistor", "value": "10k", "pins": {"1": "vcc", "2": "c"}, "stage": "gain", "at": [21, 14], "rot": 270},
+    {"ref": "RV1", "kind": "potentiometer", "value": "100k log", "pins": {"1": "gnd", "2": "out", "3": "o"}, "stage": "out", "at": [34, 20], "rot": 270, "mirror": true},
+    {"ref": "SW1", "kind": "switch_spst", "pins": {"1": "o", "2": "sw"}, "stage": "out", "at": [37, 14]}
+  ],
+  "nets": [
+    {"name": "b", "class": "signal", "wires": [[15, 20, 16, 20], [16, 20, 18, 20], [16, 17, 16, 20]]},
+    {"name": "c", "class": "signal", "wires": [[21, 17, 21, 18], [21, 17, 23, 17]]},
+    {"name": "gnd", "class": "ground", "flags": [{"at": [21, 22]}, {"at": [34, 23]}]},
+    {"name": "in", "class": "signal", "wires": [[6, 20, 9, 20]]},
+    {"name": "o", "class": "signal", "wires": [[29, 17, 34, 17], [34, 17, 34, 14], [34, 14, 35, 14]]},
+    {"name": "out", "class": "signal", "wires": [[36, 20, 41, 20], [41, 20, 45, 20]]},
+    {"name": "sw", "class": "signal", "wires": [[39, 14, 41, 14]]},
+    {"name": "vcc", "class": "supply", "wires": [[16, 11, 21, 11], [16, 8, 16, 11]]}
+  ],
+  "controls": [
+    {"ref": "RV1", "name": "Volume", "setting": 0.7},
+    {"ref": "SW1", "name": "Bright", "setting": "off"}
+  ],
+  "ports": [
+    {"name": "in", "kind": "input", "net": "in", "source": {"kind": "pickup", "resistance": "6k", "inductance": "2.5", "capacitance": "500p"}, "at": [6, 20]},
+    {"name": "out", "kind": "output", "net": "out", "load": {"kind": "resistive", "resistance": "1M"}, "at": [45, 20]},
+    {"name": "9V", "kind": "supply", "net": "vcc", "voltage": "9", "at": [16, 8]}
+  ],
+  "probes": [
+    {"name": "out", "net": "out", "at": [36, 20]},
+    {"name": "ic", "through": "R2"}
+  ]
+}

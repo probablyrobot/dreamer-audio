@@ -149,6 +149,26 @@ A `.kicad_sch` file is brought in with `import_kicad`. Give the first sheet; the
 - The parts are where the file has them and each sheet is a stage; as with an LTspice schematic, do not `tidy` the whole circuit unless the user asks.
 - A potentiometer is a control at its middle, called by its reference: give it its name (`control` sets it again) once you know what it does.
 
+## Pulling a published circuit
+
+"Get me the schematic of X and let's study it." The circuit is somebody else's: it comes into a project of its own, with its source on record, and it is not trusted until it has been checked.
+
+1. **Find the source, and read it.** Search (`daudio search`, or your own tools), then fetch the page or the repository. Some sites refuse a program: a `403` or `404` for a page that a search just found is that, and trying again does not help. Take another source, or ask the user to save the page or the picture and give you the file. Never fill in a circuit from memory in place of a source you could not read.
+2. **Prefer a form a program wrote.** Look beside the picture for a netlist (`.cir`, `.net`), an LTspice schematic (`.asc`) or a KiCad one (`.kicad_sch`, with every sheet): a repository of the project often has one. Bring it in with `import_spice`, `import_ltspice` or `import_kicad`, with `source` its address; the sections above say what each answer means. The import records the origin itself.
+3. **Else transcribe the picture.** Look at it (read the image file), then build the circuit with `circuit_edit`, stage by stage, as "Build in stages" says: one list of operations for each stage, each part with its value as printed. Say first where it came from: `{"op": "origin", "source": ADDRESS, "how": "transcribed"}`. From then on the circuit says `unverified` at its head. What a picture does not show, do not make up: which end of a potentiometer is pin 1, a transistor's pinout, a value that cannot be read. Choose, and say in `notes.md` that you chose.
+4. **Make it run.** A published circuit names real parts, and the library has stand-ins: `models_list` says which generic model is like which part (`QN_GP` for a BC108, `OPAMP_AUDIO` for an audio op-amp). Set each `model`, and say in `notes.md` which stand-in is for what. A connector that was left out is where a port goes; a regulator or a rail splitter that was left out is a supply port at what it gives. An input port needs its `source` and an output its `load`. A supply's `voltage` is written as text: `"9"`.
+5. **Check it against the source, by simulating.** Run `op`, then `ac`:
+   - Voltages the source prints (on the schematic, or in its text) against the run's, net by net.
+   - Where it prints none, what the circuit must do by its own values: a stage's gain from its resistors, a corner from a resistor and a capacitor, a rail at half the supply, a transistor neither cut off nor saturated. A trimmer is there to be set: sweep it and see that the point the source names is within its range.
+   - If the source has a file as well as a picture, bring the file into a second project and compare part by part.
+   A voltage far off is nearly always a wrong connection or a part the other way round: read the picture again there before changing a value.
+6. **Say what was checked.** Only when the figures agree: `{"op": "checked", "what": "Q2's collector at 4.7 V against mid-supply; first stage 20.0 dB against 20.0 dB from 47k and 4.7k"}`, with the figures. That takes `unverified` away. If they do not agree and you cannot find why, leave it unverified and tell the user what differs.
+7. **Write it down** in `notes.md` under `Sources`: whose design it is, the address, the day, the licence if the source states one (and that none is stated, if so), what was left out, which stand-in models were used, and what was checked. Record the page with `ref_add`.
+
+A pulled circuit is for study. It is not yours to publish: say so if the user asks to share it.
+
+To start from something that is free to change instead, `daudio projects new NAME --template booster` (or `overdrive`, `tube-amp`, `power-amp`; `daudio projects templates` lists them): those come with the app and are nobody else's.
+
 ## Where things came from
 
 Write this down as you go, in the project's `notes.md`, under a heading `Sources`:

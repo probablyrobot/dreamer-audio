@@ -39,6 +39,18 @@ pub enum CircuitOp {
         #[serde(default)]
         description: Option<String>,
     },
+    /// Where the circuit came from, for one that is somebody else's:
+    /// read from a `file`, or `transcribed` from a drawing. Said again,
+    /// it is unverified again.
+    Origin {
+        source: String,
+        how: String,
+    },
+    /// What was held against the source and agreed: a transcription is
+    /// unverified until this is said.
+    Checked {
+        what: String,
+    },
     /// A new component. Pins not named start unconnected.
     Add {
         #[serde(rename = "ref")]
@@ -301,8 +313,10 @@ fn point(at: Point) -> String {
 }
 
 /// Every operation, as written in `"op"`.
-pub const OP_NAMES: [&str; 29] = [
+pub const OP_NAMES: [&str; 31] = [
     "describe",
+    "origin",
+    "checked",
     "add",
     "remove",
     "replace",
@@ -338,6 +352,8 @@ impl CircuitOp {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Describe { .. } => "describe",
+            Self::Origin { .. } => "origin",
+            Self::Checked { .. } => "checked",
             Self::Add { .. } => "add",
             Self::Remove { .. } => "remove",
             Self::Replace { .. } => "replace",
@@ -469,6 +485,48 @@ impl Circuit {
                     self.description.clone_from(description);
                 }
                 Ok("described the circuit".to_owned())
+            }
+            CircuitOp::Origin { source, how } => {
+                let source = source.trim();
+                if source.is_empty() {
+                    return Err(
+                        "say where the circuit came from: an address, or a title and its author"
+                            .to_owned(),
+                    );
+                }
+                if !super::ORIGINS.contains(&how.as_str()) {
+                    return Err(format!(
+                        "`{how}` is not a way a circuit comes here; it is {}",
+                        super::ORIGINS.join(" or ")
+                    ));
+                }
+                let origin = super::Origin {
+                    source: source.to_owned(),
+                    how: how.clone(),
+                    checked: String::new(),
+                };
+                let said = origin.said();
+                self.origin = Some(origin);
+                Ok(said)
+            }
+            CircuitOp::Checked { what } => {
+                let what = what.trim();
+                if what.is_empty() {
+                    return Err(
+                        "say what was held against the source and agreed: the voltages at rest, \
+                         the gain"
+                            .to_owned(),
+                    );
+                }
+                let Some(origin) = &mut self.origin else {
+                    return Err(
+                        "the circuit has no origin to be checked against; say where it came \
+                         from first, with `origin`"
+                            .to_owned(),
+                    );
+                };
+                what.clone_into(&mut origin.checked);
+                Ok(origin.said())
             }
             CircuitOp::Add {
                 reference,

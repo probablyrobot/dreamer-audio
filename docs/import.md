@@ -145,7 +145,8 @@ A symbol is a drawing and not a kind of component, so the kind is worked out fro
 
 | The symbol has | Kind |
 | --- | --- |
-| three pins `1` `2` `3` and is called `R_Potentiometer…`, `POT…`, or its reference is `RV…` | `potentiometer` (`trimmer` if its name says), `2` the wiper; a control at its middle, called by its reference |
+| three pins `1` `2` `3` and is called `R_Potentiometer…`, `POT…`, or its reference is `RV…` | `potentiometer` (`trimmer` if its name says), `2` the wiper; a control at its middle, called by its reference. Its taper is read from its marking (`A250k` logarithmic, `B10k` linear, `C1M` the reverse), and words beside the figure are the control's name: `Fuzz B1k` |
+| two pins `1` `2` and a reference `SW…` or `S…` | `switch_spst`, a control that starts off |
 | two pins named `A` and `K` | `diode`; `zener` or `led` if its name says |
 | two pins `1` `2` and is called `C_Polarized…` or `CP…` | `capacitor_polarized`, `1` the positive |
 | two pins `1` `2` and a reference `R…`, `C…`, `L…` | `resistor`, `capacitor`, `inductor` |

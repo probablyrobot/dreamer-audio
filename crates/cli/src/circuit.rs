@@ -369,6 +369,21 @@ pub enum CircuitCommand {
         #[arg(long)]
         description: Option<String>,
     },
+    /// Say where the circuit came from, for one that is somebody
+    /// else's. A transcription is unverified until `checked`.
+    Origin {
+        /// The address it was read at, or its title and author.
+        source: String,
+        /// It was read off a drawing, by hand: unverified until checked.
+        /// Without this, it was read from a file the source gives.
+        #[arg(long)]
+        transcribed: bool,
+    },
+    /// Say what was held against the circuit's source and agreed, after
+    /// a run: "Q2's collector at -4.6 V against -4.5 V".
+    Checked {
+        what: String,
+    },
     /// Make several changes as one, all or none: a JSON list of
     /// operations from a file, or from standard input.
     Apply {
@@ -679,6 +694,14 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
         }],
         CircuitCommand::Tidy { stage } => vec![CircuitOp::Tidy { stage }],
         CircuitCommand::Route => vec![CircuitOp::Route {}],
+        CircuitCommand::Origin {
+            source,
+            transcribed,
+        } => vec![CircuitOp::Origin {
+            source,
+            how: if transcribed { "transcribed" } else { "file" }.to_owned(),
+        }],
+        CircuitCommand::Checked { what } => vec![CircuitOp::Checked { what }],
         CircuitCommand::Apply { file } => {
             let text = match file.as_deref() {
                 Some(file) if file != Path::new("-") => std::fs::read_to_string(file)

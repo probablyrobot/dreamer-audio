@@ -52,6 +52,9 @@ pub struct Circuit {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// Where the circuit came from, if it is somebody else's.
+    #[serde(default)]
+    pub origin: Option<Origin>,
     /// The stages, from the input on the left to the output on the right.
     #[serde(default)]
     pub stages: Vec<Stage>,
@@ -65,6 +68,49 @@ pub struct Circuit {
     pub ports: Vec<Port>,
     #[serde(default)]
     pub probes: Vec<Probe>,
+}
+
+/// How a circuit that is somebody else's got here: read from a `file`
+/// the source gives, or `transcribed` by reading its drawing.
+pub const ORIGINS: [&str; 2] = ["file", "transcribed"];
+
+/// Where a circuit came from, and whether it is known to be the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Origin {
+    /// The address it was read at, or its title and author.
+    pub source: String,
+    /// One of [`ORIGINS`].
+    pub how: String,
+    /// What was held against the source and agreed, once something was. A
+    /// transcription with nothing here is unverified: it may not be the
+    /// circuit its source shows.
+    #[serde(default)]
+    pub checked: String,
+}
+
+impl Origin {
+    /// The origin in a line, with whether it can be relied on.
+    pub fn said(&self) -> String {
+        let how = if self.how == "transcribed" {
+            "transcribed from"
+        } else {
+            "read from a file of"
+        };
+        match (self.unverified(), self.checked.is_empty()) {
+            (true, _) => format!(
+                "unverified: {how} {}, and not yet checked against it",
+                self.source
+            ),
+            (false, true) => format!("{how} {}", self.source),
+            (false, false) => format!("{how} {}; checked: {}", self.source, self.checked),
+        }
+    }
+
+    /// Whether this is a transcription nobody has checked yet.
+    pub fn unverified(&self) -> bool {
+        self.how == "transcribed" && self.checked.is_empty()
+    }
 }
 
 /// A named group of components: "input buffer", "tone stack".
@@ -256,6 +302,7 @@ impl Circuit {
             format: FORMAT,
             name: name.to_owned(),
             description: String::new(),
+            origin: None,
             stages: Vec::new(),
             components: Vec::new(),
             nets: vec![Net {

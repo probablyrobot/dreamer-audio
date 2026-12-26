@@ -914,8 +914,8 @@ fn the_sheets_of_a_kicad_schematic_are_joined_through_their_pins_and_are_stages(
     assert_eq!(circuit.controls.len(), 1);
     has(
         &read.notes,
-        "RV1 is a control, set at its middle and called by its reference: a schematic says \
-         neither",
+        "RV1 is a control, a potentiometer at its middle and a switch off, called by what its \
+         value says beside the figure or else by its reference",
     );
     assert_eq!(said(&circuit, "R4").1.as_deref(), Some("1M"));
     assert_eq!(said(&circuit, "R6").1.as_deref(), Some("4.7k"));
@@ -971,7 +971,7 @@ fn what_a_kicad_schematic_does_not_settle_is_said_and_never_guessed() {
     has(
         &read.left,
         "VCC has a power symbol and no voltage in its name: give it a supply port with the \
-         voltage it has",
+         voltage it has, unless the circuit feeds it itself",
     );
     has(
         &read.left,

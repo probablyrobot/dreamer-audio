@@ -124,6 +124,39 @@ fn create_writes_a_project_and_checks_its_name() {
     assert!(message.contains("no template named `nope`"), "{message}");
     assert!(message.contains("empty"), "{message}");
     assert_eq!(store.kind(&path("u")), None);
+
+    // Every template is a circuit with nothing wrong, drawn, and says in
+    // its notes what it started from.
+    for name in daudio_server::projects::templates() {
+        let made = store
+            .create(
+                &ProjectPath::root(),
+                &format!("from {name}"),
+                &Start::Template(name.into()),
+            )
+            .unwrap();
+        let directory = store.directory(&made);
+        let circuit = daudio_core::circuit::Circuit::from_json(
+            &fs::read_to_string(directory.join("circuit.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(circuit.problems(), Vec::new(), "{name}");
+        let notes = fs::read_to_string(directory.join("notes.md")).unwrap();
+        if name == "empty" {
+            assert!(circuit.components.is_empty());
+            assert_eq!(notes, "# from empty\n");
+        } else {
+            assert!(
+                circuit.components.iter().all(|part| part.at.is_some()),
+                "{name}"
+            );
+            assert!(
+                notes.contains(&format!("Started from the template `{name}`")),
+                "{notes}"
+            );
+        }
+        assert!(directory.join("analysis.json").is_file());
+    }
 }
 
 #[test]
@@ -327,7 +360,10 @@ async fn every_operation_works_over_http_and_is_announced() {
 
     let listed = client::get(&info, "/api/projects").await.unwrap();
     assert_eq!(listed["selected"], Value::Null);
-    assert_eq!(listed["templates"], json!(["empty"]));
+    assert_eq!(
+        listed["templates"],
+        json!(["empty", "booster", "overdrive", "tube-amp", "power-amp"])
+    );
     assert_eq!(
         listed["tree"],
         json!([
