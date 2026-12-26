@@ -715,7 +715,7 @@ fn made() -> Vec<Footprint> {
             1.3,
         )
         .body(0.0, -7.5, 17.0, 12.0)
-        .panel(0.0, -7.5, 7.2)
+        .panel(0.0, -7.5, 7.5)
         .done(),
     );
     all.push(

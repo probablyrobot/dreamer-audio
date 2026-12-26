@@ -403,7 +403,7 @@ fn the_overdrives_gerber_and_drill_files_read_back_to_the_same_copper_and_holes(
     }
     wanted.sort_unstable();
     assert!(
-        wanted.len() == 90 && board.vias.len() == 5,
+        wanted.len() == 88 && board.vias.len() == 3,
         "{}",
         wanted.len()
     );
@@ -970,9 +970,12 @@ fn the_drilling_template_is_the_box_at_full_size_with_a_hole_for_each_control() 
         template.holes.len()
     );
     assert!(template.svg.contains(&format!(
-        "<rect x=\"15\" y=\"97.5\" width=\"{}\" height=\"{}\"",
-        known.outer[0] / 1000,
-        known.outer[1] / 1000
+        // Under the end panel, which is as high as the box is deep, and
+        // a gap of 16 mm.
+        "<rect x=\"15\" y=\"{}\" width=\"{}\" height=\"{}\"",
+        f64::from(42_000 + known.outer[2] + 16_000) / 1000.0,
+        f64::from(known.outer[0]) / 1000.0,
+        f64::from(known.outer[1]) / 1000.0
     )));
     let kept = fixtures().join("boards/made/overdrive-125B-routed/overdrive-drilling.svg");
     if std::env::var_os("DAUDIO_UPDATE_BOARDS").is_some() {
@@ -1011,7 +1014,12 @@ fn the_drilling_template_is_the_box_at_full_size_with_a_hole_for_each_control() 
             .iter()
             .filter(|hole| hole.panel.ends_with("side"))
             .count();
-        assert_eq!(sides, if known.name == "1590A" { 2 } else { 0 });
+        // The two narrow ones have no room at the end for two jacks
+        // clear of the corner bosses with the supply between them.
+        // So has the 1590DD, whose drawing does not say how far its
+        // corner bosses stand in: its jacks are kept away from them.
+        let sideways = matches!(known.name, "1590A" | "1590B" | "1590DD");
+        assert_eq!(sides, if sideways { 2 } else { 0 }, "{}", known.name);
         assert!(boxed.drilling().unwrap().svg.len() > 1_000);
     }
     // No box, no template.

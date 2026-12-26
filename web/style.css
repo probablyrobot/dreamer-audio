@@ -644,6 +644,13 @@ body.pane {
   pointer-events: all;
 }
 
+/* The screws that hold a cast box's lid, where its maker has them. */
+.canvas .box.panel .screw {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.25;
+}
+
 .canvas .box.item:hover .hit,
 .canvas .box.item.selected .hit {
   fill: color-mix(in srgb, var(--mark) 14%, transparent);

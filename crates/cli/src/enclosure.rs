@@ -33,7 +33,8 @@ pub(crate) const ABOUT: &str = "An enclosure is the box the circuit lives in, ke
     is a thing of the circuit (a potentiometer or a switch by its reference, an input or \
     output or supply by its port's name, a tube, an LED) or a thing of its own with a kind: \
     control, switch, jack, socket, footswitch, lamp, tube_noval, tube_octal, mains, fuse, bond \
-    (an earth stud), mount, vent, hole, cutout. Each kind has a usual hole and a usual size \
+    (an earth stud), mount, vent, hole, cutout, transformer (four bolts on the mounting \
+    centres its size gives, from its maker's drawing). Each kind has a usual hole and a usual size \
     behind the panel, which are not any maker's: measure the part in hand before drilling, and \
     say `drill`, `body` and `behind` where it differs. Place-all puts everything of the \
     circuit that is not yet placed where such a build usually has it, and moves nothing. The \
@@ -71,8 +72,14 @@ pub enum EnclosureCommand {
         #[arg(long = "try", value_name = "JSON")]
         tries: Vec<String>,
     },
-    /// Choose a standard die-cast box: 1590A, 1590B, 125B, 1590BB.
+    /// Choose a standard die-cast box: 1590A, 1590B, 125B, 1590BB,
+    /// 1590XX, 1590DD.
     Box { name: String },
+    /// What is known of the standard boxes, or of one, and where from:
+    /// each figure is read from its maker's drawing, which is named with
+    /// the day it was read; what the drawing does not state is listed as
+    /// not known. Needs no project and no backend.
+    Boxes { name: Option<String> },
     /// Size a box of one's own.
     Shape {
         /// folded, extrusion or cabinet
@@ -457,6 +464,10 @@ pub async fn run(
                 ExitCode::from(1)
             });
         }
+        EnclosureCommand::Boxes { name } => {
+            print!("{}", boxes_text(name.as_deref())?);
+            return Ok(ExitCode::SUCCESS);
+        }
         EnclosureCommand::Render {
             svg,
             png,
@@ -599,4 +610,29 @@ pub async fn run(
         println!("{project}: {}", said.join("; "));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// What is known of one standard box, or of them all, as the command
+/// and the tool say it.
+pub(crate) fn boxes_text(name: Option<&str>) -> Result<String, Failure> {
+    use daudio_core::board::boxes::{BOXES, box_named};
+    match name {
+        Some(name) => Ok(box_named(name)
+            .ok_or_else(|| {
+                format!(
+                    "there is no record of a box called `{name}`; there are: {}",
+                    BOXES
+                        .iter()
+                        .map(|known| known.name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?
+            .text()),
+        None => Ok(BOXES
+            .iter()
+            .map(|known| known.text())
+            .collect::<Vec<_>>()
+            .join("\n")),
+    }
 }

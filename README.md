@@ -282,6 +282,7 @@ A device is `fine`, `warm`, `over` or `unknown`; what no record states is said, 
 The box the circuit lives in (`docs/enclosures.md`): a standard die-cast box or one of your own size, its material, and what comes through its panels.
 
 ```sh
+daudio enclosure boxes 125B                  # what is known of a standard box, from its maker's drawing
 daudio enclosure box 125B                    # or: shape folded 430x200x60 --thickness 1.5
 daudio enclosure material AL-DIECAST --finish powder
 daudio enclosure place-all                   # the circuit's controls, jacks, tubes; a pedal's footswitch and lamp

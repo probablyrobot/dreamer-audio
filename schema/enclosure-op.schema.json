@@ -210,7 +210,8 @@
       "mount",
       "vent",
       "hole",
-      "cutout"
+      "cutout",
+      "transformer"
      ],
      "description": "What it is, where it is no control, port, tube or LED of the circuit."
     }

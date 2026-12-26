@@ -1299,6 +1299,21 @@ fn catalogue_tools() -> Value {
             },
         },
         {
+            "name": "enclosure_boxes",
+            "description": "What is known of the standard die-cast boxes, or of one by `name` \
+                (1590A, 1590B, 125B or 1590N1, 1590BB, 1590XX, 1590DD), and where from: outside \
+                and inside sizes at the rim and at the floor, the corner bosses, the lid's \
+                screws, the maker's part numbers, the drawing each figure was read from with \
+                the day, and what that drawing does not state. Nothing not known is filled in.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "One box; all of them without." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "enclosure_export",
             "description": "Write the drawings a project's enclosure is made from into a \
                 directory on this computer: each panel's drilling template as a PDF at full \
@@ -2354,6 +2369,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let (project, said) = enclosure::edit(projects, project.as_ref(), &ops).await?;
                 format!("{project}: {}\n", said.join("; "))
             }
+            "enclosure_boxes" => enclosure::boxes_text(arguments["name"].as_str())?,
             "enclosure_export" => {
                 let project = project_of(arguments)?;
                 let directory = arguments["directory"].as_str().unwrap_or_default();

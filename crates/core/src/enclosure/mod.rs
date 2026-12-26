@@ -25,6 +25,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use crate::board::boxes::{BoxRecord, box_named};
 use crate::board::{Board, Key, enclosure_named, said};
 use crate::bom::{Extra, money, money_text};
 use crate::circuit::{Circuit, Unit, natural_order, parse_quantity, split_reference};
@@ -39,11 +40,19 @@ pub const FORMAT: u32 = 1;
 pub const MATERIAL: &str = crate::parts::CATALOGUE_ONLY[1];
 /// The names of a box's panels.
 pub const PANELS: [&str; 6] = ["top", "bottom", "front", "back", "left", "right"];
-/// How thick the wall of a die-cast box is taken to be.
+/// How thick the wall of a die-cast box is taken to be where no
+/// drawing of it was read.
 pub const CAST_WALL: i32 = 2_000;
 /// The voltage above which a supply is taken to mean equipment fed from
 /// the mains, unless the enclosure says.
 pub const HAZARDOUS: f64 = 60.0;
+/// A 16 mm potentiometer's tab against turning: how far its hole is
+/// from the shaft's, and how wide, as the maker's sheet has them for
+/// the panel (Taiwan Alpha, RV16AF: 7.8 mm and 3.0 mm). It is to the
+/// left of the shaft as the panel is seen, which is where it is with
+/// the terminals towards the panel's lower edge.
+pub const TAB_AWAY: i32 = 7_800;
+pub const TAB_HOLE: i32 = 3_000;
 /// How near a wall or another thing the board may come.
 pub const CLEARANCE: i32 = 1_000;
 /// What a finish is called. All but `bare` cover the surface with
@@ -82,13 +91,17 @@ const fn item_kind(
     }
 }
 
-pub const ITEM_KINDS: [ItemKind; 15] = [
+pub const ITEM_KINDS: [ItemKind; 16] = [
+    // Taiwan Alpha's 16 mm metal shaft series (RV16AF), from the maker's
+    // sheet, https://www.taiwanalpha.com/downloads?id=94&target=products,
+    // read 2026-12-26: a panel hole of 7.5 mm for its M7 bush, a body of
+    // 17 mm, 9.1 mm deep behind the mounting surface for a single unit.
     item_kind(
         "control",
-        "a 16 mm potentiometer's bush",
-        7_200,
+        "a 16 mm potentiometer's bush (Alpha RV16AF), with a hole for its tab",
+        7_500,
         17_000,
-        25_000,
+        9_100,
     ),
     item_kind(
         "switch",
@@ -137,6 +150,17 @@ pub const ITEM_KINDS: [ItemKind; 15] = [
     item_kind("vent", "holes for air", 4_000, 0, 0),
     item_kind("hole", "a hole", 3_200, 0, 0),
     item_kind("cutout", "a cut-out", 0, 0, 0),
+    // Four bolts on the mounting centres its `size` gives, which are its
+    // maker's drawing's and nothing's usual: without them it has no
+    // holes. The hole is ISO 273's for an M4 bolt, where the item does
+    // not say its drawing's own.
+    item_kind(
+        "transformer",
+        "a transformer bolted on above the panel, on its drawing's mounting centres",
+        4_500,
+        0,
+        0,
+    ),
 ];
 
 pub fn item_kind_named(name: &str) -> Option<&'static ItemKind> {
@@ -182,10 +206,21 @@ impl Shape {
 
     pub fn thickness(&self) -> i32 {
         match self {
-            Self::Box { .. } => CAST_WALL,
+            // A cast box's wall at its rim, along its sides, as its
+            // maker's drawing gives it.
+            Self::Box { .. } => self.record().map_or(CAST_WALL, |record| record.wall()[1]),
             Self::Folded { thickness, .. }
             | Self::Extrusion { thickness, .. }
             | Self::Cabinet { thickness, .. } => *thickness,
+        }
+    }
+
+    /// The maker's record of a standard box: its real inside, its
+    /// bosses and its lid's screws. None for a box that is sized here.
+    pub fn record(&self) -> Option<&'static BoxRecord> {
+        match self {
+            Self::Box { name } => box_named(name),
+            _ => None,
         }
     }
 
@@ -315,7 +350,7 @@ impl Item {
 
     fn cut(&self) -> Option<[i32; 2]> {
         match self.kind.as_str() {
-            "vent" => None,
+            "vent" | "transformer" => None,
             _ => self.size.or(self.of_kind().cut),
         }
     }
@@ -325,6 +360,13 @@ impl Item {
     pub fn footprint(&self) -> [i32; 2] {
         if self.kind == "vent" {
             return self.size.unwrap_or([0, 0]);
+        }
+        if self.kind == "transformer" {
+            // Its bolts' holes: the rest of it is above the panel.
+            let drill = self.drill();
+            return self
+                .size
+                .map_or([drill; 2], |[w, h]| [w + drill, h + drill]);
         }
         let body = self.body.unwrap_or(self.of_kind().body);
         match self.cut() {
@@ -366,11 +408,30 @@ impl Item {
             drill,
             cut,
         };
+        if self.kind == "transformer" {
+            let [w, h] = self.size.unwrap_or([0, 0]);
+            return [[-1, -1], [1, -1], [-1, 1], [1, 1]]
+                .into_iter()
+                .map(|[across, down]| {
+                    one(
+                        [self.at[0] + across * w / 2, self.at[1] + down * h / 2],
+                        self.drill(),
+                        None,
+                    )
+                })
+                .collect();
+        }
         if self.kind != "vent" {
-            return vec![match self.cut() {
+            let mut holes = vec![match self.cut() {
                 Some(cut) => one(self.at, 0, Some(cut)),
                 None => one(self.at, self.drill(), None),
             }];
+            // A potentiometer of the kind's own size has a tab that
+            // keeps it from turning, and the tab has a hole.
+            if self.kind == "control" && self.drill.is_none() {
+                holes.push(one([self.at[0] - TAB_AWAY, self.at[1]], TAB_HOLE, None));
+            }
+            return holes;
         }
         let drill = self.drill();
         let pitch = self.pitch.unwrap_or(drill * 2).max(drill + 500);
@@ -600,6 +661,11 @@ pub fn wanted(circuit: &Circuit, catalogue: &[Part], mains: bool) -> Vec<Wanted>
             kind @ ("triode" | "pentode" | "rectifier_tube") => {
                 add(device, socket_of(kind, part), format!("the tube {device}"));
             }
+            // In what is fed from the mains a transformer is iron on the
+            // chassis; in a pedal it is a small thing on the board.
+            "transformer" if mains => {
+                add(device, "transformer", format!("the transformer {device}"));
+            }
             _ => {}
         }
     }
@@ -809,6 +875,13 @@ impl Enclosure {
                     item.what, item.kind
                 ));
             }
+            if item.kind == "transformer" && item.size.is_none() {
+                found.push(format!(
+                    "{} is a transformer and needs its `size`: its mounting centres, across \
+                     and down, from its maker's drawing",
+                    item.what
+                ));
+            }
         }
         for legend in &self.legends {
             if !name(&legend.text) || !PANELS.contains(&legend.panel.as_str()) {
@@ -868,7 +941,9 @@ impl Enclosure {
             };
             let wide = i32::try_from(text.chars().count()).unwrap_or(40) * LABEL_LETTER;
             let [left, top, right, bottom] = item.outline();
-            let (x, y) = ((left + right) / 2, (top + bottom) / 2);
+            // About its own middle: a potentiometer's is its shaft, not
+            // the middle of its two holes.
+            let [x, y] = item.at;
             // The box of the letters on each side: below, above, right,
             // left.
             let sides = [
@@ -956,6 +1031,24 @@ impl Enclosure {
             })
             .collect();
         (!items.is_empty()).then_some(Face { size, items })
+    }
+
+    /// The maker's record of the box, where it is a standard one.
+    pub fn record(&self) -> Option<&'static BoxRecord> {
+        self.shape.as_ref()?.record()
+    }
+
+    /// Where the lid's screws are on the bottom, which is a cast box's
+    /// lid; none for a box that is sized here.
+    pub fn lid_screws(&self) -> Vec<[i32; 2]> {
+        self.record()
+            .map(BoxRecord::screw_places)
+            .unwrap_or_default()
+    }
+
+    /// How wide the lid's hole for a screw is.
+    pub fn lid_hole(&self) -> i32 {
+        self.record().map_or(0, |record| record.lid_hole)
     }
 
     /// The room inside it, in cubic metres.
@@ -1331,13 +1424,13 @@ impl Enclosure {
                     .collect()
             };
             let (inputs, outputs) = (jacks("input"), jacks("output"));
-            if x >= 60_000 {
+            if let Some(from_side) = known.end_jacks() {
                 for (index, name) in inputs.iter().enumerate() {
-                    let at = [11_000, z / 2 + index as i32 * 18_000];
+                    let at = [from_side, z / 2 + index as i32 * 18_000];
                     places.push((name.clone(), "jack", "back", at));
                 }
                 for (index, name) in outputs.iter().enumerate() {
-                    let at = [x - 11_000, z / 2 + index as i32 * 18_000];
+                    let at = [x - from_side, z / 2 + index as i32 * 18_000];
                     places.push((name.clone(), "jack", "back", at));
                 }
             } else {
@@ -1489,22 +1582,52 @@ impl Enclosure {
             return check;
         };
         let wall = shape.thickness();
+        // A standard box as its maker draws it: how thick its face is,
+        // and the bosses in its corners that the lid's screws go into,
+        // from the face to the rim.
+        let record = shape.record();
+        let face = record.map_or(wall, |record| record.floor);
+        let bosses: Vec<Solid> = record
+            .and_then(|record| Some((record, record.boss()?)))
+            .map(|(record, [long, wide])| {
+                let (side, end) = (
+                    (x - record.inside_rim[1]) / 2,
+                    (y - record.inside_rim[0]) / 2,
+                );
+                let deep = [record.floor, record.floor + record.inside_height];
+                let mut all = Vec::new();
+                for across in [[side, side + wide], [x - side - wide, x - side]] {
+                    for along in [[end, end + long], [y - end - long, y - end]] {
+                        all.push([across, along, deep]);
+                    }
+                }
+                all
+            })
+            .unwrap_or_default();
 
         // What of the circuit is not through a panel, and what is
         // through one for something the circuit no longer has.
         let want = wanted(circuit, catalogue, mains);
         for wanted in &want {
             if !self.items.iter().any(|item| item.what == wanted.what) {
-                check
-                    .left
-                    .push(format!("{} is not through any panel", wanted.said));
+                check.left.push(if wanted.kind == "transformer" {
+                    format!(
+                        "{} is not bolted to any panel: place it as a `transformer`, with the \
+                         mounting centres of its maker's drawing as its size",
+                        wanted.said
+                    )
+                } else {
+                    format!("{} is not through any panel", wanted.said)
+                });
             }
         }
-        let every = wanted(circuit, catalogue, false);
+        // Whatever the circuit could bring, fed from the mains or not.
+        let mut every = wanted(circuit, catalogue, false);
+        every.extend(wanted(circuit, catalogue, true));
         for item in &self.items {
             let of_circuit = matches!(
                 item.kind.as_str(),
-                "control" | "switch" | "jack" | "tube_noval" | "tube_octal"
+                "control" | "switch" | "jack" | "tube_noval" | "tube_octal" | "transformer"
             );
             if of_circuit && !every.iter().any(|wanted| wanted.what == item.what) {
                 check.left.push(format!(
@@ -1524,10 +1647,20 @@ impl Enclosure {
                 continue;
             };
             let [w, h] = item.footprint();
-            let room = |at: i32, width: i32, length: i32| {
+            // Behind a cast box's face the walls are where its floor
+            // ends, further in than at the rim.
+            let (side, end) = match record {
+                Some(record) if item.panel == "top" => (
+                    (across - record.inside_floor[1]) / 2,
+                    (down - record.inside_floor[0]) / 2,
+                ),
+                _ => (wall, wall),
+            };
+            let room = |at: i32, width: i32, length: i32, wall: i32| {
                 at - width / 2 >= wall && at + width / 2 <= length - wall
             };
-            if !room(item.at[0], w, across) || !room(item.at[1], h, down) {
+            let wall = side.max(end);
+            if !room(item.at[0], w, across, side) || !room(item.at[1], h, down, end) {
                 check.faults.push(format!(
                     "{} is too near the edge of the {}: it is {} wide behind the panel, and the \
                      wall is {}",
@@ -1567,6 +1700,16 @@ impl Enclosure {
                         )
                     });
                 }
+            }
+        }
+
+        // Nothing that reaches into the box where a boss is.
+        for (item, body) in &solids {
+            if item.behind() > 0 && bosses.iter().any(|boss| meet(boss, body)) {
+                check.faults.push(format!(
+                    "{} on the {} meets a corner boss of the lid's screws behind the panel",
+                    item.what, item.panel
+                ));
             }
         }
 
@@ -1655,33 +1798,69 @@ impl Enclosure {
                     [place.at[0], place.at[0] + wide],
                     [place.at[1], place.at[1] + long],
                     [
-                        wall + place.under,
-                        wall + place.under + BOARD_THICK + place.tall,
+                        face + place.under,
+                        face + place.under + BOARD_THICK + place.tall,
                     ],
                 ];
                 let inside = wall + CLEARANCE;
-                if solid[0][0] < inside
-                    || solid[0][1] > x - inside
-                    || solid[1][0] < inside
-                    || solid[1][1] > y - inside
-                {
-                    check.faults.push(format!(
-                        "the board, {} by {}, does not fit inside the walls with {} to spare",
-                        said(wide),
-                        said(long),
-                        said(CLEARANCE)
-                    ));
+                // A cast box is narrower at its floor than at its rim:
+                // the board is held to the inside where its top is.
+                let fits = match record {
+                    Some(record) => {
+                        let [long_in, wide_in] = record.inside_at(solid[2][0] - record.floor);
+                        solid[0][0] >= (x - wide_in) / 2 + CLEARANCE
+                            && solid[0][1] <= (x + wide_in) / 2 - CLEARANCE
+                            && solid[1][0] >= (y - long_in) / 2 + CLEARANCE
+                            && solid[1][1] <= (y + long_in) / 2 - CLEARANCE
+                    }
+                    None => {
+                        solid[0][0] >= inside
+                            && solid[0][1] <= x - inside
+                            && solid[1][0] >= inside
+                            && solid[1][1] <= y - inside
+                    }
+                };
+                if !fits {
+                    check.faults.push(match record {
+                        Some(record) => {
+                            let [long_in, wide_in] = record.inside_at(solid[2][0] - record.floor);
+                            format!(
+                                "the board, {} by {}, does not fit inside the walls with {} to \
+                                 spare: where it sits the box is {} by {} inside, narrower than \
+                                 at its rim",
+                                said(wide),
+                                said(long),
+                                said(CLEARANCE),
+                                said(wide_in),
+                                said(long_in)
+                            )
+                        }
+                        None => format!(
+                            "the board, {} by {}, does not fit inside the walls with {} to spare",
+                            said(wide),
+                            said(long),
+                            said(CLEARANCE)
+                        ),
+                    });
                 }
-                let floor = if shape.panels().contains(&"bottom") {
-                    z - wall
-                } else {
-                    z
+                if bosses.iter().any(|boss| meet(boss, &solid)) {
+                    check.faults.push(
+                        "the board meets a corner boss of the lid's screws: cut its corner away \
+                         or move it"
+                            .to_owned(),
+                    );
+                }
+                // As far as the rim of a cast box, where its lid sits.
+                let floor = match record {
+                    Some(record) => record.floor + record.inside_height,
+                    None if shape.panels().contains(&"bottom") => z - wall,
+                    None => z,
                 };
                 if solid[2][1] > floor {
                     check.faults.push(format!(
                         "the board's parts reach {} under the top, and the box is {} deep inside",
-                        said(solid[2][1] - wall),
-                        said(floor - wall)
+                        said(solid[2][1] - face),
+                        said(floor - face)
                     ));
                 }
                 // What is soldered to the board is not in its way.
@@ -1868,11 +2047,29 @@ impl Enclosure {
         let mut lines = vec![line(
             "enclosure",
             match shape {
-                Shape::Box { name } => format!("{name} die-cast enclosure ({material})"),
+                Shape::Box { name } => match shape.record() {
+                    // The maker's number is the natural finish's: another
+                    // finish has its own, which `enclosure boxes` lists.
+                    Some(record) => format!(
+                        "{name} die-cast enclosure ({material}): {} {}, with its lid and {} screws",
+                        record.maker, record.parts[0].0, record.screws
+                    ),
+                    None => format!("{name} die-cast enclosure ({material})"),
+                },
                 other => format!("{}, of {material}", other.said()),
             },
             1,
         )];
+        if let Some(record) = shape.record() {
+            lines.push(Extra {
+                note: "they come with the box".to_owned(),
+                ..line(
+                    "lid-screw",
+                    format!("{} for the lid, thread {}", record.screw, record.thread),
+                    record.screws,
+                )
+            });
+        }
         for (id, kind, what) in [
             ("knob", "control", "knob for a 6 mm shaft"),
             ("jack-socket", "jack", "6.35 mm jack socket for a panel"),
@@ -1901,6 +2098,19 @@ impl Enclosure {
             if count > 0 {
                 lines.push(line(id, what.to_owned(), count));
             }
+        }
+        let bolted = self
+            .items
+            .iter()
+            .filter(|item| item.kind == "transformer")
+            .count();
+        if bolted > 0 {
+            lines.push(line(
+                "transformer-bolt",
+                "bolt with its nut and a toothed washer, for a transformer's mounting holes"
+                    .to_owned(),
+                4 * bolted,
+            ));
         }
         lines
     }
@@ -1961,6 +2171,15 @@ impl Enclosure {
                 let hole = match (item.kind.as_str(), item.cut()) {
                     ("vent", _) => {
                         format!("{} holes of {}", item.openings().len(), said(item.drill()))
+                    }
+                    ("transformer", _) => {
+                        let [w, h] = item.size.unwrap_or([0, 0]);
+                        format!(
+                            "4 holes of {} on centres of {} by {}",
+                            said(item.drill()),
+                            said(w),
+                            said(h)
+                        )
                     }
                     (_, Some([w, h])) => format!("a cut-out of {} by {}", said(w), said(h)),
                     _ => format!("a hole of {}", said(item.drill())),

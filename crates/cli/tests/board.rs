@@ -584,7 +584,7 @@ fn a_board_is_placed_by_commands_and_by_the_tools() {
     // The enclosures there are, to the command and to the agent alike.
     let listed = home.board(&["enclosures"]).unwrap();
     assert!(
-        listed.contains("125B: 66 by 121 by 39.5 mm, a board of 60 by 62 mm"),
+        listed.contains("125B: 65.5 by 121.2 by 39.8 mm, a board of 58 by 62 mm"),
         "{listed}"
     );
     let answers = home.tools(&[("board_enclosures", json!({}))]);
@@ -593,7 +593,7 @@ fn a_board_is_placed_by_commands_and_by_the_tools() {
     // A box, then everything at once.
     let boxed = home.board(&["enclosure", "1590b"]).unwrap();
     assert!(
-        boxed.contains("the board is for the 1590B: 54 by 50 mm"),
+        boxed.contains("the board is for the 1590B: 53 by 50 mm"),
         "{boxed}"
     );
     let placed = home.board(&["place-all"]).unwrap();

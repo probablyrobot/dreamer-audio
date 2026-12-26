@@ -3,9 +3,10 @@
 //! its controls mounted on it, and where on that board the controls come
 //! through the box's face.
 //!
-//! The sizes are the usual ones of these boxes, which several makers
-//! cast alike; they are written here and are no maker's drawing. Hold
-//! the box in hand against them before drilling.
+//! A box's size is its maker's, read from the maker's drawing
+//! (`boxes.rs`, which names each drawing). The board that goes in it,
+//! and where the controls come through, are ours: a way to lay a pedal
+//! out, not anything a maker says.
 
 use serde::Serialize;
 
@@ -42,7 +43,8 @@ const LAMP_EDGE: i32 = 4_000;
 /// rows from the top, as many across as there is room for, each row
 /// spread evenly. In board coordinates, seen from the front.
 pub fn controls_across(width: i32, count: usize) -> Vec<Point> {
-    let across = usize::try_from((width - 2_000) / CONTROL_PITCH)
+    // Half a millimetre of board outside the outermost bodies.
+    let across = usize::try_from((width - 1_000) / CONTROL_PITCH)
         .unwrap_or(0)
         .max(1);
     let mut places = Vec::new();
@@ -83,7 +85,28 @@ pub fn lamps_across(width: i32, height: i32, controls: usize, count: usize) -> V
         .collect()
 }
 
+/// How wide a jack and a supply socket are behind a panel, as the
+/// enclosure's kinds have them, and what is left between two.
+const JACK_BODY: i32 = 16_000;
+const SOCKET_BODY: i32 = 14_000;
+const BESIDE: i32 = 1_000;
+
 impl Enclosure {
+    /// How far from a side a jack is on the jacks' end, where the end
+    /// holds two jacks with the supply socket between them; none where
+    /// it is too narrow, and the jacks go through the sides. A jack's
+    /// body has to clear the boss in the corner that the lid's screw
+    /// goes into, as the maker's drawing has it.
+    pub fn end_jacks(&self) -> Option<i32> {
+        let record = super::boxes::box_named(self.name)?;
+        let boss = record.boss()?;
+        let clear = record.wall()[1] + boss[1] + JACK_BODY / 2;
+        // On a half millimetre, at least a quarter clear of the boss.
+        let from_side = (clear + 250 + 499) / 500 * 500;
+        let between = self.outer[0] - 2 * from_side - JACK_BODY;
+        (between >= SOCKET_BODY + 2 * BESIDE).then_some(from_side)
+    }
+
     /// Where `count` controls come through, in the board's coordinates.
     pub fn controls(&self, count: usize) -> Vec<Point> {
         controls_across(self.board[0], count)
@@ -105,22 +128,21 @@ impl Enclosure {
     }
 }
 
-fn made(
-    name: &'static str,
-    about: &'static str,
-    outer: [f64; 3],
-    board: [f64; 2],
-    from_top: f64,
-) -> Enclosure {
-    let outer = outer.map(mm);
+fn made(name: &'static str, about: &'static str, board: [f64; 2], from_top: f64) -> Enclosure {
+    // As a pedal is held: its width across, its length down.
+    let [length, width, height] = super::boxes::box_named(name)
+        .expect("a template is of a box there is a record of")
+        .outside;
+    let outer = [width, length, height];
     let board = board.map(mm);
     Enclosure {
         name,
         about,
         outer,
         board,
-        // In the middle across, and so far under the jacks' end.
-        board_at: [(outer[0] - board[0]) / 2, mm(from_top)],
+        // In the middle across, to a tenth of a millimetre, and so far
+        // under the jacks' end.
+        board_at: [(outer[0] - board[0]) / 2 / 100 * 100, mm(from_top)],
     }
 }
 
@@ -132,30 +154,39 @@ pub fn enclosures() -> &'static [Enclosure] {
             made(
                 "1590A",
                 "the narrow one: one control across, for a booster or a buffer",
-                [38.5, 92.6, 31.0],
                 [32.0, 46.0],
                 18.0,
             ),
             made(
                 "1590B",
                 "the small standard box: two controls across",
-                [60.5, 112.4, 31.0],
-                [54.0, 50.0],
+                [53.0, 50.0],
                 20.0,
             ),
             made(
                 "125B",
-                "the tall standard box, with room for jacks at the top: three controls across",
-                [66.0, 121.0, 39.5],
-                [60.0, 62.0],
+                "the tall standard box, with room for jacks at the top: three controls across \
+                 (the size Hammond makes as the 1590N1, whose figures these are)",
+                [58.0, 62.0],
                 22.0,
             ),
             made(
                 "1590BB",
                 "the wide box, for many controls or two footswitches: four controls across",
-                [94.0, 119.5, 34.0],
                 [86.0, 62.0],
                 22.0,
+            ),
+            made(
+                "1590XX",
+                "the large box, for a big circuit or several in one: five controls across",
+                [112.0, 80.0],
+                24.0,
+            ),
+            made(
+                "1590DD",
+                "the largest, held upright here: five controls across and a long board",
+                [110.0, 110.0],
+                24.0,
             ),
         ]
     })
@@ -176,18 +207,19 @@ mod tests {
     fn controls_are_in_rows_that_fit_the_board() {
         let box_125b = enclosure_named("125b").unwrap();
         assert_eq!(box_125b.name, "125B");
-        // Three across in a 125B, spread evenly over 60 mm.
+        // Three across in a 125B, spread evenly over its board's 58 mm,
+        // each on a tenth of a millimetre.
         assert_eq!(
             box_125b.controls(3),
-            [[10_000, 11_000], [30_000, 11_000], [50_000, 11_000]]
+            [[9_600, 11_000], [29_000, 11_000], [48_300, 11_000]]
         );
         // A fourth and a fifth start a second row, spread over the same
         // width.
         assert_eq!(
             box_125b.controls(5)[3..],
-            [[15_000, 32_000], [45_000, 32_000]]
+            [[14_500, 32_000], [43_500, 32_000]]
         );
-        assert_eq!(box_125b.controls(1), [[30_000, 11_000]]);
+        assert_eq!(box_125b.controls(1), [[29_000, 11_000]]);
         assert!(box_125b.controls(0).is_empty());
         // One across in the narrow box, whatever number there is.
         let narrow = enclosure_named("1590A").unwrap();

@@ -152,11 +152,13 @@ Nothing is put over a locked thing or in a keep-out, half a millimetre is left b
 | | Box | Board |
 | --- | --- | --- |
 | `1590A` | 38.5 by 92.6 by 31 mm | 32 by 46 mm |
-| `1590B` | 60.5 by 112.4 by 31 mm | 54 by 50 mm |
-| `125B` | 66 by 121 by 39.5 mm | 60 by 62 mm |
+| `1590B` | 60.5 by 112.4 by 31 mm | 53 by 50 mm |
+| `125B` | 65.5 by 121.2 by 39.8 mm | 58 by 62 mm |
 | `1590BB` | 94 by 119.5 by 34 mm | 86 by 62 mm |
+| `1590XX` | 121.2 by 145.2 by 39.3 mm | 112 by 80 mm |
+| `1590DD` | 120 by 188 by 37 mm | 112 by 110 mm |
 
-`enclosure` gives the board that outline and remembers the box. The board hangs from its controls: rows of holes 19 mm apart, the first row 11 mm from the board's top and the next 21 mm under it, as many across as the width holds, and a lamp 13.5 mm under the rows. A free rectangle is `outline` with no enclosure, and controls are set out across it the same way. The jacks, the supply socket and the footswitch are on the box and wired to the board's pads. These sizes are the usual ones for these boxes, written down from their common dimensions and not from a maker's drawing: hold your box against them before drilling.
+`enclosure` gives the board that outline and remembers the box. The board hangs from its controls: rows of holes 19 mm apart, the first row 11 mm from the board's top and the next 21 mm under it, as many across as the width holds, and a lamp 13.5 mm under the rows. A free rectangle is `outline` with no enclosure, and controls are set out across it the same way. The jacks, the supply socket and the footswitch are on the box and wired to the board's pads. A box's size is read from its maker's drawing (Hammond's, each named with the day it was read: `daudio enclosure box NAME` says what is known of one and where from, and [enclosures.md](enclosures.md) has the table). The `125B` is the size Hammond makes as the 1590N1, whose figures these are: another maker's casting of that name differs by fractions of a millimetre, so hold your box against them before drilling. The board's size and the places of the controls are ours, not a maker's.
 
 ### Keep-outs
 

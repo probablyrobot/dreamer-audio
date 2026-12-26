@@ -13,6 +13,20 @@
   "finish": "powder",
   "items": [
     {
+      "what": "T1",
+      "kind": "transformer",
+      "panel": "top",
+      "at": [
+        370000,
+        140000
+      ],
+      "drill": 5160,
+      "size": [
+        63500,
+        68280
+      ]
+    },
+    {
       "what": "V1",
       "kind": "tube_noval",
       "panel": "top",

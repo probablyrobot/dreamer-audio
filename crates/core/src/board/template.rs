@@ -114,12 +114,12 @@ impl Board {
             at: [wide / 2, deep / 2],
             drill: SOCKET,
         });
-        if wide >= 60_000 {
+        if let Some(from_side) = known.end_jacks() {
             // The input is on the right of the face, as a pedal has it.
             // Seen from outside the end with the face down, as it is
             // drawn, that is the right too: turning the box over and
             // walking round it each swap the sides once.
-            for (what, x) in [("in", wide - 11_000), ("out", 11_000)] {
+            for (what, x) in [("in", wide - from_side), ("out", from_side)] {
                 holes.push(PanelHole {
                     panel: "end",
                     what: what.to_owned(),
