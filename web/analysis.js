@@ -626,11 +626,19 @@ function listRuns() {
   shownRun.closest("label").hidden = runs.length < 2;
 }
 
-// Tabs when the pane is short, every view under the last when it is
-// tall enough for them.
+// How tall a view is at the least with its plot, its heading and its
+// lines: what the pane must have for each before it shows them all.
+const VIEW_ROOM = 250;
+
+// Tabs when the pane is short, every view under the last when there is
+// room for them under what is above the views. The room is the
+// window's, less the source bar and the panels over the views: the
+// pane's own height is as long as what is in it, and says nothing of
+// what can be seen.
 function layout(views) {
-  const height = root.getBoundingClientRect().height;
-  const stacked = views.length > 1 && height >= 150 + 250 * views.length;
+  const above = tabs.previousElementSibling;
+  const start = above ? above.offsetTop + above.offsetHeight : 0;
+  const stacked = views.length > 1 && window.innerHeight - start >= VIEW_ROOM * views.length;
   root.classList.toggle("stacked", stacked);
   const first = runs.find((run) => run.id === pinned) ?? runs[0];
   const newest = first ? firstView(first) : null;
@@ -659,7 +667,20 @@ function layout(views) {
   return views.filter(({ view }) => stacked || view === active);
 }
 
+// How many draws are under way: none when what is shown is what there
+// is to show.
+let drawing = 0;
+
 async function draw() {
+  drawing += 1;
+  try {
+    await drawViews();
+  } finally {
+    drawing -= 1;
+  }
+}
+
+async function drawViews() {
   const mine = ++asked;
   const views = dsp ? available() : [];
   const shown = layout(views);
@@ -867,15 +888,19 @@ async function start() {
   }
   // Taller or shorter may mean stacked or tabbed: other views to draw.
   let stacked = false;
-  new ResizeObserver(() => {
+  const fit = () => {
     layout(dsp ? available() : []);
     if (root.classList.contains("stacked") !== stacked) {
       stacked = !stacked;
       draw();
     }
-  }).observe(root);
+  };
+  // The pane grows with what is above the views, and the window is
+  // made taller or shorter.
+  new ResizeObserver(fit).observe(root);
+  window.addEventListener("resize", fit);
   // For looking in from outside: a test, or the console.
-  window.daudioAnalysis = { plots, drawn, dsp, sound, controls };
+  window.daudioAnalysis = { plots, drawn, dsp, sound, controls, settled: () => drawing === 0 };
   events(
     (event) => {
       if (event.type === "hello" || event.type === "project.selected") {

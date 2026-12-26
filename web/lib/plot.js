@@ -354,6 +354,9 @@ export class Plot {
     const yTicks = linearTicks(range.y[0], range.y[1], box.height * 2.2);
     g.textBaseline = "top";
     g.textAlign = "center";
+    // A label that would run into the one before it is left out: in a
+    // narrow plot the ticks are nearer than their figures are wide.
+    let labelled = -Infinity;
     for (const tick of xTicks) {
       const x = Math.round(px(tick.value)) + 0.5;
       g.strokeStyle = line;
@@ -366,8 +369,13 @@ export class Plot {
       const few = xTicks.filter((other) => other.labelled ?? other.major).length;
       const shown = this.axes.x.log ? (few > 14 ? tick.major : tick.labelled) : tick.major;
       if (shown) {
-        g.fillStyle = faint;
-        g.fillText(this.label(this.axes.x, tick.value), x, box.top + box.height + 5);
+        const text = this.label(this.axes.x, tick.value);
+        const half = g.measureText(text).width / 2;
+        if (x - half >= labelled + 5) {
+          g.fillStyle = faint;
+          g.fillText(text, x, box.top + box.height + 5);
+          labelled = x + half;
+        }
       }
     }
     g.textBaseline = "middle";
@@ -386,8 +394,9 @@ export class Plot {
     g.textBaseline = "top";
     g.fillStyle = faint;
     g.fillText(this.axes.y.label ?? this.axes.y.unit ?? "", 4, 0);
-    g.textAlign = "right";
-    g.fillText(this.axes.x.label ?? this.axes.x.unit ?? "", box.left + box.width, box.top + box.height + 5 - 16);
+    // The other axis's unit in the corner where the two meet, in the
+    // row of its figures and left of them: nothing of it is on the plot.
+    g.fillText(this.axes.x.label ?? this.axes.x.unit ?? "", 4, box.top + box.height + 5);
 
     g.save();
     g.beginPath();
@@ -440,7 +449,9 @@ export class Plot {
 
     // The traces. One with more points than pixels is drawn as the
     // lowest and highest of each pixel, so that nothing narrow is lost.
-    for (const trace of this.shown()) {
+    // The last named first, so that the first named lies over the
+    // rest: a trace that follows another closely is not hidden by it.
+    for (const trace of [...this.shown()].reverse()) {
       g.strokeStyle = trace.colour;
       g.globalAlpha = trace.dashed ? 0.6 : 1;
       g.setLineDash(trace.dashed ? [5, 4] : []);
@@ -698,8 +709,7 @@ export class Picture {
     }
     g.textAlign = "left";
     g.fillText("Hz", 4, 0);
-    g.textAlign = "right";
-    g.fillText("s", box.left + box.width, box.top + box.height + 5 - 16);
+    g.fillText("s", 4, box.top + box.height + 5);
     g.strokeStyle = line;
     g.strokeRect(box.left + 0.5, box.top + 0.5, box.width, box.height);
     if (this.region) {

@@ -296,6 +296,37 @@ impl Page<'_> {
         }
     }
 
+    /// Makes the page `width` by `height` CSS pixels.
+    pub async fn resize(&mut self, width: u32, height: u32) {
+        self.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
+        )
+        .await;
+        // Two frames: one lays the page out again, one draws what
+        // watches its size.
+        self.eval(
+            "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+        )
+        .await;
+    }
+
+    /// A picture of the whole page, however long, where pictures are
+    /// kept.
+    pub async fn shot_whole(&mut self, name: &str) {
+        let Some(directory) = std::env::var_os("DAUDIO_PAGE_SHOTS") else {
+            return;
+        };
+        let shot = self
+            .call(
+                "Page.captureScreenshot",
+                json!({ "format": "png", "captureBeyondViewport": true }),
+            )
+            .await;
+        let file = PathBuf::from(directory).join(format!("{name}.png"));
+        std::fs::write(file, base64(shot["data"].as_str().unwrap())).unwrap();
+    }
+
     /// Types text into whatever has the focus.
     pub async fn type_text(&mut self, text: &str) {
         self.call("Input.insertText", json!({ "text": text })).await;
