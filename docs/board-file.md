@@ -227,6 +227,10 @@ What is connected is read from the strips: the holes of a strip between two cuts
 
 `daudio board strips` with nothing (the tool `board_strips`) prints the list to build from: the size, the cuts, the links, and the hole of every lead. The drawing shows the strips, the holes and the cuts with the back's copper and the links with the parts; seen from the back it is the side that is cut and soldered. `fixtures/boards/placed/booster-stripboard.json` is what `strip_all` gives for the booster, with its picture from each side.
 
+## Giving it to a maker
+
+`daudio board export DIRECTORY` writes Gerber and drill files, where each part goes, the bill of materials with footprints, a KiCad board file and the enclosure's drilling template: [fabrication.md](fabrication.md).
+
 ## Looking at it
 
 The circuit pane draws the board as it draws the schematic: **Board** at its top, or `B`, and **Schematic** or `S` to go back. What is picked in one view, a component or a net, is picked in the other, and in the bill of materials.

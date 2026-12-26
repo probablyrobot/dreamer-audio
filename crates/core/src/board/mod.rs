@@ -12,6 +12,7 @@
 
 mod check;
 mod enclosure;
+mod fab;
 mod footprint;
 mod kicad;
 mod left;
@@ -23,6 +24,7 @@ mod rules;
 pub mod scene;
 mod strips;
 mod summary;
+mod template;
 mod write;
 
 use std::fmt;
@@ -31,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::circuit::Problem;
 pub use enclosure::{Enclosure, controls_across, enclosure_named, enclosures};
+pub use fab::{Drilled, EDGE_LINE, FabFile, MASK_BACK, PRINT_LINE, PRINT_TALL};
 pub use footprint::{
     Footprint, PAD_SHAPES, Pad, PinPads, Section, Wanted, mm, name_problem, of_package, pads_of,
     said, shipped, shipped_named, usual,
@@ -40,11 +43,12 @@ pub use left::{Airwire, Device, Left, PadAt, devices};
 pub use op::{BoardOp, OP_NAMES, OpError, What};
 pub use room::Room;
 pub use rules::{
-    Fault, OPTIONAL_RULES, RuleSet, Rules, SEPARATION, WidthOf, faults_text, rule_set_named,
-    rule_sets, spacing_for_voltage, width_for_current,
+    Copper, Fault, Kind, OPTIONAL_RULES, RuleSet, Rules, SEPARATION, WidthOf, faults_text,
+    rule_set_named, rule_sets, spacing_for_voltage, width_for_current,
 };
 pub use strips::{Hole as StripHole, PITCH, Strips, hole_said};
 pub use summary::left_text;
+pub use template::{Drilling, FOOTSWITCH, JACK, PanelHole, RULER, SHEET, SOCKET};
 
 /// The name of a project's board file.
 pub const FILE: &str = "board.json";

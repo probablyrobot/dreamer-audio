@@ -214,7 +214,7 @@ pub(crate) fn place(at: Point) -> String {
 
 /// What a piece of copper is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Pad,
     Track,
     Via,
@@ -223,7 +223,7 @@ pub(crate) enum Kind {
 /// One piece of copper as it lies on the board: a point, a line or a
 /// four-cornered shape, grown by a radius.
 #[derive(Debug, Clone)]
-pub(crate) struct Copper {
+pub struct Copper {
     pub kind: Kind,
     /// Its net; none for a pad nothing is connected to.
     pub net: Option<String>,
@@ -442,7 +442,7 @@ impl Board {
     }
 
     /// Every piece of copper on the board, as it lies.
-    pub(crate) fn copper(&self, circuit: &Circuit, catalogue: &[Part]) -> Vec<Copper> {
+    pub fn copper(&self, circuit: &Circuit, catalogue: &[Part]) -> Vec<Copper> {
         let layers = self.layer_names();
         let all = (1u8 << layers.len()) - 1;
         let bit = |layer: &str| {

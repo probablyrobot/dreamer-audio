@@ -315,6 +315,14 @@ pub enum BoardCommand {
         #[arg(long)]
         why: Option<String>,
     },
+    /// Write what a maker needs into a directory: Gerber for each layer,
+    /// the drill files, where each part goes, the bill of materials with
+    /// footprints, a KiCad board file, and the enclosure's drilling
+    /// template as a PDF at full size. Run `faults` first.
+    Export {
+        #[arg(value_name = "DIRECTORY")]
+        directory: PathBuf,
+    },
     /// Write a picture of the board, as the pane draws it. With no file
     /// it prints the SVG.
     Render {
@@ -501,6 +509,82 @@ pub(crate) async fn faults(
         )
     });
     Ok((project, found, note))
+}
+
+/// Writes what a maker needs of a project's board into a directory,
+/// which is made if it is not there. The files written, with what each
+/// is.
+pub(crate) async fn export(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    directory: &Path,
+) -> Result<(ProjectPath, Vec<(String, String)>), Failure> {
+    let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let Some((_, board)) = boards::read(&store.directory(&project))? else {
+        return Err(
+            "the project has no board yet: `daudio board new` starts one from its circuit".into(),
+        );
+    };
+    let name = project.name().unwrap_or("board").to_owned();
+    let mut files: Vec<(String, String, Vec<u8>)> = Vec::new();
+    for file in board.fabrication(&circuit, &catalogue)? {
+        files.push((
+            format!("{name}{}", file.ending),
+            file.about,
+            file.text.into_bytes(),
+        ));
+    }
+    let (_, list) = crate::bom::shown(projects, Some(&project), false).await?;
+    files.push((
+        format!("{name}-bom.csv"),
+        "the bill of materials, with the footprint of each part".to_owned(),
+        list.csv_with_footprints(&board.footprint_of()).into_bytes(),
+    ));
+    files.push((
+        format!("{name}.kicad_pcb"),
+        "the board for KiCad, to finish it there".to_owned(),
+        board.kicad(&circuit, &catalogue)?.into_bytes(),
+    ));
+    // The template only where there is a box to drill.
+    if board.enclosure.is_some() {
+        let template = board.drilling()?;
+        let sheet = Picture {
+            svg: template.svg,
+            size: [
+                f64::from(board::SHEET[0]) / 1000.0,
+                f64::from(board::SHEET[1]) / 1000.0,
+            ],
+        };
+        files.push((
+            format!("{name}-drilling.pdf"),
+            "the enclosure's drilling template, to print at 100 %".to_owned(),
+            render::pdf_full_size(&sheet)?,
+        ));
+    }
+    std::fs::create_dir_all(directory)
+        .map_err(|error| format!("{} cannot be made: {error}", directory.display()))?;
+    let mut wrote = Vec::new();
+    for (file, about, bytes) in files {
+        let path = directory.join(&file);
+        std::fs::write(&path, bytes)
+            .map_err(|error| format!("{} cannot be written: {error}", path.display()))?;
+        wrote.push((path.display().to_string(), about));
+    }
+    Ok((project, wrote))
+}
+
+/// What was written, as a command and a tool say it.
+pub(crate) fn exported_text(project: &ProjectPath, wrote: &[(String, String)]) -> String {
+    let mut text = format!("{project}: wrote {} files\n", wrote.len());
+    for (file, about) in wrote {
+        text.push_str(&format!("  {file}: {about}\n"));
+    }
+    text.push_str(
+        "these are what the board is now: hold it to its rules with `daudio board faults` before \
+         sending them anywhere\n",
+    );
+    text
 }
 
 /// A hole as the command gives it: across and down, from 1.
@@ -983,6 +1067,19 @@ pub async fn run(
             }
         }
         BoardCommand::RouteAll => BoardOp::RouteAll {},
+        BoardCommand::Export { directory } => {
+            let (project, wrote) = export(&projects, chosen, &directory).await?;
+            if target.json {
+                let files: Vec<_> = wrote
+                    .iter()
+                    .map(|(file, about)| json!({ "file": file, "about": about }))
+                    .collect();
+                println!("{:#}", json!({ "project": project, "files": files }));
+            } else {
+                print!("{}", exported_text(&project, &wrote));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         BoardCommand::Strips {
             size: None,
             run: None,

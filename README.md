@@ -206,6 +206,7 @@ daudio board route-all             # every connection, on the front and the back
 daudio board route R1.1 Q1.b       # or one; `zone gnd back` pours a ground plane
 daudio board faults                # held to its rules: shorts, clearance, widths, holes, the edge
 daudio board rules jlcpcb          # a maker's rules in place of the default
+daudio board export ~/Desktop/overdrive        # Gerber, drill, placement, bill, KiCad, drilling template
 daudio board strip-all             # or on stripboard: parts in holes, with the cuts and links
 daudio board strips                # the list to build it from: cuts, links, every lead's hole
 daudio board render --png board.png            # a picture of it, as the pane draws it
