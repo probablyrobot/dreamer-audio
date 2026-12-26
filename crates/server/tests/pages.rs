@@ -948,6 +948,54 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
         "{about}"
     );
     page.shot("results-hover").await;
+    // The heat of the parts comes with the run. It is the backend's, word
+    // for word, and lies over the drawing only when asked for.
+    let heat = "document.querySelector(\"[data-overlay] > [data-key='heat:Q1']\")";
+    page.wait_for(&format!("{heat} !== null")).await;
+    assert_eq!(
+        page.eval(&format!("getComputedStyle({heat}).display"))
+            .await,
+        "none"
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-heat]').hidden")
+            .await,
+        false
+    );
+    page.click("[data-heat]").await;
+    page.wait_for(&format!("getComputedStyle({heat}).display !== 'none'"))
+        .await;
+    let drawn = client::get(&info, "/api/circuit").await.unwrap();
+    let of_q1 = drawn["results"]["heat"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["ref"] == "Q1")
+        .unwrap_or_else(|| panic!("{}", drawn["results"]["heat"]));
+    // The 2N5088's record states a power and no thermal resistance: it is
+    // held to the power, and no temperature is made up for it.
+    assert_eq!(of_q1["state"], "fine");
+    assert!(of_q1["junction"].is_null(), "{of_q1}");
+    let shown_heat = page
+        .eval(&format!(
+            "({{ class: {heat}.getAttribute('class'), title: {heat}.querySelector('title').textContent, \
+             watts: {heat}.querySelector('.watts').textContent, \
+             frames: {heat}.querySelectorAll('rect').length, \
+             pressed: document.querySelector('[data-heat]').getAttribute('aria-pressed') }})"
+        ))
+        .await;
+    assert_eq!(shown_heat["class"], "heat fine");
+    assert_eq!(shown_heat["title"], of_q1["text"]);
+    assert!(
+        shown_heat["watts"].as_str().unwrap().ends_with('W'),
+        "{shown_heat}"
+    );
+    assert_eq!(shown_heat["frames"], 1);
+    assert_eq!(shown_heat["pressed"], "true");
+    page.shot("heat").await;
+    page.click("[data-heat]").await;
+    page.wait_for(&format!("getComputedStyle({heat}).display === 'none'"))
+        .await;
     page.click("[data-voltages]").await;
     page.wait_for(&format!("{} !== 'none'", shown("vcc"))).await;
     assert_eq!(
@@ -3196,9 +3244,10 @@ async fn the_canvas_shows_the_board_with_what_was_picked_on_the_schematic() {
             .await,
         true
     );
-    let after = page.eval(middle).await.as_f64().unwrap();
-    // C1 is the first thing, at the left; from the back it is at the right.
-    assert!(before < 600.0 && after > 600.0, "{before} {after}");
+    // C1 is the first thing, at the left; from the back it is at the
+    // right, once the frame that sets the view has been drawn.
+    assert!(before < 600.0, "{before}");
+    page.wait_for(&format!("{middle} > 600")).await;
     page.shot("board-from-the-back").await;
 
     // A change to the board on disk is drawn without asking.

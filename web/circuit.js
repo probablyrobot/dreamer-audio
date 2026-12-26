@@ -17,6 +17,7 @@ const sceneGroup = root.querySelector("[data-scene]");
 const overlayGroup = root.querySelector("[data-overlay]");
 const resultsLine = root.querySelector("[data-results]");
 const voltages = root.querySelector("[data-voltages]");
+const heatButton = root.querySelector("[data-heat]");
 const resultsStyle = document.querySelector("[data-results-style]");
 const projectName = root.querySelector("[data-project]");
 const problems = root.querySelector("[data-problems]");
@@ -312,6 +313,16 @@ function lay(found) {
   draw(results?.items ?? [], false, overlayGroup, laid);
   overlayGroup.classList.toggle("stale", results?.stale === true);
   voltages.hidden = results === null;
+  // The heat of the parts comes with the run; the button says how many
+  // are too hot, in words the backend's states are.
+  const warm = results?.heat?.parts ?? [];
+  heatButton.hidden = warm.length === 0;
+  const over = warm.filter((part) => part.state === "over").length;
+  heatButton.textContent = over === 0 ? "Heat" : `Heat · ${over} over`;
+  heatButton.title = [
+    "Show what each part dissipates and how warm it gets (H)",
+    ...(results?.heat?.assumptions ?? []),
+  ].join("\n");
   if (results === null) {
     resultsLine.textContent = "";
     resultsLine.title = "";
@@ -878,6 +889,11 @@ function showVoltages(all) {
   voltages.setAttribute("aria-pressed", String(all));
 }
 
+function showHeat(shown) {
+  overlayGroup.classList.toggle("heat", shown);
+  heatButton.setAttribute("aria-pressed", String(shown));
+}
+
 // Brings one piece into view and marks it for a moment. It is named as
 // the schematic names it; on the board it is the piece that is the same
 // thing.
@@ -988,6 +1004,7 @@ document.addEventListener("keydown", (event) => {
   else if (event.key === "+" || event.key === "=") show(zoom(view, 1.25, centre, limits()));
   else if (event.key === "-") show(zoom(view, 0.8, centre, limits()));
   else if (event.key === "v" && results) showVoltages(!overlayGroup.classList.contains("all"));
+  else if (event.key === "h" && !heatButton.hidden) showHeat(!overlayGroup.classList.contains("heat"));
   else if (Object.values(VIEWS).some((view) => view.letter === event.key)) {
     setView(Object.keys(VIEWS).find((name) => VIEWS[name].letter === event.key));
   } else if (event.key === "x" && viewName === "board") setFlipped(!flipped);
@@ -1007,6 +1024,7 @@ flip.addEventListener("click", () => setFlipped(!flipped));
 voltages.addEventListener("click", () =>
   showVoltages(!overlayGroup.classList.contains("all")),
 );
+heatButton.addEventListener("click", () => showHeat(!overlayGroup.classList.contains("heat")));
 new ResizeObserver(() => {
   box = null;
   if (!scene) return;

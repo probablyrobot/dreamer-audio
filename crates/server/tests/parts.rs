@@ -154,7 +154,8 @@ fn adding_a_part_is_a_few_readable_lines_of_the_database() {
     // It is found, and the part it stands in for says so too.
     let parts = all(&database).unwrap();
     let found = search(&parts, &asked("npn", &["current>=500m"])).unwrap();
-    assert_eq!(ids(&found), ["BC337-40"]);
+    // With the seed's driver and output transistor, which carry more.
+    assert_eq!(ids(&found), ["BC337-40", "MJE15032", "MJL3281A"]);
     assert_eq!(
         find(&parts, "bc547b").unwrap().alternates,
         ["2N3904", "BC337-40"]

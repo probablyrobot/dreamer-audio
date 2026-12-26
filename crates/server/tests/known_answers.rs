@@ -1277,3 +1277,332 @@ async fn the_measured_corners_of_rc_filters_are_where_the_formulas_put_them() {
         "{missing:?}"
     );
 }
+
+/// What a run found of each part's heat, with the seed's parts and
+/// these things kept.
+async fn heat_of(
+    bench: &Bench,
+    circuit: &Circuit,
+    kept: &daudio_core::heat::Kept,
+) -> daudio_core::heat::Heat {
+    let rest = bench
+        .run(circuit, json!({ "name": "op", "kind": "op" }))
+        .await
+        .at_rest()
+        .expect("the circuit at rest");
+    let under = match daudio_server::heat::analysis(kept) {
+        Some(analysis) => Some(
+            bench
+                .run(circuit, serde_json::to_value(analysis).unwrap())
+                .await,
+        ),
+        None => None,
+    };
+    daudio_server::heat::of(
+        circuit,
+        &daudio_core::parts::seed(),
+        kept,
+        &rest,
+        under.as_ref(),
+    )
+}
+
+#[tokio::test]
+async fn the_power_amplifiers_output_devices_get_the_junction_temperature_and_the_heatsink_of_a_hand_calculation()
+ {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    // The power amplifier with its output devices chosen, all of them on
+    // one heatsink of 0.25 K/W, in air at 25 °C, a washer of 0.5 K/W
+    // under each.
+    let mut circuit = fixture("power-amp");
+    let mut devices = Vec::new();
+    for component in &mut circuit.components {
+        if component.stage.as_deref() == Some("output") {
+            match component.kind.as_str() {
+                "npn" => component.part = Some("MJL3281A".to_owned()),
+                "pnp" => component.part = Some("MJL1302A".to_owned()),
+                _ => continue,
+            }
+            devices.push(component.reference.clone());
+        }
+    }
+    let count = devices.len() as f64;
+    assert_eq!(count, 28.0);
+    let (sink, washer, ambient) = (0.25, 0.5, 25.0);
+    let kept: daudio_core::heat::Kept = daudio_core::heat::Kept::from_json(
+        &json!({
+            "format": 1,
+            // 3.5 V at the input is just under clipping (the stage's gain
+            // is 26.8 dB and its rails 80 V), so the levels tried reach
+            // from 27 V to 77 V at the loudspeaker, and 0.64 of it is
+            // 49 V.
+            "signal": { "kind": "sine", "frequency": "1kHz", "amplitude": "3.5" },
+            "sinks": [{ "name": "main", "devices": devices, "rth": sink }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let heat = heat_of(&bench, &circuit, &kept).await;
+
+    // By hand. A class B stage on rails of ±V into R gives a sine of
+    // peak v: it takes 2 V v / (π R) from the rails and puts v² / (2 R)
+    // into the load, and its devices dissipate the difference, which is
+    // greatest at v = 2 V / π, where it is 2 V² / (π² R). The curve is
+    // flat there: at 49 V it is within a thousandth of its most at
+    // 50.9 V.
+    let seed = daudio_core::parts::seed();
+    let record = seed.iter().find(|part| part.id == "MJL3281A").unwrap();
+    let (junction_to_case, limit) = (
+        record.number("rth_jc").unwrap(),
+        record.number("tj_max").unwrap(),
+    );
+    let (rail, load) = (80.0, 8.0);
+    let together = 2.0 * rail * rail / (std::f64::consts::PI.powi(2) * load);
+    let each = together / count;
+    near("class B at its worst, together", together, 162.1, 0.001);
+    // The formula leaves out the idle current, which each device still
+    // carries about every crossing (it idles at 3 W), and gives all of
+    // the stage's loss to the transistors, a little of which is in their
+    // 0.22 Ω emitter resistors: the run is 3.5 % above it, and is held
+    // to 6 %.
+    let share = 0.06;
+    let sink_heat = &heat.sinks[0];
+    near("the heat into the sink", sink_heat.power, together, share);
+    for device in ["Q28", "Q29", "Q55"] {
+        let found = heat
+            .parts
+            .iter()
+            .find(|part| part.reference == device)
+            .unwrap();
+        let under = found.under.expect("dissipation under signal");
+        near(device, under.power, each, share);
+        // Warmest at 0.64 of full swing, not at full power.
+        assert_eq!(under.level, 0.64, "{device}");
+        // The sink is at the air's temperature and its K/W times all of
+        // it, the case above that by the washer, the junction above
+        // that by the device's own K/W: 25 + 40.5 + 2.9 + 3.6 = 72 °C.
+        // The rise is the power's, so it is held to the same share.
+        let rise = sink * together + each * (washer + junction_to_case);
+        near("the rise by hand", rise, 47.0, 0.01);
+        within(
+            &format!("{device}'s junction"),
+            found.junction.unwrap(),
+            ambient + rise,
+            rise * share,
+        );
+        within(
+            &format!("{device}'s case"),
+            found.case.unwrap(),
+            ambient + sink * together + each * washer,
+            rise * share,
+        );
+        assert_eq!(
+            (found.state, found.limit),
+            ("fine", Some(limit)),
+            "{device}"
+        );
+    }
+    // The heatsink they need: what is left of the rise to 25 K under the
+    // limit after each device's own washer and case, over all the heat:
+    // (150 - 25 - 25 - 5.79 x 1.125) / 162.1 = 0.577 K/W.
+    let needed =
+        (limit - daudio_core::heat::HEADROOM - ambient - each * (washer + junction_to_case))
+            / together;
+    near("the heatsink by hand", needed, 0.577, 0.002);
+    near(
+        "the heatsink needed",
+        sink_heat.needed.unwrap(),
+        needed,
+        share,
+    );
+    assert_eq!(sink_heat.state, "fine");
+    // One of 1 K/W is not enough, and the catalogue's that would do are
+    // named: its 0.4 K/W class is the smallest that is.
+    let mut small = kept.clone();
+    small.sinks[0].rth = Some(1.0);
+    let rest_only = daudio_core::heat::Kept {
+        signal: None,
+        ..small.clone()
+    };
+    let heat = heat_of(&bench, &circuit, &small).await;
+    assert_eq!(heat.sinks[0].state, "over");
+    assert_eq!(heat.sinks[0].candidates[0], "HS-0.4 (0.4 K/W)");
+    assert!(heat.over());
+    // At rest alone the same sink looks enough: 28 devices idling at 3 W
+    // each. That is why the signal is asked for, and it is said.
+    let heat = heat_of(&bench, &circuit, &rest_only).await;
+    near("idle, together", heat.sinks[0].power, 28.0 * 3.0, 0.02);
+    assert_eq!(heat.sinks[0].state, "fine");
+    assert!(
+        heat.assumptions
+            .iter()
+            .any(|line| line.starts_with("only the circuit at rest was looked at")),
+        "{:?}",
+        heat.assumptions
+    );
+}
+
+#[tokio::test]
+async fn an_under_rated_resistor_is_reported() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    // 9 V across 100 Ω is 0.81 W, in a quarter-watt resistor; across
+    // 1 kΩ it is 81 mW, a third of what one may take; across 470 Ω,
+    // 172 mW, which it holds with less than twice in hand.
+    let mut circuit = circuit(
+        vec![
+            resistor("R1", 100.0, "vcc", "gnd"),
+            resistor("R2", 1000.0, "vcc", "gnd"),
+            resistor("R3", 470.0, "vcc", "gnd"),
+            resistor("R4", 100.0, "vcc", "gnd"),
+        ],
+        vec![supply("V+", "vcc", 9.0)],
+    );
+    for component in &mut circuit.components {
+        if component.reference != "R4" {
+            component.part = Some("R-MF-0.25W-1".to_owned());
+        }
+    }
+    let kept = daudio_core::heat::Kept::default();
+    let heat = heat_of(&bench, &circuit, &kept).await;
+    let of = |reference: &str| {
+        heat.parts
+            .iter()
+            .find(|part| part.reference == reference)
+            .unwrap_or_else(|| panic!("no {reference}"))
+    };
+    // A resistor's power is exact to the simulator's own tolerance.
+    near("R1", of("R1").power, 9.0 * 9.0 / 100.0, 1e-6);
+    assert_eq!((of("R1").state, of("R1").allowed), ("over", Some(0.25)));
+    assert_eq!(
+        of("R1").text,
+        "R1 dissipates 810 mW at rest; it may dissipate 250 mW: under-rated"
+    );
+    near("R2", of("R2").power, 9.0 * 9.0 / 1000.0, 1e-6);
+    assert_eq!(of("R2").state, "fine");
+    near("R3", of("R3").power, 9.0 * 9.0 / 470.0, 1e-6);
+    assert_eq!(of("R3").state, "warm");
+    // One with no part chosen has no rating to be held to, and that is
+    // said, not passed over.
+    assert_eq!(of("R4").state, "unknown");
+    assert!(heat.over());
+    // In air at 100 °C the quarter watt is 0.25 x (155 - 100) / (155 -
+    // 70) = 162 mW, and R3's 172 mW is then too much.
+    let warm = daudio_core::heat::Kept {
+        ambient: Some(100.0),
+        ..kept
+    };
+    let heat = heat_of(&bench, &circuit, &warm).await;
+    let r3 = heat
+        .parts
+        .iter()
+        .find(|part| part.reference == "R3")
+        .unwrap();
+    near("derated", r3.allowed.unwrap(), 0.25 * 55.0 / 85.0, 1e-9);
+    assert_eq!(r3.state, "over");
+
+    // The bill of materials says the same of R1, from the same run.
+    let rest = bench
+        .run(&circuit, json!({ "name": "op", "kind": "op" }))
+        .await
+        .at_rest()
+        .unwrap();
+    let bom = daudio_core::bom::derive(
+        &circuit,
+        &daudio_core::parts::seed(),
+        &daudio_core::bom::Kept::default(),
+        Some(&rest),
+    );
+    let marks: Vec<&str> = bom
+        .lines
+        .iter()
+        .filter(|line| line.refs.iter().any(|reference| reference == "R1"))
+        .flat_map(|line| &line.marks)
+        .map(|mark| mark.message.as_str())
+        .collect();
+    assert!(
+        marks.contains(&"R-MF-0.25W-1 is rated 0.25 W, and R1 sees 810 mW at rest"),
+        "{marks:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_resistor_under_a_sine_dissipates_half_its_peak_power_at_each_level() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    // A sine of peak v across R is v² / (2 R) on average: 2 V across
+    // 1 kΩ is 2 mW, and at half the level a quarter of that. The load's
+    // half, 2 kΩ, takes half as much. A capacitor across them takes
+    // nothing on average, whatever goes in and out of it.
+    let (volts, res, load) = (2.0, 1e3, 1e3);
+    let (half, port) = loaded("in", load);
+    let made = circuit(
+        vec![
+            resistor("R1", res, "in", "gnd"),
+            capacitor("C1", 100e-9, "in", "gnd"),
+            half,
+        ],
+        vec![input("in"), port],
+    );
+    let report = bench
+        .run(
+            &made,
+            json!({ "name": "heat", "kind": "dissipation",
+                    "signal": { "kind": "sine", "frequency": "1kHz", "amplitude": volts },
+                    "levels": [0.5, 1.0] }),
+        )
+        .await;
+    let table = report.table("dissipation").unwrap();
+    assert_eq!(table.rows, ["R1", "C1", "R9"]);
+    let names: Vec<&str> = table
+        .columns
+        .iter()
+        .map(|column| column.name.as_str())
+        .collect();
+    assert_eq!(names, ["most", "at", "at 0.5", "at 1"]);
+    // The mean is taken over ten whole cycles of samples a 96th of a
+    // cycle apart, of a waveform the simulator steps as finely: a
+    // thousandth.
+    let full = volts * volts / (2.0 * res);
+    near(
+        "R1 at full level",
+        column(&report, "dissipation", "at 1")[0],
+        full,
+        0.001,
+    );
+    near(
+        "R1 at half level",
+        column(&report, "dissipation", "at 0.5")[0],
+        full / 4.0,
+        0.001,
+    );
+    near(
+        "R1 at most",
+        column(&report, "dissipation", "most")[0],
+        full,
+        0.001,
+    );
+    assert_eq!(column(&report, "dissipation", "at"), [1.0, 1.0, 1.0]);
+    near(
+        "the load's half",
+        column(&report, "dissipation", "most")[2],
+        full / 2.0,
+        0.001,
+    );
+    assert_eq!(column(&report, "dissipation", "most")[1], 0.0);
+    assert!(
+        report
+            .summary
+            .iter()
+            .any(|line| line == "most dissipation: R1 2.00 mW at 1, R9 1.00 mW at 1"),
+        "{:?}",
+        report.summary
+    );
+}

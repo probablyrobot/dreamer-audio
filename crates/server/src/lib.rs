@@ -16,6 +16,7 @@ pub mod fetch;
 pub mod generator;
 pub mod git;
 mod guard;
+pub mod heat;
 pub mod measure;
 pub mod models;
 pub mod parts;

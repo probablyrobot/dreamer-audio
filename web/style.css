@@ -718,6 +718,11 @@ body.pane {
   display: inline;
 }
 
+/* The heat of the parts is over the drawing only when asked for. */
+.canvas .overlay.heat .heat {
+  display: inline;
+}
+
 .canvas .overlay.stale {
   opacity: 0.45;
 }

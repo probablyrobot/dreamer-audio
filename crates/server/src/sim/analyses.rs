@@ -796,6 +796,7 @@ impl Bench<'_> {
             Kind::Tran => self.tran(circuit).await,
             Kind::Transfer => self.transfer(circuit).await,
             Kind::Render => self.render(circuit).await,
+            Kind::Dissipation => self.dissipation(circuit).await,
         }
     }
 
@@ -1717,6 +1718,252 @@ impl Bench<'_> {
             outcome,
             netlist: hash,
         })
+    }
+
+    /// What each part dissipates on average with a sine at the input, at
+    /// each of a few shares of its amplitude: a run for each, and the
+    /// mean of every part's power over the whole cycles of its second
+    /// half.
+    async fn dissipation(&self, circuit: &Circuit) -> Result<Part, RunError> {
+        let analysis = self.analysis;
+        let usual = Signal::Sine {
+            frequency: "1kHz".into(),
+            amplitude: "100mV".into(),
+        };
+        let Signal::Sine {
+            frequency,
+            amplitude,
+        } = analysis.signal.as_ref().unwrap_or(&usual)
+        else {
+            return Err(RunError::Settings(vec![
+                "dissipation is found under a sine: give `signal` as one".to_owned(),
+            ]));
+        };
+        let frequency = self.quantity("signal.frequency", Some(frequency), Unit::Hertz, 0.0)?;
+        let amplitude = self.quantity("signal.amplitude", Some(amplitude), Unit::Volt, 0.0)?;
+        if frequency <= 0.0 {
+            return Err(RunError::Settings(vec![
+                "`signal.frequency` must be more than nothing".to_owned(),
+            ]));
+        }
+        // Twenty cycles, of which the last ten are measured.
+        let time = self.quantity(
+            "time",
+            analysis.time.as_ref(),
+            Unit::Second,
+            20.0 / frequency,
+        )?;
+        let rate = self.rate()?;
+        too_many(time, rate)?;
+        let levels = analysis
+            .levels
+            .clone()
+            .unwrap_or_else(|| daudio_core::heat::LEVELS.to_vec());
+        let port = input_port(circuit, analysis.input.as_deref())?;
+        let count = (time * rate + 1e-6).floor() as usize + 1;
+        let window = tone::whole_cycles(rate, frequency, count / 2);
+        if window == 0 {
+            return Err(RunError::Settings(vec![format!(
+                "the run is too short to hold a whole cycle of the signal in its second half; it \
+                 needs at least {}",
+                eng(2.0 / frequency, "s")
+            )]));
+        }
+        let rows: Vec<String> = circuit
+            .components
+            .iter()
+            .map(|component| component.reference.clone())
+            .collect();
+        let mut part = Part::new();
+        let mut columns: Vec<Vec<f64>> = Vec::new();
+        for share in &levels {
+            let stimulus = format!("DC 0 SIN(0 {:e} {frequency:e})", amplitude * share);
+            let made = self.netlist(
+                circuit,
+                Options {
+                    stimulus: &stimulus,
+                    input: Some(&port.name),
+                    pin_currents: true,
+                    ..Options::default()
+                },
+            )?;
+            let map = made.map.clone();
+            let mut save = Vec::new();
+            for name in map.elements.keys() {
+                let asked: &[&str] = match name.as_bytes().first() {
+                    Some(b'r' | b'q' | b'j' | b'm') => &["p"],
+                    Some(b'd') => &["id", "vd"],
+                    _ => &[],
+                };
+                save.extend(asked.iter().map(|asked| format!("@{name}[{asked}]")));
+            }
+            for pins in map.pins.values() {
+                for (_, outside, source) in pins {
+                    if outside != "0" {
+                        save.push(format!("v({outside})"));
+                    }
+                    save.push(format!("i({source})"));
+                }
+            }
+            save.sort();
+            save.dedup();
+            let step = 1.0 / rate;
+            let deck = Deck {
+                tran: Some(Tran {
+                    step,
+                    stop: time,
+                    start: 0.0,
+                    max_step: Some(step),
+                }),
+                save,
+                ..Deck::default()
+            };
+            let outcome = self.run(made, deck).await?;
+            part.ran(&outcome);
+            let plot = outcome
+                .plots
+                .iter()
+                .find(|plot| plot.vector("time").is_some())
+                .ok_or_else(no_results)?;
+            let times = &plot.vector("time").ok_or_else(no_results)?.real;
+            let series = |name: &str| plot.vector(name).map(|vector| vector.real.as_slice());
+            let asked = |element: &str, asked: &str| {
+                let name = format!("@{element}[{asked}]");
+                series(&name)
+                    .or_else(|| series(&format!("i({name})")))
+                    .or_else(|| series(&format!("v({name})")))
+            };
+            // The mean over the whole cycles at the end, of the power
+            // as it is at each moment.
+            let mean = |watts: &[f64]| {
+                let even = resample::uniform(times, watts, 0.0, rate, count);
+                level(&even[count - window..]).mean
+            };
+            let mut column = Vec::new();
+            for component in &circuit.components {
+                let reference = component.reference.as_str();
+                let mut watts: Option<Vec<f64>> = None;
+                let add = |more: Option<Vec<f64>>, watts: &mut Option<Vec<f64>>| {
+                    if let Some(more) = more {
+                        *watts = Some(match watts.take() {
+                            Some(had) => had.iter().zip(&more).map(|(a, b)| a + b).collect(),
+                            None => more,
+                        });
+                    }
+                };
+                if let Some(pins) = map.pins.get(reference) {
+                    let mut sum = Some(vec![0.0; times.len()]);
+                    for (_, outside, source) in pins {
+                        let into = series(&format!("i({source})"));
+                        let volts = if outside == "0" {
+                            None
+                        } else {
+                            series(&format!("v({outside})"))
+                        };
+                        sum = match (sum, into, volts, outside == "0") {
+                            (Some(sum), Some(_), _, true) => Some(sum),
+                            (Some(sum), Some(into), Some(volts), false) => Some(
+                                sum.iter()
+                                    .zip(into.iter().zip(volts))
+                                    .map(|(sum, (i, v))| sum + i * v)
+                                    .collect(),
+                            ),
+                            _ => None,
+                        };
+                    }
+                    add(sum, &mut watts);
+                } else {
+                    for (element, origin) in &map.elements {
+                        if *origin != Origin::Component(reference.to_owned()) {
+                            continue;
+                        }
+                        match element.as_bytes().first() {
+                            Some(b'r' | b'q' | b'j' | b'm') => {
+                                add(asked(element, "p").map(<[f64]>::to_vec), &mut watts);
+                            }
+                            Some(b'd') => {
+                                let through = asked(element, "id");
+                                let across = asked(element, "vd");
+                                add(
+                                    through.zip(across).map(|(i, v)| {
+                                        i.iter().zip(v).map(|(i, v)| i * v).collect()
+                                    }),
+                                    &mut watts,
+                                );
+                            }
+                            Some(b'l' | b'c') => add(Some(vec![0.0; times.len()]), &mut watts),
+                            _ => {}
+                        }
+                    }
+                }
+                column.push(watts.map_or(f64::NAN, |watts| mean(&watts)));
+            }
+            columns.push(column);
+        }
+        // The most of each part, and the level it is at.
+        let (mut worst, mut at) = (Vec::new(), Vec::new());
+        for row in 0..rows.len() {
+            let found = columns
+                .iter()
+                .zip(&levels)
+                .map(|(column, level)| (column[row], *level))
+                .filter(|(watts, _)| watts.is_finite())
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            worst.push(found.map_or(f64::NAN, |(watts, _)| watts));
+            at.push(found.map_or(f64::NAN, |(_, level)| level));
+        }
+        let mut hot: Vec<(&str, f64, f64)> = rows
+            .iter()
+            .map(String::as_str)
+            .zip(worst.iter().copied().zip(at.iter().copied()))
+            .map(|(reference, (watts, level))| (reference, watts, level))
+            .filter(|(_, watts, _)| watts.is_finite() && *watts > 0.0)
+            .collect();
+        hot.sort_by(|a, b| b.1.total_cmp(&a.1));
+        part.summary.push(format!(
+            "a sine of {} at {} of {} peak, the mean over {} cycles of each",
+            eng(frequency, "Hz"),
+            levels
+                .iter()
+                .map(|level| format!("{level}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            eng(amplitude, "V"),
+            (window as f64 * frequency / rate).round()
+        ));
+        if !hot.is_empty() {
+            let said: Vec<String> = hot
+                .iter()
+                .take(8)
+                .map(|(reference, watts, level)| {
+                    format!("{reference} {} at {level}", eng(*watts, "W"))
+                })
+                .collect();
+            let more = if hot.len() > 8 {
+                format!(" (the 8 largest of {})", hot.len())
+            } else {
+                String::new()
+            };
+            part.summary
+                .push(format!("most dissipation: {}{more}", said.join(", ")));
+        }
+        part.headline = match hot.first() {
+            Some((reference, watts, level)) => format!(
+                "{reference} dissipates most: {} at {level} of the signal",
+                eng(*watts, "W")
+            ),
+            None => "nothing dissipates".to_owned(),
+        };
+        let mut table = vec![Column::new("most", "W", worst), Column::new("at", "", at)];
+        for (level, column) in levels.iter().zip(columns) {
+            table.push(Column::new(&format!("at {level}"), "W", column));
+        }
+        part.tables.push(Table {
+            name: "dissipation".to_owned(),
+            rows,
+            columns: table,
+        });
+        Ok(part)
     }
 
     /// What the circuit does over time with a signal at its input.

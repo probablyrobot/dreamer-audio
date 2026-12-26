@@ -26,6 +26,7 @@ const MARKS = {
   wrong_kind: ["wrong kind", "bad"],
   not_made: ["not made", "bad"],
   little_margin: ["little margin", "warn"],
+  no_rating: ["no rating", "warn"],
   unknown_part: ["unknown part", "warn"],
   parts_differ: ["parts differ", "warn"],
   other_model: ["other model", "warn"],
@@ -235,7 +236,8 @@ function describe() {
     ...row.needs.map((need) => [
       `${need.what} at rest`,
       `${need.seen_text} at ${need.at}; wants ${need.wanted_text}` +
-        (need.rating_text ? `; rated ${need.rating_text}` : ""),
+        (need.rating_text ? `; rated ${need.rating_text}` : "") +
+        (need.margin_text ? `, ${need.margin_text} what it sees` : ""),
     ]),
     ...row.marks.map((mark) => [MARKS[mark.kind]?.[0] ?? mark.kind, mark.message]),
     ["would do", row.candidates.join(", ")],

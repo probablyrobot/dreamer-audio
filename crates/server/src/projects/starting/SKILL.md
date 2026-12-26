@@ -74,6 +74,16 @@ When the circuit works, `bom_show` gives what to buy: a line for each thing, wit
 
 Keep with `bom_edit` what the circuit does not say: a note on a component, one that is not to be fitted, and a line for each piece of hardware that is in no schematic (the enclosure, knobs, jacks, a battery clip, the tube sockets). Record a price only when you read it on a shop's page or the user gave it, with where and the day; never estimate one. The user sees the same list in the pane under yours, and a line they pick there is picked out on the canvas. When they want the list in the notes, `bom_show` with `format: "table"` gives it as a table to put there; it is a snapshot, so say the day.
 
+## Heat
+
+Anything that dissipates more than a little gets looked at with `heat_show` before the design is called done: output devices, drivers, regulators, power resistors, a tube's plate. It runs the circuit and says, device by device, the watts, the junction's temperature and a state (`fine`, `warm`, `over`, `unknown`), and for each heatsink the most K/W it may have.
+
+- The watts are the run's. Never type one in, and never work one out yourself in place of asking.
+- At rest is not enough for an amplifier. Say what full power is with `heat_edit` (`{"op": "signal", ...}`: a sine whose amplitude is the input's peak voltage just under clipping, which `measure` gives as `clipping`), and the run then tries several levels under it and keeps the worst: a class AB stage is warmest near two thirds of full swing.
+- The temperatures need the parts' records: `tj_max`, `rth_jc`, `rth_ja`, or a `power` rating. Choose a part for each device that matters (`circuit_edit`, setting its `part`); where the record lacks a figure, read it from the datasheet and add it with `parts_edit`, recording the datasheet with `ref_add`. A thermal resistance is never estimated: `unknown` is the honest answer until a source gives one.
+- Put devices on a heatsink with `{"op": "sink", ...}`; several on one share its rise. To choose, use `try` in `heat_show`: it makes the change for that answer only, so you can compare heatsinks, a warmer room (`ambient`) or another signal and keep only what you decide on.
+- Tell the user the answer with what it rests on, which `heat_show` prints under it: it is a chain of thermal resistances, good to some ten kelvin, in still air at the stated temperature, with a steady sine. Do not give a temperature as exact, and say when a device is `unknown` instead of leaving it out.
+
 ## A board
 
 When the user wants a board, `board_new` starts one from the circuit: every part gets a footprint, each port a pad for its wire, and the ground one. Read what it answers. The footprint of a part the catalogue has is its package's; the rest are the usual for the kind and the rating, and a default is only that: a power transistor or a large resistor with no part chosen gets a small footprint. Choose the part in the circuit (`circuit_edit`, `set` its `part`) or say the footprint (`board_edit`, `footprint`), and tell the user which were defaults.

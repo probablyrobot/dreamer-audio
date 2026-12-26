@@ -43,7 +43,7 @@ The circuit is run at rest (the analysis `op`), and each line gets the most any 
 | triode, pentode | the power at its plate | `power` | 1 |
 | op-amp | its supply, rail to rail | `supply_max` | 1 |
 
-A chosen part whose record states the rating is marked `under_rated` when it sees more than it is rated for, and `little_margin` when it holds but is rated for less than what it sees times the margin. A part whose record does not state the rating is not marked: nothing is claimed that no source gave.
+A chosen part whose record states the rating is marked `under_rated` when it sees more than it is rated for, and `little_margin` when it holds but is rated for less than what it sees times the margin. With the rating comes the margin, how many times what the part sees it is rated for. A part whose record does not state a rating is not held to one: nothing is claimed that no source gave. For what it dissipates that is said, as `no_rating`, from a milliwatt up: a part that gets warm with nothing to check it by is one to look at.
 
 These are the conditions at rest. A signal swings above them, a supply runs higher unloaded, and a rating is for a part that is new and cool; that is what the margins are for, and they are a rule of thumb, not a calculation. A part that matters is checked against its datasheet.
 
@@ -58,6 +58,7 @@ These are the conditions at rest. A signal swings above them, a supply runs high
 | `parts_differ` | the sections of one device name different parts |
 | `other_model` | the component is simulated with a model that is not the part's |
 | `under_rated`, `little_margin` | see above |
+| `no_rating` | the part dissipates, and its record states no `power` to hold that to |
 | `reversed` | a polarized capacitor has its + below its - at rest |
 | `no_price` | a line that is fitted has no price |
 

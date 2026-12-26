@@ -6,6 +6,7 @@ pub mod bom;
 pub mod circuit;
 mod event;
 pub mod generator;
+pub mod heat;
 pub mod layout;
 pub mod measure;
 pub mod models;

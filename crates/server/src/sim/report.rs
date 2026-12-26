@@ -320,6 +320,9 @@ pub struct AtRest {
     pub stamp: String,
     pub point: OperatingPoint,
     pub warnings: Vec<Warning>,
+    /// What each component dissipates under signal, where a
+    /// `dissipation` has run on the same circuit since.
+    pub under: Option<std::collections::BTreeMap<String, daudio_core::heat::Under>>,
 }
 
 /// Why an analysis gave no report.

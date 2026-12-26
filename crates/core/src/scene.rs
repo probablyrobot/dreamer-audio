@@ -1016,7 +1016,18 @@ pointer-events:stroke}\
 font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;\
 stroke:var(--paper,#11151a);stroke-width:0.3px;stroke-linejoin:round}\
 .scene .warning .sign{fill:var(--changed,#e0a458);stroke:none}\
-.scene .warning .bang{font-size:0.8px;font-weight:700;fill:var(--paper,#11151a)}";
+.scene .warning .bang{font-size:0.8px;font-weight:700;fill:var(--paper,#11151a)}\
+.scene .heat{display:none}\
+.scene .heat rect{fill:none;stroke-width:0.16;stroke:var(--ok,#6fd08c);pointer-events:stroke}\
+.scene .heat .watts{font-size:0.9px;fill:var(--ok,#6fd08c);paint-order:stroke;\
+font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;\
+stroke:var(--paper,#11151a);stroke-width:0.3px;stroke-linejoin:round}\
+.scene .heat.warm rect{stroke:var(--changed,#e8a23d)}\
+.scene .heat.warm .watts{fill:var(--changed,#e8a23d)}\
+.scene .heat.over rect{stroke:var(--bad,#ff7b6e);stroke-width:0.24}\
+.scene .heat.over .watts{fill:var(--bad,#ff7b6e)}\
+.scene .heat.unknown rect{stroke:var(--faint,#8b97a5);stroke-dasharray:0.4 0.3}\
+.scene .heat.unknown .watts{fill:var(--faint,#8b97a5)}";
 
 /// What a run at rest found, as pieces to lay over the drawing of the
 /// circuit as it is now: `reading:net:NAME` for the voltage of each net
@@ -1186,6 +1197,93 @@ pub fn overlay(
             ),
             key,
             bounds: [x - 0.75, y - 0.75, x + 0.75, y + 0.55],
+        });
+    }
+    items
+}
+
+/// The heat of a circuit's parts as pieces to lay over its drawing:
+/// `heat:REF` for each device that dissipates, a frame about its symbol
+/// in its state's colour, and beside it what it dissipates and how warm
+/// it gets, with its state in a word where that is not `fine`. Its whole
+/// sentence is its title. They are hidden until asked for.
+pub fn heat(circuit: &Circuit, heat: &crate::heat::Heat) -> Vec<Item> {
+    let (_, geometry) = Scene::with_geometry(circuit);
+    let mut taken: Vec<[f64; 4]> = geometry
+        .shapes
+        .iter()
+        .filter(|shape| shape.kind != ShapeKind::Frame && shape.kind != ShapeKind::Wire)
+        .map(|shape| {
+            let [x1, y1, x2, y2] = shape.bounds;
+            grown([x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)], 0.1)
+        })
+        .collect();
+    let free = |taken: &[[f64; 4]], [l, t, r, b]: [f64; 4]| {
+        !taken
+            .iter()
+            .any(|[tl, tt, tr, tb]| l < *tr && r > *tl && t < *tb && b > *tt)
+    };
+    let mut items = Vec::new();
+    for part in &heat.parts {
+        // Every section of the device is framed; the words go by the
+        // first.
+        let symbols: Vec<[f64; 4]> = geometry
+            .shapes
+            .iter()
+            .filter(|shape| shape.kind == ShapeKind::Symbol && !shape.mark)
+            .filter(|shape| {
+                shape.owner.strip_prefix("component:").is_some_and(|own| {
+                    crate::circuit::split_reference(own).map_or(own, |(device, _)| device)
+                        == part.reference
+                })
+            })
+            .map(|shape| shape.bounds)
+            .collect();
+        let Some(&[left, top, right, bottom]) = symbols.first() else {
+            continue;
+        };
+        let mut said = crate::results::eng(part.power, "W");
+        if let Some(junction) = part.junction {
+            said.push_str(&format!(" {}", crate::heat::degrees(junction)));
+        }
+        if part.state != "fine" {
+            said = format!("{} {said}", part.state);
+        }
+        let places = [
+            ([(left + right) / 2.0, bottom + 0.9], "middle"),
+            ([(left + right) / 2.0, top - 0.9], "middle"),
+            ([right + 0.5, bottom + 0.3], "start"),
+            ([left - 0.5, bottom + 0.3], "end"),
+        ];
+        let (at, anchor) = places
+            .into_iter()
+            .find(|(at, anchor)| free(&taken, text_box("watts", *at, anchor, &said)))
+            .unwrap_or(places[0]);
+        let words = text_box("watts", at, anchor, &said);
+        taken.push(grown(words, 0.1));
+        let mut body = format!("<title>{}</title>", esc(&part.text));
+        let mut bounds = words;
+        for [left, top, right, bottom] in &symbols {
+            let frame = grown([*left, *top, *right, *bottom], 0.3);
+            body.push_str(&format!(
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"0.3\"/>",
+                n(frame[0]),
+                n(frame[1]),
+                n(frame[2] - frame[0]),
+                n(frame[3] - frame[1])
+            ));
+            bounds = join(bounds, frame);
+        }
+        body.push_str(&text("watts", at, anchor, &said));
+        let key = format!("heat:{}", part.reference);
+        items.push(Item {
+            svg: format!(
+                "<g class=\"heat {}\" data-key=\"{}\">{body}</g>",
+                part.state,
+                esc(&key)
+            ),
+            key,
+            bounds,
         });
     }
     items

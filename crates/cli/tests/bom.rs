@@ -442,7 +442,9 @@ fn the_command_runs_the_circuit_for_what_the_parts_must_withstand() {
         .unwrap_or_else(|| panic!("{shown}"));
     let lines: Vec<&str> = shown[at..].lines().take(3).collect();
     assert!(
-        lines[1].starts_with("    at rest: ") && lines[1].ends_with(" V at C19, rated 63.0 V"),
+        lines[1].starts_with("    at rest: ")
+            && lines[1].contains(" V at C19, rated 63.0 V (0.")
+            && lines[1].ends_with(" times)"),
         "{lines:?}"
     );
     assert!(

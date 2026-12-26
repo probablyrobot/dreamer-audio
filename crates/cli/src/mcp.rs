@@ -19,6 +19,7 @@ use crate::audio;
 use crate::board;
 use crate::bom;
 use crate::circuit;
+use crate::heat;
 use crate::measure;
 use crate::models;
 use crate::parts;
@@ -1158,6 +1159,48 @@ fn catalogue_tools() -> Value {
             },
         },
         {
+            "name": "heat_show",
+            "description": format!("The heat of the parts of a project's circuit: runs it and \
+                says each device's dissipation, temperature and state, and each heatsink's. \
+                `try` makes changes for this answer only and keeps nothing, to see what a \
+                heatsink, an ambient or a signal would do before deciding. {}", heat::ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "at_rest": { "type": "boolean", "description":
+                        "True to look at the circuit at rest only, whatever signal is kept." },
+                    "try": { "type": "array", "items": { "type": "object" }, "description":
+                        "Changes as `heat_edit` takes them, made for this answer only." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "heat_edit",
+            "description": "Change what a project keeps about heat, with a list of changes \
+                applied all or none: {\"op\": \"ambient\", \"celsius\": 40} (without \
+                `celsius`, the usual 25); {\"op\": \"signal\", \"signal\": {\"kind\": \
+                \"sine\", \"frequency\": \"1kHz\", \"amplitude\": \"1.2\"}, \"levels\": [1, \
+                0.64, 0.4]} for the sine dissipation is also found under, its amplitude the \
+                input's peak voltage at full power (without `signal`, at rest only; without \
+                `levels`, 1, 0.8, 0.64, 0.5 and 0.35 of it); {\"op\": \"sink\", \"name\": \
+                \"main\", \"devices\": [\"Q28\", \"Q29\"], \"part\": \"HS-0.6\"} for a heatsink \
+                with these devices on it, a heatsink of the catalogue or with `rth` its kelvin \
+                a watt to the air, and `interface` from each case to it if not 0.5; \
+                {\"op\": \"unsink\", \"name\": \"main\"}. A thermal resistance is read from a \
+                datasheet; never estimate one.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "ops": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+                },
+                "required": ["ops"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "ref_add",
             "description": format!("Record a reference: where a part's ratings, a model or a \
                 circuit came from. {}", refs::ABOUT),
@@ -1932,6 +1975,26 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     serde_json::from_value(arguments["ops"].clone())
                         .map_err(|error| format!("`ops` is not a list of changes: {error}"))?;
                 let (project, said) = bom::edit(projects, project.as_ref(), &ops).await?;
+                format!("{project}: {}\n", said.join("; "))
+            }
+            "heat_show" => {
+                let project = project_of(arguments)?;
+                let at_rest = arguments["at_rest"].as_bool().unwrap_or(false);
+                let tries: Vec<daudio_core::heat::HeatOp> = match &arguments["try"] {
+                    Value::Null => Vec::new(),
+                    tries => serde_json::from_value(tries.clone())
+                        .map_err(|error| format!("`try` is not a list of changes: {error}"))?,
+                };
+                let (project, found, tried) =
+                    heat::shown(projects, project.as_ref(), at_rest, &tries).await?;
+                heat::shown_text(&project, &found, &tried)
+            }
+            "heat_edit" => {
+                let project = project_of(arguments)?;
+                let ops: Vec<daudio_core::heat::HeatOp> =
+                    serde_json::from_value(arguments["ops"].clone())
+                        .map_err(|error| format!("`ops` is not a list of changes: {error}"))?;
+                let (project, said) = heat::edit(projects, project.as_ref(), &ops).await?;
                 format!("{project}: {}\n", said.join("; "))
             }
             "web_search" => {
