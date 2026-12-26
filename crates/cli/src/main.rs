@@ -8,6 +8,7 @@ mod doctor;
 mod dream;
 mod enclosure;
 mod heat;
+mod import;
 mod mcp;
 mod measure;
 mod models;
@@ -216,6 +217,19 @@ enum Command {
         #[command(subcommand)]
         command: Option<enclosure::EnclosureCommand>,
     },
+    /// Bring a circuit in from somebody else's file: a SPICE netlist.
+    Import {
+        #[command(flatten)]
+        place: Where,
+        /// The project to bring it into, if not the selected one.
+        #[arg(long, global = true, value_name = "PATH")]
+        project: Option<daudio_core::ProjectPath>,
+        /// Print the answer as JSON.
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        command: import::ImportCommand,
+    },
     /// References: where a part's ratings, a model or a circuit came
     /// from, recorded with what was fetched.
     Ref {
@@ -381,6 +395,12 @@ fn main() -> ExitCode {
                 target,
                 command,
             } => enclosure::run(command, target, place.projects()).await,
+            Command::Import {
+                place,
+                project,
+                json,
+                command,
+            } => import::run(command, project, json, place.projects()).await,
             Command::Ref {
                 place,
                 whose,

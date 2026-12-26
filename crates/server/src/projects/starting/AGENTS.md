@@ -52,6 +52,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | take an imported model out | `models_remove` | `daudio models remove NAME` |
 | find a real part by words, kind, or what its parameters are; or see one | `parts_search`, `parts_show` | `daudio parts search [WORDS] [--kind KIND] [--where 'voltage>=400'] [--value 4.7k]`, `daudio parts show ID` |
 | add a part to the catalogue, change one, or take one out | `parts_add`, `parts_edit`, `parts_remove` | `daudio parts add ID --kind KIND --param NAME=VALUE ...`, `daudio parts edit ID ...`, `daudio parts remove ID` |
+| bring a circuit in from a SPICE netlist, into a project that has none: its parts, nets, controls and ports, cut into stages and laid out, with what could not be taken said | `import_spice` | `daudio import spice FILE [--dry-run] [--input NODE] [--output NODE] [--as MODEL=KIND]... [--source ADDRESS]` |
 | record where a part's ratings, a model or a circuit came from | `ref_add` | `daudio ref add ADDRESS --what datasheet --title TITLE [--part ID] [--file FILE] [--taken WHAT]` |
 | see what is recorded for a part, or for the project and the parts its circuit uses; read one; take one out | `ref_list`, `ref_show`, `ref_remove` | `daudio ref list [--part ID]`, `daudio ref show ID`, `daudio ref remove ID` |
 | see what to buy to build it, and whether the chosen parts withstand what the run shows; or write that out as CSV or a text table | `bom_show` | `daudio bom`, `daudio bom export [--format table] [--to FILE]` |

@@ -268,7 +268,8 @@ fn a_projects_own_reference_needs_no_backend() {
         ])
         .unwrap_err(),
         "daudio: a reference's address begins http:// or https:// and has no spaces: it is \
-         where the thing was fetched from"
+         where the thing was fetched from; a file that came from this computer and has no \
+         address is file:NAME"
     );
     assert_eq!(
         home.run(&["ref", "show", "0123456789", "--project", "booster"])

@@ -176,6 +176,16 @@ daudio parts remove BC337-40                                     # its record go
 
 Parts are rows of the projects repository's `bench.sqlite`, a line of its diff for each thing said of one. The ratings in the seed are the usual ones for each number and were not fetched from the datasheets: check one that matters.
 
+## Bringing a circuit in
+
+```sh
+daudio projects new screamer
+daudio import spice ts808.cir --project screamer --dry-run   # what would be made
+daudio import spice ts808.cir --project screamer --source https://example.org/ts808.cir
+```
+
+A SPICE netlist becomes a project's circuit (`docs/import.md`): its parts and nets, two resistors a parameter moves against each other as a potentiometer, closely coupled inductors as a transformer, a source to the ground as a supply or the input, cut into stages along the signal's way and laid out. What it cannot take it says by name and line; a model the file defines goes into the library (which needs the backend and ngspice), one it only names is looked for there, and one that is nowhere is listed to be found. The file is kept in the project's `refs/`.
+
 ## References
 
 Where a part's ratings, a model or a circuit came from is recorded with what was fetched (`docs/references.md`): the address, what it is, the day, a SHA-256 of the file and what was taken from it. The workbench fetches nothing itself; the agent does, with its own tools, and records it.
@@ -346,7 +356,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `enclosure_show`, `enclosure_edit`, `enclosure_picture`, `enclosure_export`, `heat_show`, `heat_edit`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo`, `circuit_show`, `board_read`, `board_left`, `board_new`, `board_edit`, `board_footprints`, `board_picture` and `board_import`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `enclosure_show`, `enclosure_edit`, `enclosure_picture`, `enclosure_export`, `heat_show`, `heat_edit`, `import_spice`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo`, `circuit_show`, `board_read`, `board_left`, `board_new`, `board_edit`, `board_footprints`, `board_picture` and `board_import`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 
