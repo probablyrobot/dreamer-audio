@@ -496,17 +496,23 @@ async fn the_canvas_draws_the_reference_circuits_as_their_stored_pictures() {
             drawn,
             "{name}: the backend's picture is not the canvas's"
         );
-        // The whole circuit is in view, and the drawing has a size.
+        // The whole circuit is in view, and the drawing has a size. The
+        // view is set on a frame of its own, which is waited for.
+        let fitted = "(() => { const c = document.querySelector('[data-canvas]').getBoundingClientRect(); \
+             const s = document.querySelector('[data-scene]').getBoundingClientRect(); \
+             return s.width > 200 && s.left >= c.left - 1 && s.right <= c.right + 1 && \
+               s.top >= c.top - 1 && s.bottom <= c.bottom + 1; })()";
+        page.wait_for(fitted).await;
         assert_eq!(
+            page.eval(fitted).await,
+            true,
+            "{name} is not fitted to the pane: {}",
             page.eval(
                 "(() => { const c = document.querySelector('[data-canvas]').getBoundingClientRect(); \
                  const s = document.querySelector('[data-scene]').getBoundingClientRect(); \
-                 return s.width > 200 && s.left >= c.left - 1 && s.right <= c.right + 1 && \
-                   s.top >= c.top - 1 && s.bottom <= c.bottom + 1; })()"
+                 return [c.left, c.top, c.right, c.bottom, s.left, s.top, s.right, s.bottom].join(' '); })()"
             )
-            .await,
-            true,
-            "{name} is not fitted to the pane"
+            .await
         );
         assert_eq!(
             page.eval("document.querySelector('[data-problems]').textContent")

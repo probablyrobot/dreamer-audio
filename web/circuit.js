@@ -71,6 +71,15 @@ let turn = 30;
 // page can draw one; what draws it; and the size of the box it has.
 const canShade = shadedAvailable();
 let shaded = canShade;
+// Whether the solid is what is seen: in the enclosure view, wanted, and
+// with nothing laid over the view, which only the drawing can show.
+function inThree() {
+  return (
+    viewName === "enclosure" &&
+    shaded &&
+    !VIEWS.enclosure.overlays.some((name) => overlays.has(name) && OVERLAYS[name].has())
+  );
+}
 let viewer = null;
 let solidSize = null;
 // How far the lid is lifted when it is lifted off.
@@ -278,7 +287,7 @@ window.daudioCanvas = {
   pinned: () => subjectOf(pinned) ?? unseen,
   look: () => ({ solid, turn }),
   // The shaded solid: whether it is shown, and what it draws and how.
-  shaded: () => (shaded && viewName === "enclosure" ? (viewer?.state() ?? null) : null),
+  shaded: () => (inThree() ? (viewer?.state() ?? null) : null),
   solid: () => viewer,
 };
 
@@ -540,6 +549,13 @@ function setOverlay(name, now) {
   else overlays.delete(name);
   showOverlays();
   remember();
+  // An overlay is laid on the drawing: the solid gives way to it, and
+  // comes back when it is taken off.
+  if (viewName === "enclosure" && shaded) {
+    showControls();
+    if (inThree()) loadSolid(false);
+    else settle();
+  }
 }
 
 for (const [name, view] of Object.entries(VIEWS)) {
@@ -563,19 +579,19 @@ function showControls() {
   boardTools.hidden = viewName !== "board";
   boxTools.hidden = viewName !== "enclosure";
   solidButton.setAttribute("aria-pressed", String(solid));
-  solidButton.disabled = shaded;
-  for (const button of boxTools.querySelectorAll("[data-turn]")) button.disabled = !solid || shaded;
-  const inThree = viewName === "enclosure" && shaded;
+  const three = inThree();
+  solidButton.disabled = three;
+  for (const button of boxTools.querySelectorAll("[data-turn]")) button.disabled = !solid || three;
   shadedTools.hidden = viewName !== "enclosure" || !canShade;
   shadedButton.setAttribute("aria-pressed", String(shaded));
-  solidCanvas.hidden = !inThree;
-  canvas.style.visibility = inThree ? "hidden" : "";
+  solidCanvas.hidden = !three;
+  canvas.style.visibility = three ? "hidden" : "";
   const look = viewer?.look() ?? DEFAULT_LOOK;
   apartButton.setAttribute("aria-pressed", String(look.apart > 0));
   ghostButton.setAttribute("aria-pressed", String(look.ghost === true));
   cutButton.setAttribute("aria-pressed", String(Boolean(look.section)));
   for (const control of [lookName, apartButton, ghostButton, cutButton, resetLook]) {
-    control.disabled = !shaded;
+    control.disabled = !three;
   }
   flip.setAttribute("aria-pressed", String(flipped));
   for (const button of layerButtons.children) {
@@ -675,7 +691,7 @@ function shadePicked() {
 
 // How the solid is looked at, said in the status line.
 function sayLook() {
-  if (!viewer || viewName !== "enclosure" || !shaded) return;
+  if (!viewer || !inThree()) return;
   const look = viewer.look();
   const named = [...lookName.options].find((option) => option.value === look.orbit.join(","));
   lookName.value = named ? named.value : "";
@@ -740,7 +756,7 @@ async function loadSolid(take) {
 
 // A change to the look from a button or a key.
 function changeLook(change) {
-  if (!viewer || viewName !== "enclosure" || !shaded) return;
+  if (!viewer || !inThree()) return;
   const was = viewer.look();
   const next = { ...was, ...change };
   viewer.setLook(next, change.orbit !== undefined);
@@ -927,7 +943,7 @@ async function loadEnclosure(announce) {
     (solid ? `, turned ${turn}°` : "");
   if (first || !moved) fitAll();
   settle();
-  if (shaded) await loadSolid(false);
+  if (inThree()) await loadSolid(false);
 }
 
 async function loadSchematic(announce) {
@@ -1311,7 +1327,7 @@ document.addEventListener("keydown", (event) => {
     const look = viewer?.look() ?? DEFAULT_LOOK;
     let took = true;
     if (event.key === "3") setShaded(!shaded);
-    else if (!shaded || !viewer) took = false;
+    else if (!inThree() || !viewer) took = false;
     else if (turns[event.key]) viewer.turn(...turns[event.key]);
     else if (event.key === "l") changeLook({ apart: look.apart > 0 ? 0 : APART });
     else if (event.key === "g") changeLook({ ghost: !look.ghost });
@@ -1427,7 +1443,7 @@ function handle(event) {
   } else if (event.type === "board.changed" && event.data.project === project) {
     if (viewName === "board") load(true);
     // The board is in the box too.
-    if (viewName === "enclosure" && shaded) load(false);
+    if (inThree()) load(false);
   } else if (event.type === "enclosure.changed" && event.data.project === project) {
     if (viewName === "enclosure") load(true);
   } else if (event.type === "enclosure.look" && event.data.project === project) {
