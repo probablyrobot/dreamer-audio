@@ -2367,6 +2367,10 @@ async fn the_bill_of_materials_pane_says_where_to_buy_for_a_region() {
         .await
         .unwrap();
     }
+    // The offers were read today, by the backend's own clock: what the
+    // pane says of their age is held to below, and a day written here
+    // would be today on one day only.
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     for (seller, currency, one, ten, stock) in [
         ("teilehaus", "EUR", "0.09", "0.07", 140),
         ("partsbarn", "USD", "0.11", "0.085", 9),
@@ -2379,7 +2383,7 @@ async fn the_bill_of_materials_pane_says_where_to_buy_for_a_region() {
                 "address": format!("https://www.{seller}.example/p/2N5088"),
                 "currency": currency,
                 "breaks": [{ "quantity": 1, "each": one }, { "quantity": 10, "each": ten }],
-                "stock": stock, "read": "2026-12-26", "by": "hand",
+                "stock": stock, "read": today, "by": "hand",
                 "quotes": [format!("1+ {one}")],
             }),
         )
