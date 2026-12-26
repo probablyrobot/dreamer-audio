@@ -34,6 +34,15 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/bom", get(bom_of))
         .route("/api/bom/export", get(bom_export))
         .route("/api/bom/edit", post(bom_edit))
+        .route("/api/buying", get(buying_of))
+        .route("/api/buying/basket", get(buying_basket))
+        .route("/api/buying/shelf", get(buying_shelf))
+        .route("/api/buying/offer", post(buying_offer))
+        .route("/api/buying/offer/remove", post(buying_offer_remove))
+        .route("/api/buying/seller", post(buying_seller))
+        .route("/api/buying/seller/remove", post(buying_seller_remove))
+        .route("/api/buying/sellers/seed", post(buying_sellers_seed))
+        .route("/api/buying/place", post(buying_place))
         .route("/api/circuit/edit", post(edit_circuit))
         .route("/api/circuit/undo", post(undo_circuit))
         .route("/api/circuit/redo", post(redo_circuit))
@@ -2481,4 +2490,251 @@ async fn event_stream(mut socket: WebSocket, shared: &Shared) {
 async fn send(socket: &mut WebSocket, event: &Event) -> Result<(), axum::Error> {
     let text = serde_json::to_string(event).expect("events serialize");
     socket.send(Message::Text(text.into())).await
+}
+
+fn buy_error(error: &crate::buying::BuyError) -> Response {
+    use crate::buying::BuyError;
+    let status = match error {
+        BuyError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        BuyError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    refuse(status, error.code(), &error.to_string())
+}
+
+/// What is asked of a buying plan: the project, and what the pane or a
+/// command chose for this once.
+#[derive(Deserialize)]
+struct OfBuying {
+    project: Option<ProjectPath>,
+    /// A region for this once, in place of the project's.
+    region: Option<String>,
+    currency: Option<String>,
+    /// `lowest` or `fewest`.
+    prefer: Option<String>,
+    builds: Option<u32>,
+    /// Sellers, with commas between: only these.
+    sellers: Option<String>,
+    /// The seller a basket is for.
+    seller: Option<String>,
+}
+
+/// The plan a request asks for, with what it was made from: the project,
+/// where it is bought for and who says so, the plan or why there is
+/// none, and the sellers.
+fn buying_now(
+    shared: &Shared,
+    of: &OfBuying,
+) -> Result<
+    (
+        Value,
+        Option<daudio_core::buying::Buying>,
+        crate::buying::Shelf,
+    ),
+    Response,
+> {
+    use daudio_core::buying::{Asked, Place, plan};
+    let (project, bom, stale) = bom_now(shared, of.project.clone())?;
+    let (catalogue, shelf) = {
+        let database = shared.database.lock().expect("database lock");
+        (
+            crate::parts::all(&database).map_err(|error| part_error(&error))?,
+            crate::buying::shelf(&database).map_err(|error| buy_error(&error))?,
+        )
+    };
+    let kept =
+        crate::bom::kept(&shared.store.directory(&project)).map_err(|error| bom_error(&error))?;
+    let (place, from) = match &of.region {
+        Some(region) if !region.is_empty() => (
+            Place {
+                region: region.clone(),
+                currency: of.currency.clone().unwrap_or_default(),
+            },
+            "asked",
+        ),
+        _ if !kept.place.region.is_empty() => (kept.place.clone(), "project"),
+        _ if !shelf.place.region.is_empty() => (kept.place.or(&shelf.place), "repository"),
+        _ => (Place::default(), ""),
+    };
+    let only: Vec<String> = of
+        .sellers
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let asked = Asked {
+        place: &place,
+        builds: of.builds.unwrap_or(1),
+        prefer: of.prefer.as_deref().unwrap_or("lowest"),
+        only: &only,
+        today: &today,
+    };
+    let (buying, why) = match plan(&bom, &catalogue, &shelf.sellers, &shelf.offers, &asked) {
+        Ok(buying) => (Some(buying), String::new()),
+        Err(why) => (None, why),
+    };
+    let answer = json!({
+        "project": project,
+        "stale": stale,
+        "place": { "region": place.region, "currency": place.pays_in(), "from": from },
+        "repository": shelf.place,
+        "needs": bom.needs,
+        "buying": buying,
+        "why": why,
+        "builds": daudio_core::buying::BUILDS,
+        "sellers": shelf.sellers,
+    });
+    Ok((answer, buying, shelf))
+}
+
+/// What to buy where for a project: the plan the core makes of the bill,
+/// the sellers and the offers kept. Nothing is looked up here.
+async fn buying_of(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfBuying>,
+) -> Result<Json<Value>, Response> {
+    Ok(Json(buying_now(&shared, &of)?.0))
+}
+
+/// What is bought from one seller, as a file's text to give to it.
+async fn buying_basket(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfBuying>,
+) -> Result<Json<Value>, Response> {
+    let (answer, buying, shelf) = buying_now(&shared, &of)?;
+    let refused = |why: &str| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", why);
+    let Some(buying) = buying else {
+        return Err(refused(
+            answer["why"].as_str().unwrap_or("there is no plan"),
+        ));
+    };
+    let name = of.seller.as_deref().unwrap_or("");
+    let Some(seller) = shelf.sellers.iter().find(|seller| seller.id == name) else {
+        return Err(refused(
+            "say which seller the basket is for: one of the plan's",
+        ));
+    };
+    let (file, text) = buying.basket(seller).map_err(|why| refused(&why))?;
+    Ok(Json(json!({
+        "project": answer["project"],
+        "seller": seller.id,
+        "name": file,
+        "text": text,
+        "order": seller.order,
+    })))
+}
+
+/// The sellers and every offer kept, and where the repository says its
+/// user is.
+async fn buying_shelf(State(shared): State<Arc<Shared>>) -> Result<Json<Value>, Response> {
+    let database = shared.database.lock().expect("database lock");
+    let shelf = crate::buying::shelf(&database).map_err(|error| buy_error(&error))?;
+    Ok(Json(json!({
+        "sellers": shelf.sellers,
+        "offers": shelf.offers,
+        "place": shelf.place,
+    })))
+}
+
+/// Keeps an offer: what a page said of a part.
+async fn buying_offer(
+    State(shared): State<Arc<Shared>>,
+    Json(offer): Json<daudio_core::buying::Offer>,
+) -> Result<Json<Value>, Response> {
+    let changed = {
+        let mut database = shared.database.lock().expect("database lock");
+        let catalogue = crate::parts::all(&database).map_err(|error| part_error(&error))?;
+        crate::buying::keep_offer(&mut database, &catalogue, offer)
+            .map_err(|error| buy_error(&error))?
+    };
+    if changed {
+        shared.emit(Event::PartsChanged);
+    }
+    Ok(Json(json!({ "changed": changed })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfferNamed {
+    part: String,
+    seller: String,
+}
+
+/// Forgets what a seller offered a part for.
+async fn buying_offer_remove(
+    State(shared): State<Arc<Shared>>,
+    Json(named): Json<OfferNamed>,
+) -> Result<Json<Value>, Response> {
+    let removed = {
+        let mut database = shared.database.lock().expect("database lock");
+        database
+            .remove_offers(&named.part, &named.seller)
+            .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &error.to_string()))?
+    };
+    if removed > 0 {
+        shared.emit(Event::PartsChanged);
+    }
+    Ok(Json(json!({ "removed": removed })))
+}
+
+/// Adds a seller, or writes over the one of its id.
+async fn buying_seller(
+    State(shared): State<Arc<Shared>>,
+    Json(seller): Json<daudio_core::buying::Seller>,
+) -> Result<Json<Value>, Response> {
+    {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::buying::put_seller(&mut database, &seller).map_err(|error| buy_error(&error))?;
+    }
+    shared.emit(Event::PartsChanged);
+    Ok(Json(json!({ "seller": seller })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SellerNamed {
+    id: String,
+}
+
+async fn buying_seller_remove(
+    State(shared): State<Arc<Shared>>,
+    Json(named): Json<SellerNamed>,
+) -> Result<Json<Value>, Response> {
+    {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::buying::remove_seller(&mut database, &named.id)
+            .map_err(|error| buy_error(&error))?;
+    }
+    shared.emit(Event::PartsChanged);
+    Ok(Json(json!({ "removed": named.id })))
+}
+
+/// Gives the database the sellers this build comes with and it has not.
+async fn buying_sellers_seed(State(shared): State<Arc<Shared>>) -> Result<Json<Value>, Response> {
+    let added = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::buying::take_seed(&mut database).map_err(|error| buy_error(&error))?
+    };
+    if !added.is_empty() {
+        shared.emit(Event::PartsChanged);
+    }
+    Ok(Json(json!({ "added": added })))
+}
+
+/// Sets where the repository's user is.
+async fn buying_place(
+    State(shared): State<Arc<Shared>>,
+    Json(place): Json<daudio_core::buying::Place>,
+) -> Result<Json<Value>, Response> {
+    let changed = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::buying::set_place(&mut database, &place).map_err(|error| buy_error(&error))?
+    };
+    if changed {
+        shared.emit(Event::PartsChanged);
+    }
+    Ok(Json(json!({ "place": place, "changed": changed })))
 }

@@ -186,12 +186,19 @@ fn the_dump_is_text_and_the_same_for_the_same_rows() {
         "{empty}"
     );
     assert!(empty.contains("CREATE TABLE indexed_project"), "{empty}");
-    // A new database holds nothing but the seed of parts.
+    // A new database holds nothing but the seeds of parts and sellers.
     assert!(
         empty
             .lines()
             .filter(|line| line.starts_with("INSERT"))
-            .all(|line| line.starts_with("INSERT INTO \"part")),
+            .all(|line| line.starts_with("INSERT INTO \"part")
+                || line.starts_with("INSERT INTO \"seller")),
+        "{empty}"
+    );
+    assert!(
+        empty.contains(
+            "\nINSERT INTO \"seller_front\" VALUES('reichelt', 0, 'www.reichelt.de', 'DE', 'EUR', "
+        ),
         "{empty}"
     );
     assert!(
@@ -214,7 +221,11 @@ fn the_dump_is_text_and_the_same_for_the_same_rows() {
 
     let rows: Vec<&str> = dump
         .lines()
-        .filter(|line| line.starts_with("INSERT") && !line.starts_with("INSERT INTO \"part"))
+        .filter(|line| {
+            line.starts_with("INSERT")
+                && !line.starts_with("INSERT INTO \"part")
+                && !line.starts_with("INSERT INTO \"seller")
+        })
         .collect();
     assert_eq!(rows.len(), 6);
     assert!(rows[0].starts_with("INSERT INTO \"indexed_project\" VALUES('amps/5F2-A', '"));

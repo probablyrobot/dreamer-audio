@@ -12,8 +12,11 @@ use daudio_server::bom;
 use daudio_server::parts;
 use serde_json::json;
 
+use crate::buying::{self, ByHand, For};
 use crate::circuit;
+use crate::search::ask_named;
 use crate::sim::{self, Which};
+use daudio_server::websearch::Ask;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -149,6 +152,127 @@ pub enum BomCommand {
     },
     /// Take an extra line out.
     RemoveExtra { id: String },
+    /// Where this project's parts are bought for: a country as two
+    /// letters. Without one, say where that is now.
+    #[command(after_help = buying::ABOUT)]
+    Region {
+        #[arg(value_name = "CC")]
+        region: Option<String>,
+        /// The currency, where it is not the country's.
+        #[arg(long, requires = "region")]
+        currency: Option<String>,
+        /// For every project of the repository that says nothing of its
+        /// own. Needs the backend.
+        #[arg(long)]
+        all: bool,
+        /// Say nothing any more: the project follows the repository,
+        /// or with --all the repository says nothing.
+        #[arg(long, conflicts_with = "region")]
+        none: bool,
+    },
+    /// The sellers of the catalogue; with --region, those that say
+    /// they send there. With --seed, give the catalogue the sellers
+    /// this build comes with and it has not (needs the backend).
+    Sellers {
+        #[arg(long, value_name = "CC")]
+        region: Option<String>,
+        #[arg(long)]
+        seed: bool,
+    },
+    /// Add a seller from a file of its record as JSON (docs/buying.md),
+    /// or write over the one of its id; --remove takes one out with
+    /// its offers. Needs the backend.
+    Seller {
+        #[arg(value_name = "FILE", required_unless_present = "remove")]
+        file: Option<PathBuf>,
+        #[arg(long, value_name = "ID")]
+        remove: Option<String>,
+    },
+    /// Look up where the bill's real parts are sold in the region,
+    /// through the search provider, and keep what the pages state.
+    /// Needs a provider's key and the backend.
+    #[command(after_help = buying::ABOUT)]
+    Source {
+        #[command(flatten)]
+        wanted: BuyFor,
+        /// Only the line of this component. May be given more than once.
+        #[arg(long = "line", value_name = "REF")]
+        lines: Vec<String>,
+        /// How many of a part's pages are read at most, from 1 to 4.
+        #[arg(long, value_name = "N")]
+        pages: Option<u32>,
+        /// `parallel`, `exa` or `both`.
+        #[arg(long, value_parser = ask_named)]
+        provider: Option<Ask>,
+    },
+    /// The offers kept for the bill's parts, in every region, with the
+    /// words of the pages they were read from.
+    Offers {
+        /// Only of these components' parts.
+        #[arg(value_name = "REF")]
+        refs: Vec<String>,
+    },
+    /// Record what you read on a seller's page of a part yourself, or
+    /// forget what a seller offered it for. Needs the backend.
+    Offer {
+        /// The part, by its id in the catalogue.
+        part: String,
+        #[arg(long, value_name = "ID")]
+        seller: String,
+        /// The page it was read on.
+        #[arg(long, value_name = "ADDRESS", required_unless_present = "forget")]
+        page: Option<String>,
+        /// What the page prices in; the seller's shop's without it.
+        #[arg(long)]
+        currency: Option<String>,
+        /// A quantity and what one costs then: 1=0.52. May be given
+        /// more than once.
+        #[arg(long = "price", value_name = "N=EACH")]
+        prices: Vec<String>,
+        #[arg(long)]
+        stock: Option<u32>,
+        #[arg(long)]
+        minimum: Option<u32>,
+        #[arg(long)]
+        multiple: Option<u32>,
+        /// How long it takes when there is none, as said: "26 Weeks".
+        #[arg(long)]
+        lead: Option<String>,
+        /// active, nrnd, last_buy or obsolete, where the page said.
+        #[arg(long)]
+        status: Option<String>,
+        /// incl or excl: whether the tax is in, where the page said.
+        #[arg(long)]
+        vat: Option<String>,
+        /// A line of the page a figure was read from. May be given more
+        /// than once.
+        #[arg(long = "quote", value_name = "TEXT")]
+        quotes: Vec<String>,
+        /// The day it was read; today without it.
+        #[arg(long, value_name = "DAY")]
+        date: Option<String>,
+        #[arg(long)]
+        forget: bool,
+    },
+    /// What to buy where: for each line the offers of the sellers that
+    /// send to the region and the one to take, with what each seller
+    /// comes to.
+    #[command(after_help = buying::ABOUT)]
+    Buy {
+        #[command(flatten)]
+        wanted: BuyFor,
+    },
+    /// Write what is bought from one seller as the file to give to it:
+    /// its quick order's lines where its form is known, else a table.
+    /// Nothing is ordered.
+    Basket {
+        seller: String,
+        /// The file; printed without it.
+        #[arg(long, value_name = "FILE")]
+        to: Option<PathBuf>,
+        #[command(flatten)]
+        wanted: BuyFor,
+    },
     /// Write the list out: as a CSV file for a spreadsheet or a shop's
     /// upload, or as a text table for the project's notes.
     Export {
@@ -164,6 +288,39 @@ pub enum BomCommand {
 }
 
 /// What a list is written out as.
+/// What a plan is asked for.
+#[derive(Args, Clone, Default)]
+pub struct BuyFor {
+    /// A country for this once, in place of the project's: DE, US.
+    #[arg(long, value_name = "CC")]
+    region: Option<String>,
+    /// The currency, where it is not the country's.
+    #[arg(long, requires = "region")]
+    currency: Option<String>,
+    /// `lowest`: each line where it costs least. `fewest`: from as few
+    /// sellers as have it all.
+    #[arg(long, value_name = "HOW")]
+    prefer: Option<String>,
+    /// How many are built: 1, 5, 10.
+    #[arg(long, value_name = "N")]
+    builds: Option<u32>,
+    /// Only this seller. May be given more than once.
+    #[arg(long = "seller", value_name = "ID")]
+    sellers: Vec<String>,
+}
+
+impl BuyFor {
+    fn asked(self) -> For {
+        For {
+            region: self.region,
+            currency: self.currency,
+            prefer: self.prefer,
+            builds: self.builds,
+            sellers: self.sellers,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Format {
     /// A row for each line, with a header.
@@ -290,6 +447,289 @@ pub async fn run(
             }),
         }),
         BomCommand::RemoveExtra { id } => BomOp::RemoveExtra { id },
+        BomCommand::Region {
+            region,
+            currency,
+            all,
+            none,
+        } => {
+            let place = daudio_core::buying::Place {
+                region: region.clone().unwrap_or_default().to_ascii_uppercase(),
+                currency: currency.unwrap_or_default().to_ascii_uppercase(),
+            };
+            if all && (region.is_some() || none) {
+                let changed = buying::place_for_all(&projects, &place).await?;
+                if target.json {
+                    println!("{:#}", json!({ "repository": place, "changed": changed }));
+                } else if place.region.is_empty() {
+                    println!("the repository says nothing of where its user is");
+                } else {
+                    println!(
+                        "the repository is bought for {}{}",
+                        place.region,
+                        place
+                            .pays_in()
+                            .map(|currency| format!(", in {currency}"))
+                            .unwrap_or_default()
+                    );
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            if region.is_none() && !none {
+                let (store, project, _) = circuit::on_disk(&projects, chosen).await?;
+                let kept = bom::kept(&store.directory(&project))?;
+                let shelf = buying::shelf(&projects)?;
+                let (place, from) =
+                    buying::place_of(&projects, &project, &shelf, &For::default()).await?;
+                if target.json {
+                    println!(
+                        "{:#}",
+                        json!({
+                            "project": project,
+                            "region": place.region,
+                            "currency": place.pays_in(),
+                            "of_project": kept.place,
+                            "of_repository": shelf.place,
+                        })
+                    );
+                } else if place.region.is_empty() {
+                    println!(
+                        "{project}: nobody said where it is bought for; `daudio bom region DE` \
+                         for this project, with --all for the repository"
+                    );
+                } else {
+                    println!(
+                        "{project}: bought for {}{} ({from})",
+                        place.region,
+                        place
+                            .pays_in()
+                            .map(|currency| format!(", in {currency}"))
+                            .unwrap_or_default()
+                    );
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            BomOp::Region {
+                region: place.region,
+                currency: place.currency,
+            }
+        }
+        BomCommand::Sellers { region, seed } => {
+            if seed {
+                let added = buying::seed_sellers(&projects).await?;
+                if target.json {
+                    println!("{:#}", json!({ "added": added }));
+                } else if added.is_empty() {
+                    println!("the catalogue has every seller this build comes with");
+                } else {
+                    println!("added {}", added.join(", "));
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let shelf = buying::shelf(&projects)?;
+            let region = region.map(|region| region.to_ascii_uppercase());
+            if target.json {
+                let sellers: Vec<_> = shelf
+                    .sellers
+                    .iter()
+                    .filter(|seller| {
+                        region
+                            .as_deref()
+                            .is_none_or(|region| seller.front_for(region).is_some())
+                    })
+                    .collect();
+                println!("{:#}", json!({ "sellers": sellers }));
+            } else {
+                print!(
+                    "{}",
+                    buying::sellers_text(&shelf.sellers, region.as_deref())
+                );
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BomCommand::Seller { file, remove } => {
+            if let Some(id) = remove {
+                buying::remove_seller(&projects, &id).await?;
+                println!("took out the seller {id} with its offers");
+                return Ok(ExitCode::SUCCESS);
+            }
+            let file = file.expect("a file or --remove");
+            let text = std::fs::read_to_string(&file)
+                .map_err(|error| format!("{}: {error}", file.display()))?;
+            let seller: daudio_core::buying::Seller = serde_json::from_str(&text)
+                .map_err(|error| format!("{}: {error}", file.display()))?;
+            buying::put_seller(&projects, &seller).await?;
+            println!(
+                "the catalogue has the seller {} ({})",
+                seller.id, seller.name
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
+        BomCommand::Source {
+            wanted,
+            lines,
+            pages,
+            provider,
+        } => {
+            let sourced =
+                buying::sourced(&projects, chosen, &wanted.asked(), &lines, pages, provider)
+                    .await?;
+            if target.json {
+                println!(
+                    "{:#}",
+                    json!({
+                        "project": sourced.project,
+                        "region": sourced.place.region,
+                        "said": sourced.said,
+                        "read": sourced.read,
+                        "kept": sourced.kept,
+                        "needs": sourced.needs,
+                    })
+                );
+            } else {
+                print!("{}", sourced.text());
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BomCommand::Offers { refs } => {
+            let (project, list) = shown(&projects, chosen, false).await?;
+            let shelf = buying::shelf(&projects)?;
+            for reference in &refs {
+                if !list.lines.iter().any(|line| line.refs.contains(reference)) {
+                    return Err(format!("there is no {reference} in the bill of materials").into());
+                }
+            }
+            let parts: Vec<&str> = list
+                .lines
+                .iter()
+                .filter(|line| {
+                    refs.is_empty() || line.refs.iter().any(|reference| refs.contains(reference))
+                })
+                .map(|line| line.part.as_str())
+                .filter(|part| !part.is_empty())
+                .collect();
+            let offers: Vec<_> = shelf
+                .offers
+                .iter()
+                .filter(|offer| {
+                    parts
+                        .iter()
+                        .any(|part| part.eq_ignore_ascii_case(&offer.part))
+                })
+                .collect();
+            if target.json {
+                println!("{:#}", json!({ "project": project, "offers": offers }));
+            } else {
+                print!(
+                    "{project}:\n{}",
+                    buying::offers_text(&offers, &shelf.sellers, &buying::today())
+                );
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BomCommand::Offer {
+            part,
+            seller,
+            page,
+            currency,
+            prices,
+            stock,
+            minimum,
+            multiple,
+            lead,
+            status,
+            vat,
+            quotes,
+            date,
+            forget,
+        } => {
+            if forget {
+                let removed = buying::forget(&projects, &part, &seller).await?;
+                println!(
+                    "{}",
+                    if removed == 0 {
+                        format!("no offer of {part} at {seller} was kept")
+                    } else {
+                        format!("forgot what {seller} offered {part} for")
+                    }
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            let shelf = buying::shelf(&projects)?;
+            let offer = ByHand {
+                part,
+                seller,
+                page: page.expect("a page or --forget"),
+                currency,
+                prices,
+                stock,
+                minimum,
+                multiple,
+                lead,
+                status,
+                vat,
+                quotes,
+                date,
+            }
+            .offer(&shelf.sellers)?;
+            let changed = buying::keep(&projects, &offer).await?;
+            if target.json {
+                println!("{:#}", json!({ "offer": offer, "changed": changed }));
+            } else {
+                println!(
+                    "{} what {} offers {} for, as read on {}",
+                    if changed { "kept" } else { "had already" },
+                    offer.seller,
+                    offer.part,
+                    offer.read
+                );
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BomCommand::Buy { wanted } => {
+            let (project, plan, _) = buying::planned(&projects, chosen, &wanted.asked()).await?;
+            if target.json {
+                println!("{:#}", json!({ "project": project, "buying": plan }));
+            } else {
+                print!("{project}, {}", plan.text());
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BomCommand::Basket { seller, to, wanted } => {
+            let (project, plan, shelf) =
+                buying::planned(&projects, chosen, &wanted.asked()).await?;
+            let Some(record) = shelf.sellers.iter().find(|record| record.id == seller) else {
+                return Err(format!(
+                    "there is no seller `{seller}`; `daudio bom sellers` lists them"
+                )
+                .into());
+            };
+            let (name, text) = plan.basket(record)?;
+            match to {
+                Some(file) => {
+                    std::fs::write(&file, &text)
+                        .map_err(|error| format!("{}: {error}", file.display()))?;
+                    println!(
+                        "{project}: wrote what is bought from {} to {}{}; nothing is ordered",
+                        record.name,
+                        file.display(),
+                        if record.order.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", to give to it at {}", record.order)
+                        }
+                    );
+                }
+                None if target.json => {
+                    println!(
+                        "{:#}",
+                        json!({ "project": project, "seller": seller, "name": name, "text": text })
+                    );
+                }
+                None => print!("{text}"),
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
     };
     let (project, said) = edit(&projects, chosen, &[op]).await?;
     if target.json {

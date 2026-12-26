@@ -163,7 +163,7 @@ fn the_list_is_shown_and_what_is_kept_is_changed() {
     assert!(shown.contains("\n1 x Q1: 2N5088 (onsemi)\n"), "{shown}");
     assert!(
         shown.ends_with(
-            "7 lines, 8 to buy; 6 with no part chosen\n7 lines have no price\nnote: no run at \
+            "7 lines, 8 to buy; 6 with no part chosen\n7 lines are still only needs: no real part with a maker's number confirmed on a page\n7 lines have no price\nnote: no run at \
              rest says what the parts must withstand: ratings are not checked"
         ),
         "{shown}"
@@ -231,7 +231,7 @@ fn the_list_is_shown_and_what_is_kept_is_changed() {
         "1 x C2: C-FILM-63V (polyester film box capacitor); 0.21 EUR each\n    note: film, not ceramic\n",
         "1 x enclosure: 1590B die-cast enclosure; 7.90 EUR each\n",
         "2 x knob: knob\n",
-        "10 lines, 9 to buy; 6 with no part chosen\ntotal: 8.11 EUR, at prices since 2026-12-20\n6 lines have no price: the total is short of them\n",
+        "10 lines, 9 to buy; 6 with no part chosen\n6 lines are still only needs: no real part with a maker's number confirmed on a page\ntotal: 8.11 EUR, at prices since 2026-12-20\n6 lines have no price: the total is short of them\n",
     ] {
         assert!(shown.contains(part), "no `{part}` in:\n{shown}");
     }

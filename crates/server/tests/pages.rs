@@ -2322,6 +2322,238 @@ async fn catalogue(info: &daudio_core::ServerInfo) -> Vec<daudio_core::parts::Pa
     serde_json::from_value(answer["parts"].clone()).unwrap()
 }
 
+/// The pane says where each line is bought for the region it is given:
+/// another region gives other sellers and another currency, a line with
+/// no offer says so, and every word of it is the backend's. The shops do
+/// not exist, and nothing is asked of the web.
+#[tokio::test]
+async fn the_bill_of_materials_pane_says_where_to_buy_for_a_region() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    fs::write(directory.join("circuit.json"), fixture("booster.json")).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "booster" }),
+    )
+    .await
+    .unwrap();
+    for (id, name, countries, currency) in [
+        ("teilehaus", "Teilehaus", json!(["DE", "AT"]), "EUR"),
+        ("partsbarn", "Partsbarn", json!(["US", "CA"]), "USD"),
+    ] {
+        client::post(
+            &info,
+            "/api/buying/seller",
+            &json!({
+                "id": id, "name": name, "kinds": ["general"], "small": "yes",
+                "fronts": [{
+                    "host": format!("www.{id}.example"), "countries": countries,
+                    "currency": currency,
+                    "search": format!("https://www.{id}.example/search?q={{number}}"),
+                }],
+                "source": format!("https://www.{id}.example/help"), "read": "2026-12-26",
+            }),
+        )
+        .await
+        .unwrap();
+    }
+    for (seller, currency, one, ten, stock) in [
+        ("teilehaus", "EUR", "0.09", "0.07", 140),
+        ("partsbarn", "USD", "0.11", "0.085", 9),
+    ] {
+        client::post(
+            &info,
+            "/api/buying/offer",
+            &json!({
+                "part": "2N5088", "seller": seller,
+                "address": format!("https://www.{seller}.example/p/2N5088"),
+                "currency": currency,
+                "breaks": [{ "quantity": 1, "each": one }, { "quantity": 10, "each": ten }],
+                "stock": stock, "read": "2026-12-26", "by": "hand",
+                "quotes": [format!("1+ {one}")],
+            }),
+        )
+        .await
+        .unwrap();
+    }
+    let url = format!("http://127.0.0.1:{}/bom#token={}", info.port, info.token);
+    let planned = |query: &'static str| {
+        let info = info.clone();
+        async move {
+            client::get(&info, &format!("/api/buying?project=booster{query}"))
+                .await
+                .unwrap()
+        }
+    };
+    let text =
+        |selector: &str| format!("(document.querySelector('{selector}')?.textContent ?? '')");
+    let cell = |id: &str| text(&format!("[data-lines] tr[data-id=\"{id}\"] td.buy"));
+    let set = |selector: &str, value: &str| {
+        format!(
+            "(() => {{ const field = document.querySelector('{selector}'); field.value = \
+             '{value}'; field.dispatchEvent(new Event('change')); return true; }})()"
+        )
+    };
+
+    // 28% of a 1440-pixel window.
+    let mut page = browser.open(&url, 403, 760).await;
+    page.wait_for("document.querySelectorAll('[data-lines] tr').length === 7")
+        .await;
+    // Nobody said where: the pane asks, in the backend's words, and
+    // shows no seller.
+    let nowhere = planned("").await;
+    assert!(nowhere["buying"].is_null());
+    let why = nowhere["why"].as_str().unwrap();
+    assert!(why.contains("say where you are"), "{why}");
+    page.wait_for(&format!("{} === {}", text("[data-buying]"), json!(why)))
+        .await;
+    assert_eq!(page.eval(&cell("line:Q1")).await, "");
+
+    // Typing a country keeps it with the project, and the plan for it
+    // is shown: the German shop, in euros, with its page as a link.
+    page.eval(&set("[data-region]", "de")).await;
+    page.wait_for(&format!("{} === 'Teilehaus 0.09 EUR'", cell("line:Q1")))
+        .await;
+    assert_eq!(
+        daudio_server::bom::kept(&directory).unwrap().place.region,
+        "DE"
+    );
+    let germany = planned("").await;
+    assert_eq!(germany["place"]["from"], "project");
+    assert_eq!(
+        page.eval(&text("[data-buying]")).await,
+        germany["buying"]["brief"]
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-lines] tr[data-id=\"line:Q1\"] td.buy a').href")
+            .await,
+        "https://www.teilehaus.example/p/2N5088"
+    );
+    let totals = "[...document.querySelectorAll('[data-sellers] li .fig')].map((item) => \
+                  item.textContent)";
+    assert_eq!(
+        page.eval(totals).await,
+        json!(["Teilehaus: 1 line, 0.09 EUR; shipping not known"])
+    );
+    // A line that is only a need says so, and has no seller.
+    assert_eq!(page.eval(&cell("line:R2")).await, "a need");
+    assert_eq!(
+        page.eval(&text("[data-sum]")).await,
+        "8 to buy · 7 unpriced · 7 only needs"
+    );
+    page.shot("bom-buying-de").await;
+
+    // The region is changed behind the pane, and it follows: another
+    // seller, in dollars.
+    client::post(
+        &info,
+        "/api/bom/edit",
+        &json!({ "project": "booster", "ops": [{ "op": "region", "region": "US" }] }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(&format!("{} === 'Partsbarn 0.11 USD'", cell("line:Q1")))
+        .await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-region]').value")
+            .await,
+        "US"
+    );
+    // Ten built: ten at the price for ten, of a shop that said it has
+    // nine.
+    page.eval(&set("[data-builds]", "10")).await;
+    page.wait_for(&format!("{} === 'Partsbarn 0.85 USD'", cell("line:Q1")))
+        .await;
+    let ten = planned("&builds=10").await;
+    assert_eq!(
+        page.eval(&text("[data-buying]")).await,
+        ten["buying"]["brief"]
+    );
+
+    // The picked line says each offer as the backend does, and what it
+    // lacks to be a real part.
+    page.click("[data-lines] tr[data-id=\"line:Q1\"] td.qty")
+        .await;
+    page.wait_for("document.querySelector('[data-line] [data-offer=\"partsbarn\"]') !== null")
+        .await;
+    let line = ten["buying"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["refs"] == json!(["Q1"]))
+        .unwrap();
+    let said = page
+        .eval(&text("[data-line] [data-offer=\"partsbarn\"]"))
+        .await;
+    let said = said.as_str().unwrap();
+    assert!(
+        said.starts_with(line["offers"][0]["said"].as_str().unwrap()),
+        "{said}"
+    );
+    assert!(
+        said.starts_with("10 from Partsbarn at 0.085 USD each, 0.85 USD; 9 in stock, "),
+        "{said}"
+    );
+    let detail = page.eval(&text("[data-line]")).await;
+    let detail = detail.as_str().unwrap();
+    assert!(detail.contains("still a need"), "{detail}");
+    assert!(
+        detail.contains("9 in stock, read today; it said it has fewer than are bought"),
+        "{detail}"
+    );
+    assert!(!detail.contains("Teilehaus"), "{detail}");
+
+    // What is bought from the seller, as a file to give to it: the
+    // pane says what the backend named, and that nothing is ordered.
+    let basket = client::get(
+        &info,
+        "/api/buying/basket?project=booster&builds=10&seller=partsbarn",
+    )
+    .await
+    .unwrap();
+    assert!(
+        basket["text"]
+            .as_str()
+            .unwrap()
+            .contains("2N5088,onsemi,10,Q1,https://www.partsbarn.example/p/2N5088"),
+        "{basket}"
+    );
+    page.click("[data-basket=\"partsbarn\"]").await;
+    page.wait_for(&format!(
+        "{} === {}",
+        text("[data-state]"),
+        json!(format!(
+            "Saved {}. Nothing is ordered.",
+            basket["name"].as_str().unwrap()
+        ))
+    ))
+    .await;
+
+    // A region that is no country is refused in the backend's words,
+    // and the project keeps the one it had.
+    page.eval(&set("[data-region]", "9!")).await;
+    page.wait_for(&format!(
+        "{}.includes('a region is a country as two capital letters')",
+        text("[data-state]")
+    ))
+    .await;
+    assert_eq!(
+        daudio_server::bom::kept(&directory).unwrap().place.region,
+        "US"
+    );
+    page.shot("bom-buying-us").await;
+}
+
 #[tokio::test]
 async fn the_bill_of_materials_pane_draws_a_circuits_list_and_picks_out_its_lines() {
     use daudio_core::bom::derive;
@@ -2366,7 +2598,7 @@ async fn the_bill_of_materials_pane_draws_a_circuits_list_and_picks_out_its_line
     assert_eq!(
         page.eval("document.querySelector('[data-sum]').textContent")
             .await,
-        "8 to buy · 7 unpriced"
+        "8 to buy · 7 unpriced · 7 only needs"
     );
     assert_eq!(
         page.eval("[...document.querySelectorAll('[data-notes] li')].map((li) => li.textContent)")
@@ -2501,7 +2733,7 @@ async fn the_bill_of_materials_pane_draws_a_circuits_list_and_picks_out_its_line
     assert_eq!(
         page.eval("document.querySelector('[data-sum]').textContent")
             .await,
-        "8 to buy · 0.35 EUR · 6 unpriced"
+        "8 to buy · 0.35 EUR · 6 unpriced · 6 only needs"
     );
 
     // Filtering by words, and by what has something wrong.

@@ -442,7 +442,10 @@ fn a_search_goes_through_either_provider_from_the_command_and_the_tool() {
         ("web_search", json!({ "query": "x", "limit": 99 })),
         ("web_search", json!({ "query": "x", "what": "gossip" })),
     ]);
-    assert_eq!(names[names.len() - 2..], ["web_search", "web_read"]);
+    assert_eq!(
+        names[names.len() - 4..],
+        ["web_search", "web_read", "bom_source", "parts_confirm"]
+    );
     assert_eq!(said[0], (false, ran.out.clone()));
     assert!(
         said[1].1.contains("1. 2N5088 SPICE model\n   https://models.example.net/bjt/2n5088.lib\n   exa, a model file\n"),
@@ -706,4 +709,325 @@ fn a_key_appears_in_no_output_and_goes_nowhere_but_its_provider() {
         ran.err,
         "daudio: what is in EXA_API_KEY is not a key: it holds a character no key has\n"
     );
+}
+
+impl Home {
+    /// Runs `check` with a backend running, and stops it whatever happens.
+    fn with_backend(&self, check: impl FnOnce()) {
+        let mut serve = self
+            .command()
+            .arg("serve")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let ready = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.run(&["status"]).ok
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert!(ready, "the backend did not start");
+            check();
+        }));
+        let _ = self.run(&["stop"]);
+        serve.wait().unwrap();
+        result.unwrap();
+    }
+}
+
+/// A stand-in for Parallel that knows three shops' pages of two parts:
+/// the pages are `fixtures/buying/pages/`, ours, and the shops do not
+/// exist. Nothing is asked of any of their addresses.
+fn shops() -> Provider {
+    let page = |name: &str| {
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/buying/pages")
+            .join(name);
+        fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()))
+    };
+    Provider::start(move |sent| {
+        let asked = sent.body.to_string();
+        let found = |address: &str, title: &str| json!({ "url": address, "title": title, "publish_date": null, "excerpts": ["a shop's page"] });
+        match sent.path.as_str() {
+            "/v1/search" => {
+                let results = if asked.contains("TL072CP") {
+                    vec![
+                        found("https://forum.example.org/threads/tl072", "TL072 or 4558?"),
+                        found(
+                            "https://www.teilehaus.example/p/TL072CP",
+                            "TL072CP | Teilehaus",
+                        ),
+                        found(
+                            "https://www.partsbarn.example/p/TL072CP",
+                            "TL072CP | Partsbarn",
+                        ),
+                        found(
+                            "https://www.partsbarn.example/p/NE5532P",
+                            "NE5532P | Partsbarn",
+                        ),
+                    ]
+                } else if asked.contains("MF0207FTE52-10K") {
+                    vec![found(
+                        "https://www.pedalkram.example/p/MF0207FTE52-10K",
+                        "Metallschichtwiderstand 10k | Pedalkram",
+                    )]
+                } else {
+                    Vec::new()
+                };
+                (
+                    200,
+                    Vec::new(),
+                    json!({ "search_id": "s", "results": results }).to_string(),
+                )
+            }
+            "/v1/extract" => {
+                let address = sent.body["urls"][0].as_str().unwrap_or_default().to_owned();
+                let text = match address.as_str() {
+                    "https://www.teilehaus.example/p/TL072CP" => page("teilehaus-tl072cp.txt"),
+                    "https://www.partsbarn.example/p/TL072CP" => page("partsbarn-tl072cp.txt"),
+                    "https://www.partsbarn.example/p/NE5532P" => page("other-part.txt"),
+                    "https://www.pedalkram.example/p/MF0207FTE52-10K" => page("pedalkram-10k.txt"),
+                    _ => return (200, Vec::new(), fixture("parallel-read-failed")),
+                };
+                (
+                    200,
+                    Vec::new(),
+                    json!({ "extract_id": "e", "errors": [], "results": [{
+                        "url": address, "title": "a page", "publish_date": null,
+                        "excerpts": [], "full_content": text,
+                    }] })
+                    .to_string(),
+                )
+            }
+            _ => (404, Vec::new(), "{\"error\": \"no such path\"}".to_owned()),
+        }
+    })
+}
+
+fn shop(id: &str, name: &str, countries: &[&str], currency: &str) -> Value {
+    json!({
+        "id": id, "name": name, "kinds": ["general"], "small": "yes",
+        "fronts": [{
+            "host": format!("www.{id}.example"), "countries": countries, "currency": currency,
+            "search": format!("https://www.{id}.example/search?q={{number}}"),
+        }],
+        "source": format!("https://www.{id}.example/help"), "read": "2026-12-26",
+    })
+}
+
+/// The overdrive's real parts are looked up at the sellers of a region,
+/// and another region gives other sellers and another currency; only
+/// what the pages state is kept; a line with no offer says so; and what
+/// is bought from a seller is written out and read back.
+#[test]
+fn the_real_parts_of_a_bill_are_looked_up_where_a_region_buys() {
+    let provider = shops();
+    let home = Home::new()
+        .with("PARALLEL_API_KEY", PARALLEL_KEY)
+        .with("DAUDIO_PARALLEL_URL", &provider.address());
+    let did = |arguments: &[&str]| {
+        let ran = home.run(arguments);
+        assert!(ran.ok, "{arguments:?}: {}{}", ran.out, ran.err);
+        assert!(!ran.out.contains(PARALLEL_KEY) && !ran.err.contains(PARALLEL_KEY));
+        ran.out
+    };
+    did(&["projects", "new", "od", "--template", "overdrive"]);
+
+    // Without the backend nothing is asked of the web: nobody would
+    // keep what came back.
+    let ran = home.run(&["bom", "source", "--project", "od", "--region", "DE"]);
+    assert!(
+        !ran.ok && ran.err.contains("the backend is not running"),
+        "{}",
+        ran.err
+    );
+    assert!(provider.sent().is_empty());
+
+    home.with_backend(|| {
+        did(&["projects", "select", "od"]);
+        // Nobody said where: the plan asks, and so does the looking up.
+        let ran = home.run(&["bom", "buy"]);
+        assert!(!ran.ok && ran.err.contains("say where you are: `daudio bom region DE`"), "{}", ran.err);
+        assert_eq!(did(&["bom", "region", "DE"]), "od: this project is bought for DE, in EUR\n");
+        assert_eq!(did(&["bom", "region"]), "od: bought for DE, in EUR (the project's)\n");
+
+        // Three shops that do not exist, beside the ones that come with
+        // the app.
+        for (id, name, countries, currency) in [
+            ("teilehaus", "Teilehaus", &["DE", "AT"][..], "EUR"),
+            ("pedalkram", "Pedalkram", &["EU"][..], "EUR"),
+            ("partsbarn", "Partsbarn", &["US", "CA"][..], "USD"),
+        ] {
+            let file = home.dir.path().join(format!("{id}.json"));
+            fs::write(&file, shop(id, name, countries, currency).to_string()).unwrap();
+            did(&["bom", "seller", file.to_str().unwrap()]);
+        }
+        let sellers = did(&["bom", "sellers", "--region", "US"]);
+        assert!(sellers.contains("partsbarn: Partsbarn (general)\n    www.partsbarn.example sends to US CA, in USD\n"), "{sellers}");
+        assert!(!sellers.contains("teilehaus") && !sellers.contains("reichelt"), "{sellers}");
+
+        // A line with no maker's number is still only a need: nothing
+        // is looked up for it, and nothing was asked.
+        let looked = did(&["bom", "source", "--line", "R1", "--line", "U1"]);
+        assert!(looked.contains("0 offers read, 0 new or changed; 2 lines are still only a need and not looked up"), "{looked}");
+        assert!(provider.sent().is_empty());
+
+        // Two real parts: the op-amp and the 10k resistors, each with
+        // its maker's number confirmed on a page that names it.
+        did(&["parts", "add", "TL072CP", "--kind", "opamp", "--manufacturer", "Texas Instruments",
+              "--number", "TL072CP", "--param", "channels=2", "--param", "package=DIP-8",
+              "--datasheet", "https://www.ti.example/tl072.pdf"]);
+        did(&["parts", "add", "MF0207FTE52-10K", "--kind", "resistor", "--manufacturer", "Yageo",
+              "--number", "MF0207FTE52-10K", "--param", "power=0.6", "--param", "tolerance=1%",
+              "--datasheet", "https://www.yageo.example/mf0207.pdf"]);
+        // A page that does not name the number confirms nothing.
+        let ran = home.run(&["parts", "confirm", "TL072CP", "https://www.partsbarn.example/p/NE5532P"]);
+        assert!(!ran.ok && ran.err.contains("the page does not name TL072CP"), "{}", ran.err);
+        let confirmed = did(&["parts", "confirm", "TL072CP", "https://www.partsbarn.example/p/TL072CP"]);
+        assert_eq!(
+            confirmed,
+            "TL072CP is confirmed: https://www.partsbarn.example/p/TL072CP names TL072CP; its \
+             status there is active\n"
+        );
+        let confirmed = did(&["parts", "confirm", "MF0207FTE52-10K", "https://www.pedalkram.example/p/MF0207FTE52-10K"]);
+        assert!(confirmed.contains("it does not name Yageo as written in the record: check the maker"), "{confirmed}");
+        let shown = did(&["parts", "show", "TL072CP"]);
+        assert!(shown.contains("lifecycle") && shown.contains("confirmed_on"), "{shown}");
+        for reference in ["U1a", "U1b"] {
+            did(&["circuit", "set", reference, "part", "TL072CP"]);
+        }
+        for reference in ["R1", "R2", "R5", "R6", "R14", "R16"] {
+            did(&["circuit", "set", reference, "part", "MF0207FTE52-10K"]);
+        }
+        let bill = did(&["bom", "show", "--no-run"]);
+        assert!(bill.contains("21 lines are still only needs: no real part with a maker's number confirmed on a page\n"), "{bill}");
+
+        // Looked up for Germany: the German shop's page of the op-amp,
+        // with what it states and no more, and the pedal shop's of the
+        // resistor.
+        let before = provider.sent().len();
+        let looked = did(&["bom", "source", "--line", "R1", "--line", "U1"]);
+        assert!(looked.starts_with("od: looked up for DE, in EUR\n"), "{looked}");
+        assert!(looked.contains(
+            "U1: Texas Instruments TL072CP\n    Teilehaus: 1 for 0.7378 EUR each, and 2 more prices by quantity; 207 in stock (https://www.teilehaus.example/p/TL072CP)\n"
+        ), "{looked}");
+        assert!(looked.contains(
+            "R1, R2, R5, R6, R14, R16: Yageo MF0207FTE52-10K\n    Pedalkram: 1 for 0.05 EUR each; 35 in stock (https://www.pedalkram.example/p/MF0207FTE52-10K)\n"
+        ), "{looked}");
+        // A seller with no page found is given as a search to do.
+        assert!(looked.contains("    Teilehaus: no page of it was among what was found; search it: https://www.teilehaus.example/search?q=MF0207FTE52-10K\n"), "{looked}");
+        assert!(looked.contains("2 offers read, 2 new or changed\n"), "{looked}");
+        assert!(!looked.contains("Partsbarn"), "{looked}");
+        // Two searches for a part and a page for a seller: six requests.
+        let sent = provider.sent();
+        assert_eq!(sent.len() - before, 6);
+        assert!(sent.iter().all(|sent| sent.key.as_deref() == Some(PARALLEL_KEY)));
+        // The same again reads the same and keeps nothing new.
+        let again = did(&["bom", "source", "--line", "U1"]);
+        assert!(again.contains("1 offer read, 0 new or changed\n"), "{again}");
+
+        // And for the States: another seller, in dollars.
+        let looked = did(&["bom", "source", "--region", "US", "--line", "R1", "--line", "U1"]);
+        assert!(looked.starts_with("od: looked up for US, in USD\n"), "{looked}");
+        assert!(looked.contains(
+            "    Partsbarn: 1 for 0.52 USD each, and 2 more prices by quantity; 1676 in stock (https://www.partsbarn.example/p/TL072CP)\n"
+        ), "{looked}");
+        assert!(looked.contains("1 offer read, 1 new or changed"), "{looked}");
+
+        // What is kept is what the pages said, with their own words.
+        let offers = did(&["bom", "offers", "U1"]);
+        assert!(offers.contains(
+            "TL072CP at Teilehaus, in EUR: read today\n    https://www.teilehaus.example/p/TL072CP\n    1 for 0.7378 each\n    25 for 0.6902 each\n    100 for 0.6426 each\n    207 in stock\n    tax included\n    read by parallel on "
+        ), "{offers}");
+        assert!(offers.contains("    the page: \"1 pcs. / 0.7378 €\"\n"), "{offers}");
+        assert!(offers.contains("TL072CP at Partsbarn, in USD: read today\n"), "{offers}");
+        assert!(offers.contains("    sold from 1, in steps of 1\n    lead time 26 Weeks\n    status active\n"), "{offers}");
+
+        // The plan for each region: other sellers, other currencies,
+        // each with its link; a line with no offer there says so.
+        let germany = did(&["bom", "buy"]);
+        assert!(germany.starts_with("od, for DE, in EUR, 1 build, each line at its lowest cost:\n"), "{germany}");
+        assert!(germany.contains(
+            "1 x U1: Texas Instruments TL072CP\n    1 from Teilehaus at 0.7378 EUR each, 0.7378 EUR; 207 in stock, read today\n    https://www.teilehaus.example/p/TL072CP\n    ! tax included\n"
+        ), "{germany}");
+        assert!(germany.contains(
+            "6 x R1, R2, R5, R6, R14, R16: Yageo MF0207FTE52-10K\n    6 from Pedalkram at 0.05 EUR each, 0.30 EUR; 35 in stock, read today\n"
+        ), "{germany}");
+        assert!(germany.contains("by seller:\n    Pedalkram: 1 line, 0.30 EUR; shipping not known\n    Teilehaus: 1 line, 0.7378 EUR; shipping not known\n21 lines have no offer in DE\n"), "{germany}");
+        let states = did(&["bom", "buy", "--region", "US"]);
+        assert!(states.contains("    1 from Partsbarn at 0.52 USD each, 0.52 USD; 1676 in stock, read today\n    https://www.partsbarn.example/p/TL072CP\n"), "{states}");
+        assert!(states.contains("6 x R1, R2, R5, R6, R14, R16: Yageo MF0207FTE52-10K\n    no offer in US\n"), "{states}");
+        assert!(states.contains("by seller:\n    Partsbarn: 1 line, 0.52 USD; shipping not known\n22 lines have no offer in US\n"), "{states}");
+        // Ten builds: ten op-amps at the price for ten, and sixty
+        // resistors where thirty-five are.
+        let ten = did(&["bom", "buy", "--region", "US", "--builds", "10"]);
+        assert!(ten.contains("    10 from Partsbarn at 0.452 USD each, 4.52 USD; 1676 in stock, read today\n"), "{ten}");
+        let ten = did(&["bom", "buy", "--builds", "10"]);
+        assert!(ten.contains("    60 from Pedalkram at 0.05 EUR each, 3.00 EUR; 35 in stock, read today\n"), "{ten}");
+        assert!(ten.contains("    ! it said it has fewer than are bought\n"), "{ten}");
+
+        // What is bought from one seller, written out and read back.
+        let file = home.dir.path().join("barn.csv");
+        let wrote = did(&["bom", "basket", "partsbarn", "--region", "US", "--to", file.to_str().unwrap()]);
+        assert!(wrote.contains("wrote what is bought from Partsbarn to") && wrote.ends_with("; nothing is ordered\n"), "{wrote}");
+        let rows: Vec<Vec<String>> = fs::read_to_string(&file)
+            .unwrap()
+            .lines()
+            .map(|row| row.split(',').map(str::to_owned).collect())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], ["Manufacturer Part Number", "Manufacturer", "Quantity", "Reference", "Page"]);
+        assert_eq!(rows[1], ["TL072CP", "Texas Instruments", "1", "U1", "https://www.partsbarn.example/p/TL072CP"]);
+        let ran = home.run(&["bom", "basket", "partsbarn"]);
+        assert!(!ran.ok && ran.err.contains("nothing of this bill is bought from Partsbarn for DE"), "{}", ran.err);
+
+        // An offer read by hand is kept the same way, and only on a
+        // page of the seller's.
+        let ran = home.run(&["bom", "offer", "TL072CP", "--seller", "pedalkram", "--page", "https://elsewhere.example/p", "--price", "1=0.60", "--currency", "EUR"]);
+        assert!(!ran.ok && ran.err.contains("is not a page of Pedalkram: its hosts are www.pedalkram.example"), "{}", ran.err);
+        let ran = home.run(&["bom", "offer", "TL072CP", "--seller", "pedalkram", "--page", "https://www.pedalkram.example/p/tl072", "--price", "1=about a euro"]);
+        assert!(!ran.ok && ran.err.contains("a price is an amount such as 0.12 or 14"), "{}", ran.err);
+        let kept = did(&["bom", "offer", "TL072CP", "--seller", "pedalkram", "--page", "https://www.pedalkram.example/p/tl072", "--price", "1=0.60", "--stock", "12", "--quote", "0,60 € *"]);
+        assert!(kept.starts_with("kept what pedalkram offers TL072CP for, as read on "), "{kept}");
+        let germany = did(&["bom", "buy", "--prefer", "fewest"]);
+        assert!(germany.contains("by seller:\n    Pedalkram: 2 lines, 0.90 EUR; shipping not known\n"), "{germany}");
+        assert_eq!(did(&["bom", "offer", "TL072CP", "--seller", "pedalkram", "--forget"]), "forgot what pedalkram offered TL072CP for\n");
+
+        // The tools say what the commands say.
+        let (names, said, all) = home.tools(&[
+            ("bom_buy", json!({ "region": "US" })),
+            ("bom_source", json!({ "lines": ["U1"] })),
+            ("bom_offers", json!({ "refs": ["U1"] })),
+            ("bom_sellers", json!({ "region": "US" })),
+            ("bom_buy", json!({ "region": "US", "basket": "partsbarn" })),
+            ("parts_confirm", json!({ "id": "TL072CP", "page": "https://www.partsbarn.example/p/NE5532P" })),
+        ]);
+        assert!(names.contains(&"bom_source".to_owned()) && names.contains(&"parts_confirm".to_owned()));
+        assert_eq!(said[0], (false, states.clone()));
+        assert!(!said[1].0 && said[1].1.contains("1 offer read, 0 new or changed"), "{:?}", said[1]);
+        assert_eq!(said[2], (false, did(&["bom", "offers", "U1"])));
+        assert_eq!(said[3], (false, sellers.clone()));
+        assert!(said[4].1.contains("nothing is ordered\nManufacturer Part Number,Manufacturer,Quantity,Reference,Page\nTL072CP,"), "{:?}", said[4]);
+        assert_eq!(said[5], (true, "the page does not name TL072CP".to_owned()));
+        assert!(!all.contains(PARALLEL_KEY));
+    });
+
+    // Without a key the tools that ask the web are not offered, and the
+    // plan is still read.
+    let home = Home {
+        dir: home.dir,
+        with: Vec::new(),
+    };
+    let (names, said, _) = home.tools(&[("bom_buy", json!({ "project": "od", "region": "DE" }))]);
+    assert!(
+        !names.contains(&"bom_source".to_owned()) && !names.contains(&"parts_confirm".to_owned())
+    );
+    assert!(names.contains(&"bom_buy".to_owned()) && names.contains(&"bom_offer".to_owned()));
+    assert!(
+        !said[0].0 && said[0].1.contains("from Teilehaus at 0.7378 EUR each"),
+        "{:?}",
+        said[0]
+    );
+    let ran = home.run(&["bom", "source", "--project", "od", "--region", "DE"]);
+    assert!(!ran.ok, "{}", ran.out);
 }

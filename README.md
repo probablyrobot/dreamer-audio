@@ -264,6 +264,18 @@ daudio bom price C2 0.21 --currency EUR --source "a shop's page"
 daudio bom extra enclosure --description "1590B die-cast enclosure"
 ```
 
+Where to buy it depends on where you are ([docs/buying.md](docs/buying.md)):
+
+```sh
+daudio bom region DE                         # this project is bought for Germany
+daudio parts confirm TL072CP https://…       # a real part: its maker's number, named on a page
+daudio bom source                            # look the real parts up at the sellers that send there
+daudio bom buy --prefer fewest --builds 5    # what to buy from whom
+daudio bom basket mouser --to mouser.txt     # the file to give to a seller; nothing is ordered
+```
+
+A price or a stock figure is what a seller's page said on the day, kept with the page and its own words: none is estimated or converted, and shipping is not known. Looking up needs a search provider's key.
+
 A component with no part chosen is described by what the circuit needs ("any 22n capacitor, 400 V or more"). A chosen part is held against what the run shows it must withstand, and marked when it is rated for less. A project keeps notes, what is not fitted, prices and extra lines in `bom.json`.
 
 ## Heat
@@ -392,7 +404,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `sounds_rename`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `enclosure_show`, `enclosure_edit`, `enclosure_picture`, `enclosure_art`, `enclosure_art_graphic`, `enclosure_view`, `enclosure_boxes`, `enclosure_kinds`, `enclosure_export`, `heat_show`, `heat_edit`, `import_spice`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo`, `circuit_show`, `board_read`, `board_left`, `board_new`, `board_edit`, `board_footprints`, `board_picture` and `board_import`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `sounds_rename`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `bom_buy`, `bom_sellers`, `bom_offers`, `bom_offer`, `enclosure_show`, `enclosure_edit`, `enclosure_picture`, `enclosure_art`, `enclosure_art_graphic`, `enclosure_view`, `enclosure_boxes`, `enclosure_kinds`, `enclosure_export`, `heat_show`, `heat_edit`, `import_spice`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo`, `circuit_show`, `board_read`, `board_left`, `board_new`, `board_edit`, `board_footprints`, `board_picture` and `board_import`, and `web_search`, `web_read`, `bom_source` and `parts_confirm` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 
@@ -423,6 +435,7 @@ The pane under the agent's shows what to buy as a table ([docs/bom.md](docs/bom.
 - A mark in a line says what there is to look at: no part chosen, under-rated, little margin, no price.
 - Press a header to sort, type to filter (`/`), **Marked** for only the lines with something wrong.
 - Pick a line to have its components picked out on the canvas; pin a component on the canvas to pick its line. `Esc` lets go.
+- **Buy in** is the country the project is bought for: the `Buy` column then says the seller and the cost of each line from the offers kept, for the lowest cost or the fewest sellers and for 1, 5 or 10 built, and **Basket** saves the file to give to a seller.
 - **Measure** runs the circuit at rest, for what the parts must withstand. **CSV** saves the list, **Table** copies it as a text table for the notes; `daudio bom export` does the same from the command line.
 
 `daudio url bom` prints the page's address.

@@ -1584,6 +1584,66 @@ body.pane {
   margin-right: 0.6rem;
 }
 
+.bom-buy {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.5rem;
+  margin-bottom: 0.35rem;
+  color: var(--faint);
+}
+
+.bom-buy input {
+  width: 3.2em;
+  font-family: var(--mono);
+  text-transform: uppercase;
+}
+
+.bom-buy .fig {
+  flex: 1;
+  min-width: 8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bom-lines td.buy {
+  max-width: 11rem;
+  font-family: var(--mono);
+  font-size: 0.94em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.bom-lines td.buy.open {
+  color: var(--faint);
+}
+
+.bom-sellers {
+  flex: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bom-sellers:empty {
+  display: none;
+}
+
+.bom-sellers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.1rem 0;
+}
+
+.bom-sellers .fig {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
 .bom-find {
   flex: none;
   display: flex;

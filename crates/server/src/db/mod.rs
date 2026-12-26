@@ -6,6 +6,7 @@
 //! no columns that change by being read. An unchanged library is an
 //! unchanged file.
 
+mod buying;
 mod dump;
 mod measurements;
 mod models;
@@ -24,19 +25,24 @@ pub use search::{Hit, SearchSource};
 /// The migrations, in order. Migration `n` (from 1) takes the schema from
 /// version `n - 1` to `n`; the version is SQLite's `user_version`. Never
 /// change one that has shipped: add another.
-const MIGRATIONS: [&str; 6] = [
+const MIGRATIONS: [&str; 7] = [
     include_str!("migrations/0001-search.sql"),
     include_str!("migrations/0002-models.sql"),
     include_str!("migrations/0003-parts.sql"),
     include_str!("migrations/0004-references.sql"),
     include_str!("migrations/0005-sounds.sql"),
     include_str!("migrations/0006-measurements.sql"),
+    include_str!("migrations/0007-buying.sql"),
 ];
 
 /// The schema version that brought the parts catalogue. A database that
 /// comes to it from below is given the seed, once: after that its parts
 /// are the user's, and one they removed stays removed.
 const PARTS_SINCE: u32 = 3;
+
+/// The schema version that brought the sellers. A database that comes to
+/// it from below is given the ones that come with the app, once.
+const SELLERS_SINCE: u32 = 7;
 
 /// `dAud`, in the file's header: this is a dreamer-audio database.
 const APPLICATION_ID: i32 = 0x6441_7564;
@@ -107,6 +113,9 @@ impl Database {
             }
             if version < PARTS_SINCE {
                 parts::seed_into(&transaction)?;
+            }
+            if version < SELLERS_SINCE {
+                buying::seed_into(&transaction)?;
             }
             transaction.pragma_update(None, "user_version", Self::SCHEMA)?;
             transaction.commit()?;

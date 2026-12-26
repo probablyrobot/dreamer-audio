@@ -90,7 +90,7 @@ const fn param(name: &'static str, measure: Measure, what: &'static str) -> Para
 }
 
 /// The parameters with a meaning. A part may have others; they are words.
-pub const PARAMS: [Param; 37] = [
+pub const PARAMS: [Param; 40] = [
     param(
         "voltage",
         Measure::Of(Unit::Volt),
@@ -125,6 +125,19 @@ pub const PARAMS: [Param; 37] = [
     ),
     param("dielectric", Measure::Text, "what a capacitor is made of"),
     param("package", Measure::Text, "its case"),
+    param(
+        "confirmed",
+        Measure::Text,
+        "the page of its maker or of a seller its number was confirmed on, written by `daudio \
+         parts confirm`",
+    ),
+    param("confirmed_on", Measure::Text, "the day that page was read"),
+    param(
+        "lifecycle",
+        Measure::Text,
+        "whether it is still made, as a page said: active, nrnd (not recommended for new \
+         designs), last_buy or obsolete",
+    ),
     param(
         "pinout",
         Measure::Text,

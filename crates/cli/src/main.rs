@@ -3,6 +3,7 @@
 mod audio;
 mod board;
 mod bom;
+mod buying;
 mod circuit;
 mod doctor;
 mod dream;

@@ -61,7 +61,7 @@ fn what_named(name: &str) -> Result<What, String> {
     What::named(name).ok_or_else(|| "it is any, part, datasheet, model or schematic".to_owned())
 }
 
-fn ask_named(name: &str) -> Result<Ask, String> {
+pub(crate) fn ask_named(name: &str) -> Result<Ask, String> {
     Ask::named(name).ok_or_else(|| "it is parallel, exa or both".to_owned())
 }
 

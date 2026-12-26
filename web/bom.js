@@ -16,6 +16,12 @@ const notes = part("notes");
 const filter = part("filter");
 const marked = part("marked");
 const run = part("run");
+const region = part("region");
+const prefer = part("prefer");
+const builds = part("builds");
+const seller = part("seller");
+const buyingSum = part("buying");
+const sellers = part("sellers");
 
 // What a mark is called in a row, and how much it matters: `bad` is a
 // part that will not do, `warn` one to look at, `open` something not
@@ -35,6 +41,10 @@ const MARKS = {
 };
 
 let project = null;
+// The answer of `/api/buying`: where the parts are bought for and the
+// plan the backend makes of the offers it keeps, or null. The pane
+// looks nothing up: offers are found with `daudio bom source`.
+let buying = null;
 // The answer of `/api/bom`: `{project, bom, stale}`, or null.
 let answer = null;
 // The rows as they are shown: lines and extras alike.
@@ -197,6 +207,7 @@ function draw() {
             class: "each",
             text: row.price ? `${row.price.each} ${row.price.currency}` : "",
           }),
+          buyCell(row),
           element("td", { class: "sheet" }, row.datasheet ? [link(row.datasheet, "PDF")] : []),
         ],
       );
@@ -221,6 +232,28 @@ function draw() {
 }
 
 // Everything about the picked row, for the columns that gave way.
+// The line of the plan a row is, if the plan has it.
+function bought(row) {
+  if (!buying?.buying || row.extra) return null;
+  return buying.buying.lines.find((line) => line.refs.join(",") === row.refs.join(",")) ?? null;
+}
+
+// Where a row is bought: the backend's own few words, and the page.
+function buyCell(row) {
+  const line = bought(row);
+  if (!line) return element("td", { class: "buy" });
+  const offer = line.chosen === undefined ? null : line.offers[line.chosen];
+  const cell = element("td", { class: `buy ${offer ? "" : "open"}`.trim(), title: line.said }, [
+    offer ? link(offer.address, line.brief) : document.createTextNode(line.brief),
+  ]);
+  return cell;
+}
+
+// One offer in words, all of them the backend's.
+function offerText(offer) {
+  return [offer.said, ...(offer.notes ?? [])].join("; ");
+}
+
 function describe() {
   const row = rows.find((candidate) => candidate.id === picked);
   if (!row) {
@@ -258,6 +291,36 @@ function describe() {
   if (row.datasheet) {
     kept.push(element("dt", { text: "datasheet" }), element("dd", {}, [link(row.datasheet, row.datasheet)]));
   }
+  const line = bought(row);
+  if (line) {
+    if (!line.resolved) {
+      kept.push(
+        element("dt", { text: "still a need" }),
+        element("dd", { text: `it lacks ${line.missing.join(", ")}` }),
+      );
+    }
+    line.offers.forEach((offer, at) => {
+      kept.push(
+        element("dt", { text: at === line.chosen ? `buy at ${offer.name}` : offer.name }),
+        element("dd", { "data-offer": offer.seller }, [link(offer.address, offerText(offer))]),
+      );
+    });
+    if (line.offers.length === 0) {
+      kept.push(element("dt", { text: "buy" }), element("dd", { text: line.said }));
+    }
+    for (const search of line.searches ?? []) {
+      kept.push(
+        element("dt", { text: `search ${search.name}` }),
+        element("dd", {}, [link(search.address, search.address)]),
+      );
+    }
+    if (line.alternates?.length) {
+      kept.push(
+        element("dt", { text: "stand in" }),
+        element("dd", { text: line.alternates.join(", ") }),
+      );
+    }
+  }
   detail.replaceChildren(...kept);
   detail.hidden = false;
 }
@@ -266,11 +329,119 @@ function summary(bom) {
   const said = [`${bom.count} to buy`];
   for (const total of bom.totals) said.push(`${total.amount} ${total.currency}`);
   if (bom.unpriced > 0) said.push(`${bom.unpriced} unpriced`);
+  if (bom.needs > 0) said.push(`${bom.needs} only ${bom.needs === 1 ? "a need" : "needs"}`);
   return said.join(" · ");
 }
 
+function option(value, text) {
+  return element("option", { value, text });
+}
+
+// What the plan is asked for: the pane's own choices, for this look.
+function wanted() {
+  const query = new URLSearchParams({ project, prefer: prefer.value || "lowest" });
+  if (builds.value) query.set("builds", builds.value);
+  if (seller.value) query.set("sellers", seller.value);
+  return query;
+}
+
+// Shows where the parts are bought: the region, the choices, what each
+// seller comes to, with a file to give it.
+function drawBuying() {
+  const plan = buying?.buying ?? null;
+  if (document.activeElement !== region) region.value = buying?.place?.region ?? "";
+  region.title =
+    buying?.place?.from === "repository"
+      ? "As the repository says; type a country to say it for this project"
+      : "The country this project is bought for";
+  const count = builds.value || "1";
+  builds.replaceChildren(
+    ...(buying?.builds ?? [1]).map((number) => option(String(number), `${number} built`)),
+  );
+  builds.value = [...builds.options].some((item) => item.value === count) ? count : "1";
+  const only = seller.value;
+  seller.replaceChildren(
+    option("", "all sellers"),
+    ...(plan?.serving ?? []).map((item) => option(item.seller, item.name)),
+  );
+  seller.value = [...seller.options].some((item) => item.value === only) ? only : "";
+  buyingSum.textContent = plan ? plan.brief : (buying?.why ?? "");
+  sellers.replaceChildren(
+    ...(plan?.sellers ?? []).map((item) => {
+      const record = buying.sellers.find((candidate) => candidate.id === item.seller);
+      const basket = element("button", {
+        type: "button",
+        "data-basket": item.seller,
+        title: "Save what is bought from it as a file to give to it; nothing is ordered",
+        text: "Basket",
+      });
+      return element("li", { "data-of": item.seller }, [
+        element("span", { class: "fig", text: item.said }),
+        basket,
+        ...(record?.order ? [link(record.order, "Order page")] : []),
+      ]);
+    }),
+  );
+}
+
+async function loadBuying() {
+  if (project === null) {
+    buying = null;
+    drawBuying();
+    return;
+  }
+  const mine = asked;
+  try {
+    const next = await request(`/api/buying?${wanted()}`);
+    if (mine !== asked) return;
+    buying = next;
+  } catch {
+    if (mine !== asked) return;
+    buying = null;
+  }
+  drawBuying();
+  // The rows are the same and only their `Buy` cells are new: what the
+  // status line says (a refusal, a file saved) stays said.
+  const said = state.textContent;
+  draw();
+  state.textContent = said;
+}
+
+region.addEventListener("change", async () => {
+  if (project === null) return;
+  const code = region.value.trim().toUpperCase();
+  try {
+    await request("/api/bom/edit", { project, ops: [{ op: "region", region: code }] });
+    state.textContent = "";
+    delete state.dataset.lamp;
+  } catch (error) {
+    state.textContent = error instanceof RequestError ? error.message : "The region was not kept.";
+    state.dataset.lamp = "bad";
+  }
+  loadBuying();
+});
+for (const choice of [prefer, builds, seller]) choice.addEventListener("change", loadBuying);
+
+sellers.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-basket]");
+  if (!button || project === null) return;
+  const query = wanted();
+  query.set("seller", button.dataset.basket);
+  try {
+    const basket = await request(`/api/buying/basket?${query}`);
+    save(basket.name, basket.text, "text/plain");
+    state.textContent = `Saved ${basket.name}. Nothing is ordered.`;
+    state.dataset.lamp = "ok";
+  } catch (error) {
+    state.textContent = error instanceof RequestError ? error.message : "The basket was not made.";
+    state.dataset.lamp = "bad";
+  }
+});
+
 function clear(message) {
   answer = null;
+  buying = null;
+  drawBuying();
   rows = [];
   picked = null;
   sum.textContent = "";
@@ -309,6 +480,7 @@ async function load() {
   root.classList.toggle("unmeasured", !answer.bom.measured);
   state.textContent = "";
   draw();
+  loadBuying();
 }
 
 // Picks a row, or none, and tells the other panes unless they told us.
