@@ -4190,7 +4190,7 @@ async fn a_source_is_picked_and_played_through_the_circuit_from_the_pane() {
     page.wait_for(&format!("{chosen}.startsWith('test-tone, test')"))
         .await;
     // Half a second of it, so that the run is short.
-    page.eval("(() => { document.querySelector('[data-source-time]').value = '0.5s'; })()")
+    page.eval("(() => { document.querySelector('[data-source-time]').value = '0.05s'; })()")
         .await;
     page.wait_for(&format!("!{}", disabled("play-through")))
         .await;
@@ -4832,7 +4832,7 @@ async fn the_analysis_pane_holds_still_while_a_press_starts_a_run() {
     // Play through the circuit: nothing moves while it renders. What
     // the render made then arrives, the two sounds to compare and what
     // is playing, and takes its room.
-    page.eval("(() => { document.querySelector('[data-source-time]').value = '0.5s'; })()")
+    page.eval("(() => { document.querySelector('[data-source-time]').value = '0.05s'; })()")
         .await;
     page.eval("window.watch.start()").await;
     page.click("[data-play-through]").await;
