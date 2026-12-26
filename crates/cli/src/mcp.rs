@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::audio;
 use crate::bom;
 use crate::circuit;
+use crate::measure;
 use crate::models;
 use crate::parts;
 use crate::play;
@@ -395,6 +396,13 @@ pub fn tools() -> Value {
     ]);
     // In several lists: one is more than the macro that makes them will
     // nest.
+    if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), measure_tools(&project)) {
+        let at = all
+            .iter()
+            .position(|tool| tool["name"] == "sim_set")
+            .unwrap_or(all.len());
+        all.splice(at..at, more);
+    }
     if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), sound_tools(&project)) {
         let at = all
             .iter()
@@ -459,6 +467,124 @@ fn web_tools() -> Value {
                          repository, or a whole path." },
                 },
                 "required": ["address"],
+                "additionalProperties": false,
+            },
+        },
+    ])
+}
+
+/// The tools that measure: a list of their own.
+fn measure_tools(project: &Value) -> Value {
+    json!([
+        {
+            "name": "measure",
+            "description": format!("Measure the circuit and get numbers to reason from: the \
+                quantities named, or every one. {} The answer says the circuit's hash, the \
+                commit, and each number; what could not be measured is said with the reason.",
+                measure::ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "quantities": { "type": "array", "items": { "type": "string" },
+                        "description": "gain, thd, clipping, noise, dissipation.Q1, ...; every one if left out." },
+                    "conditions": { "type": "object", "description":
+                        "What it is measured under, where other than 1 kHz and 100 mV peak at the source: {\"frequency\": \"10kHz\", \"level\": \"1V\"}, or \"power\": \"1W\" in place of `level` (the output power into the load: the level that gives it is found), \"clips_at\": \"1%\", \"input\", \"output\", \"driver\" and \"load\" as an analysis has them, and \"controls\": {\"RV1\": 0.5, \"SW1\": \"bright\"} held somewhere else than the circuit has them." },
+                    "commit": { "type": "string", "description":
+                        "Measure the circuit as a commit of the projects repository has it, in place of the one that is there now." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "measure_history",
+            "description": "What was measured of the project and kept, the oldest first: each \
+                entry with its number (#3), the circuit's hash, the commit, the day and the \
+                conditions, and its numbers, or only the quantities named. Use it to answer \
+                what a change did.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "quantities": { "type": "array", "items": { "type": "string" } },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "measure_compare",
+            "description": "Two measurements side by side, as a table with how the second \
+                differs from the first. `a` and `b` are each `now` (the circuit as it is), \
+                `#3` (an entry of the history) or a commit of the projects repository \
+                (`HEAD~1`, a hash): before against after. Or leave them out and give \
+                `against`, controls held somewhere else, to compare the circuit now under \
+                two settings of its controls.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "a": { "type": "string" },
+                    "b": { "type": "string", "description": "`now` if left out." },
+                    "conditions": { "type": "object", "description":
+                        "What it is measured under, where other than 1 kHz and 100 mV peak at the source: {\"frequency\": \"10kHz\", \"level\": \"1V\"}, or \"power\": \"1W\" in place of `level` (the output power into the load: the level that gives it is found), \"clips_at\": \"1%\", \"input\", \"output\", \"driver\" and \"load\" as an analysis has them, and \"controls\": {\"RV1\": 0.5, \"SW1\": \"bright\"} held somewhere else than the circuit has them." },
+                    "against": { "type": "object", "description":
+                        "For the second side, in place of `a` and `b`: {\"RV1\": 0.8}." },
+                    "quantities": { "type": "array", "items": { "type": "string" },
+                        "description": "Only these." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "measure_targets",
+            "description": "The project's targets: what each quantity should be.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "measure_target_set",
+            "description": "Set a target for the project, in place of the one of its name: \
+                what a quantity should be. Give `is` with `within` (\"20dB\" and \"1dB\", or \
+                a part of it, \"5%\"), or `under`, or `over`, or both of those. Write down \
+                what the user asked of the circuit as targets before changing it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "name": { "type": "string", "description": "What to call it: \"gain\", \"thd at 1 W\"." },
+                    "measure": { "type": "string", "description": "The quantity: gain, thd, dissipation.Q1, ..." },
+                    "is": { "type": "string" },
+                    "within": { "type": "string" },
+                    "under": { "type": "string" },
+                    "over": { "type": "string" },
+                    "conditions": { "type": "object", "description":
+                        "What it is measured under, where other than 1 kHz and 100 mV peak at the source: {\"frequency\": \"10kHz\", \"level\": \"1V\"}, or \"power\": \"1W\" in place of `level` (the output power into the load: the level that gives it is found), \"clips_at\": \"1%\", \"input\", \"output\", \"driver\" and \"load\" as an analysis has them, and \"controls\": {\"RV1\": 0.5, \"SW1\": \"bright\"} held somewhere else than the circuit has them." },
+                },
+                "required": ["name", "measure"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "measure_target_remove",
+            "description": "Take one of the project's targets out, by its name.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project, "name": { "type": "string" } },
+                "required": ["name"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "measure_check",
+            "description": "Measure what the project's targets ask for and say of each \
+                whether it is met: pass, FAIL with the value, or not measured with the \
+                reason. Run it after a change to see what the change cost.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
                 "additionalProperties": false,
             },
         },
@@ -938,6 +1064,29 @@ fn tree_lines(nodes: &[Node], depth: usize, selected: Option<&ProjectPath>, out:
     }
 }
 
+/// The conditions a tool was given, checked.
+fn conditions_of(arguments: &Value) -> Result<daudio_core::measure::Conditions, Failure> {
+    let conditions: daudio_core::measure::Conditions = match &arguments["conditions"] {
+        Value::Null => daudio_core::measure::Conditions::default(),
+        given => serde_json::from_value(given.clone())
+            .map_err(|error| format!("`conditions`: {error}"))?,
+    };
+    let problems = conditions.problems();
+    if !problems.is_empty() {
+        return Err(problems.join("\n").into());
+    }
+    Ok(conditions)
+}
+
+/// A list of names a tool was given; none where it was left out.
+fn names_of(arguments: &Value, key: &str) -> Result<Vec<String>, Failure> {
+    match &arguments[key] {
+        Value::Null => Ok(Vec::new()),
+        given => serde_json::from_value(given.clone())
+            .map_err(|_| format!("`{key}` is a list of names").into()),
+    }
+}
+
 fn project_of(arguments: &Value) -> Result<Option<ProjectPath>, Failure> {
     match arguments.get("project") {
         None | Some(Value::Null) => Ok(None),
@@ -1164,6 +1313,74 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 }
                 _ => daudio_core::generator::about(),
             },
+            "measure" => {
+                let project = project_of(arguments)?;
+                let (measurement, kept) = measure::measured(
+                    projects,
+                    project.as_ref(),
+                    &conditions_of(arguments)?,
+                    &names_of(arguments, "quantities")?,
+                    arguments["commit"].as_str(),
+                )
+                .await?;
+                measure::measured_text(&measurement, kept)
+            }
+            "measure_history" => {
+                let project = project_of(arguments)?;
+                let quantities = names_of(arguments, "quantities")?;
+                daudio_server::measure::wanted(&quantities)?;
+                let (project, all) = measure::history(projects, project.as_ref()).await?;
+                measure::history_text(&project, &all, &quantities)
+            }
+            "measure_compare" => {
+                let project = project_of(arguments)?;
+                let against: Vec<(String, daudio_core::circuit::Setting)> = match &arguments["against"]
+                {
+                    Value::Null => Vec::new(),
+                    controls => serde_json::from_value::<
+                        std::collections::BTreeMap<String, daudio_core::circuit::Setting>,
+                    >(controls.clone())
+                    .map_err(|error| format!("`against` is controls and settings: {error}"))?
+                    .into_iter()
+                    .collect(),
+                };
+                measure::compared(
+                    projects,
+                    project.as_ref(),
+                    (arguments["a"].as_str(), arguments["b"].as_str()),
+                    &conditions_of(arguments)?,
+                    &against,
+                    &names_of(arguments, "quantities")?,
+                )
+                .await?
+            }
+            "measure_targets" => {
+                let project = project_of(arguments)?;
+                let (project, targets) = measure::targets(projects, project.as_ref()).await?;
+                measure::targets_text(&project, &targets)
+            }
+            "measure_target_set" => {
+                let project = project_of(arguments)?;
+                let text = |key: &str| arguments[key].as_str();
+                let target = measure::target(
+                    text("name").ok_or("give `name`")?,
+                    text("measure").ok_or("give `measure`")?,
+                    [text("is"), text("within"), text("under"), text("over")],
+                    conditions_of(arguments)?,
+                );
+                measure::set_target(projects, project.as_ref(), target).await?
+            }
+            "measure_target_remove" => {
+                let project = project_of(arguments)?;
+                let name = arguments["name"].as_str().ok_or("give `name`")?;
+                measure::remove_target(projects, project.as_ref(), name).await?
+            }
+            "measure_check" => {
+                let project = project_of(arguments)?;
+                let (project, verdicts, kept) =
+                    measure::checked(projects, project.as_ref()).await?;
+                measure::checked_text(&project, &verdicts, kept)
+            }
             "sounds_list" => {
                 let library = sounds::library(projects)?;
                 sounds::listed(

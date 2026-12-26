@@ -353,7 +353,7 @@ fn a_database_from_before_there_were_parts_is_given_the_seed() {
     // As schema 2 left it.
     let old = rusqlite::Connection::open(repository.database()).unwrap();
     old.execute_batch(
-        "DROP TABLE sound; DROP TABLE reference; DROP TABLE part_alternate; \
+        "DROP TABLE measurement; DROP TABLE measured; DROP TABLE sound; DROP TABLE reference; DROP TABLE part_alternate; \
          DROP TABLE part_param; DROP TABLE part; PRAGMA user_version = 2;",
     )
     .unwrap();
