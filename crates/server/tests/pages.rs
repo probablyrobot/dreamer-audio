@@ -4232,3 +4232,198 @@ async fn the_controls_page_shows_the_face_of_the_build_with_knobs_that_turn() {
     assert_eq!(fs::read(&file).unwrap(), stored);
     server.shutdown().await.unwrap();
 }
+
+/// The enclosure as a shaded solid (issue 126): the overdrive's box with
+/// its knobs, jacks and footswitch, turned by the pointer and by a
+/// command, with a thing picked on it picked for the other panes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_enclosure_is_a_shaded_solid_turned_by_the_pointer_and_by_a_command() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    fs::write(directory.join("circuit.json"), fixture("overdrive.json")).unwrap();
+    for (from, to) in [
+        ("enclosures/overdrive-125B.json", "enclosure.json"),
+        ("boards/placed/overdrive-125B-routed.json", "board.json"),
+    ] {
+        let from = format!("{}/../../fixtures/{from}", env!("CARGO_MANIFEST_DIR"));
+        fs::copy(from, directory.join(to)).unwrap();
+    }
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+
+    // What the backend makes of it: the box, its lid with four screws,
+    // four bosses, the board, and what is on the panels.
+    let solid = client::get(&info, "/api/enclosure/solid?project=overdrive")
+        .await
+        .unwrap();
+    assert_eq!(solid["model"]["size"], json!([65.5, 121.2, 39.8]));
+    assert_eq!(solid["look"]["orbit"], json!([-35, 35]));
+    let solids = solid["model"]["solids"].as_array().unwrap();
+    for name in [
+        "body",
+        "lid",
+        "board",
+        "boss 1",
+        "screw 4",
+        "RV1",
+        "in",
+        "footswitch",
+    ] {
+        assert!(solids.iter().any(|one| one["name"] == name), "no {name}");
+    }
+
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1300, 850).await;
+    page.wait_for("window.daudioCanvas?.view() === 'schematic'")
+        .await;
+    page.press("e").await;
+    page.wait_for("(window.daudioCanvas.shaded()?.solids ?? 0) > 0")
+        .await;
+    let state = page.eval("window.daudioCanvas.shaded()").await;
+    assert_eq!(state["solids"], json!(solids.len()), "{state}");
+    assert_eq!(state["look"]["orbit"], json!([-35, 35]));
+    assert!(
+        state["api"] == "webgl2" || state["api"] == "webgl",
+        "{state}"
+    );
+    // It is the solid that is seen, and the drawing is not.
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-solid-canvas]').hidden, \
+             getComputedStyle(document.querySelector('[data-canvas]')).visibility]"
+        )
+        .await,
+        json!([false, "hidden"])
+    );
+    // Something is drawn in the middle of it, and it is not the ground.
+    let middle = page
+        .eval(
+            "(() => { const r = document.querySelector('[data-solid-canvas]')\
+             .getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()",
+        )
+        .await;
+    let middle = [middle[0].as_f64().unwrap(), middle[1].as_f64().unwrap()];
+    let at_middle = page
+        .eval(&format!(
+            "window.daudioCanvas.solid().colourAt({}, {})",
+            middle[0], middle[1]
+        ))
+        .await;
+    let corner = page
+        .eval("(() => { const r = document.querySelector('[data-solid-canvas]')\
+               .getBoundingClientRect(); return window.daudioCanvas.solid().colourAt(r.x + 6, r.y + 6); })()")
+        .await;
+    assert_ne!(at_middle, corner, "nothing is drawn");
+    page.shot("solid-first").await;
+
+    // The pointer turns it: 100 to the right is 40 degrees round, 50 up
+    // is 20 degrees lower.
+    page.drag(middle, [middle[0] + 100.0, middle[1] - 50.0])
+        .await;
+    page.wait_for("window.daudioCanvas.shaded().look.orbit[0] === -75")
+        .await;
+    assert_eq!(
+        page.eval("window.daudioCanvas.shaded().look.orbit").await,
+        json!([-75, 15])
+    );
+    assert!(
+        page.eval("document.querySelector('[data-count]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .starts_with("turned -75° round, raised 15°")
+    );
+
+    // A knob is picked where it is seen, and is picked for every pane.
+    page.press("r").await;
+    let knob = page
+        .eval(
+            "(() => { const r = document.querySelector('[data-solid-canvas]').getBoundingClientRect(); \
+             for (let y = r.y + 10; y < r.bottom; y += 6) for (let x = r.x + 10; x < r.right; x += 6) \
+             if (window.daudioCanvas.solid().under(x, y)?.what === 'RV2') return [x, y]; return null; })()",
+        )
+        .await;
+    assert!(knob.is_array(), "RV2 is nowhere to be seen");
+    let knob = [
+        knob[0].as_f64().unwrap() + 2.0,
+        knob[1].as_f64().unwrap() + 2.0,
+    ];
+    page.drag(knob, knob).await;
+    page.wait_for("window.daudioCanvas.pinned()?.ref === 'RV2'")
+        .await;
+    assert_eq!(
+        page.eval("window.daudioCanvas.shaded().picked").await,
+        json!(["RV2"])
+    );
+    page.shot("solid-picked").await;
+
+    // A command says how to look at it, and the pane does.
+    let said = client::post(
+        &info,
+        "/api/enclosure/look",
+        &json!({ "project": "overdrive", "orbit": [140, 25], "apart": 30000, "ghost": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        said["said"],
+        "turned 140 degrees round and raised 25, the lid 30 mm off, the walls seen through"
+    );
+    page.wait_for("window.daudioCanvas.shaded().look.orbit[0] === 140")
+        .await;
+    assert_eq!(
+        page.eval("window.daudioCanvas.shaded().look").await,
+        json!({ "orbit": [140, 25], "apart": 30000, "section": null, "ghost": true })
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-count]').textContent")
+            .await,
+        "turned 140° round, raised 25°, the lid off, seen through"
+    );
+    page.shot("solid-commanded").await;
+    // What is not a look is refused.
+    let refused = client::post(
+        &info,
+        "/api/enclosure/look",
+        &json!({ "project": "overdrive", "orbit": [0, 120] }),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        refused.to_string().contains("raised -90 to 90"),
+        "{refused}"
+    );
+
+    // It turns for a number of frames and says how long each took.
+    let measured = page.eval("window.daudioCanvas.solid().measure(30)").await;
+    assert_eq!(measured["frames"], 30, "{measured}");
+
+    // The drawing it was is still to be had.
+    page.press("3").await;
+    page.wait_for("window.daudioCanvas.shaded() === null").await;
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-solid-canvas]').hidden, \
+             getComputedStyle(document.querySelector('[data-canvas]')).visibility]"
+        )
+        .await,
+        json!([true, "visible"])
+    );
+}

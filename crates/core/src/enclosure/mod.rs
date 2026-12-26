@@ -19,6 +19,7 @@
 
 mod draw;
 pub mod scene;
+pub mod shade;
 pub mod solid;
 
 use std::collections::BTreeMap;

@@ -645,6 +645,20 @@ body.pane {
 }
 
 /* The screws that hold a cast box's lid, where its maker has them. */
+.sheet-area canvas.solid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+
+.sheet-area canvas.solid[hidden] {
+  display: none;
+}
+
 .canvas .box.panel .screw {
   fill: none;
   stroke: currentColor;

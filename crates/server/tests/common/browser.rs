@@ -89,7 +89,12 @@ impl Browser {
                 "--disable-background-networking",
                 "--disable-component-update",
                 "--disable-sync",
-                "--disable-gpu",
+                // No graphics card is asked for, here or in CI: what a
+                // page draws in three dimensions is drawn by the
+                // processor (SwiftShader), the same everywhere.
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+                "--ignore-gpu-blocklist",
                 // A page that plays sound is never heard, and may play only
                 // after a click, as in a pane.
                 "--mute-audio",
@@ -267,6 +272,11 @@ impl Page<'_> {
             "h" => ("KeyH", 72),
             "o" => ("KeyO", 79),
             "v" => ("KeyV", 86),
+            "r" => ("KeyR", 82),
+            "g" => ("KeyG", 71),
+            "l" => ("KeyL", 76),
+            "k" => ("KeyK", 75),
+            "3" => ("Digit3", 51),
             "[" => ("BracketLeft", 219),
             "]" => ("BracketRight", 221),
             other => panic!("no key `{other}` in the test keyboard"),
@@ -310,6 +320,30 @@ impl Page<'_> {
             )
             .await;
         }
+    }
+
+    /// Presses the mouse's button at one place, moves it to another in a
+    /// few steps and lets go: a drag, or a click where the two are one.
+    pub async fn drag(&mut self, from: [f64; 2], to: [f64; 2]) {
+        let event = |kind: &str, at: [f64; 2], held: u8| {
+            json!({ "type": kind, "x": at[0], "y": at[1], "button": "left",
+                    "buttons": held, "clickCount": 1 })
+        };
+        self.call("Input.dispatchMouseEvent", event("mousePressed", from, 1))
+            .await;
+        if from != to {
+            for step in 1..=4 {
+                let part = f64::from(step) / 4.0;
+                let at = [
+                    from[0] + (to[0] - from[0]) * part,
+                    from[1] + (to[1] - from[1]) * part,
+                ];
+                self.call("Input.dispatchMouseEvent", event("mouseMoved", at, 1))
+                    .await;
+            }
+        }
+        self.call("Input.dispatchMouseEvent", event("mouseReleased", to, 0))
+            .await;
     }
 
     /// Saves a picture of the page as `NAME.png` in the directory

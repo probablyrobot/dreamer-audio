@@ -142,6 +142,9 @@ pub(crate) struct Shared {
     /// The positions of controls that are being tried and are not
     /// stored: in memory only, and never in a project until kept.
     pub trial: Mutex<BTreeMap<ProjectPath, daudio_core::trial::Positions>>,
+    /// How each project's solid enclosure was last asked to be looked
+    /// at by a command, in memory only: a pane turns it as it likes.
+    pub looks: Mutex<BTreeMap<ProjectPath, daudio_core::enclosure::shade::Look>>,
     /// What is asked to be played, and what the pane that plays it last
     /// said. In memory only.
     pub playback: Mutex<Option<daudio_core::playback::Playback>>,
@@ -330,6 +333,7 @@ impl Server {
             runner,
             reports: Mutex::new(BTreeMap::new()),
             trial: Mutex::new(BTreeMap::new()),
+            looks: Mutex::new(BTreeMap::new()),
             reported: std::sync::atomic::AtomicU64::new(0),
             at_rest: Mutex::new(BTreeMap::new()),
             playback: Mutex::new(None),

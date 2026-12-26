@@ -120,6 +120,37 @@ pub fn png(picture: &Picture, per_step: f64, longest: u32) -> Result<Png, String
     })
 }
 
+/// The solid enclosure, shaded as it is looked at, as a PNG. The
+/// triangles and the shading are the core's; only the file is made here.
+pub fn shaded(
+    model: &daudio_core::enclosure::solid::Model,
+    look: &daudio_core::enclosure::shade::Look,
+    [width, height]: [u32; 2],
+    finish: Option<&str>,
+    ground: [u8; 3],
+) -> Result<Png, String> {
+    use daudio_core::enclosure::shade::{colour_of, shade};
+    if !(16..=LONGEST).contains(&width) || !(16..=LONGEST).contains(&height) {
+        return Err(format!(
+            "a picture is 16 to {LONGEST} pixels a side, and not {width} by {height}"
+        ));
+    }
+    let colours = |solid: &daudio_core::enclosure::solid::Solid| colour_of(solid, finish);
+    let points = shade(model, look, [width, height], &colours, ground);
+    let size = tiny_skia::IntSize::from_wh(width, height)
+        .ok_or_else(|| format!("a picture of {width} by {height} pixels cannot be made"))?;
+    let pixels = tiny_skia::Pixmap::from_vec(points, size)
+        .ok_or_else(|| "the picture's points are not its size".to_owned())?;
+    let bytes = pixels
+        .encode_png()
+        .map_err(|error| format!("the picture cannot be written as PNG: {error}"))?;
+    Ok(Png {
+        bytes,
+        width,
+        height,
+    })
+}
+
 /// A picture as a one-page PDF, its text as text.
 pub fn pdf(picture: &Picture) -> Result<Vec<u8>, String> {
     let tree = tree(&picture.svg)?;

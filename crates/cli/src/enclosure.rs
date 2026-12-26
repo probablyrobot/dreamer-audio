@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use daudio_core::ProjectPath;
 use daudio_core::board::mm;
+use daudio_core::enclosure::shade::Look;
 use daudio_core::enclosure::{Check, Enclosure, EnclosureOp};
 use daudio_core::scene::Picture;
 use daudio_core::view::Overlays;
@@ -187,6 +188,29 @@ pub enum EnclosureCommand {
         /// The box from in front and above, and not its panels laid flat.
         #[arg(long)]
         solid: bool,
+        /// The box as a shaded model with what is on it, into the PNG:
+        /// its walls as thick as they are and its holes through them.
+        #[arg(long)]
+        shaded: bool,
+        /// Where a shaded model is seen from: three-quarter, top, bottom,
+        /// front, back, left, right, or degrees round the box and up over
+        /// it, as `-35,35`.
+        #[arg(long, value_name = "LOOK", allow_hyphen_values = true)]
+        orbit: Option<String>,
+        /// A shaded model with its lid lifted off this far.
+        #[arg(long, value_name = "MM")]
+        apart: Option<f64>,
+        /// A shaded model cut open: what is further along x (across), y
+        /// (from the back) or z (down from the face) is left out, as
+        /// `x=30`.
+        #[arg(long, value_name = "AXIS=MM")]
+        section: Option<String>,
+        /// A shaded model's walls seen through.
+        #[arg(long)]
+        ghost: bool,
+        /// A shaded picture's size in pixels.
+        #[arg(long, value_name = "WxH", default_value = "1200x900")]
+        pixels: String,
         /// How far the box is turned, in degrees: at 0 its front faces
         /// you, at 90 its left side.
         #[arg(
@@ -398,6 +422,35 @@ pub(crate) async fn export(
             flat.dxf.into_bytes(),
         ));
     }
+    // The box itself, for a program that draws in three dimensions or a
+    // machine that cuts.
+    let board = match circuit::on_disk(projects, chosen).await {
+        Ok((store, project, _)) => enclosure::board(&store.directory(&project)),
+        Err(_) => None,
+    };
+    if let Some(model) = found.model(board.as_ref(), 0) {
+        let mut shells = Vec::new();
+        for solid in model
+            .solids
+            .iter()
+            .filter(|solid| matches!(solid.name.as_str(), "body" | "lid"))
+        {
+            files.push((
+                format!("{name}-{}.stl", solid.name),
+                format!(
+                    "the {} as a solid, in millimetres, with every hole through it",
+                    solid.name
+                ),
+                solid.stl(&format!("{name} {}", solid.name)).into_bytes(),
+            ));
+            shells.push(solid);
+        }
+        files.push((
+            format!("{name}.step"),
+            "the same as STEP (AP214), as flat faces".to_owned(),
+            daudio_core::enclosure::solid::step(&name, &shells).into_bytes(),
+        ));
+    }
     if files.is_empty() {
         return Err(
             "there is nothing to draw yet: nothing is on a panel (`daudio enclosure place-all`)"
@@ -417,6 +470,54 @@ pub(crate) async fn export(
 }
 
 /// What was written, as a command and a tool say it.
+/// A look from what a command or a tool says of it.
+pub(crate) fn look_of(
+    orbit: Option<&str>,
+    apart: Option<f64>,
+    section: Option<&str>,
+    ghost: bool,
+) -> Result<Look, Failure> {
+    let look = Look {
+        orbit: orbit
+            .map(Look::orbit_of)
+            .transpose()?
+            .unwrap_or(Look::default().orbit),
+        apart: apart.map_or(0, mm),
+        section: section.map(Look::section_of).transpose()?,
+        ghost,
+    };
+    match look.problem() {
+        Some(problem) => Err(problem.into()),
+        None => Ok(look),
+    }
+}
+
+/// A project's enclosure as a shaded model, looked at one way.
+pub(crate) async fn shaded_picture(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    look: &Look,
+    size: [u32; 2],
+    dark: bool,
+) -> Result<(ProjectPath, render::Png), Failure> {
+    let (store, project, _) = circuit::on_disk(projects, chosen).await?;
+    let directory = store.directory(&project);
+    let found = enclosure::kept(&directory)?;
+    let board = enclosure::board(&directory);
+    let model = found.model(board.as_ref(), look.apart).ok_or_else(|| {
+        format!(
+            "`{project}` has no box of a known size yet: `daudio enclosure box 125B` gives it one"
+        )
+    })?;
+    let ground = if dark {
+        [0x16, 0x18, 0x1b]
+    } else {
+        [0xff, 0xff, 0xff]
+    };
+    let picture = render::shaded(&model, look, size, found.finish.as_deref(), ground)?;
+    Ok((project, picture))
+}
+
 pub(crate) fn exported_text(project: &ProjectPath, wrote: &[(String, String)]) -> String {
     let mut text = format!("{project}: wrote {} files\n", wrote.len());
     for (file, about) in wrote {
@@ -473,12 +574,41 @@ pub async fn run(
             png,
             pdf,
             solid,
+            shaded,
+            orbit,
+            apart,
+            section,
+            ghost,
+            pixels,
             turn,
             overlay,
             dark,
             no_title,
             scale,
         } => {
+            if shaded {
+                let look = look_of(orbit.as_deref(), apart, section.as_deref(), ghost)?;
+                let Some(file) = &png else {
+                    return Err("a shaded model is a PNG: say where with --png FILE".into());
+                };
+                let size = pixels
+                    .split_once('x')
+                    .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
+                    .ok_or("--pixels is a width and a height, as 1200x900")?;
+                let (project, picture) =
+                    shaded_picture(&projects, chosen, &look, size, dark).await?;
+                std::fs::write(file, &picture.bytes)
+                    .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
+                if target.json {
+                    println!(
+                        "{:#}",
+                        json!({ "project": project, "files": [file.display().to_string()], "look": look })
+                    );
+                } else {
+                    println!("{project}: wrote {}, {}", file.display(), look.said());
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             if !(1.0..=200.0).contains(&scale) {
                 return Err("--scale is pixels to a millimetre, from 1 to 200".into());
             }
