@@ -75,10 +75,17 @@ pub enum Event {
         net: Option<String>,
         from: String,
     },
-    /// Someone points at a piece of the selected project's circuit: the
-    /// canvas brings it into view. `key` is a scene key, `component:Q3`.
+    /// Someone points at a piece of the selected project's circuit, or
+    /// asks for a view of it, or both: the canvas changes to the view
+    /// and brings the piece into it. `key` is a scene key,
+    /// `component:Q3`; `view` one of [`crate::view::VIEWS`].
     #[serde(rename = "circuit.show")]
-    Show { key: String },
+    Show {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
     /// A simulation left the queue and is running. `name` is the
     /// analysis's own.
     #[serde(rename = "run.started")]

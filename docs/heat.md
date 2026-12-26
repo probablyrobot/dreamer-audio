@@ -111,7 +111,7 @@ What is said:
 
 Only what the circuit's parts dissipate is counted: a mains transformer or a regulator that is not in the schematic warms the box too, and that is said. `daudio heat` ends with 1 when a part or the outside is `over`.
 
-`daudio board render --heat` lays where the board is warm over its picture: a spot on each part with a temperature, larger the more it rises over the room, in its state's colour, drawn by `board::scene::heat`.
+`daudio board render --overlay heat` lays where the board is warm over its picture: a spot on each part with a temperature, larger the more it rises over the room, in its state's colour, drawn by `board::scene::heat`. `daudio enclosure render --overlay heat` does the same for the box: each panel in the state's colour of the outside, with that temperature, and the air inside in words, drawn by `enclosure::scene::heat`. The pane shows both with **Heat**, in whichever view it is ([views](views.md)).
 
 ## What a project keeps
 
@@ -158,7 +158,8 @@ daudio heat sink drivers Q24 Q25 --rth 12 --interface 1
 daudio heat unsink drivers
 daudio heat fix U3                            # the wall is its heatsink
 daudio heat unfix U3
-daudio board render --heat --png warm.png     # where the board is warm
+daudio board render --overlay heat --png warm.png      # where the board is warm
+daudio enclosure render --overlay heat --png box.png   # and how warm the box is
 ```
 
 `--try` makes a change for that answer only and keeps nothing: it is how to see what a heatsink, a warmer room or another signal would do before deciding. `daudio heat` ends with 1 when something is `over`.

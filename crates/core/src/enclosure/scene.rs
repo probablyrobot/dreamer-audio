@@ -1,0 +1,672 @@
+//! An enclosure as keyed pieces of SVG, in millimetres, with what there
+//! is to say of each: what the circuit pane shows of a box, and what a
+//! picture of it is made of. No I/O.
+//!
+//! Two looks. Flat: each panel as it is seen from outside, side by side.
+//! Solid: the box from in front and above, turned about its upright by
+//! whole degrees; the panels that face away are not drawn. Both are the
+//! same pieces, each panel's drawn in the panel's own millimetres and
+//! put in its place by one transform, so a hole is where its panel has
+//! it in either.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use serde::Serialize;
+
+use super::{Enclosure, Opening, Shape, wanted};
+use crate::board::said;
+use crate::circuit::{Circuit, split_reference};
+use crate::parts::Part;
+use crate::scene::{Item, Palette, Picture, TitleBlock, esc, on_sheet, style_in};
+use crate::symbol::n;
+
+/// How the pieces are styled. The colours are custom properties with
+/// dark defaults, as the circuit's are.
+pub const STYLE: &str = "\
+.box{color:var(--ink,#dde3e9)}\
+.box text{fill:currentColor;stroke:none;font-size:2.6px;\
+font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace}\
+.box.panel .face{fill:var(--line,#303843);fill-opacity:0.35;stroke:currentColor;\
+stroke-width:0.3;stroke-linejoin:round}\
+.box.panel .name{fill:var(--faint,#8b97a5)}\
+.box.item .hole{fill:var(--paper,#11151a);stroke:currentColor;stroke-width:0.25}\
+.box.item .body{fill:none;stroke:var(--faint,#8b97a5);stroke-width:0.15;\
+stroke-dasharray:0.8 0.6}\
+.box.item .hit{fill:transparent;stroke:none}\
+.box.item .what{text-anchor:middle;font-size:2.2px}\
+.box.legend text{text-anchor:middle;fill:var(--faint,#8b97a5)}\
+.box.heat{display:none;color:var(--ok,#6fd08c)}\
+.box.heat.warm{color:var(--changed,#e8a23d)}\
+.box.heat.over{color:var(--bad,#ff7b6e)}\
+.box.heat .glow{fill:currentColor;fill-opacity:0.18;stroke:currentColor;stroke-width:0.5}\
+.box.heat text{text-anchor:middle;font-size:3.2px;paint-order:stroke;\
+stroke:var(--paper,#11151a);stroke-width:0.5px}\
+.box.heat .air{text-anchor:start}";
+
+/// How far the box is tipped towards the eye in the solid look, in
+/// degrees.
+const TIP: f64 = 30.0;
+/// Between two panels laid flat, in millimetres.
+const GAP: f64 = 14.0;
+
+/// How an enclosure is looked at.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// As a box, and not as its panels laid flat.
+    pub solid: bool,
+    /// How far the box is turned about its upright, in degrees, seen
+    /// from above against the clock: at 0 its front faces the eye, at 90
+    /// its left side.
+    pub turn: i32,
+}
+
+/// An enclosure as pieces, with what there is to say of each.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Drawing {
+    /// Everything, with a margin: left, top, right, bottom.
+    pub bounds: [f64; 4],
+    /// In drawing order: the panels, what goes through them, the words.
+    pub items: Vec<Item>,
+    /// What there is to say of a piece, by its key: rows of a word and
+    /// what it is, lengths already in millimetres.
+    pub about: BTreeMap<String, Vec<[String; 2]>>,
+    /// Which piece each component of the circuit is: `RV1a` is in
+    /// `part:RV1`.
+    pub of: BTreeMap<String, String>,
+    pub solid: bool,
+    /// The turn it is seen at, from 0 to 359.
+    pub turn: i32,
+}
+
+impl Drawing {
+    pub fn item(&self, key: &str) -> Option<&Item> {
+        self.items.iter().find(|item| item.key == key)
+    }
+}
+
+/// Where a panel's own millimetres go on the drawing: `x' = a x + c y +
+/// e`, `y' = b x + d y + f`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Place([f64; 6]);
+
+impl Place {
+    fn at(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [a, b, c, d, e, f] = self.0;
+        [a * x + c * y + e, b * x + d * y + f]
+    }
+
+    fn matrix(self) -> String {
+        let [a, b, c, d, e, f] = self.0;
+        // Finer than a place: a turn's sine is not a round number.
+        let fine = |value: f64| {
+            let text = format!("{value:.5}");
+            let text = text.trim_end_matches('0').trim_end_matches('.');
+            if text == "-0" {
+                "0".to_owned()
+            } else {
+                text.to_owned()
+            }
+        };
+        format!(
+            "matrix({} {} {} {} {} {})",
+            fine(a),
+            fine(b),
+            fine(c),
+            fine(d),
+            fine(e),
+            fine(f)
+        )
+    }
+
+    /// The box about a rectangle of the panel.
+    fn about(self, [l, t, r, b]: [f64; 4]) -> [f64; 4] {
+        let corners = [[l, t], [r, t], [r, b], [l, b]].map(|corner| self.at(corner));
+        [
+            corners.iter().map(|c| c[0]).fold(f64::INFINITY, f64::min),
+            corners.iter().map(|c| c[1]).fold(f64::INFINITY, f64::min),
+            corners
+                .iter()
+                .map(|c| c[0])
+                .fold(f64::NEG_INFINITY, f64::max),
+            corners
+                .iter()
+                .map(|c| c[1])
+                .fold(f64::NEG_INFINITY, f64::max),
+        ]
+    }
+}
+
+/// A panel that is drawn: its name, its size and where it goes.
+struct Face {
+    name: &'static str,
+    size: [f64; 2],
+    place: Place,
+}
+
+fn mm(length: i32) -> f64 {
+    f64::from(length) / 1000.0
+}
+
+/// A point of a panel, as it is seen from outside, in the box's own
+/// space: across from its left, back from its front, up from its
+/// bottom.
+fn in_box(panel: &str, [u, v]: [f64; 2], [w, d, h]: [f64; 3]) -> [f64; 3] {
+    match panel {
+        // Seen from above, its back edge up.
+        "top" => [u, d - v, h],
+        // Seen from below, its back edge up: left and right change over.
+        "bottom" => [w - u, d - v, 0.0],
+        "front" => [u, 0.0, h - v],
+        // Seen from behind.
+        "back" => [w - u, d, h - v],
+        // Seen from its side, the back on the left.
+        "left" => [0.0, d - u, h - v],
+        _ => [w, u, h - v],
+    }
+}
+
+/// The panels that are drawn, each with its place.
+fn faces(shape: &Shape, seen: Seen) -> Vec<Face> {
+    let Some(size) = shape.size() else {
+        return Vec::new();
+    };
+    let whole = size.map(mm);
+    let panels = shape.panels();
+    let sized = |name: &'static str| {
+        shape
+            .panel(name)
+            .map(|[width, height]| (name, [mm(width), mm(height)]))
+    };
+    if !seen.solid {
+        // Two columns: the top beside the bottom, the front beside the
+        // back, the left side beside the right.
+        let rows = [["top", "bottom"], ["front", "back"], ["left", "right"]];
+        let first = rows
+            .iter()
+            .filter(|row| panels.contains(&row[0]))
+            .filter_map(|row| sized(row[0]))
+            .map(|(_, [width, _])| width)
+            .fold(0.0, f64::max);
+        let mut found = Vec::new();
+        let mut down = 0.0;
+        for row in rows {
+            let mut tall: f64 = 0.0;
+            for (column, name) in row.into_iter().enumerate() {
+                if !panels.contains(&name) {
+                    continue;
+                }
+                let Some((name, size)) = sized(name) else {
+                    continue;
+                };
+                let across = if column == 0 { 0.0 } else { first + GAP };
+                found.push(Face {
+                    name,
+                    size,
+                    place: Place([1.0, 0.0, 0.0, 1.0, across, down]),
+                });
+                tall = tall.max(size[1]);
+            }
+            if tall > 0.0 {
+                down += tall + GAP;
+            }
+        }
+        return found;
+    }
+    let turn = f64::from(seen.turn).to_radians();
+    let (sine, cosine) = turn.sin_cos();
+    let (tip_sine, tip_cosine) = TIP.to_radians().sin_cos();
+    // The box turned about the middle of its floor, then seen from in
+    // front and above: what is further back is higher on the sheet.
+    let seen_at = |[x, y, z]: [f64; 3]| -> [f64; 2] {
+        let (x, y) = (x - whole[0] / 2.0, y - whole[1] / 2.0);
+        let across = x * cosine - y * sine;
+        let back = x * sine + y * cosine;
+        [across, -back * tip_sine - z * tip_cosine]
+    };
+    // A side is seen when it faces the eye: its outward direction,
+    // turned, points to the front.
+    let faces_eye = |name: &str| -> bool {
+        let towards = match name {
+            "top" => return true,
+            "bottom" => return false,
+            "front" => -cosine,
+            "back" => cosine,
+            "left" => -sine,
+            _ => sine,
+        };
+        towards < -1e-9
+    };
+    let mut found = Vec::new();
+    for name in ["top", "front", "back", "left", "right"] {
+        if !panels.contains(&name) || !faces_eye(name) {
+            continue;
+        }
+        let Some((name, size)) = sized(name) else {
+            continue;
+        };
+        let origin = seen_at(in_box(name, [0.0, 0.0], whole));
+        let across = seen_at(in_box(name, [1.0, 0.0], whole));
+        let down = seen_at(in_box(name, [0.0, 1.0], whole));
+        found.push(Face {
+            name,
+            size,
+            place: Place([
+                across[0] - origin[0],
+                across[1] - origin[1],
+                down[0] - origin[0],
+                down[1] - origin[1],
+                origin[0],
+                origin[1],
+            ]),
+        });
+    }
+    found
+}
+
+/// The key of the piece a thing through a panel is drawn as: a port's,
+/// a component's, or its own.
+pub fn key_of(circuit: &Circuit, what: &str) -> String {
+    if circuit.ports.iter().any(|port| port.name == what) {
+        return format!("port:{what}");
+    }
+    let device_of = |reference: &str| {
+        split_reference(reference)
+            .map_or(reference, |(device, _)| device)
+            .to_owned()
+    };
+    if circuit
+        .components
+        .iter()
+        .any(|component| device_of(&component.reference) == what)
+    {
+        return format!("part:{what}");
+    }
+    format!("item:{what}")
+}
+
+fn row(word: impl Into<String>, value: impl Into<String>) -> [String; 2] {
+    [word.into(), value.into()]
+}
+
+fn join(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
+/// A hole in its panel's millimetres, and the box about it.
+fn hole(svg: &mut String, opening: &Opening) -> [f64; 4] {
+    let (x, y) = (mm(opening.at[0]), mm(opening.at[1]));
+    match opening.cut {
+        Some([width, height]) => {
+            let (width, height) = (mm(width), mm(height));
+            let _ = write!(
+                svg,
+                "<rect class=\"hole\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
+                n(x - width / 2.0),
+                n(y - height / 2.0),
+                n(width),
+                n(height)
+            );
+            [
+                x - width / 2.0,
+                y - height / 2.0,
+                x + width / 2.0,
+                y + height / 2.0,
+            ]
+        }
+        None => {
+            let radius = mm(opening.drill) / 2.0;
+            let _ = write!(
+                svg,
+                "<circle class=\"hole\" cx=\"{}\" cy=\"{}\" r=\"{}\"/>",
+                n(x),
+                n(y),
+                n(radius)
+            );
+            [x - radius, y - radius, x + radius, y + radius]
+        }
+    }
+}
+
+/// An enclosure and what its circuit has for it, as pieces. One with no
+/// shape of a known size has none.
+pub fn drawing(
+    enclosure: &Enclosure,
+    circuit: &Circuit,
+    catalogue: &[Part],
+    seen: Seen,
+) -> Drawing {
+    let seen = Seen {
+        solid: seen.solid,
+        turn: seen.turn.rem_euclid(360),
+    };
+    let mut items = Vec::new();
+    let mut about = BTreeMap::new();
+    let mut of = BTreeMap::new();
+    let mut all: Option<[f64; 4]> = None;
+    let faces = enclosure
+        .shape
+        .as_ref()
+        .map_or_else(Vec::new, |shape| faces(shape, seen));
+    let said_of = wanted(circuit, catalogue, enclosure.is_mains(circuit));
+    // Names that can be read on a pedal and on a chassis alike.
+    let letters = faces
+        .iter()
+        .map(|face| face.size[0].max(face.size[1]) / 60.0)
+        .fold(2.6, f64::max);
+    for face in &faces {
+        let key = format!("panel:{}", face.name);
+        let whole = [0.0, 0.0, face.size[0], face.size[1]];
+        let bounds = face.place.about(whole);
+        let mut svg = format!(
+            "<g class=\"box panel\" data-key=\"{key}\"><g transform=\"{}\">\
+             <rect class=\"face\" width=\"{}\" height=\"{}\"/></g>",
+            face.place.matrix(),
+            n(face.size[0]),
+            n(face.size[1])
+        );
+        if !seen.solid {
+            let _ = write!(
+                svg,
+                "<text class=\"name\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text>",
+                n(bounds[0]),
+                n(bounds[1] - letters / 2.0),
+                n(letters),
+                face.name
+            );
+        }
+        svg.push_str("</g>");
+        let through = enclosure
+            .items
+            .iter()
+            .filter(|item| item.panel == face.name)
+            .count();
+        let mut rows = vec![
+            row(
+                face.name,
+                format!(
+                    "{} by {}",
+                    said((face.size[0] * 1000.0).round() as i32),
+                    said((face.size[1] * 1000.0).round() as i32)
+                ),
+            ),
+            row("seen", super::draw::seen(face.name)),
+        ];
+        if let Some(material) = &enclosure.material {
+            rows.push(row(
+                "of",
+                match &enclosure.finish {
+                    Some(finish) => format!("{material}, {finish}"),
+                    None => material.clone(),
+                },
+            ));
+        }
+        rows.push(row("through it", through.to_string()));
+        about.insert(key.clone(), rows);
+        all = Some(all.map_or(bounds, |all| join(all, bounds)));
+        items.push(Item { key, svg, bounds });
+    }
+    for item in &enclosure.items {
+        let Some(face) = faces.iter().find(|face| face.name == item.panel) else {
+            continue;
+        };
+        let key = key_of(circuit, &item.what);
+        let known = said_of.iter().find(|wanted| wanted.what == item.what);
+        let mut inner = String::new();
+        let mut held: Option<[f64; 4]> = None;
+        let openings = item.openings();
+        for opening in &openings {
+            let one = hole(&mut inner, opening);
+            held = Some(held.map_or(one, |held| join(held, one)));
+        }
+        // What it takes behind the panel, where that is more than its
+        // hole.
+        let [wide, tall] = item.footprint().map(mm);
+        let (x, y) = (mm(item.at[0]), mm(item.at[1]));
+        let behind = [
+            x - wide / 2.0,
+            y - tall / 2.0,
+            x + wide / 2.0,
+            y + tall / 2.0,
+        ];
+        let mut held = held.unwrap_or(behind);
+        if item.kind != "vent"
+            && (wide > held[2] - held[0] + 0.01 || tall > held[3] - held[1] + 0.01)
+        {
+            let _ = write!(
+                inner,
+                "<rect class=\"body\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
+                n(behind[0]),
+                n(behind[1]),
+                n(wide),
+                n(tall)
+            );
+            held = join(held, behind);
+        }
+        let _ = write!(
+            inner,
+            "<rect class=\"hit\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
+            n(held[0]),
+            n(held[1]),
+            n(held[2] - held[0]),
+            n(held[3] - held[1])
+        );
+        let title = known.map_or_else(|| item.what.clone(), |known| known.said.clone());
+        let bounds = face.place.about(held);
+        let mut svg = format!(
+            "<g class=\"box item k-{}\" data-key=\"{}\"><title>{}</title><g transform=\"{}\">{inner}</g>",
+            esc(&item.kind),
+            esc(&key),
+            esc(&title),
+            face.place.matrix()
+        );
+        if !seen.solid {
+            let _ = write!(
+                svg,
+                "<text class=\"what\" x=\"{}\" y=\"{}\">{}</text>",
+                n((bounds[0] + bounds[2]) / 2.0),
+                n(bounds[3] + 2.6),
+                esc(&item.what)
+            );
+        }
+        svg.push_str("</g>");
+        let mut rows = vec![row(item.what.clone(), item.kind.replace('_', " "))];
+        if let Some(known) = known {
+            rows.push(row("for", known.said.clone()));
+        }
+        rows.push(row("panel", item.panel.clone()));
+        rows.push(row(
+            "at",
+            format!("{}, {}", said(item.at[0]), said(item.at[1])),
+        ));
+        rows.push(match openings.first() {
+            Some(Opening {
+                cut: Some([w, h]), ..
+            }) => row("cut-out", format!("{} by {}", said(*w), said(*h))),
+            Some(opening) if openings.len() > 1 => row(
+                "holes",
+                format!("{} of {}", openings.len(), said(opening.drill)),
+            ),
+            Some(opening) => row("hole", said(opening.drill)),
+            None => row("hole", "none"),
+        });
+        rows.push(row("behind", said(item.behind())));
+        about.insert(key.clone(), rows);
+        if key.starts_with("part:") {
+            for component in &circuit.components {
+                let device = split_reference(&component.reference)
+                    .map_or(component.reference.as_str(), |(device, _)| device);
+                if device == item.what {
+                    of.insert(component.reference.clone(), key.clone());
+                }
+            }
+        }
+        all = Some(all.map_or(bounds, |all| join(all, bounds)));
+        items.push(Item { key, svg, bounds });
+    }
+    for (order, legend) in enclosure.legends.iter().enumerate() {
+        let Some(face) = faces.iter().find(|face| face.name == legend.panel) else {
+            continue;
+        };
+        let height = mm(legend.height.unwrap_or(3_000));
+        let (x, y) = (mm(legend.at[0]), mm(legend.at[1]));
+        let wide = legend.text.chars().count() as f64 * height * 0.6;
+        let bounds = face
+            .place
+            .about([x - wide / 2.0, y - height, x + wide / 2.0, y]);
+        let key = format!("legend:{order}");
+        let svg = format!(
+            "<g class=\"box legend\" data-key=\"{key}\"><g transform=\"{}\">\
+             <text x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g></g>",
+            face.place.matrix(),
+            n(x),
+            n(y),
+            n(height),
+            esc(&legend.text)
+        );
+        about.insert(
+            key.clone(),
+            vec![
+                row("words", legend.text.clone()),
+                row("panel", legend.panel.clone()),
+                row("letters", said(legend.height.unwrap_or(3_000))),
+            ],
+        );
+        items.push(Item { key, svg, bounds });
+    }
+    let [l, t, r, b] = all.unwrap_or([0.0, 0.0, 60.0, 40.0]);
+    Drawing {
+        bounds: [l - 8.0, t - 10.0, r + 8.0, b + 10.0],
+        items,
+        about,
+        of,
+        solid: seen.solid,
+        turn: seen.turn,
+    }
+}
+
+/// How warm the box is, as pieces to lay over its drawing: each panel
+/// that is drawn in the state's colour of its outside with that
+/// temperature on it, and the air inside in words under the drawing.
+/// None where the heat has no answer for the box. They are hidden until
+/// asked for.
+pub fn heat(enclosure: &Enclosure, thermal: &crate::thermal::Thermal, seen: Seen) -> Vec<Item> {
+    let (Some(shape), Some(warm)) = (&enclosure.shape, &thermal.enclosure) else {
+        return Vec::new();
+    };
+    let seen = Seen {
+        solid: seen.solid,
+        turn: seen.turn.rem_euclid(360),
+    };
+    let mut items = Vec::new();
+    let mut all: Option<[f64; 4]> = None;
+    let outside = format!(
+        "the outside is at {}, of {} at most where it is touched",
+        crate::heat::degrees(warm.surface),
+        crate::heat::degrees(warm.touch)
+    );
+    let faces = faces(shape, seen);
+    // Figures that can be read on a pedal and on a chassis alike: a
+    // fortieth of the largest panel, and no smaller than the names.
+    let letters = faces
+        .iter()
+        .map(|face| face.size[0].max(face.size[1]) / 40.0)
+        .fold(3.2, f64::max);
+    for face in faces {
+        let whole = [0.0, 0.0, face.size[0], face.size[1]];
+        let bounds = face.place.about(whole);
+        let middle = face.place.at([face.size[0] / 2.0, face.size[1] / 2.0]);
+        let key = format!("heat:panel:{}", face.name);
+        let svg = format!(
+            "<g class=\"box heat {}\" data-key=\"{key}\"><title>{}</title><g transform=\"{}\">\
+             <rect class=\"glow\" width=\"{}\" height=\"{}\"/></g>\
+             <text x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g>",
+            warm.state,
+            esc(&outside),
+            face.place.matrix(),
+            n(face.size[0]),
+            n(face.size[1]),
+            n(middle[0]),
+            n(middle[1] + letters / 3.0),
+            n(letters),
+            esc(&crate::heat::degrees(warm.surface))
+        );
+        all = Some(all.map_or(bounds, |all| join(all, bounds)));
+        items.push(Item { key, svg, bounds });
+    }
+    if let Some([left, _, right, bottom]) = all {
+        let said = format!(
+            "the air inside is at {}; {} of heat ends up in the box",
+            crate::heat::degrees(warm.air),
+            crate::results::eng(warm.power, "W")
+        );
+        items.push(Item {
+            key: "heat:air".to_owned(),
+            svg: format!(
+                "<g class=\"box heat {}\" data-key=\"heat:air\"><title>{}</title>\
+                 <text class=\"air\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g>",
+                warm.state,
+                esc(&warm.about),
+                n(left),
+                n(bottom + 2.0 * letters),
+                n(letters),
+                esc(&said)
+            ),
+            bounds: [left, bottom + letters, right, bottom + 2.5 * letters],
+        });
+    }
+    items
+}
+
+/// How an enclosure is put on a sheet.
+#[derive(Debug, Clone, Copy)]
+pub struct Sheet<'a> {
+    pub seen: Seen,
+    pub palette: Palette,
+    pub title: Option<&'a TitleBlock>,
+}
+
+/// The picture of an enclosure: the pane's pieces, text for text, with
+/// the colours written out, and `over` laid over them and shown. Its
+/// size is in millimetres.
+pub fn picture(
+    enclosure: &Enclosure,
+    circuit: &Circuit,
+    catalogue: &[Part],
+    sheet: &Sheet<'_>,
+    over: &[Item],
+) -> Picture {
+    let drawing = drawing(enclosure, circuit, catalogue, sheet.seen);
+    let mut style = STYLE.to_owned();
+    if !over.is_empty() {
+        style.push_str(".box.heat{display:inline}");
+    }
+    let mut bounds = drawing.bounds;
+    for item in over {
+        bounds = join(
+            bounds,
+            [
+                item.bounds[0] - 2.0,
+                item.bounds[1] - 2.0,
+                item.bounds[2] + 2.0,
+                item.bounds[3] + 2.0,
+            ],
+        );
+    }
+    on_sheet(
+        bounds,
+        &style_in(&style, &sheet.palette),
+        &sheet.palette,
+        sheet.title,
+        drawing
+            .items
+            .iter()
+            .chain(over)
+            .map(|item| item.svg.as_str()),
+    )
+}

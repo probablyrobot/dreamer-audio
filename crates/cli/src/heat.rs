@@ -144,6 +144,28 @@ pub(crate) async fn shown(
     at_rest: bool,
     tries: &[HeatOp],
 ) -> Result<(ProjectPath, Heat, Option<Thermal>, Vec<String>), Failure> {
+    let ran = ran(projects, chosen, at_rest, tries).await?;
+    Ok((ran.project, ran.heat, ran.thermal, ran.tried))
+}
+
+/// What a run of a project's circuit found.
+pub(crate) struct Ran {
+    pub project: ProjectPath,
+    /// The circuit at rest.
+    pub rest: daudio_core::results::OperatingPoint,
+    pub heat: Heat,
+    pub thermal: Option<Thermal>,
+    pub tried: Vec<String>,
+}
+
+/// Runs a project's circuit as [`shown`] says, and keeps the circuit at
+/// rest with the heat: what is laid over a picture.
+pub(crate) async fn ran(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    at_rest: bool,
+    tries: &[HeatOp],
+) -> Result<Ran, Failure> {
     let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
     let catalogue = parts::all_of(store.repository())?;
     let directory = store.directory(&project);
@@ -165,7 +187,13 @@ pub(crate) async fn shown(
     };
     let found = heat::of(&circuit, &catalogue, &kept, &rest, under.as_ref());
     let thermal = heat::thermal(&directory, &circuit, &catalogue, &kept, &found);
-    Ok((project, found, thermal, tried))
+    Ok(Ran {
+        project,
+        rest,
+        heat: found,
+        thermal,
+        tried,
+    })
 }
 
 /// Changes what the project keeps, all or none. What each change did.

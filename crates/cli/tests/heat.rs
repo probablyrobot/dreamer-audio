@@ -541,6 +541,19 @@ fn the_heat_in_the_box_is_said_and_the_board_shows_it() {
         wooden["thermal"]["box"]["air"].as_f64().unwrap() > air,
         "{wooden}"
     );
+    // The box's picture with its heat on it.
+    let warm = home
+        .on(&[
+            "enclosure",
+            "render",
+            "--no-title",
+            "--solid",
+            "--overlay",
+            "heat",
+        ])
+        .unwrap();
+    assert!(warm.contains("data-key=\"heat:panel:top\"") && warm.contains("data-key=\"heat:air\""));
+    assert!(warm.contains(".box.heat{display:inline}"));
 
     // The overdrive's board with where it is warm laid over it.
     let home = Home::with("overdrive");
@@ -563,7 +576,8 @@ fn the_heat_in_the_box_is_said_and_the_board_shows_it() {
         "board",
         "render",
         "--no-title",
-        "--heat",
+        "--overlay",
+        "heat",
         "--svg",
         warm.to_str().unwrap(),
     ])
@@ -575,6 +589,26 @@ fn the_heat_in_the_box_is_said_and_the_board_shows_it() {
     assert!(!plain.contains("data-key=\"heat:"));
     // Nothing on it dissipates enough for a spot: the picture is the
     // board's, and says so by holding none.
+    // The voltages of the run, on the board and on the schematic.
+    let volts = home
+        .on(&[
+            "board",
+            "render",
+            "--no-title",
+            "--overlay",
+            "voltages",
+            "--overlay",
+            "classes",
+        ])
+        .unwrap();
+    assert!(volts.contains("data-key=\"reading:net:vcc\""));
+    assert!(volts.contains(".pcb.reading .volts{display:inline}"));
+    assert!(volts.contains(".pcb.air[data-net=\"vcc\"]{color:"));
+    let volts = home
+        .on(&["circuit", "render", "--no-title", "--overlay", "voltages"])
+        .unwrap();
+    assert!(volts.contains("data-key=\"reading:net:vcc\"") && volts.contains(">9.00 V</text>"));
+    assert!(!plain.contains("reading:net:"));
     let shown = home.on(&["heat"]).unwrap();
     assert!(
         shown.contains("\non the board, in the room's air:\n"),

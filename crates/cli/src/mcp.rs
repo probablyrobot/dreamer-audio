@@ -113,6 +113,11 @@ pub fn tools() -> Value {
                         "type": "string",
                         "description": "A stage's id or name. Without one, the whole circuit.",
                     },
+                    "overlays": overlays_schema("schematic",
+                        "What to lay over it: `voltages` (every net's at rest), `heat` (what \
+                         each part dissipates and how warm it gets), `classes` (signal nets \
+                         fainter than supplies and the ground). Voltages and heat run the \
+                         circuit."),
                 },
                 "additionalProperties": false,
             },
@@ -387,12 +392,17 @@ pub fn tools() -> Value {
         {
             "name": "circuit_show",
             "description": "Bring a component, stage, net, port or probe of the selected \
-                project into view on the user's canvas, lit for a moment. Needs the running window.",
+                project into view on the user's canvas, lit for a moment; or change what the \
+                canvas shows the project as (its schematic, its board, its enclosure); or \
+                both. Needs the running window.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "target": { "type": "string", "description":
-                    "A reference (Q3), a stage's id or name, or the name of a net, port or probe." } },
-                "required": ["target"],
+                "properties": {
+                    "target": { "type": "string", "description":
+                        "A reference (Q3), a stage's id or name, or the name of a net, port or probe." },
+                    "view": { "enum": daudio_core::view::VIEWS, "description":
+                        "The view to change to." },
+                },
                 "additionalProperties": false,
             },
         },
@@ -638,9 +648,11 @@ fn board_tools(project: &Value) -> Value {
                     "layers": { "type": "array", "items": { "type": "string" }, "description":
                         "Only these layers' copper: front, back, inner1. Without it, every \
                          layer's." },
-                    "heat": { "type": "boolean", "description":
-                        "True to lay where it is warm over it: a spot on each part with its \
-                         temperature, as heat_show finds it. This runs the circuit." },
+                    "overlays": overlays_schema("board",
+                        "What to lay over it: `voltages` (each net's at rest, beside a pad of \
+                         it), `heat` (a spot on each part with its temperature, as heat_show \
+                         finds it), `classes` (supplies and the ground in their colours, \
+                         signals in the ink). Voltages and heat run the circuit."),
                 },
                 "additionalProperties": false,
             },
@@ -1206,6 +1218,29 @@ fn catalogue_tools() -> Value {
             },
         },
         {
+            "name": "enclosure_picture",
+            "description": "Look at the enclosure: a picture of it as the pane draws it, made \
+                without a window. `flat` is its panels side by side, each as it is seen from \
+                outside, with every hole and what it is for; `solid` is the box from in front \
+                and above, turned as you say, without the panels that face away. Look after \
+                placing things on a panel, as well as reading enclosure_show.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "look": { "enum": ["flat", "solid"], "description": "Flat unless said." },
+                    "turn": { "type": "integer", "description":
+                        "For the solid look, how far the box is turned in degrees: at 0 its \
+                         front faces you, at 90 its left side, at 180 its back. 30 unless \
+                         said." },
+                    "overlays": overlays_schema("enclosure",
+                        "What to lay over it: `heat` (how warm the outside and the air inside \
+                         get, as heat_show finds it), which runs the circuit."),
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "enclosure_export",
             "description": "Write the drawings a project's enclosure is made from into a \
                 directory on this computer: each panel's drilling template as a PDF at full \
@@ -1445,6 +1480,75 @@ async fn window(projects: &Path, tool: &str) -> Result<daudio_core::ServerInfo, 
 /// scaled down before a model sees it.
 const PICTURE_SIDE: u32 = 1568;
 
+/// What a picture tool is asked to lay over a view.
+fn overlays_of(view: &str, arguments: &Value) -> Result<daudio_core::view::Overlays, Failure> {
+    let names: Vec<&str> = match &arguments["overlays"] {
+        Value::Null => Vec::new(),
+        Value::Array(names) if names.iter().all(Value::is_string) => {
+            names.iter().filter_map(Value::as_str).collect()
+        }
+        _ => return Err("`overlays` is a list of names: voltages, heat, classes".into()),
+    };
+    Ok(daudio_core::view::Overlays::named(view, &names)?)
+}
+
+/// What a picture tool's `overlays` is, for its schema.
+fn overlays_schema(view: &str, about: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": { "enum": daudio_core::view::overlays_of(view) },
+        "description": about,
+    })
+}
+
+/// A picture of a project's enclosure, for `enclosure_picture`.
+async fn enclosure_picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
+    let project = project_of(arguments)?;
+    let solid = match &arguments["look"] {
+        Value::Null => false,
+        Value::String(look) if look == "flat" => false,
+        Value::String(look) if look == "solid" => true,
+        _ => return Err("`look` is flat or solid".into()),
+    };
+    let turn = match &arguments["turn"] {
+        Value::Null => 30,
+        Value::Number(turn) => turn
+            .as_i64()
+            .and_then(|turn| i32::try_from(turn).ok())
+            .ok_or("`turn` is degrees, a whole number")?,
+        _ => return Err("`turn` is degrees, a whole number".into()),
+    };
+    let wanted = enclosure::Wanted {
+        solid,
+        turn,
+        dark: false,
+        title: false,
+        overlays: overlays_of("enclosure", arguments)?,
+    };
+    let (project, picture) = enclosure::pictured(projects, project.as_ref(), wanted).await?;
+    let png = render::png(&picture, 16.0, PICTURE_SIDE)?;
+    let per_mm = f64::from(png.width) / picture.size[0];
+    let text = format!(
+        "{project}: {}, {} by {} pixels, {:.1} pixels to a millimetre\n",
+        if solid {
+            format!("the box, turned {} degrees", turn.rem_euclid(360))
+        } else {
+            "its panels, each seen from outside".to_owned()
+        },
+        png.width,
+        png.height,
+        per_mm
+    );
+    Ok(json!([
+        {
+            "type": "image",
+            "data": base64::engine::general_purpose::STANDARD.encode(&png.bytes),
+            "mimeType": "image/png",
+        },
+        { "type": "text", "text": text },
+    ]))
+}
+
 /// A picture of a circuit as what a tool answers: the image, then what
 /// it is.
 async fn picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
@@ -1458,6 +1562,7 @@ async fn picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
         stage,
         dark: false,
         title: false,
+        overlays: overlays_of("schematic", arguments)?,
     };
     let (project, picture) = circuit::pictured(projects, project.as_ref(), wanted).await?;
     let png = render::png(&picture, 24.0, PICTURE_SIDE)?;
@@ -1511,7 +1616,7 @@ async fn board_picture(projects: &Path, arguments: &Value) -> Result<Value, Fail
         layers: &layers,
         dark: false,
         title: false,
-        heat: arguments["heat"].as_bool().unwrap_or(false),
+        overlays: overlays_of("board", arguments)?,
     };
     let (project, picture) = board::pictured(projects, project.as_ref(), wanted).await?;
     let png = render::png(&picture, 24.0, PICTURE_SIDE)?;
@@ -2196,20 +2301,34 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 changes(&answer, if again { ": made again" } else { ": took back" })
             }
             "circuit_show" => {
-                let Some(target) = arguments["target"].as_str() else {
-                    return Err("`target` is what to show, as text".into());
+                let target = match &arguments["target"] {
+                    Value::Null => None,
+                    Value::String(target) => Some(target.as_str()),
+                    _ => return Err("`target` is what to show, as text".into()),
                 };
+                let view = match &arguments["view"] {
+                    Value::Null => None,
+                    Value::String(view) => Some(view.as_str()),
+                    _ => return Err("`view` is a view's name, as text".into()),
+                };
+                if target.is_none() && view.is_none() {
+                    return Err("say what to show: a `target`, a `view`, or both".into());
+                }
+                if let Some(problem) = view.and_then(daudio_core::view::view_problem) {
+                    return Err(problem.into());
+                }
                 let info = window(projects, name).await?;
-                let shown = client::post(&info, "/api/circuit/show", &json!({ "target": target }))
-                    .await
-                    .map_err(without_status)?;
+                let shown = client::post(
+                    &info,
+                    "/api/circuit/show",
+                    &json!({ "target": target, "view": view }),
+                )
+                .await
+                .map_err(without_status)?;
                 format!(
-                    "{}: showing {}\n",
+                    "{}: {}\n",
                     shown["project"].as_str().unwrap_or_default(),
-                    shown["key"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .replacen(':', " ", 1)
+                    crate::showing(&shown)
                 )
             }
             _ => return Err("".into()),
@@ -2277,6 +2396,8 @@ pub async fn handle(projects: &Path, message: &Value) -> Option<Value> {
                 Some(picture(projects, &arguments).await)
             } else if name == "board_picture" {
                 Some(board_picture(projects, &arguments).await)
+            } else if name == "enclosure_picture" {
+                Some(enclosure_picture(projects, &arguments).await)
             } else {
                 call(projects, name, &arguments)
                     .await

@@ -5,6 +5,7 @@
 //! connected come from the circuit each time, so every command answers
 //! with what is left to do before the board is its circuit.
 
+use daudio_core::view::Overlays;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -345,10 +346,13 @@ pub enum BoardCommand {
         /// Leave out the title block (project, revision, date).
         #[arg(long)]
         no_title: bool,
-        /// Lay where it is warm over it: a spot on each part with its
-        /// temperature, as `daudio heat` finds it. This runs the circuit.
-        #[arg(long)]
-        heat: bool,
+        /// Lay this over it: `voltages` (each net's at rest, beside a
+        /// pad of it), `heat` (a spot on each part with its temperature,
+        /// as `daudio heat` finds it) or `classes` (supplies and the
+        /// ground in their colours, signals in the ink). May be given
+        /// more than once. Voltages and heat run the circuit.
+        #[arg(long, value_name = "NAME")]
+        overlay: Vec<String>,
         /// Pixels to a millimetre in a PNG.
         #[arg(long, value_name = "PIXELS", default_value_t = 20.0)]
         scale: f64,
@@ -363,8 +367,8 @@ pub(crate) struct Wanted<'a> {
     pub layers: &'a [String],
     pub dark: bool,
     pub title: bool,
-    /// With where it is warm laid over it, which runs the circuit.
-    pub heat: bool,
+    /// What is laid over it; voltages and heat run the circuit.
+    pub overlays: Overlays,
 }
 
 /// The picture of a project's board: the project and the picture. It is
@@ -413,16 +417,32 @@ pub(crate) async fn pictured(
         },
         title: block.as_ref(),
     };
-    // Where it is warm comes from a run, as `daudio heat` makes it.
-    let warm = if wanted.heat {
-        let (_, _, thermal, _) = crate::heat::shown(projects, Some(&project), false, &[]).await?;
-        thermal.map_or_else(Vec::new, |thermal| {
-            board::scene::heat(&view.board, &circuit, &catalogue, &thermal, sheet.seen)
-        })
-    } else {
-        Vec::new()
-    };
-    let picture = board::scene::picture_with(&view.board, &circuit, &catalogue, &sheet, &warm);
+    // Voltages and where it is warm come from a run, as `daudio heat`
+    // makes it.
+    let mut over = Vec::new();
+    if wanted.overlays.needs_a_run() {
+        let ran = crate::heat::ran(projects, Some(&project), false, &[]).await?;
+        if wanted.overlays.voltages {
+            over = board::scene::readings(&view.board, &circuit, &catalogue, &ran.rest, sheet.seen);
+        }
+        if let Some(thermal) = ran.thermal.as_ref().filter(|_| wanted.overlays.heat) {
+            over.extend(board::scene::heat(
+                &view.board,
+                &circuit,
+                &catalogue,
+                thermal,
+                sheet.seen,
+            ));
+        }
+    }
+    let picture = board::scene::picture_with(
+        &view.board,
+        &circuit,
+        &catalogue,
+        &sheet,
+        &over,
+        wanted.overlays.classes,
+    );
     Ok((project, picture))
 }
 
@@ -1186,7 +1206,7 @@ pub async fn run(
             layer,
             dark,
             no_title,
-            heat,
+            overlay,
             scale,
         } => {
             if !(1.0..=200.0).contains(&scale) {
@@ -1197,7 +1217,7 @@ pub async fn run(
                 layers: &layer,
                 dark,
                 title: !no_title,
-                heat,
+                overlays: Overlays::named("board", &overlay)?,
             };
             let (project, picture) = pictured(&projects, chosen, wanted).await?;
             let mut wrote = Vec::new();

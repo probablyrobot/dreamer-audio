@@ -805,7 +805,7 @@ fn the_board_shows_where_it_is_warm() {
         title: None,
     };
     let plain = picture(&board, &circuit, &catalogue, &sheet);
-    let warm = picture_with(&board, &circuit, &catalogue, &sheet, &pieces);
+    let warm = picture_with(&board, &circuit, &catalogue, &sheet, &pieces, false);
     assert!(!plain.svg.contains("data-key=\"heat:"));
     assert!(warm.svg.contains("data-key=\"heat:Q1\""));
     assert!(warm.svg.contains(".pcb.heat{display:inline}"));

@@ -501,6 +501,13 @@ body.pane {
   display: none;
 }
 
+/* A box's panels are named, and its heat written, in letters sized to
+   the box: they can be read from as far as the box can be seen whole. */
+.canvas.far .box.panel .name,
+.canvas.far .overlay.heat .box.heat text {
+  display: inline;
+}
+
 /* Where the pointer is, how large a step is, and what the circuit holds. */
 .canvas-pane .status {
   flex: none;
@@ -628,6 +635,34 @@ body.pane {
   stroke: var(--mark);
   stroke-width: 1.5px;
   vector-effect: non-scaling-stroke;
+}
+
+/* The enclosure: what goes through a panel is pointed at and picked as
+   a part of the board is. */
+.canvas .box.item .hit,
+.canvas .box.panel .face {
+  pointer-events: all;
+}
+
+.canvas .box.item:hover .hit,
+.canvas .box.item.selected .hit {
+  fill: color-mix(in srgb, var(--mark) 14%, transparent);
+}
+
+.canvas .box.item.selected .hole,
+.canvas .box.item.picked .hole {
+  stroke: var(--mark);
+}
+
+.canvas .box.item.picked .hit {
+  fill: color-mix(in srgb, var(--mark) 22%, transparent);
+  stroke: var(--mark);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.canvas .box.panel.selected .face {
+  stroke: var(--mark);
 }
 
 .canvas .pcb.on-net,

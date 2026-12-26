@@ -3010,7 +3010,11 @@ async fn the_canvas_shows_the_board_with_what_was_picked_on_the_schematic() {
              .map((b) => [b.dataset.view, b.getAttribute('aria-pressed')])"
         )
         .await,
-        json!([["schematic", "false"], ["board", "true"]])
+        json!([
+            ["schematic", "false"],
+            ["board", "true"],
+            ["enclosure", "false"]
+        ])
     );
     let shown = page
         .eval("document.querySelector('[data-info]').innerText")
@@ -3278,4 +3282,305 @@ async fn the_canvas_shows_the_board_with_what_was_picked_on_the_schematic() {
     shares_the_tokens(&mut page).await;
     drop(page);
     server.shutdown().await.unwrap();
+}
+
+/// One project, three views: the schematic, the board and the enclosure,
+/// with a part picked in one picked in the others, the heat laid over
+/// each, and how the project is looked at kept for the next time.
+#[tokio::test]
+async fn the_canvas_goes_from_schematic_to_board_to_enclosure_and_back_with_a_part_picked_and_the_heat_on()
+ {
+    if !ngspice() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "tube-amp", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    fs::write(directory.join("circuit.json"), fixture("tube-amp.json")).unwrap();
+    let chassis = format!(
+        "{}/../../fixtures/enclosures/tube-amp-chassis.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    fs::copy(chassis, directory.join("enclosure.json")).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let of = json!({ "project": "tube-amp" });
+    client::post(&info, "/api/project/select", &of)
+        .await
+        .unwrap();
+    // A board with everything placed, and a run at rest.
+    client::post(
+        &info,
+        "/api/board/start",
+        &json!({ "project": "tube-amp", "size": [300_000, 160_000] }),
+    )
+    .await
+    .unwrap();
+    client::post(
+        &info,
+        "/api/board/edit",
+        &json!({ "project": "tube-amp", "ops": [{ "op": "place_all" }] }),
+    )
+    .await
+    .unwrap();
+    client::post(
+        &info,
+        "/api/sim/run",
+        &json!({ "settings": { "name": "rest", "kind": "op" } }),
+    )
+    .await
+    .unwrap();
+
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1300, 850).await;
+    let selected = |key: &str| {
+        format!(
+            "document.querySelector(\"[data-scene] > [data-key='{key}']\")?.classList\
+             .contains('selected') === true"
+        )
+    };
+    // Whether a piece laid over the drawing is there and can be seen.
+    let seen = |key: &str| {
+        format!(
+            "(() => {{ const node = document.querySelector(\"[data-overlay] > [data-key='{key}']\"); \
+             return node !== null && getComputedStyle(node).display !== 'none'; }})()"
+        )
+    };
+    let views = "[...document.querySelectorAll('[data-views] button')]\
+                 .map((b) => [b.dataset.view, b.getAttribute('aria-pressed')])";
+    page.wait_for("document.querySelector(\"[data-key='component:RV1']\") !== null")
+        .await;
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-views] button')].map((b) => b.textContent)"
+        )
+        .await,
+        json!(["Schematic", "Board", "Enclosure"])
+    );
+
+    // The schematic: a control is picked and the heat is turned on.
+    page.click("[data-key='component:RV1'] .hit").await;
+    page.wait_for(&selected("component:RV1")).await;
+    page.wait_for("document.querySelector('[data-heat]').hidden === false")
+        .await;
+    assert_eq!(page.eval(&seen("heat:V4")).await, false);
+    page.click("[data-heat]").await;
+    page.wait_for(&seen("heat:V4")).await;
+    assert_eq!(
+        page.eval("window.daudioCanvas.overlays()").await,
+        json!(["heat"])
+    );
+    page.shot("views-schematic").await;
+
+    // The board: the same control is picked, and the heat is still on,
+    // in the board's own pieces.
+    page.click("[data-view='board']").await;
+    page.wait_for(&selected("part:RV1")).await;
+    assert_eq!(page.eval("window.daudioCanvas.view()").await, "board");
+    assert_eq!(
+        page.eval("window.daudioCanvas.pinned()").await,
+        json!({ "ref": "RV1" })
+    );
+    page.wait_for(&seen("heat:V4")).await;
+    assert_eq!(
+        page.eval(
+            "document.querySelector(\"[data-overlay] > [data-key='heat:V4']\").classList.contains('pcb')"
+        )
+        .await,
+        true
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-heat]').getAttribute('aria-pressed')")
+            .await,
+        "true"
+    );
+    // Turned off and on again here, it is the board's that goes and comes.
+    page.press("h").await;
+    page.wait_for(&format!("!{}", seen("heat:V4"))).await;
+    page.press("h").await;
+    page.wait_for(&seen("heat:V4")).await;
+    // The nets by their class: the board's supplies in the supply's colour.
+    assert_eq!(
+        page.eval("document.querySelector('[data-classes]').hidden")
+            .await,
+        false
+    );
+    page.press("c").await;
+    page.wait_for("document.querySelector('[data-scene]').classList.contains('classes')")
+        .await;
+    assert!(
+        page.eval("document.querySelector('[data-classes-style]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .contains(".classes .pcb.air[data-net=\"bp\"]{color:var(--supply"),
+    );
+    // And every net's voltage, beside a pad of it.
+    page.press("v").await;
+    page.wait_for(&seen("reading:net:bp")).await;
+    page.shot("views-board").await;
+    page.press("v").await;
+    page.press("c").await;
+    page.wait_for("window.daudioCanvas.overlays().join() === 'heat'")
+        .await;
+
+    // The enclosure: the control is the hole it comes through, and the
+    // heat is the box's.
+    page.press("e").await;
+    page.wait_for(&selected("part:RV1")).await;
+    assert_eq!(page.eval("window.daudioCanvas.view()").await, "enclosure");
+    assert_eq!(
+        page.eval(views).await,
+        json!([
+            ["schematic", "false"],
+            ["board", "false"],
+            ["enclosure", "true"]
+        ])
+    );
+    let shown = page
+        .eval("document.querySelector('[data-info]').innerText")
+        .await;
+    let shown = shown.as_str().unwrap().to_owned();
+    for word in ["RV1", "control", "panel", "front", "hole", "behind"] {
+        assert!(shown.contains(word), "nothing of {word} in: {shown}");
+    }
+    page.wait_for(&seen("heat:panel:top")).await;
+    assert!(
+        page.eval("document.querySelector(\"[data-overlay] > [data-key='heat:air']\").textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("the air inside is at "),
+    );
+    // A box has no nets: nothing else is offered over it.
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-voltages]').hidden, \
+              document.querySelector('[data-classes]').hidden, \
+              document.querySelector('[data-heat]').hidden, \
+              document.querySelector('[data-board-tools]').hidden, \
+              document.querySelector('[data-box-tools]').hidden]"
+        )
+        .await,
+        json!([true, true, false, true, false])
+    );
+    assert!(
+        page.eval("document.querySelector('[data-zoom]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .ends_with("px/mm")
+    );
+    // Its panels side by side: all five of a folded chassis.
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-scene] > .box.panel')].map((n) => n.dataset.key)"
+        )
+        .await,
+        json!([
+            "panel:top",
+            "panel:front",
+            "panel:back",
+            "panel:left",
+            "panel:right"
+        ])
+    );
+    page.shot("views-enclosure-flat").await;
+    // As a box, the panels that face away are not drawn, and turning it
+    // brings the others round. The control stays picked while its panel
+    // is in sight.
+    page.click("[data-solid]").await;
+    page.wait_for("document.querySelectorAll('[data-scene] > .box.panel').length === 3")
+        .await;
+    page.wait_for(&selected("part:RV1")).await;
+    assert_eq!(
+        page.eval("window.daudioCanvas.look()").await,
+        json!({ "solid": true, "turn": 30 })
+    );
+    page.wait_for(&seen("heat:panel:front")).await;
+    page.shot("views-enclosure-solid").await;
+    for _ in 0..6 {
+        page.press("]").await;
+    }
+    page.wait_for("window.daudioCanvas.look().turn === 210")
+        .await;
+    page.wait_for(
+        "document.querySelector(\"[data-scene] > [data-key='panel:back']\") !== null && \
+         document.querySelector(\"[data-scene] > [data-key='panel:front']\") === null",
+    )
+    .await;
+    // Its panel faces away now: it has no piece here, and is picked still.
+    assert_eq!(
+        page.eval("document.querySelector(\"[data-key='part:RV1']\") === null")
+            .await,
+        true
+    );
+    assert_eq!(
+        page.eval("window.daudioCanvas.pinned()").await,
+        json!({ "ref": "RV1" })
+    );
+
+    // And back, through the board, to the schematic: picked throughout,
+    // the heat on throughout.
+    page.press("b").await;
+    page.wait_for(&selected("part:RV1")).await;
+    page.wait_for(&seen("heat:V4")).await;
+    page.press("s").await;
+    page.wait_for(&selected("component:RV1")).await;
+    page.wait_for(&seen("heat:V4")).await;
+    assert_eq!(page.eval("window.daudioCanvas.view()").await, "schematic");
+    assert_eq!(
+        page.eval("window.daudioCanvas.overlays()").await,
+        json!(["heat"])
+    );
+
+    // Somebody asks for a view, and for a piece in it.
+    let shown = client::post(
+        &info,
+        "/api/circuit/show",
+        &json!({ "view": "enclosure", "target": "RV3" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(shown["key"], "component:RV3");
+    assert_eq!(shown["view"], "enclosure");
+    page.wait_for("window.daudioCanvas.view() === 'enclosure'")
+        .await;
+    page.wait_for("window.daudioCanvas.pinned()?.ref === 'RV3'")
+        .await;
+    let refused = client::post(&info, "/api/circuit/show", &json!({ "view": "3d" }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("there is no view `3d`; the views are schematic, board, enclosure"),
+        "{refused}"
+    );
+
+    // How the project was looked at is kept: opened again, it is the
+    // enclosure as a box turned as it was, with the heat on.
+    page.wait_for(&seen("heat:panel:top")).await;
+    let mut again = browser.open(&url, 1300, 850).await;
+    again
+        .wait_for("document.querySelectorAll('[data-scene] > .box.panel').length === 3")
+        .await;
+    assert_eq!(again.eval("window.daudioCanvas.view()").await, "enclosure");
+    assert_eq!(
+        again.eval("window.daudioCanvas.look()").await,
+        json!({ "solid": true, "turn": 210 })
+    );
+    assert_eq!(
+        again.eval("window.daudioCanvas.overlays()").await,
+        json!(["heat"])
+    );
+    again.wait_for(&seen("heat:panel:top")).await;
 }

@@ -62,11 +62,16 @@ enum Command {
         command: projects::Projects,
     },
     /// Bring a piece of the selected project's circuit into view on the
-    /// canvas: a component (`Q3`), a stage, a net, a port or a probe.
+    /// canvas: a component (`Q3`), a stage, a net, a port or a probe. Or
+    /// change what the canvas shows the project as, or both.
     Show {
         #[command(flatten)]
         place: Where,
-        target: String,
+        #[arg(required_unless_present = "view")]
+        target: Option<String>,
+        /// The view to change to: schematic, board or enclosure.
+        #[arg(long, value_name = "NAME")]
+        view: Option<String>,
     },
     /// Print the address of one of the backend's pages, with its token:
     /// `projects`, `circuit`, `symbols`.
@@ -399,7 +404,11 @@ fn main() -> ExitCode {
                 };
                 mcp::run(&projects).await.map(|()| ExitCode::SUCCESS)
             }
-            Command::Show { place, target } => show(&place, Some(&target), "").await,
+            Command::Show {
+                place,
+                target,
+                view,
+            } => shown(&place, target.as_deref(), view.as_deref()).await,
             Command::Url { place, page } => show(&place, None, &page).await,
             Command::Projects { place, command } => match place.projects() {
                 Ok(directory) => projects::run(command, &directory)
@@ -490,6 +499,43 @@ async fn interrupted() {
 
 /// `daudio show TARGET`, or with no target `daudio url PAGE`: both need
 /// the running backend.
+/// What the canvas was asked to show, as a command and a tool say it.
+pub(crate) fn showing(shown: &serde_json::Value) -> String {
+    let key = shown["key"].as_str().map(|key| key.replacen(':', " ", 1));
+    match (key, shown["view"].as_str()) {
+        (Some(key), Some(view)) => format!("showing {key} in the {view}"),
+        (Some(key), None) => format!("showing {key}"),
+        (None, Some(view)) => format!("showing the {view}"),
+        (None, None) => "showing nothing new".to_owned(),
+    }
+}
+
+async fn shown(place: &Where, target: Option<&str>, view: Option<&str>) -> Outcome {
+    if let Some(problem) = view.and_then(daudio_core::view::view_problem) {
+        return Err(problem.into());
+    }
+    let projects = place.projects()?;
+    let Status::Running(info) = client::status(&runtime::default_runtime_dir()?, &projects).await?
+    else {
+        return Err("the backend is not running; start it with `daudio up`".into());
+    };
+    let shown = client::post(
+        &info,
+        "/api/circuit/show",
+        &json!({ "target": target, "view": view }),
+    )
+    .await
+    .map_err(|error| {
+        let text = error.to_string();
+        match text.rfind(" (") {
+            Some(at) if text.ends_with(')') => text[..at].to_owned(),
+            _ => text,
+        }
+    })?;
+    println!("{}", showing(&shown));
+    Ok(ExitCode::SUCCESS)
+}
+
 async fn show(place: &Where, target: Option<&str>, page: &str) -> Outcome {
     let projects = place.projects()?;
     let Status::Running(info) = client::status(&runtime::default_runtime_dir()?, &projects).await?

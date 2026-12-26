@@ -428,3 +428,83 @@ fn the_tube_amplifier_gets_a_folded_chassis_through_the_tools() {
         "{across} by {down}"
     );
 }
+
+/// `daudio enclosure render` and `enclosure_picture`: the box as the
+/// pane draws it, flat and turned, with no window.
+#[test]
+fn an_enclosure_is_drawn_to_a_file_and_for_an_agent() {
+    let home = Home::with("overdrive");
+    // No box yet: said, and how to get one.
+    assert_eq!(
+        home.on(&["enclosure", "render"]).unwrap_err(),
+        "daudio: `overdrive` has no box of a known size yet: `daudio enclosure box 125B` gives \
+         it one"
+    );
+    home.on(&["enclosure", "box", "125B"]).unwrap();
+    home.on(&["enclosure", "place-all"]).unwrap();
+    // With no file, the SVG is printed: every panel, and the controls.
+    let flat = home.on(&["enclosure", "render", "--no-title"]).unwrap();
+    assert!(flat.starts_with("<svg "), "{}", &flat[..80.min(flat.len())]);
+    for key in [
+        "panel:top",
+        "panel:bottom",
+        "panel:back",
+        "part:RV1",
+        "port:in",
+    ] {
+        assert!(flat.contains(&format!("data-key=\"{key}\"")), "no {key}");
+    }
+    assert!(!flat.contains("var(--"));
+    // As a box seen from behind: the back and no front.
+    let svg = home.dir.path().join("box.svg");
+    let png = home.dir.path().join("box.png");
+    let said = home
+        .on(&[
+            "enclosure",
+            "render",
+            "--solid",
+            "--turn",
+            "180",
+            "--dark",
+            "--svg",
+            svg.to_str().unwrap(),
+            "--png",
+            png.to_str().unwrap(),
+        ])
+        .unwrap();
+    assert_eq!(
+        said,
+        format!(
+            "overdrive: wrote {}\noverdrive: wrote {}",
+            svg.display(),
+            png.display()
+        )
+    );
+    let solid = fs::read_to_string(&svg).unwrap();
+    assert!(
+        solid.contains("data-key=\"panel:back\"") && !solid.contains("data-key=\"panel:front\"")
+    );
+    assert!(
+        solid.contains(">the box, turned 180 degrees<"),
+        "its title block says how it is seen"
+    );
+    assert!(fs::read(&png).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+    // A box has no nets to lay over it.
+    assert_eq!(
+        home.on(&["enclosure", "render", "--overlay", "voltages"])
+            .unwrap_err(),
+        "daudio: the enclosure has no `voltages` to lay over it: it has heat"
+    );
+    assert_eq!(
+        home.on(&["circuit", "render", "--overlay", "currents"])
+            .unwrap_err(),
+        "daudio: there is no overlay `currents`; the overlays are voltages, heat, classes"
+    );
+    // The classes need no run, on the schematic or on the board.
+    let classes = home
+        .on(&["circuit", "render", "--no-title", "--overlay", "classes"])
+        .unwrap();
+    assert!(classes.contains(".scene .net.signal{opacity:0.35}"));
+    // Nothing was written into the project.
+    assert!(!home.project("overdrive").join("box.svg").exists());
+}
