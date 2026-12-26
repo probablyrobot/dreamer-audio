@@ -384,3 +384,205 @@ fn the_heat_of_the_parts_is_said_and_a_change_is_tried() {
     assert_eq!(q28["sink"], "main");
     assert_eq!(answer["heat"]["under_signal"], true);
 }
+
+/// A device is fixed to the enclosure's wall and taken off it, and a
+/// heatsink is said to stand outside, by commands and by the tool.
+#[test]
+fn what_is_on_the_wall_and_what_is_outside_is_kept() {
+    let home = Home::with("overdrive");
+    let file = home.project("overdrive").join("heat.json");
+    assert_eq!(
+        home.on(&["heat", "fix", "Q1", "Q2"]).unwrap(),
+        "overdrive: Q1, Q2 are fixed to the enclosure's wall"
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "{\n  \"format\": 1,\n  \"fixed\": [\n    \"Q1\",\n    \"Q2\"\n  ]\n}\n"
+    );
+    // Said again, nothing is written.
+    let before = fs::metadata(&file).unwrap().modified().unwrap();
+    home.on(&["heat", "fix", "Q1"]).unwrap();
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), before);
+    assert_eq!(
+        home.on(&["heat", "fix", "Q99"]),
+        Err("daudio: there is no Q99 in the circuit".to_owned())
+    );
+    // On a heatsink it is off the wall: it is one or the other.
+    assert_eq!(
+        home.on(&["heat", "sink", "main", "Q1", "--rth", "10", "--outside"])
+            .unwrap(),
+        "overdrive: the heatsink main holds Q1"
+    );
+    let kept: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        kept,
+        json!({ "format": 1, "fixed": ["Q2"],
+                "sinks": [{ "name": "main", "devices": ["Q1"], "rth": 10.0, "outside": true }] })
+    );
+    assert_eq!(
+        home.on(&["heat", "unfix", "Q1"]),
+        Err("daudio: Q1 is not fixed to the wall".to_owned())
+    );
+    // The tool sends the same operations.
+    let said = home.tools(&[(
+        "heat_edit",
+        json!({ "project": "overdrive", "ops": [
+            { "op": "unfix", "devices": ["Q2"] },
+            { "op": "fix", "devices": ["Q1"] },
+        ] }),
+    )]);
+    assert_eq!(
+        both(&said[0]),
+        Ok("overdrive: Q2 is off the enclosure's wall; Q1 is fixed to the enclosure's wall\n")
+    );
+    // Q1 came off its heatsink, which held nothing else and is gone.
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "{\n  \"format\": 1,\n  \"fixed\": [\n    \"Q1\"\n  ]\n}\n"
+    );
+    // A file that says both of one device is refused when read.
+    fs::write(
+        &file,
+        r#"{"format": 1, "fixed": ["Q1"], "sinks": [{"name": "main", "devices": ["Q1"], "rth": 10}]}"#,
+    )
+    .unwrap();
+    let refused = home.on(&["heat", "unfix", "Q1"]).unwrap_err();
+    assert!(refused.contains("Q1"), "{refused}");
+}
+
+/// With ngspice, the heat in the box is said after the heat of the
+/// parts, and the board's picture shows where it is warm.
+#[test]
+fn the_heat_in_the_box_is_said_and_the_board_shows_it() {
+    let found = Command::new("ngspice").arg("--version").output().is_ok();
+    if !found {
+        assert!(
+            std::env::var("DAUDIO_SIM_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_SIM_TESTS=required, and there is no ngspice"
+        );
+        eprintln!("skipped: there is no ngspice on this computer");
+        return;
+    }
+    let fixtures = format!("{}/../../fixtures", env!("CARGO_MANIFEST_DIR"));
+    let home = Home::with("tube-amp");
+    // No board and no box: only the parts.
+    let alone = home.on(&["heat"]).unwrap();
+    assert!(!alone.contains("in the box"), "{alone}");
+    fs::copy(
+        format!("{fixtures}/enclosures/tube-amp-chassis.json"),
+        home.project("tube-amp").join("enclosure.json"),
+    )
+    .unwrap();
+    let shown = home.on(&["heat"]).unwrap();
+    assert!(shown.starts_with(&alone), "the parts are said as before");
+    let boxed = &shown[alone.len()..];
+    // After the parts' last line and an empty one.
+    assert!(boxed.starts_with("\n\nin the box"), "{boxed}");
+    let lines: Vec<&str> = boxed.lines().skip(1).collect();
+    assert_eq!(lines[0], "");
+    assert!(
+        lines[1].starts_with("in the box (STEEL-SHEET, powder): ")
+            && lines[1].ends_with(" W ends up inside it or in its walls"),
+        "{boxed}"
+    );
+    assert!(
+        lines[2].starts_with("        the air inside is at "),
+        "{boxed}"
+    );
+    assert!(
+        lines[3].starts_with("fine    the outside is at "),
+        "{boxed}"
+    );
+    assert!(
+        lines[4].starts_with("        it has nine tenths of that rise after about "),
+        "{boxed}"
+    );
+    assert!(
+        boxed.contains(" W into the room, standing on the chassis outside it\n"),
+        "{boxed}"
+    );
+    assert!(
+        boxed.contains("\nresting on:\n  the room's air is at 25 °C, and still\n"),
+        "{boxed}"
+    );
+    // The tool says what the command says, and the JSON holds the same.
+    let said = home.tools(&[("heat_show", json!({ "project": "tube-amp" }))]);
+    assert_eq!(both(&said[0]).unwrap().trim_end(), shown);
+    let output = home
+        .command()
+        .args(["heat", "--project", "tube-amp", "--json"])
+        .output()
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let inside = &answer["thermal"]["box"];
+    assert_eq!(inside["state"], "fine", "{inside}");
+    let (air, surface) = (
+        inside["air"].as_f64().unwrap(),
+        inside["surface"].as_f64().unwrap(),
+    );
+    assert!(air > surface && surface > 25.0, "{inside}");
+    // In plywood the same heat leaves the air inside warmer: tried on
+    // the enclosure's side, the heat is read again.
+    home.on(&[
+        "enclosure",
+        "material",
+        "PLYWOOD-BIRCH",
+        "--finish",
+        "painted",
+    ])
+    .unwrap();
+    let output = home
+        .command()
+        .args(["heat", "--project", "tube-amp", "--json"])
+        .output()
+        .unwrap();
+    let wooden: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        wooden["thermal"]["box"]["air"].as_f64().unwrap() > air,
+        "{wooden}"
+    );
+
+    // The overdrive's board with where it is warm laid over it.
+    let home = Home::with("overdrive");
+    fs::copy(
+        format!("{fixtures}/boards/placed/overdrive-125B-routed.json"),
+        home.project("overdrive").join("board.json"),
+    )
+    .unwrap();
+    let plain = home.dir.path().join("plain.svg");
+    let warm = home.dir.path().join("warm.svg");
+    home.on(&[
+        "board",
+        "render",
+        "--no-title",
+        "--svg",
+        plain.to_str().unwrap(),
+    ])
+    .unwrap();
+    home.on(&[
+        "board",
+        "render",
+        "--no-title",
+        "--heat",
+        "--svg",
+        warm.to_str().unwrap(),
+    ])
+    .unwrap();
+    let (plain, warm) = (
+        fs::read_to_string(plain).unwrap(),
+        fs::read_to_string(warm).unwrap(),
+    );
+    assert!(!plain.contains("data-key=\"heat:"));
+    // Nothing on it dissipates enough for a spot: the picture is the
+    // board's, and says so by holding none.
+    let shown = home.on(&["heat"]).unwrap();
+    assert!(
+        shown.contains("\non the board, in the room's air:\n"),
+        "{shown}"
+    );
+    assert_eq!(
+        warm.contains("data-key=\"heat:"),
+        shown.contains(" into the room's air"),
+        "{shown}"
+    );
+}

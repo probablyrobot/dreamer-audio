@@ -1606,3 +1606,142 @@ async fn a_resistor_under_a_sine_dissipates_half_its_peak_power_at_each_level() 
         report.summary
     );
 }
+
+/// A reference enclosure, as it is kept with the fixtures.
+fn enclosure_fixture(name: &str) -> daudio_core::enclosure::Enclosure {
+    let file = format!(
+        "{}/../../fixtures/enclosures/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    daudio_core::enclosure::Enclosure::from_json(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+/// The film an outside surface radiates through, as the network takes
+/// it: 4 e sigma T^3 at ten kelvin over a room at 25 °C.
+fn radiated(emissivity: f64) -> f64 {
+    4.0 * emissivity * 5.670_374e-8 * (25.0_f64 + 273.15 + 10.0).powi(3)
+}
+
+#[tokio::test]
+async fn the_overdrive_in_its_die_cast_box_gets_the_temperatures_of_a_hand_calculation() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    let circuit = fixture("overdrive");
+    let kept = daudio_core::heat::Kept::default();
+    let heat = heat_of(&bench, &circuit, &kept).await;
+    // What it dissipates is what its supply gives it: 9 V at the current
+    // the run found, a few milliamperes.
+    assert!(heat.total > 0.005 && heat.total < 0.1, "{} W", heat.total);
+    let enclosure = enclosure_fixture("overdrive-125B");
+    let found = daudio_core::thermal::derive(
+        &circuit,
+        &daudio_core::parts::seed(),
+        &heat,
+        &kept,
+        None,
+        Some(&enclosure),
+    )
+    .expect("a box gives a result");
+    let inside = found.enclosure.as_ref().expect("the box has an answer");
+    // All of it stays in the box: 66 by 121 by 39.5 mm of powder coated
+    // aluminium, 307.45 cm² that lose 5 W/m²K to the air and radiate
+    // with an emissivity of 0.9; the air inside gives the walls 5 W/m²K
+    // and the heat crosses 2 mm at 100 W/mK.
+    let area = 2.0 * (0.066 * 0.121 + 0.066 * 0.0395 + 0.121 * 0.0395);
+    let surface = 25.0 + heat.total / ((5.0 + radiated(0.9)) * area);
+    let air = surface + heat.total * (1.0 / (5.0 * area) + 0.002 / (100.0 * area));
+    // The same arithmetic on the same watts: to rounding.
+    assert!(
+        (inside.surface - surface).abs() < 1e-6,
+        "{} for {surface}",
+        inside.surface
+    );
+    assert!((inside.air - air).abs() < 1e-6, "{} for {air}", inside.air);
+    assert!((inside.power - heat.total).abs() < 1e-12);
+    // A pedal that takes milliamperes does not warm its box: well under
+    // a kelvin.
+    assert!(inside.air - 25.0 < 1.0, "{}", inside.air);
+    assert_eq!(inside.state, "fine");
+    assert!(!found.over());
+}
+
+#[tokio::test]
+async fn the_tube_amplifier_in_its_steel_chassis_gets_the_temperatures_of_a_hand_calculation() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    let circuit = fixture("tube-amp");
+    let kept = daudio_core::heat::Kept::default();
+    let heat = heat_of(&bench, &circuit, &kept).await;
+    let enclosure = enclosure_fixture("tube-amp-chassis");
+    let found = daudio_core::thermal::derive(
+        &circuit,
+        &daudio_core::parts::seed(),
+        &heat,
+        &kept,
+        None,
+        Some(&enclosure),
+    )
+    .expect("a chassis gives a result");
+    let inside = found.enclosure.as_ref().expect("the chassis has an answer");
+    // Its tubes stand on the chassis: what each dissipates is the run's,
+    // and a fifth of it is taken to reach the steel.
+    let tubes: f64 = heat
+        .parts
+        .iter()
+        .filter(|part| ["triode", "pentode", "rectifier_tube"].contains(&part.kind.as_str()))
+        .map(|part| part.power)
+        .sum();
+    // Two output tubes near their 25 W and three small ones: tens of
+    // watts, most of what the amplifier takes.
+    assert!(tubes > 20.0 && tubes < 60.0, "{tubes} W in the tubes");
+    assert!(tubes > 0.6 * heat.total, "{tubes} of {}", heat.total);
+    let under = heat.total - tubes;
+    let to_steel = 0.2 * tubes;
+    assert!(
+        (inside.power - (under + to_steel)).abs() < 1e-9,
+        "{}",
+        inside.power
+    );
+    // A tray of 430 by 200 by 60 mm, its top and four flanges, powder
+    // coated: 1616 cm².
+    let area = 0.43 * 0.2 + 2.0 * 0.43 * 0.06 + 2.0 * 0.2 * 0.06;
+    let surface = 25.0 + (under + to_steel) / ((5.0 + radiated(0.9)) * area);
+    // Only what is under the chassis crosses from the air to the steel,
+    // 1.5 mm at 50 W/mK.
+    let air = surface + under * (1.0 / (5.0 * area) + 0.0015 / (50.0 * area));
+    assert!(
+        (inside.surface - surface).abs() < 1e-6,
+        "{} for {surface}",
+        inside.surface
+    );
+    assert!((inside.air - air).abs() < 1e-6, "{} for {air}", inside.air);
+    // Warm to the hand and no more: some kelvin over the room, far from
+    // what cannot be touched.
+    assert!(
+        inside.surface > 27.0 && inside.surface < 45.0,
+        "{}",
+        inside.surface
+    );
+    assert!(inside.air > inside.surface);
+    assert_eq!(inside.state, "fine");
+    // It takes a good while to get there: a kilogram and more of steel.
+    let minutes = inside
+        .warm_after
+        .expect("steel's record states its heat capacity");
+    assert!(minutes > 10.0 && minutes < 120.0, "{minutes} minutes");
+    for tube in found
+        .parts
+        .iter()
+        .filter(|part| part.reference.starts_with('V'))
+    {
+        assert_eq!(
+            tube.into, "the room, standing on the chassis outside it",
+            "{}",
+            tube.reference
+        );
+    }
+}

@@ -345,6 +345,10 @@ pub enum BoardCommand {
         /// Leave out the title block (project, revision, date).
         #[arg(long)]
         no_title: bool,
+        /// Lay where it is warm over it: a spot on each part with its
+        /// temperature, as `daudio heat` finds it. This runs the circuit.
+        #[arg(long)]
+        heat: bool,
         /// Pixels to a millimetre in a PNG.
         #[arg(long, value_name = "PIXELS", default_value_t = 20.0)]
         scale: f64,
@@ -359,6 +363,8 @@ pub(crate) struct Wanted<'a> {
     pub layers: &'a [String],
     pub dark: bool,
     pub title: bool,
+    /// With where it is warm laid over it, which runs the circuit.
+    pub heat: bool,
 }
 
 /// The picture of a project's board: the project and the picture. It is
@@ -407,7 +413,16 @@ pub(crate) async fn pictured(
         },
         title: block.as_ref(),
     };
-    let picture = board::scene::picture(&view.board, &circuit, &catalogue, &sheet);
+    // Where it is warm comes from a run, as `daudio heat` makes it.
+    let warm = if wanted.heat {
+        let (_, _, thermal, _) = crate::heat::shown(projects, Some(&project), false, &[]).await?;
+        thermal.map_or_else(Vec::new, |thermal| {
+            board::scene::heat(&view.board, &circuit, &catalogue, &thermal, sheet.seen)
+        })
+    } else {
+        Vec::new()
+    };
+    let picture = board::scene::picture_with(&view.board, &circuit, &catalogue, &sheet, &warm);
     Ok((project, picture))
 }
 
@@ -1171,6 +1186,7 @@ pub async fn run(
             layer,
             dark,
             no_title,
+            heat,
             scale,
         } => {
             if !(1.0..=200.0).contains(&scale) {
@@ -1181,6 +1197,7 @@ pub async fn run(
                 layers: &layer,
                 dark,
                 title: !no_title,
+                heat,
             };
             let (project, picture) = pictured(&projects, chosen, wanted).await?;
             let mut wrote = Vec::new();

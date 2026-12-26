@@ -73,7 +73,8 @@ A material is a part of the catalogue of kind `material` ([parts](parts.md)), wh
 | `density` | the weight: the panels' area less their holes, times the wall, at this density |
 | `cost_per_kg`, `cost_currency` | what that much material costs, to the hundredth. The seed states none: add them from what you pay (`daudio parts edit STEEL-SHEET --param cost_per_kg=1.20 --param cost_currency=EUR`). It is the material's cost, not a made box's, and a die-cast box is bought, not made: price its line in the bill |
 | `conducts` | `yes` or `no`: whether the box screens what is in it |
-| `thermal_conductivity`, `emissivity_bare`, `emissivity_painted`, `emissivity_anodised` | how it carries and radiates heat. Kept for the heat of the box; nothing reads them yet |
+| `thermal_conductivity`, `emissivity_bare`, `emissivity_painted`, `emissivity_anodised` | how it carries and radiates heat: read for the heat of the box ([heat](heat.md)) |
+| `specific_heat` | joules a kilogram and kelvin: how long the box takes to warm up |
 
 The `finish` is `bare`, `painted`, `powder`, `anodised` or `varnished`. All but bare cover a metal with something that does not conduct, which is said where the box is joined to ground.
 

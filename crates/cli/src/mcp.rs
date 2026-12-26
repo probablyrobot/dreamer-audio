@@ -638,6 +638,9 @@ fn board_tools(project: &Value) -> Value {
                     "layers": { "type": "array", "items": { "type": "string" }, "description":
                         "Only these layers' copper: front, back, inner1. Without it, every \
                          layer's." },
+                    "heat": { "type": "boolean", "description":
+                        "True to lay where it is warm over it: a spot on each part with its \
+                         temperature, as heat_show finds it. This runs the circuit." },
                 },
                 "additionalProperties": false,
             },
@@ -1223,7 +1226,10 @@ fn catalogue_tools() -> Value {
         {
             "name": "heat_show",
             "description": format!("The heat of the parts of a project's circuit: runs it and \
-                says each device's dissipation, temperature and state, and each heatsink's. \
+                says each device's dissipation, temperature and state, and each heatsink's; and, where \
+                the project has a board or an enclosure, the air inside the box, its outside \
+                against what can be touched, how long it takes to warm up and each part's \
+                temperature there. \
                 `try` makes changes for this answer only and keeps nothing, to see what a \
                 heatsink, an ambient or a signal would do before deciding. {}", heat::ABOUT),
             "inputSchema": {
@@ -1249,8 +1255,11 @@ fn catalogue_tools() -> Value {
                 `levels`, 1, 0.8, 0.64, 0.5 and 0.35 of it); {\"op\": \"sink\", \"name\": \
                 \"main\", \"devices\": [\"Q28\", \"Q29\"], \"part\": \"HS-0.6\"} for a heatsink \
                 with these devices on it, a heatsink of the catalogue or with `rth` its kelvin \
-                a watt to the air, and `interface` from each case to it if not 0.5; \
-                {\"op\": \"unsink\", \"name\": \"main\"}. A thermal resistance is read from a \
+                a watt to the air, `interface` from each case to it if not 0.5, and \"outside\": \
+                true when it stands outside the enclosure; {\"op\": \"unsink\", \"name\": \
+                \"main\"}; {\"op\": \"fix\", \"devices\": [\"U3\"]} for devices fixed to a wall of \
+                the enclosure, which is then their heatsink, and {\"op\": \"unfix\", \
+                \"devices\": [\"U3\"]}. A thermal resistance is read from a \
                 datasheet; never estimate one.",
             "inputSchema": {
                 "type": "object",
@@ -1502,6 +1511,7 @@ async fn board_picture(projects: &Path, arguments: &Value) -> Result<Value, Fail
         layers: &layers,
         dark: false,
         title: false,
+        heat: arguments["heat"].as_bool().unwrap_or(false),
     };
     let (project, picture) = board::pictured(projects, project.as_ref(), wanted).await?;
     let png = render::png(&picture, 24.0, PICTURE_SIDE)?;
@@ -2076,9 +2086,9 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     tries => serde_json::from_value(tries.clone())
                         .map_err(|error| format!("`try` is not a list of changes: {error}"))?,
                 };
-                let (project, found, tried) =
+                let (project, found, thermal, tried) =
                     heat::shown(projects, project.as_ref(), at_rest, &tries).await?;
-                heat::shown_text(&project, &found, &tried)
+                heat::shown_text(&project, &found, thermal.as_ref(), &tried)
             }
             "heat_edit" => {
                 let project = project_of(arguments)?;

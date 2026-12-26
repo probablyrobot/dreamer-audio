@@ -230,12 +230,15 @@ A component with no part chosen is described by what the circuit needs ("any 22n
 
 ## Heat
 
-What each part dissipates, how warm it gets and the heatsink it needs (`docs/heat.md`). The watts come from runs, at rest and under a stated signal; the temperatures from the chosen parts' records.
+What each part dissipates, how warm it gets and the heatsink it needs (`docs/heat.md`). The watts come from runs, at rest and under a stated signal; the temperatures from the chosen parts' records. With a board or an enclosure in the project it goes on to where the heat ends up: the copper about a part, the air inside the box, its walls, and the outside against what a hand can touch, as a small network of thermal resistances that says what it rests on.
 
 ```sh
 daudio heat signal 3.5                       # the input's peak voltage at full power
 daudio heat sink main Q28 Q29 --part HS-0.6  # devices on one heatsink
-daudio heat                                  # each device's watts, temperature and state
+daudio heat fix U3                           # a device on a wall of the enclosure
+daudio heat                                  # each device's watts, temperature and state;
+                                             # with a board or a box, the air inside and the outside
+daudio board render --heat --png warm.png    # where the board is warm
 daudio heat show --try '{"op": "ambient", "celsius": 45}'
 ```
 

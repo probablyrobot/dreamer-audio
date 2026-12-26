@@ -286,6 +286,17 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
     if let Some(heat) = &heat {
         items.extend(scene::heat(circuit, heat));
     }
+    // And on its board and in its box, where it has either.
+    let thermal = heat.as_ref().and_then(|heat| {
+        let directory = shared.store.directory(project);
+        let kept = crate::heat::kept(&directory).ok()?;
+        let catalogue = {
+            let database = shared.database.lock().expect("database lock");
+            crate::parts::all(&database).ok()?
+        };
+        crate::heat::thermal(&directory, circuit, &catalogue, &kept, heat)
+    });
+    let thermal_said = thermal.as_ref().map(daudio_core::thermal::Thermal::text);
     json!({
         "name": found.name,
         "with": found.with,
@@ -295,6 +306,8 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
         "components": found.point.components,
         "warnings": found.warnings,
         "heat": heat,
+        "thermal": thermal,
+        "thermal_said": thermal_said,
         "items": items,
     })
 }

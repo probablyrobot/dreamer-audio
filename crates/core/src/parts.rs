@@ -90,7 +90,7 @@ const fn param(name: &'static str, measure: Measure, what: &'static str) -> Para
 }
 
 /// The parameters with a meaning. A part may have others; they are words.
-pub const PARAMS: [Param; 36] = [
+pub const PARAMS: [Param; 37] = [
     param(
         "voltage",
         Measure::Of(Unit::Volt),
@@ -231,6 +231,11 @@ pub const PARAMS: [Param; 36] = [
         "thermal_conductivity",
         Measure::Number,
         "how well a material carries heat, in watts a metre and kelvin",
+    ),
+    param(
+        "specific_heat",
+        Measure::Number,
+        "the heat a kilogram of a material takes to warm by a kelvin, in joules",
     ),
     param(
         "emissivity_bare",
