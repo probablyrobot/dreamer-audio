@@ -14,6 +14,15 @@
       "type": "array",
       "items": { "$ref": "#/$defs/point" }
     },
+    "enclosure": {
+      "description": "The enclosure the board is made for, by its template's name: its controls come through that box's face.",
+      "enum": ["1590A", "1590B", "125B", "1590BB"]
+    },
+    "keepouts": {
+      "description": "Areas nothing is to be placed in: under a heatsink, about a tube, where a transformer stands.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/keepout" }
+    },
     "footprints": {
       "description": "Footprints of the board's own, beside the ones that come with the app.",
       "type": "array",
@@ -92,6 +101,23 @@
         "outline": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 3 }
       }
     },
+    "keepout": {
+      "description": "An area that is kept free.",
+      "type": "object",
+      "required": ["name", "area"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "area": {
+          "description": "Left, top, right, bottom.",
+          "type": "array",
+          "items": { "type": "integer" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "why": { "description": "What it is kept free for.", "type": "string" }
+      }
+    },
     "hole": {
       "description": "A hole with no copper, for a screw or a standoff.",
       "type": "object",
@@ -157,6 +183,13 @@
           "description": "Holes with no copper: each x, y, diameter.",
           "type": "array",
           "items": { "type": "array", "items": { "type": "integer" }, "minItems": 3, "maxItems": 3 }
+        },
+        "panel": {
+          "description": "Where a control or a lamp mounted on the board comes through a panel: x, y of its shaft or lens, and the diameter of the hole it needs.",
+          "type": "array",
+          "items": { "type": "integer" },
+          "minItems": 3,
+          "maxItems": 3
         },
         "source": { "description": "Where it came from.", "type": "string" },
         "licence": { "description": "The licence it was given under, as its source states it.", "type": "string" }

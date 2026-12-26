@@ -183,7 +183,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
             names,
             [
                 "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_picture", "sim_netlist", "sim_list", "sim_run", "sim_cancel", "audio_list", "audio_add", "audio_make", "sim_generator", "measure", "measure_history", "measure_compare", "measure_targets", "measure_target_set", "measure_target_remove", "measure_check", "sounds_list", "sounds_show", "sounds_add", "sounds_fetch", "sounds_get", "sounds_make", "sounds_copy", "sounds_remove", "play_list", "play_start", "play_stop", "play_status", "sim_set", "sim_remove", "models_list", "models_show", "models_import", "models_jfet", "models_remove", "parts_search", "parts_show", "parts_add", "parts_edit", "parts_remove", "bom_show", "bom_edit", "ref_add", "ref_list", "ref_show", "ref_remove", "circuit_kinds",
-                "circuit_edit", "circuit_undo", "circuit_redo", "circuit_show", "board_read", "board_left", "board_new", "board_edit", "board_footprints", "board_picture", "board_import"
+                "circuit_edit", "circuit_undo", "circuit_redo", "circuit_show", "board_read", "board_left", "board_new", "board_edit", "board_footprints", "board_enclosures", "board_picture", "board_import"
             ]
         );
         for tool in tools {

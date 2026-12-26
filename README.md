@@ -199,13 +199,16 @@ daudio board                       # the board in words, and what is left to do
 daudio board footprint Q5 TO-220   # say which footprint something has
 daudio board footprints tube       # the footprints there are
 daudio board left                  # what the circuit has that the board has not yet
+daudio board enclosure 125B        # the box it is for, which gives it its outline
+daudio board place-all             # controls at the box's holes, wires at the edges, the rest by stage
+daudio board place R1 12.7,9 --rot 90          # or one thing at a time: turn, flip, move, align, lock
 daudio board render --png board.png            # a picture of it, as the pane draws it
 daudio board render --back --layer back --svg back.svg
 ```
 
 The circuit pane shows the board too: **Schematic** and **Board** at the top (`S` and `B`) change the view, and what is picked in one stays picked in the other, a component or a net. On the board, copper is coloured by layer, thin lines are the connections still to make, and what has no place yet lies in a dashed box under the board. `X` turns the board over; each layer, the print and the unrouted lines can be hidden; pointing at a thing says what it is and what it measures. The pane remembers how each project was last looked at.
 
-The board holds only what the circuit does not. A change to the circuit shows as work left on the board: a new part with no footprint, a part that is gone, connections not routed. Placing, routing and what a maker needs are still to come.
+The board holds only what the circuit does not. A change to the circuit shows as work left on the board: a new part with no footprint, a part that is gone, connections not routed. `place-all` is a start to work from, the same every time: it leaves what is locked and what is kept free (`daudio board keepout`) alone, and what is in another's way or over the edge is said in what is left. Routing and what a maker needs are still to come.
 
 What to buy is derived from the circuit, the catalogue and a run at rest (`docs/bom.md`), and never kept as a list.
 

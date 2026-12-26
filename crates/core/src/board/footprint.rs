@@ -77,6 +77,11 @@ pub struct Footprint {
     /// Holes with no copper, for mounting: each `x, y, diameter`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holes: Vec<[i32; 3]>,
+    /// Where it comes through a panel, for a control or a lamp that is
+    /// mounted on the board: `x, y` of its shaft or lens and the diameter
+    /// of the hole it needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<[i32; 3]>,
     /// Where it came from, for one that did not come with the app.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
@@ -173,6 +178,14 @@ impl Footprint {
         {
             problems.push("one of its holes is not a hole".to_owned());
         }
+        if self
+            .panel
+            .is_some_and(|panel| panel[2] <= 0 || !panel.iter().all(|&value| near(value)))
+        {
+            problems.push(
+                "where it comes through a panel is `x, y` and the hole's diameter".to_owned(),
+            );
+        }
         if self.about.len() > 200 || self.source.len() > 500 || self.licence.len() > 200 {
             problems.push("what it says of itself is too long".to_owned());
         }
@@ -238,6 +251,7 @@ impl Make {
                 lines: Vec::new(),
                 circles: Vec::new(),
                 holes: Vec::new(),
+                panel: None,
                 source: String::new(),
                 licence: String::new(),
             },
@@ -278,6 +292,12 @@ impl Make {
             line[0].max(line[2]),
             line[1].max(line[3]),
         );
+        self
+    }
+
+    /// Where its shaft or lens comes through a panel, and the hole for it.
+    fn panel(mut self, x: f64, y: f64, hole: f64) -> Self {
+        self.footprint.panel = Some([mm(x), mm(y), mm(hole)]);
         self
     }
 
@@ -516,6 +536,7 @@ fn made() -> Vec<Footprint> {
                 -diameter / 2.0 - 0.4,
                 diameter / 4.0,
             )
+            .panel(0.0, 0.0, diameter + 0.2)
             .done(),
         );
     }
@@ -694,6 +715,7 @@ fn made() -> Vec<Footprint> {
             1.3,
         )
         .body(0.0, -7.5, 17.0, 12.0)
+        .panel(0.0, -7.5, 7.2)
         .done(),
     );
     all.push(
@@ -709,6 +731,7 @@ fn made() -> Vec<Footprint> {
         .pad("M", -4.4, -7.0, 2.8, 1.8)
         .pad("M", 4.4, -7.0, 2.8, 1.8)
         .body(0.0, -6.5, 9.8, 11.0)
+        .panel(0.0, -6.5, 7.2)
         .done(),
     );
     all.push(
@@ -732,6 +755,7 @@ fn made() -> Vec<Footprint> {
             1.6,
         )
         .body(0.0, 0.0, 13.2, 8.0)
+        .panel(0.0, 0.0, 6.2)
         .done(),
     );
     all.push(

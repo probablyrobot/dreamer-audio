@@ -603,6 +603,11 @@ fn an_operation_says_what_it_changed_or_why_it_cannot() {
         { "op": "outline", "points": [] }, { "op": "layers", "layers": 2 },
         { "op": "pad", "name": "a", "net": "b" }, { "op": "forget", "pad": "a" },
         { "op": "prune" }, { "op": "import", "footprint": own }, { "op": "unimport", "name": "x" },
+        { "op": "place", "ref": "R1", "at": [0, 0] }, { "op": "turn", "ref": "R1", "rot": 90 },
+        { "op": "flip", "ref": "R1" }, { "op": "move", "things": ["R1"], "by": [0, 0] },
+        { "op": "align", "things": ["R1"], "along": "row" }, { "op": "lock", "things": ["R1"] },
+        { "op": "unplace", "things": ["R1"] }, { "op": "place_all" },
+        { "op": "enclosure", "name": "125B" }, { "op": "keepout", "name": "a" },
     ]))
     .iter()
     .map(BoardOp::name)
@@ -672,6 +677,14 @@ fn the_schema_lists_what_the_code_knows() {
     board.footprints[0].name = "OWN".to_owned();
     board.footprints[0].circles.push([0, 0, 1000]);
     board.footprints[0].holes.push([0, 0, 1000]);
+    board.footprints[0].panel = Some([0, 0, 7200]);
+    board.enclosure = Some("125B".to_owned());
+    board.keepouts.push(
+        serde_json::from_value(json!({
+            "name": "heatsink", "area": [0, 0, 1000, 1000], "why": "the heatsink"
+        }))
+        .unwrap(),
+    );
     board.footprints[0].source = "made here".to_owned();
     board.footprints[0].licence = "CC0-1.0".to_owned();
     let text: Value = serde_json::from_value(json!({
@@ -707,7 +720,15 @@ fn the_schema_lists_what_the_code_knows() {
         keys
     };
     assert_eq!(keys(&written), keys(&schema["properties"]));
+    assert_eq!(
+        listed(&schema["properties"]["enclosure"]["enum"]),
+        daudio_core::board::enclosures()
+            .iter()
+            .map(|known| known.name)
+            .collect::<Vec<_>>()
+    );
     for (section, def) in [
+        ("keepouts", "keepout"),
         ("footprints", "footprint"),
         ("parts", "placed"),
         ("tracks", "track"),
@@ -763,6 +784,21 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "prune" },
         { "op": "import", "footprint": own },
         { "op": "unimport", "name": "OWN" },
+        { "op": "place", "ref": "R1", "at": [10000, 12000] },
+        { "op": "place", "port": "in", "at": [3000, 12000], "side": "back", "rot": 90 },
+        { "op": "turn", "ref": "R1", "rot": 270 },
+        { "op": "flip", "pad": "gnd" },
+        { "op": "move", "things": ["R1", "port:in"], "by": [2540, 0] },
+        { "op": "align", "things": ["R1", "R2"], "along": "row" },
+        { "op": "align", "things": ["R1", "R2"], "along": "column", "at": 12000 },
+        { "op": "lock", "things": ["R1"] },
+        { "op": "lock", "things": ["R1"], "locked": false },
+        { "op": "unplace", "things": ["R1", "pad:gnd"] },
+        { "op": "place_all" },
+        { "op": "enclosure", "name": "125B" },
+        { "op": "enclosure" },
+        { "op": "keepout", "name": "heatsink", "area": [0, 0, 20000, 10000], "why": "the heatsink" },
+        { "op": "keepout", "name": "heatsink" },
     ]);
     let mut seen = Vec::new();
     for example in examples.as_array().unwrap() {
@@ -938,6 +974,34 @@ fn a_board_is_drawn_in_keyed_pieces_with_what_there_is_to_say_of_each() {
         ["via: gnd", "size: 0.8 mm", "drill: 0.4 mm"]
     );
 
+    // What is kept free is drawn with its name, and the enclosure said.
+    let mut kept = board.clone();
+    kept.enclosure = Some("125B".to_owned());
+    kept.keepouts.push(
+        serde_json::from_value(json!({
+            "name": "heatsink", "area": [20000, 2000, 38000, 9000], "why": "the heatsink"
+        }))
+        .unwrap(),
+    );
+    let with = drawing(&kept, &circuit, &catalogue, Seen::default());
+    assert_eq!(with.items[1].key, "keepout:heatsink");
+    assert!(
+        with.items[1]
+            .svg
+            .contains("x=\"20\" y=\"2\" width=\"18\" height=\"7\"")
+    );
+    assert_eq!(
+        with.about["keepout:heatsink"],
+        [
+            ["heatsink".to_owned(), "kept free: the heatsink".to_owned()],
+            ["area".to_owned(), "18 mm by 7 mm".to_owned()],
+            ["at".to_owned(), "20, 2 mm".to_owned()],
+        ]
+    );
+    assert!(
+        with.about["edge"][2][1].starts_with("125B: 66 by 121 by 39.5 mm, a board of 60 by 62 mm")
+    );
+
     // Seen from the back everything is mirrored, the back's copper lies
     // on top, and what is on the front is behind.
     let back = drawing(
@@ -1102,4 +1166,429 @@ fn a_boards_picture_is_its_pieces_with_the_colours_written_out() {
     }
     assert_eq!(token("pad"), DARK.pad);
     assert!(STYLE.contains(&format!("var(--pad,{})", DARK.pad)));
+}
+
+/// Operations as a command gives them.
+fn ops(value: Value) -> Vec<BoardOp> {
+    serde_json::from_value(value).unwrap()
+}
+
+/// The issue's own case: the overdrive in a 125B, everything placed at
+/// once.
+fn overdrive_in_a_125b() -> (Circuit, Board, Vec<String>) {
+    let circuit = circuit("overdrive.json");
+    let catalogue = catalogue();
+    let (board, _) = Board::started(&circuit, &catalogue).unwrap();
+    let (board, changes) = board
+        .changed_by(
+            &ops(json!([
+                { "op": "enclosure", "name": "125b" },
+                { "op": "place_all" },
+            ])),
+            &circuit,
+            &catalogue,
+        )
+        .unwrap();
+    (circuit, board, changes)
+}
+
+#[test]
+fn place_all_gives_the_overdrive_a_board_in_a_125b_with_nothing_in_anothers_way() {
+    use daudio_core::board::scene::{Seen, Sheet, picture};
+    use daudio_core::board::{Room, enclosure_named};
+    let catalogue = catalogue();
+    let (circuit, board, changes) = overdrive_in_a_125b();
+    assert_eq!(board.problems(), Vec::new());
+    assert_eq!(
+        changes,
+        [
+            "the board is for the 125B: 60 by 62 mm, its controls on the back, 3 across",
+            "the controls and lamps are on the back, where they come through the 125B's face: \
+             RV1, RV2, RV3",
+            "4 pads are for wires at the edges: inputs at the left, outputs at the right, \
+             supplies and grounds along the bottom",
+            "32 parts are on the front in columns from the left, in the order of the stages",
+        ]
+    );
+    // Everything has a place, on the board, and nothing is in another's
+    // way: what is left is only the wiring.
+    let left = board.left(&circuit, &catalogue);
+    for what in [
+        "outline",
+        "footprint",
+        "pins",
+        "gone",
+        "place",
+        "overlap",
+        "keepout",
+        "stray",
+    ] {
+        assert_eq!(kinds(&left, what), Vec::<String>::new(), "{what}");
+    }
+    assert!(!kinds(&left, "unrouted").is_empty());
+    assert!(board.parts.iter().all(|placed| placed.at.is_some()));
+    let rooms = board.rooms();
+    assert_eq!(rooms.len(), 39);
+    for (index, room) in rooms.iter().enumerate() {
+        assert!(board.holds(room.yard), "{}", room.name);
+        for other in &rooms[index + 1..] {
+            assert!(!room.clashes(other, 0), "{} and {}", room.name, other.name);
+        }
+    }
+    let _: &Room = &rooms[0];
+
+    // The controls are on the back, their shafts at the template's holes.
+    let template = enclosure_named("125B").unwrap();
+    assert_eq!(board.enclosure.as_deref(), Some("125B"));
+    assert_eq!(board.extent(), Some([0, 0, 60_000, 62_000]));
+    let holes = template.controls(3);
+    for (name, hole) in ["RV1", "RV2", "RV3"].iter().zip(&holes) {
+        let placed = board
+            .parts
+            .iter()
+            .find(|placed| placed.reference.as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(placed.side, "back", "{name}");
+        let panel = board.footprint(&placed.footprint).unwrap().panel.unwrap();
+        assert_eq!(placed.point([panel[0], panel[1]]), Some(*hole), "{name}");
+    }
+    // Pads for wires are at the edges: the input at the left, the output
+    // at the right, the supply and the ground at the bottom.
+    let at = |port: &str| {
+        board
+            .parts
+            .iter()
+            .find(|placed| {
+                placed.port.as_deref() == Some(port) || placed.pad.as_deref() == Some(port)
+            })
+            .and_then(|placed| placed.at)
+            .unwrap()
+    };
+    assert!(at("in")[0] < 4_000 && at("out")[0] > 56_000);
+    assert!(at("9V")[1] > 58_000 && at("gnd")[1] > 58_000);
+    // The signal goes one way: the input stage's parts are left of the
+    // output stage's.
+    let middle = |stage: &str| -> f64 {
+        let of: Vec<f64> = devices(&circuit)
+            .iter()
+            .filter(|device| device.components[0].stage.as_deref() == Some(stage))
+            .filter(|device| !device.reference.starts_with("RV"))
+            .filter_map(|device| board.placed(daudio_core::board::Key::Part(&device.reference)))
+            .filter_map(|placed| placed.at)
+            .map(|at| f64::from(at[0]))
+            .collect();
+        assert!(!of.is_empty(), "{stage}");
+        of.iter().sum::<f64>() / of.len() as f64
+    };
+    let stages: Vec<&str> = circuit
+        .stages
+        .iter()
+        .map(|stage| stage.id.as_str())
+        .collect();
+    let (first, last) = (stages[0], stages[stages.len() - 1]);
+    assert!(middle(first) < middle(last), "{first} {last}");
+
+    // The same again gives the same, and changes nothing.
+    let (again, changes) = board
+        .changed_by(&ops(json!([{ "op": "place_all" }])), &circuit, &catalogue)
+        .unwrap();
+    assert_eq!((again, changes), (board.clone(), Vec::new()));
+
+    // Kept, with its picture, to look at.
+    let file = fixtures().join("boards/placed/overdrive-125B.json");
+    let sheet = Sheet {
+        seen: Seen::default(),
+        palette: daudio_core::scene::PAPER,
+        title: None,
+    };
+    let made = picture(&board, &circuit, &catalogue, &sheet);
+    if std::env::var_os("DAUDIO_UPDATE_BOARDS").is_some() {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, board.to_json()).unwrap();
+        fs::write(file.with_extension("svg"), &made.svg).unwrap();
+    }
+    assert_eq!(
+        board.to_json(),
+        fs::read_to_string(&file).unwrap_or_default(),
+        "the placed board is not the one kept; store it again with DAUDIO_UPDATE_BOARDS=1 and \
+         look at its picture"
+    );
+    assert_eq!(
+        made.svg,
+        fs::read_to_string(file.with_extension("svg")).unwrap()
+    );
+}
+
+#[test]
+fn things_are_placed_turned_moved_and_locked_one_at_a_time() {
+    let circuit = divider();
+    let catalogue = catalogue();
+    let (board, _) = Board::started(&circuit, &catalogue).unwrap();
+    let change = |board: &Board, value: Value| board.changed_by(&ops(value), &circuit, &catalogue);
+    let refused = |board: &Board, value: Value| change(board, value).unwrap_err().to_string();
+    let at = |board: &Board, reference: &str| {
+        board
+            .parts
+            .iter()
+            .find(|placed| placed.reference.as_deref() == Some(reference))
+            .map(|placed| (placed.at, placed.side.clone(), placed.rot, placed.locked))
+            .unwrap()
+    };
+
+    let (board, changes) = change(
+        &board,
+        json!([
+            { "op": "outline", "points": [[0, 0], [40000, 0], [40000, 30000], [0, 30000]] },
+            { "op": "place", "ref": "R1", "at": [10000, 10000] },
+            { "op": "place", "ref": "R2", "at": [10000, 20000], "side": "back", "rot": 90 },
+            { "op": "place", "port": "in", "at": [20000, 5000] },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes[1..],
+        [
+            "R1 is at 10, 10 mm",
+            "R2 is at 10, 20 mm on the back, turned 90°",
+            "port in is at 20, 5 mm",
+        ]
+    );
+    assert_eq!(
+        at(&board, "R2"),
+        (Some([10_000, 20_000]), "back".to_owned(), 90, false)
+    );
+    // Said again, nothing changes.
+    let (same, changes) = change(
+        &board,
+        json!([{ "op": "place", "ref": "R1", "at": [10000, 10000] }]),
+    )
+    .unwrap();
+    assert_eq!((same, changes), (board.clone(), Vec::new()));
+
+    let (board, changes) = change(
+        &board,
+        json!([
+            { "op": "turn", "ref": "R1", "rot": 270 },
+            { "op": "flip", "ref": "R2" },
+            { "op": "move", "things": ["R1", "port:in"], "by": [2540, -1270] },
+            { "op": "align", "things": ["R1", "R2"], "along": "column" },
+            { "op": "lock", "things": ["R1", "R2"] },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        [
+            "R1 is turned to 270°",
+            "R2 is on the front",
+            "2 things are moved by 2.54, -1.27 mm",
+            "2 things are in one column, at x 12.54 mm",
+            "R1, R2 stay where they are",
+        ]
+    );
+    assert_eq!(
+        at(&board, "R1"),
+        (Some([12_540, 8_730]), "front".to_owned(), 270, true)
+    );
+    assert_eq!(at(&board, "R2").0, Some([12_540, 20_000]));
+    let (rowed, changes) = change(
+        &board,
+        json!([{ "op": "align", "things": ["R1", "R2"], "along": "row", "at": 15000 }]),
+    )
+    .unwrap();
+    assert_eq!(changes, ["2 things are in one row, at y 15 mm"]);
+    assert_eq!(at(&rowed, "R1").0, Some([12_540, 15_000]));
+    // In one row at one place, they take the same room, and that is left
+    // to do, not refused.
+    let left = rowed.left(&circuit, &catalogue);
+    assert_eq!(kinds(&left, "overlap"), ["R1 and R2 take the same room"]);
+
+    // Placing everything leaves what is locked where it is, and puts
+    // nothing in its way.
+    let (board, _) = change(
+        &board,
+        json!([{ "op": "place", "ref": "R2", "at": [25000, 20000] }]),
+    )
+    .unwrap();
+    let (placed, changes) = change(&board, json!([{ "op": "place_all" }])).unwrap();
+    assert_eq!(at(&placed, "R1"), at(&board, "R1"));
+    assert_eq!(at(&placed, "R2"), at(&board, "R2"));
+    assert_eq!(
+        changes,
+        [
+            "3 pads are for wires at the edges: inputs at the left, outputs at the right, \
+             supplies and grounds along the bottom",
+            "2 locked things stay where each was",
+        ]
+    );
+    let left = placed.left(&circuit, &catalogue);
+    for what in ["place", "overlap", "keepout"] {
+        assert_eq!(kinds(&left, what), Vec::<String>::new(), "{what}");
+    }
+    let (freed, changes) = change(
+        &placed,
+        json!([
+            { "op": "lock", "things": ["R1"], "locked": false },
+            { "op": "unplace", "things": ["R1", "port:out"] },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        ["R1 can be placed again", "R1, port out have no place"]
+    );
+    assert_eq!(at(&freed, "R1"), (None, "front".to_owned(), 270, false));
+
+    // A keep-out: nothing is placed in it, and what is in it is said.
+    let (kept, changes) = change(
+        &freed,
+        json!([
+            { "op": "keepout", "name": "heatsink", "area": [20000, 10000, 2000, 2000],
+              "why": "the heatsink" },
+            { "op": "lock", "things": ["R2"], "locked": false },
+            { "op": "place_all" },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes[0],
+        "nothing is to be placed in heatsink: 18 by 8 mm at 2, 2 mm (the heatsink)"
+    );
+    assert_eq!(kept.keepouts[0].area, [2_000, 2_000, 20_000, 10_000]);
+    let left = kept.left(&circuit, &catalogue);
+    for what in ["place", "overlap", "keepout"] {
+        assert_eq!(kinds(&left, what), Vec::<String>::new(), "{what}");
+    }
+    let (inside, _) = change(
+        &kept,
+        json!([{ "op": "place", "ref": "R1", "at": [10000, 6000] }]),
+    )
+    .unwrap();
+    assert_eq!(
+        kinds(&inside.left(&circuit, &catalogue), "keepout"),
+        ["R1 is in heatsink, where nothing is to be placed (the heatsink)"]
+    );
+    let (gone, changes) = change(&kept, json!([{ "op": "keepout", "name": "heatsink" }])).unwrap();
+    assert_eq!(changes, ["the keep-out heatsink is gone"]);
+    assert!(gone.keepouts.is_empty());
+    // Over the edge.
+    let (over, _) = change(
+        &kept,
+        json!([{ "op": "place", "ref": "R1", "at": [36000, 20000] }]),
+    )
+    .unwrap();
+    assert_eq!(
+        kinds(&over.left(&circuit, &catalogue), "place"),
+        ["R1 reaches over the board's edge"]
+    );
+
+    // A board too small for its parts: what does not fit is said, and has
+    // no place.
+    let (small, changes) = change(
+        &freed,
+        json!([
+            { "op": "lock", "things": ["R2"], "locked": false },
+            { "op": "outline", "points": [[0, 0], [16000, 0], [16000, 8000], [0, 8000]] },
+            { "op": "place_all" },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes.last().unwrap(),
+        "2 parts did not fit and have no place: R1, R2; the board is too small, or too much of it \
+         is kept free"
+    );
+    assert_eq!(at(&small, "R2").0, None);
+    assert_eq!(
+        kinds(&small.left(&circuit, &catalogue), "place"),
+        [
+            "R1 (AXIAL-10.16) has no place yet",
+            "R2 (AXIAL-10.16) has no place yet"
+        ]
+    );
+    // With no outline yet, everything is set out all the same.
+    let (bare, _) = Board::started(&circuit, &catalogue).unwrap();
+    let (bare, changes) = change(&bare, json!([{ "op": "place_all" }])).unwrap();
+    assert!(bare.parts.iter().all(|placed| placed.at.is_some()));
+    assert_eq!(
+        changes.last().unwrap(),
+        "the board has no outline yet: everything is set out in 40 by 30 mm from the corner"
+    );
+
+    // An enclosure gives the outline; none takes only the name away.
+    let (boxed, changes) = change(&bare, json!([{ "op": "enclosure", "name": "1590b" }])).unwrap();
+    assert_eq!(
+        changes,
+        ["the board is for the 1590B: 54 by 50 mm, its controls on the back, 2 across"]
+    );
+    assert_eq!(boxed.enclosure.as_deref(), Some("1590B"));
+    let (unboxed, changes) = change(&boxed, json!([{ "op": "enclosure" }])).unwrap();
+    assert_eq!(
+        changes,
+        ["the board is for no enclosure (it was for the 1590B)"]
+    );
+    assert_eq!(unboxed.outline, boxed.outline);
+
+    // What cannot be carried out.
+    for (value, wanted) in [
+        (
+            json!([{ "op": "place", "ref": "R9", "at": [0, 0] }]),
+            "R9 is not on the board",
+        ),
+        (
+            json!([{ "op": "place", "ref": "R1", "at": [0, 0], "side": "top" }]),
+            "a side is front or back, not `top`",
+        ),
+        (
+            json!([{ "op": "place", "ref": "R1", "at": [0, 0], "rot": 360 }]),
+            "a turn is from 0 to 359 degrees",
+        ),
+        (
+            json!([{ "op": "turn", "ref": "R1", "rot": 400 }]),
+            "a turn is from 0 to 359 degrees",
+        ),
+        (
+            json!([{ "op": "flip", "port": "aux" }]),
+            "port aux is not on the board",
+        ),
+        (
+            json!([{ "op": "move", "things": [], "by": [0, 0] }]),
+            "say which things: R1, port:in, pad:gnd",
+        ),
+        (
+            json!([{ "op": "move", "things": ["R1"], "by": [1000, 0] }]),
+            "R1 has no place to move from",
+        ),
+        (
+            json!([{ "op": "align", "things": ["R2", "R1"], "along": "row" }]),
+            "R1 has no place yet",
+        ),
+        (
+            json!([{ "op": "align", "things": ["R2"], "along": "slant" }]),
+            "things are put in a row or a column, not `slant`",
+        ),
+        (
+            json!([{ "op": "lock", "things": ["pad:shield"] }]),
+            "pad shield is not on the board",
+        ),
+        (
+            json!([{ "op": "enclosure", "name": "1590Z" }]),
+            "there is no enclosure `1590Z`: `daudio board enclosures` lists them",
+        ),
+        (
+            json!([{ "op": "keepout", "name": "tube" }]),
+            "there is no keep-out `tube`",
+        ),
+        (
+            json!([{ "op": "keepout", "name": "a b", "area": [0, 0, 10, 10] }]),
+            "`a b` is not a name for a keep-out",
+        ),
+        (
+            json!([{ "op": "keepout", "name": "flat", "area": [0, 0, 10, 0] }]),
+            "an area is left, top, right, bottom, with room between them",
+        ),
+    ] {
+        let said = refused(&freed, value.clone());
+        assert!(said.ends_with(wanted), "{value}: {said}");
+    }
 }

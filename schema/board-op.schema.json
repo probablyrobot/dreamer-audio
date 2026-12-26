@@ -85,6 +85,116 @@
       "required": ["op", "name"],
       "additionalProperties": false,
       "properties": { "op": { "const": "unimport" }, "name": { "type": "string" } }
+    },
+    {
+      "description": "Put a part, a port or a pad at a place: where its footprint's middle is. With `side` and `rot`, on that side and turned so.",
+      "type": "object",
+      "required": ["op", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "place" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "pad": { "type": "string" },
+        "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+        "side": { "enum": ["front", "back"] },
+        "rot": { "type": "integer", "minimum": 0, "maximum": 359 }
+      }
+    },
+    {
+      "description": "Turn something to so many degrees, counter-clockwise seen from its side.",
+      "type": "object",
+      "required": ["op", "rot"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "turn" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "pad": { "type": "string" },
+        "rot": { "type": "integer", "minimum": 0, "maximum": 359 }
+      }
+    },
+    {
+      "description": "Put something on the other side of the board, where it is.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "flip" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "pad": { "type": "string" }
+      }
+    },
+    {
+      "description": "Move things together, by so much across and down.",
+      "type": "object",
+      "required": ["op", "things", "by"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "move" },
+        "things": { "description": "What, each as a command names it: R1, port:in, pad:gnd.", "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "by": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 }
+      }
+    },
+    {
+      "description": "Put things in one row (the same y) or one column (the same x): the first's, or the one said in `at`.",
+      "type": "object",
+      "required": ["op", "things", "along"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "align" },
+        "things": { "description": "What, each as a command names it: R1, port:in, pad:gnd.", "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "along": { "enum": ["row", "column"] },
+        "at": { "type": "integer" }
+      }
+    },
+    {
+      "description": "Keep things where they are when everything is placed; with `locked` false, let them go.",
+      "type": "object",
+      "required": ["op", "things"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "lock" },
+        "things": { "description": "What, each as a command names it: R1, port:in, pad:gnd.", "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "locked": { "type": "boolean" }
+      }
+    },
+    {
+      "description": "Take things' places away.",
+      "type": "object",
+      "required": ["op", "things"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "unplace" },
+        "things": { "description": "What, each as a command names it: R1, port:in, pad:gnd.", "type": "array", "items": { "type": "string" }, "minItems": 1 }
+      }
+    },
+    {
+      "description": "Place everything that is not locked: controls and lamps on the back where they come through the enclosure's face, pads for wires at the edges, the rest on the front in columns in the order of the stages.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "place_all" } }
+    },
+    {
+      "description": "The enclosure the board is for, which gives it its outline; without a name, none.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "enclosure" }, "name": { "type": "string" } }
+    },
+    {
+      "description": "An area nothing is to be placed in: left, top, right, bottom. Without an area, the keep-out of that name is taken away.",
+      "type": "object",
+      "required": ["op", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "keepout" },
+        "name": { "type": "string" },
+        "area": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
+        "why": { "type": "string" }
+      }
     }
   ]
 }

@@ -637,6 +637,54 @@ impl Board {
                         said(at[1])
                     ),
                 ));
+            } else if let Some(room) = known
+                .footprint
+                .and_then(|footprint| super::Room::of(known.placed, footprint))
+            {
+                if !self.holds(room.yard) {
+                    left.push(Left::new(
+                        "place",
+                        name,
+                        format!("{name} reaches over the board's edge"),
+                    ));
+                }
+                for keepout in &self.keepouts {
+                    if super::room::overlap(keepout.area, room.yard) {
+                        left.push(Left::new(
+                            "keepout",
+                            name,
+                            format!(
+                                "{name} is in {}, where nothing is to be placed{}",
+                                keepout.name,
+                                if keepout.why.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" ({})", keepout.why)
+                                }
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        // Things in each other's way.
+        let rooms = self.rooms();
+        for (index, room) in rooms.iter().enumerate() {
+            for other in &rooms[index + 1..] {
+                if room.clashes(other, 0) {
+                    left.push(Left::new(
+                        "overlap",
+                        &room.name,
+                        if room.side == other.side {
+                            format!("{} and {} take the same room", room.name, other.name)
+                        } else {
+                            format!(
+                                "{} and {} are on opposite sides, and a pad of one comes through                                  into the other",
+                                room.name, other.name
+                            )
+                        },
+                    ));
+                }
             }
         }
         // The connections between what has a place.

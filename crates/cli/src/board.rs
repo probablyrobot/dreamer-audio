@@ -38,7 +38,12 @@ pub(crate) const ABOUT: &str = "A project's board (board.json) holds only what i
     gets a small footprint until you say otherwise. Which pad a pin is on comes from the kind, \
     the package and the part's `pinout` (EBC, or written out: p=1 g=2 k=3); with no part the \
     commonest order is taken. Lengths are given in millimetres and kept in whole micrometres; \
-    X is to the right and Y downwards, seen from the front.";
+    X is to the right and Y downwards, seen from the front. A place is where a footprint's \
+    middle is. `place_all` sets out everything that is not locked: controls and lamps on the \
+    back, where they come through the face of the board's enclosure, pads for wires at the \
+    edges, the rest on the front in columns in the order of the stages; it leaves keep-outs \
+    free. Things in each other's way, in a keep-out or over the edge are not refused but said \
+    in what is left.";
 
 #[derive(Args)]
 pub struct Target {
@@ -123,6 +128,78 @@ pub enum BoardCommand {
     },
     /// Take one of the board's own footprints away, if nothing uses it.
     Unimport { name: String },
+    /// Put something at a place, in millimetres: `place R1 12.7,9`. The
+    /// place is where its footprint's middle is.
+    Place {
+        /// A part (R1), `port:NAME` or `pad:NAME`.
+        what: String,
+        #[arg(value_name = "X,Y", allow_hyphen_values = true)]
+        at: String,
+        /// front or back [default: where it is]
+        #[arg(long)]
+        side: Option<String>,
+        /// Degrees, counter-clockwise seen from its side [default: as it is]
+        #[arg(long)]
+        rot: Option<u16>,
+    },
+    /// Turn something to so many degrees: `turn R1 90`.
+    Turn { what: String, rot: u16 },
+    /// Put something on the other side of the board, where it is.
+    Flip { what: String },
+    /// Move things together: `move 2.54,0 R1 R2 port:in`.
+    Move {
+        #[arg(value_name = "DX,DY", allow_hyphen_values = true)]
+        by: String,
+        #[arg(required = true)]
+        things: Vec<String>,
+    },
+    /// Put things in one row or one column: `align row R1 R2 R3`. They
+    /// go where the first is, unless --at says where.
+    Align {
+        /// row (the same height) or column
+        along: String,
+        #[arg(required = true)]
+        things: Vec<String>,
+        /// The row's Y or the column's X, in millimetres.
+        #[arg(long, value_name = "MM", allow_hyphen_values = true)]
+        at: Option<String>,
+    },
+    /// Keep things where they are when everything is placed.
+    Lock {
+        #[arg(required = true)]
+        things: Vec<String>,
+    },
+    /// Let locked things be placed again.
+    Unlock {
+        #[arg(required = true)]
+        things: Vec<String>,
+    },
+    /// Take things' places away.
+    Unplace {
+        #[arg(required = true)]
+        things: Vec<String>,
+    },
+    /// Place everything that is not locked: controls and lamps on the
+    /// back where they come through the enclosure's face, pads for wires
+    /// at the edges, the rest on the front in columns in the order of the
+    /// stages. A start to work from.
+    PlaceAll,
+    /// The enclosure the board is for, which gives it its outline:
+    /// `enclosure 125B`. `enclosure none` for no enclosure.
+    Enclosure { name: String },
+    /// The enclosures there are templates for.
+    Enclosures,
+    /// An area nothing is to be placed in, by two opposite corners in
+    /// millimetres: `keepout heatsink 20,2 38,9 --why "the heatsink"`.
+    /// With no corners, take the keep-out of that name away.
+    Keepout {
+        name: String,
+        #[arg(value_name = "X,Y")]
+        corners: Vec<String>,
+        /// What it is kept free for.
+        #[arg(long)]
+        why: Option<String>,
+    },
     /// Write a picture of the board, as the pane draws it. With no file
     /// it prints the SVG.
     Render {
@@ -232,6 +309,31 @@ fn size(text: &str) -> Result<Point, Failure> {
         return Err(format!("`{text}` is not a size: both sides are more than nothing").into());
     }
     Ok([width, height])
+}
+
+/// `12.7,9` as across and down.
+fn point(text: &str) -> Result<Point, Failure> {
+    let Some((x, y)) = text.split_once(',') else {
+        return Err(
+            format!("`{text}` is not a place: across and down in millimetres, 12.7,9").into(),
+        );
+    };
+    Ok([length(x)?, length(y)?])
+}
+
+/// The enclosures there are, a line each.
+pub(crate) fn enclosures_text() -> String {
+    let mut text = String::new();
+    for known in board::enclosures() {
+        text.push_str(&known.line());
+        text.push('\n');
+    }
+    text.push_str(
+        "The board is held by its controls, which are on its back and come through the box's \
+         face. Sizes are the usual ones of these boxes; hold yours against them before \
+         drilling.\n",
+    );
+    text
 }
 
 /// The corners of an outline as the command gives them.
@@ -512,6 +614,66 @@ pub async fn run(
             footprint: imported(&file, name.as_deref(), &source, &licence)?,
         },
         BoardCommand::Unimport { name } => BoardOp::Unimport { name },
+        BoardCommand::Place {
+            what,
+            at,
+            side,
+            rot,
+        } => BoardOp::Place {
+            what: What::parse(&what),
+            at: point(&at)?,
+            side,
+            rot,
+        },
+        BoardCommand::Turn { what, rot } => BoardOp::Turn {
+            what: What::parse(&what),
+            rot,
+        },
+        BoardCommand::Flip { what } => BoardOp::Flip {
+            what: What::parse(&what),
+        },
+        BoardCommand::Move { by, things } => BoardOp::Move {
+            things,
+            by: point(&by)?,
+        },
+        BoardCommand::Align { along, things, at } => BoardOp::Align {
+            things,
+            along,
+            at: at.as_deref().map(length).transpose()?,
+        },
+        BoardCommand::Lock { things } => BoardOp::Lock {
+            things,
+            locked: None,
+        },
+        BoardCommand::Unlock { things } => BoardOp::Lock {
+            things,
+            locked: Some(false),
+        },
+        BoardCommand::Unplace { things } => BoardOp::Unplace { things },
+        BoardCommand::PlaceAll => BoardOp::PlaceAll {},
+        BoardCommand::Enclosure { name } => BoardOp::Enclosure {
+            name: (!name.eq_ignore_ascii_case("none")).then_some(name),
+        },
+        BoardCommand::Enclosures => {
+            if target.json {
+                println!("{:#}", json!({ "enclosures": board::enclosures() }));
+            } else {
+                print!("{}", enclosures_text());
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BoardCommand::Keepout { name, corners, why } => BoardOp::Keepout {
+            name,
+            area: match corners.as_slice() {
+                [] => None,
+                [a, b] => {
+                    let (a, b) = (point(a)?, point(b)?);
+                    Some([a[0], a[1], b[0], b[1]])
+                }
+                _ => return Err("an area is two opposite corners: 20,2 38,9".into()),
+            },
+            why,
+        },
         BoardCommand::Render {
             svg,
             png,

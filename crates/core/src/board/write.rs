@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-use super::{Board, Hole, Key, Placed, Point, Text, Track, Via, Zone};
+use super::{Board, Hole, Keepout, Key, Placed, Point, Text, Track, Via, Zone};
 use crate::circuit::natural_order;
 
 fn quoted(text: &str) -> String {
@@ -84,6 +84,15 @@ fn zone(zone: &Zone) -> String {
     ])
 }
 
+fn keepout(keepout: &Keepout) -> String {
+    let [l, t, r, b] = keepout.area;
+    line(vec![
+        Some(("name", quoted(&keepout.name))),
+        Some(("area", format!("[{l}, {t}, {r}, {b}]"))),
+        (!keepout.why.is_empty()).then(|| ("why", quoted(&keepout.why))),
+    ])
+}
+
 fn hole(hole: &Hole) -> String {
     line(vec![
         Some(("at", point(hole.at))),
@@ -139,6 +148,8 @@ impl Board {
     pub fn order(&mut self) {
         self.footprints
             .sort_by(|a, b| natural_order(&a.name, &b.name));
+        self.keepouts
+            .sort_by(|a, b| natural_order(&a.name, &b.name));
         self.parts.sort_by(order);
         self.tracks.sort_by(|a, b| {
             natural_order(&a.net, &b.net)
@@ -181,6 +192,16 @@ impl Board {
         out.push_str(&format!("  \"format\": {},\n", self.format));
         out.push_str(&format!("  \"layers\": {},\n", self.layers));
         out.push_str(&format!("  \"outline\": {},\n", points(&self.outline)));
+        if let Some(enclosure) = &self.enclosure {
+            out.push_str(&format!("  \"enclosure\": {},\n", quoted(enclosure)));
+        }
+        if !ordered.keepouts.is_empty() {
+            out.push_str(&section(
+                "keepouts",
+                ordered.keepouts.iter().map(keepout).collect(),
+                false,
+            ));
+        }
         out.push_str(&section(
             "footprints",
             footprints

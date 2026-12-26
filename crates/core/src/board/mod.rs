@@ -11,10 +11,13 @@
 //! from the front of the board.
 
 mod check;
+mod enclosure;
 mod footprint;
 mod kicad;
 mod left;
 mod op;
+mod place;
+mod room;
 pub mod scene;
 mod summary;
 mod write;
@@ -24,6 +27,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub use crate::circuit::Problem;
+pub use enclosure::{Enclosure, controls_across, enclosure_named, enclosures};
 pub use footprint::{
     Footprint, PAD_SHAPES, Pad, PinPads, Section, Wanted, mm, name_problem, of_package, pads_of,
     said, shipped, shipped_named, usual,
@@ -31,6 +35,7 @@ pub use footprint::{
 pub use kicad::from_kicad;
 pub use left::{Airwire, Device, Left, PadAt, devices};
 pub use op::{BoardOp, OP_NAMES, OpError, What};
+pub use room::Room;
 pub use summary::left_text;
 
 /// The name of a project's board file.
@@ -67,6 +72,12 @@ pub struct Board {
     /// none.
     #[serde(default)]
     pub outline: Vec<Point>,
+    /// The enclosure it is made for, by its template's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enclosure: Option<String>,
+    /// Areas nothing is to be placed in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keepouts: Vec<Keepout>,
     /// Footprints of its own, beside the ones that come with the app.
     #[serde(default)]
     pub footprints: Vec<Footprint>,
@@ -87,6 +98,19 @@ pub struct Board {
 
 fn two() -> u8 {
     2
+}
+
+/// An area of the board that is kept free: under a heatsink, about a
+/// tube, where a transformer stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Keepout {
+    pub name: String,
+    /// Left, top, right, bottom.
+    pub area: [i32; 4],
+    /// What it is kept free for.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
 }
 
 /// One thing on the board with a footprint. It is exactly one of: a part
@@ -259,6 +283,8 @@ impl Board {
             format: FORMAT,
             layers: 2,
             outline: Vec::new(),
+            enclosure: None,
+            keepouts: Vec::new(),
             footprints: Vec::new(),
             parts: Vec::new(),
             tracks: Vec::new(),

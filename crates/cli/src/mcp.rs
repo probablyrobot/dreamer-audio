@@ -555,6 +555,13 @@ fn board_tools(project: &Value) -> Value {
             },
         },
         {
+            "name": "board_enclosures",
+            "description": "The enclosures there are templates for, with the size of each box \
+                and of the board that fits it. The `enclosure` operation of board_edit gives a \
+                board one, and its outline with it.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        },
+        {
             "name": "board_picture",
             "description": "Look at the board: a picture of it as the pane draws it, made \
                 without a window. Copper is coloured by layer, pads are gold, thin lines are \
@@ -1579,6 +1586,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let (project, made) = board::edit(projects, project.as_ref(), &ops).await?;
                 board::edited_text(&project, &made)
             }
+            "board_enclosures" => board::enclosures_text(),
             "board_footprints" => {
                 let project = project_of(arguments)?;
                 let own = match board::shown(projects, project.as_ref()).await {
