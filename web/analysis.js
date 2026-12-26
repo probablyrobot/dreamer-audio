@@ -646,20 +646,28 @@ function layout(views) {
     views.some((entry) => entry.view === view),
   );
   tabs.hidden = stacked || views.length < 2;
-  tabs.replaceChildren(
-    ...views.map(({ view }) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = TITLES[view];
-      button.dataset.tab = view;
-      button.setAttribute("aria-pressed", String(view === active));
-      button.addEventListener("click", () => {
-        chosen = view;
-        draw();
-      });
-      return button;
-    }),
-  );
+  // The same tabs are kept, and only which is down is said again: a
+  // draw comes whenever a run ends or the pane is resized, and a tab
+  // made anew between a press and its release would lose the click.
+  const had = [...tabs.children].map((button) => button.dataset.tab);
+  if (had.join() !== views.map(({ view }) => view).join()) {
+    tabs.replaceChildren(
+      ...views.map(({ view }) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = TITLES[view];
+        button.dataset.tab = view;
+        button.addEventListener("click", () => {
+          chosen = view;
+          draw();
+        });
+        return button;
+      }),
+    );
+  }
+  for (const button of tabs.children) {
+    button.setAttribute("aria-pressed", String(button.dataset.tab === active));
+  }
   for (const view of Object.keys(NEEDS)) {
     const shown = views.some((entry) => entry.view === view) && (stacked || view === active);
     section(view).hidden = !shown;
