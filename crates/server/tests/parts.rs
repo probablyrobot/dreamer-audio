@@ -4,10 +4,10 @@
 
 use std::fs;
 
-use daudio_core::parts::{Change, Condition, Part, Query, seed};
+use daudio_core::parts::{Change, Condition, Part, Query, seed, seed_gain};
 use daudio_server::db::Database;
 use daudio_server::git::Git;
-use daudio_server::parts::{PartError, add, all, all_of, edit, find, remove, search};
+use daudio_server::parts::{PartError, add, all, all_of, edit, find, remove, search, take_seed};
 use daudio_server::projects::{Initialized, Repository};
 use tempfile::TempDir;
 
@@ -368,4 +368,62 @@ fn a_database_from_before_there_were_parts_is_given_the_seed() {
     let database = Database::open(&repository.database()).unwrap();
     assert_eq!(database.schema_version().unwrap(), Database::SCHEMA);
     assert_eq!(all(&database).unwrap(), seed());
+}
+
+#[test]
+fn a_catalogue_from_before_takes_what_the_seed_gained_and_keeps_what_was_changed() {
+    let directory = TempDir::new().unwrap();
+    let repository = repository(&directory);
+    let mut database = Database::open(&repository.database()).unwrap();
+    // A new catalogue has all the seed has.
+    assert_eq!(seed_gain(&all(&database).unwrap()), []);
+    assert_eq!(take_seed(&mut database).unwrap(), []);
+
+    // As it was before the heatsinks and the thermal figures came into
+    // the seed, and with a rating its owner corrected.
+    remove(&mut database, &repository, "HS-10").unwrap();
+    remove(&mut database, &repository, "HS-5").unwrap();
+    edit(
+        &mut database,
+        "MJL3281A",
+        &Change {
+            unset: vec!["tj_max".to_owned()],
+            set: [("power".to_owned(), "180".to_owned())].into(),
+            notes: Some("derated by hand".to_owned()),
+            ..Change::default()
+        },
+    )
+    .unwrap();
+    let before = all(&database).unwrap();
+
+    // Asking says what there is to gain and changes nothing.
+    let gain = seed_gain(&before);
+    let said: Vec<String> = gain.iter().map(daudio_core::parts::Gain::said).collect();
+    assert_eq!(
+        said,
+        [
+            "HS-10: a new record, heatsink",
+            "HS-5: a new record, heatsink",
+            "MJL3281A: tj_max=150"
+        ]
+    );
+    assert_eq!(all(&database).unwrap(), before);
+
+    // Taking it adds the records and the parameter, and leaves what was
+    // changed as it is.
+    assert_eq!(take_seed(&mut database).unwrap(), gain);
+    let after = all(&database).unwrap();
+    let whole = seed();
+    for id in ["HS-10", "HS-5"] {
+        assert_eq!(find(&after, id).unwrap(), find(&whole, id).unwrap());
+    }
+    let output = find(&after, "MJL3281A").unwrap();
+    assert_eq!(output.params["tj_max"], "150");
+    assert_eq!(output.params["power"], "180");
+    assert_eq!(output.notes, "derated by hand");
+    assert_eq!(after.len(), whole.len());
+    // And then there is nothing more, and nothing is written.
+    let bytes = fs::read(repository.database()).unwrap();
+    assert_eq!(take_seed(&mut database).unwrap(), []);
+    assert_eq!(fs::read(repository.database()).unwrap(), bytes);
 }

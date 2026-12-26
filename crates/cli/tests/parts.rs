@@ -571,3 +571,67 @@ fn the_tools_do_what_the_commands_do() {
         );
     });
 }
+
+#[test]
+fn a_catalogue_is_told_what_the_seed_gained_and_given_it_only_when_asked() {
+    let home = Home::with("booster");
+    home.with_backend(|| {
+        assert_eq!(
+            home.run(&["parts", "seed"]).unwrap(),
+            "the catalogue has everything the seed of this build has"
+        );
+        // As a catalogue from before the heatsinks was, with a figure
+        // its owner changed.
+        home.run(&["parts", "remove", "HS-10"]).unwrap();
+        home.run(&[
+            "parts",
+            "edit",
+            "MJL3281A",
+            "--unset",
+            "tj_max",
+            "--param",
+            "power=180",
+        ])
+        .unwrap();
+        let said = home.run(&["parts", "seed"]).unwrap();
+        assert_eq!(
+            said,
+            "the seed has 1 record and 1 record with parameters it lacked that the catalogue \
+             has not\n  HS-10: a new record, heatsink\n  MJL3281A: tj_max=150\nnothing was \
+             changed; `daudio parts seed --add` gives them to the catalogue, and changes no \
+             value that is there"
+        );
+        // Saying changed nothing, and the doctor says there is something.
+        assert!(home.run(&["parts", "show", "HS-10"]).is_err());
+        let doctor = home.command().arg("doctor").output().unwrap();
+        let doctor = String::from_utf8_lossy(&doctor.stdout).into_owned();
+        assert!(
+            doctor.contains("the seed of this build has more for 2 of them or beside them"),
+            "{doctor}"
+        );
+        // The tool says the same.
+        let told = home.tools(&[("parts_seed", json!({}))]);
+        assert_eq!(both(&told[0]).unwrap().trim_end(), said);
+
+        assert_eq!(
+            home.run(&["parts", "seed", "--add"]).unwrap(),
+            "added 1 record and 1 record with parameters it lacked\n  HS-10: a new record, \
+             heatsink\n  MJL3281A: tj_max=150"
+        );
+        let shown = home.run(&["parts", "show", "MJL3281A"]).unwrap();
+        assert!(
+            shown.contains("  tj_max: 150\n") && shown.contains("  power: 180\n"),
+            "{shown}"
+        );
+        assert!(home.run(&["parts", "show", "HS-10"]).is_ok());
+        assert_eq!(
+            home.run(&["parts", "seed", "--add"]).unwrap(),
+            "the catalogue has everything the seed of this build has"
+        );
+    });
+    // Without a backend it is said, and nothing is given.
+    assert_eq!(
+        home.run(&["parts", "seed"]).unwrap(),
+        "the catalogue has everything the seed of this build has"
+    );
+}

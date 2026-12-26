@@ -141,6 +141,14 @@ pub enum PartsCommand {
     /// Take a part out of the catalogue. Its record goes to the projects
     /// repository's trash. Needs the backend.
     Remove { id: String },
+    /// Say what the seed of this build has that the catalogue has not:
+    /// records added to the seed since the catalogue was made, and
+    /// parameters its records lack. With `--add`, give them to it: no
+    /// value that is there is changed. Needs the backend to add.
+    Seed {
+        #[arg(long)]
+        add: bool,
+    },
 }
 
 /// `name=value`, apart.
@@ -208,6 +216,63 @@ pub(crate) async fn add(projects: &Path, part: &Part) -> Result<Part, Failure> {
         }
         Backend::None(_) => Err(NEEDS_BACKEND.into()),
     }
+}
+
+/// What the seed has that the catalogue has not, and with `add` given
+/// to it; with what to print.
+pub(crate) async fn seeded(
+    projects: &Path,
+    add: bool,
+) -> Result<(Vec<daudio_core::parts::Gain>, String), Failure> {
+    let gained: Vec<daudio_core::parts::Gain> = if add {
+        match backend(projects).await? {
+            Backend::Running(info) => {
+                let answer = client::post(&info, "/api/parts/seed", &json!({}))
+                    .await
+                    .map_err(without_status)?;
+                serde_json::from_value(answer["gained"].clone())?
+            }
+            Backend::None(_) => return Err(NEEDS_BACKEND.into()),
+        }
+    } else {
+        daudio_core::parts::seed_gain(&all(projects)?)
+    };
+    let mut text = String::new();
+    if gained.is_empty() {
+        text.push_str("the catalogue has everything the seed of this build has\n");
+        return Ok((gained, text));
+    }
+    let records = gained.iter().filter(|one| one.record.is_some()).count();
+    let more = gained.len() - records;
+    text.push_str(&format!(
+        "{} {} and {} with parameters it lacked{}\n",
+        if add { "added" } else { "the seed has" },
+        if records == 1 {
+            "1 record".to_owned()
+        } else {
+            format!("{records} records")
+        },
+        if more == 1 {
+            "1 record".to_owned()
+        } else {
+            format!("{more} records")
+        },
+        if add {
+            ""
+        } else {
+            " that the catalogue has not"
+        },
+    ));
+    for one in &gained {
+        text.push_str(&format!("  {}\n", one.said()));
+    }
+    if !add {
+        text.push_str(
+            "nothing was changed; `daudio parts seed --add` gives them to the catalogue, and \
+             changes no value that is there\n",
+        );
+    }
+    Ok((gained, text))
 }
 
 /// The part after the change, and whether anything was different.
@@ -387,6 +452,14 @@ pub async fn run(
                 println!("{:#}", json!({ "part": part, "changed": changed }));
             } else {
                 print!("{}", edited_text(&part, changed));
+            }
+        }
+        PartsCommand::Seed { add } => {
+            let (gained, text) = seeded(&projects, add).await?;
+            if as_json {
+                println!("{:#}", json!({ "gained": gained, "added": add }));
+            } else {
+                print!("{text}");
             }
         }
         PartsCommand::Remove { id } => {

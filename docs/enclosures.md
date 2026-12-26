@@ -90,11 +90,16 @@ The `finish` is `bare`, `painted`, `powder`, `anodised` or `varnished`. All but 
 | the board laid out for one standard box and the enclosure another | left |
 | a thing too near a panel's edge: what is behind the panel would be in the wall | wrong |
 | two things in each other's way, on one panel or round a corner behind two | wrong |
+| two things on one panel whose outlines are nearer than 1 mm | wrong |
+| a thing's name that has no clear place beside it: under it, above it, right or left of it, on the panel and under no other thing or name | wrong |
+| a word of a legend that lies over a hole | wrong |
 | a thing in the board's way, unless it is soldered to the board | wrong |
 | the board not inside the walls with 1 mm to spare, or its parts reaching below the floor | wrong |
 | a box that does not conduct round a circuit with an input: it screens nothing | wrong |
 | a metal box that nothing joins to ground (no jack, no earth stud) | left |
 | fed from the mains with no inlet, no fuse holder, or, in metal, no earth stud | left |
+
+A thing's name is written in one place for every drawing (`Enclosure::labels`): the view, the drilling template and a picture all ask there, so a name is never under another thing in one and clear in another. `place_all` puts a pedal's lamp a row's pitch under its controls, clear of their outlines and of their names.
 
 Each thing is taken as a block: as wide as its kind is behind the panel and as deep as it reaches in. The board is a block too: its outline's rectangle, `under` the top's inside (11 mm unless said, where board-mounted potentiometers hang it) and `tall` (12 mm unless said) with its parts. That is coarse, and errs towards saying that things meet.
 

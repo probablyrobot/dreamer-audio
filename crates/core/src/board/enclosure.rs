@@ -32,8 +32,11 @@ const CONTROL_PITCH: i32 = 19_000;
 /// from the next.
 const FIRST_ROW: i32 = 11_000;
 const ROW_PITCH: i32 = 21_000;
-/// How far under a row of controls a lamp is.
-const LAMP_UNDER: i32 = 13_500;
+/// How far under a row of controls a lamp is: a row's pitch, so that it
+/// is clear of a control's outline and of the name under it.
+const LAMP_UNDER: i32 = ROW_PITCH;
+/// How near the board's lower edge a lamp may be.
+const LAMP_EDGE: i32 = 4_000;
 
 /// Where `count` controls come through, on a board `width` across: in
 /// rows from the top, as many across as there is room for, each row
@@ -59,15 +62,18 @@ pub fn controls_across(width: i32, count: usize) -> Vec<Point> {
 }
 
 /// Where a lamp comes through under `controls` controls on a board
-/// `width` across, and the next beside it.
-pub fn lamps_across(width: i32, controls: usize, count: usize) -> Vec<Point> {
+/// `width` across and `height` down, and the next beside it. On a board
+/// too short for a row's pitch under its controls the lamp is as low as
+/// the board lets it be, and the check says if that is in a control's
+/// way.
+pub fn lamps_across(width: i32, height: i32, controls: usize, count: usize) -> Vec<Point> {
     let rows = controls_across(width, controls)
         .last()
         .map_or(0, |last| (last[1] - FIRST_ROW) / ROW_PITCH + 1);
     let y = if rows == 0 {
         FIRST_ROW
     } else {
-        FIRST_ROW + (rows - 1) * ROW_PITCH + LAMP_UNDER
+        (FIRST_ROW + (rows - 1) * ROW_PITCH + LAMP_UNDER).min((height - LAMP_EDGE) / 100 * 100)
     };
     (0..count)
         .map(|index| {
@@ -206,10 +212,12 @@ mod tests {
             assert!(known.line().starts_with(known.name));
         }
         // A lamp is under the last row, in the middle.
-        assert_eq!(lamps_across(60_000, 3, 1), [[30_000, 24_500]]);
-        assert_eq!(lamps_across(60_000, 5, 1), [[30_000, 45_500]]);
+        assert_eq!(lamps_across(60_000, 62_000, 3, 1), [[30_000, 32_000]]);
+        assert_eq!(lamps_across(60_000, 62_000, 5, 1), [[30_000, 53_000]]);
+        // On a board too short for that, as low as the board lets it be.
+        assert_eq!(lamps_across(54_000, 50_000, 3, 1), [[27_000, 46_000]]);
         assert_eq!(
-            lamps_across(60_000, 0, 2),
+            lamps_across(60_000, 62_000, 0, 2),
             [[15_000, 11_000], [45_000, 11_000]]
         );
     }
