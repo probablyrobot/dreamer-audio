@@ -184,8 +184,10 @@ fn fetched(file: &Path) -> Result<Fetched, RefError> {
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
         .filter(|extension| {
-            (1..=8).contains(&extension.len())
-                && extension.bytes().all(|b| b.is_ascii_alphanumeric())
+            (1..=12).contains(&extension.len())
+                && extension
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
         })
         .unwrap_or_else(|| "bin".to_owned());
     Ok(Fetched {

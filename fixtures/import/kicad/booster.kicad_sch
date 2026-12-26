@@ -1,0 +1,464 @@
+(kicad_sch
+	(version 20250114)
+	(generator "dreamer-audio-tests")
+	(uuid "00000000-0000-4000-8000-000000000000")
+	(paper "A4")
+	(title_block
+		(comment 1 "A booster, drawn for the tests of dreamer-audio.")
+	)
+	(lib_symbols
+		(symbol "Device:Q_NPN_BCE"
+			(property "ki_keywords" "transistor NPN"
+				(at 0 0 0)
+			)
+			(symbol "Q_NPN_BCE_1_1"
+				(pin passive line
+					(at -5.08 0 0)
+					(length 1.27)
+					(name "B")
+					(number "1")
+				)
+				(pin passive line
+					(at 2.54 5.08 0)
+					(length 1.27)
+					(name "C")
+					(number "2")
+				)
+				(pin passive line
+					(at 2.54 -5.08 0)
+					(length 1.27)
+					(name "E")
+					(number "3")
+				)
+			)
+		)
+		(symbol "Device:R"
+			(property "ki_keywords" "R res resistor"
+				(at 0 0 0)
+			)
+			(symbol "R_1_1"
+				(pin passive line
+					(at 0 3.81 0)
+					(length 1.27)
+					(name "~")
+					(number "1")
+				)
+				(pin passive line
+					(at 0 -3.81 0)
+					(length 1.27)
+					(name "~")
+					(number "2")
+				)
+			)
+		)
+		(symbol "Device:C"
+			(property "ki_keywords" "cap capacitor"
+				(at 0 0 0)
+			)
+			(symbol "C_1_1"
+				(pin passive line
+					(at 0 3.81 0)
+					(length 1.27)
+					(name "~")
+					(number "1")
+				)
+				(pin passive line
+					(at 0 -3.81 0)
+					(length 1.27)
+					(name "~")
+					(number "2")
+				)
+			)
+		)
+		(symbol "Connector:Conn_01x02"
+			(property "ki_keywords" "connector"
+				(at 0 0 0)
+			)
+			(symbol "Conn_01x02_1_1"
+				(pin passive line
+					(at -5.08 0 0)
+					(length 1.27)
+					(name "Pin_1")
+					(number "1")
+				)
+				(pin passive line
+					(at -5.08 -2.54 0)
+					(length 1.27)
+					(name "Pin_2")
+					(number "2")
+				)
+			)
+		)
+		(symbol "power:+9V"
+			(power)
+			(property "ki_keywords" "global power"
+				(at 0 0 0)
+			)
+			(symbol "+9V_1_1"
+				(pin passive line
+					(at 0 0 0)
+					(length 1.27)
+					(name "+9V")
+					(number "1")
+				)
+			)
+		)
+		(symbol "power:GND"
+			(power)
+			(property "ki_keywords" "global ground"
+				(at 0 0 0)
+			)
+			(symbol "GND_1_1"
+				(pin passive line
+					(at 0 0 0)
+					(length 1.27)
+					(name "GND")
+					(number "1")
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:Q_NPN_BCE")
+		(at 100 100 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000001")
+		(property "Reference" "Q1"
+			(at 100 100 0)
+		)
+		(property "Value" "QN_SMALL"
+			(at 100 100 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 102.54 85 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000002")
+		(property "Reference" "R3"
+			(at 102.54 85 0)
+		)
+		(property "Value" "10K"
+			(at 102.54 85 0)
+		)
+		(property "Manufacturer" "Acme Resistor"
+			(at 102.54 85 0)
+		)
+		(property "MPN" "AR-025-10K"
+			(at 102.54 85 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 102.54 112 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000003")
+		(property "Reference" "R4"
+			(at 102.54 112 0)
+		)
+		(property "Value" "1k"
+			(at 102.54 112 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 112 112 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000004")
+		(property "Reference" "C3"
+			(at 112 112 0)
+		)
+		(property "Value" "22uF/16V"
+			(at 112 112 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 88 90 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000005")
+		(property "Reference" "R1"
+			(at 88 90 0)
+		)
+		(property "Value" "470k"
+			(at 88 90 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 88 108 0)
+		(mirror x)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000006")
+		(property "Reference" "R2"
+			(at 88 108 0)
+		)
+		(property "Value" "68k"
+			(at 88 108 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 78 100 90)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000007")
+		(property "Reference" "C1"
+			(at 78 100 0)
+		)
+		(property "Value" "100nF"
+			(at 78 100 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 112 94.92 90)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000008")
+		(property "Reference" "C2"
+			(at 112 94.92 0)
+		)
+		(property "Value" "1µF"
+			(at 112 94.92 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 122 100 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000009")
+		(property "Reference" "R5"
+			(at 122 100 0)
+		)
+		(property "Value" "100k"
+			(at 122 100 0)
+		)
+	)
+	(symbol
+		(lib_id "Connector:Conn_01x02")
+		(at 135 95 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000010")
+		(property "Reference" "J1"
+			(at 135 95 0)
+		)
+		(property "Value" "Output"
+			(at 135 95 0)
+		)
+	)
+	(symbol
+		(lib_id "power:+9V")
+		(at 102.54 81.19 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000012")
+		(property "Reference" "#PWR011"
+			(at 102.54 81.19 0)
+		)
+		(property "Value" "+9V"
+			(at 102.54 81.19 0)
+		)
+	)
+	(symbol
+		(lib_id "power:+9V")
+		(at 88 86.19 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000014")
+		(property "Reference" "#PWR013"
+			(at 88 86.19 0)
+		)
+		(property "Value" "+9V"
+			(at 88 86.19 0)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 102.54 115.81 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000016")
+		(property "Reference" "#PWR015"
+			(at 102.54 115.81 0)
+		)
+		(property "Value" "GND"
+			(at 102.54 115.81 0)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 112 115.81 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000018")
+		(property "Reference" "#PWR017"
+			(at 112 115.81 0)
+		)
+		(property "Value" "GND"
+			(at 112 115.81 0)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 88 111.81 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000020")
+		(property "Reference" "#PWR019"
+			(at 88 111.81 0)
+		)
+		(property "Value" "GND"
+			(at 88 111.81 0)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 122 103.81 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000022")
+		(property "Reference" "#PWR021"
+			(at 122 103.81 0)
+		)
+		(property "Value" "GND"
+			(at 122 103.81 0)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 129.92 97.54 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000024")
+		(property "Reference" "#PWR023"
+			(at 129.92 97.54 0)
+		)
+		(property "Value" "GND"
+			(at 129.92 97.54 0)
+		)
+	)
+	(wire
+		(pts
+			(xy 102.54 88.81) (xy 102.54 94.92)
+		)
+		(uuid "00000000-0000-4000-8000-000000000025")
+	)
+	(wire
+		(pts
+			(xy 102.54 105.08) (xy 102.54 108.19)
+		)
+		(uuid "00000000-0000-4000-8000-000000000026")
+	)
+	(wire
+		(pts
+			(xy 112 108.19) (xy 112 106.68)
+		)
+		(uuid "00000000-0000-4000-8000-000000000027")
+	)
+	(wire
+		(pts
+			(xy 112 106.68) (xy 102.54 106.68)
+		)
+		(uuid "00000000-0000-4000-8000-000000000028")
+	)
+	(junction
+		(at 102.54 106.68)
+		(uuid "00000000-0000-4000-8000-000000000029")
+	)
+	(wire
+		(pts
+			(xy 88 93.81) (xy 88 104.19)
+		)
+		(uuid "00000000-0000-4000-8000-000000000030")
+	)
+	(wire
+		(pts
+			(xy 88 100) (xy 94.92 100)
+		)
+		(uuid "00000000-0000-4000-8000-000000000031")
+	)
+	(junction
+		(at 88 100)
+		(uuid "00000000-0000-4000-8000-000000000032")
+	)
+	(wire
+		(pts
+			(xy 81.81 100) (xy 88 100)
+		)
+		(uuid "00000000-0000-4000-8000-000000000033")
+	)
+	(wire
+		(pts
+			(xy 74.19 100) (xy 68 100)
+		)
+		(uuid "00000000-0000-4000-8000-000000000034")
+	)
+	(wire
+		(pts
+			(xy 102.54 94.92) (xy 108.19 94.92)
+		)
+		(uuid "00000000-0000-4000-8000-000000000035")
+	)
+	(wire
+		(pts
+			(xy 115.81 94.92) (xy 122 94.92)
+		)
+		(uuid "00000000-0000-4000-8000-000000000036")
+	)
+	(wire
+		(pts
+			(xy 122 94.92) (xy 122 96.19)
+		)
+		(uuid "00000000-0000-4000-8000-000000000037")
+	)
+	(label "in"
+		(at 68 100 0)
+		(uuid "00000000-0000-4000-8000-000000000038")
+	)
+	(label "out"
+		(at 122 94.92 0)
+		(uuid "00000000-0000-4000-8000-000000000039")
+	)
+	(label "out"
+		(at 129.92 95 0)
+		(uuid "00000000-0000-4000-8000-000000000040")
+	)
+	(label "b"
+		(at 88 100 0)
+		(uuid "00000000-0000-4000-8000-000000000041")
+	)
+	(label "c"
+		(at 102.54 94.92 0)
+		(uuid "00000000-0000-4000-8000-000000000042")
+	)
+	(label "e"
+		(at 102.54 106.68 0)
+		(uuid "00000000-0000-4000-8000-000000000043")
+	)
+)

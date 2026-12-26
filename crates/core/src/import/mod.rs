@@ -5,12 +5,14 @@
 //! operations that make it. Nothing here does I/O, and nothing writes a
 //! circuit: what comes out is a list of `CircuitOp`, for the one writer.
 
+pub mod kicad;
 pub mod ltspice;
 pub mod spice;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::circuit::{CircuitOp, Setting, Termination, Unit, natural_order, parse_quantity};
+use crate::symbol::{ROTATIONS, rotated, symbol_for};
 
 /// What whoever brings a file in may say of it, where the file does not.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -93,6 +95,9 @@ pub(crate) struct Draft {
     /// Where the file has a port, by the port's net, for a file that
     /// says.
     pub ports: BTreeMap<String, [i32; 2]>,
+    /// The stages the file itself has, each with its parts: the sheets of
+    /// a drawing of several.
+    pub sheets: Vec<(String, Vec<usize>)>,
 }
 
 /// A number as a value is written in a circuit file: `4.7k`, `47u`,
@@ -124,6 +129,99 @@ pub(crate) fn written(value: f64) -> String {
         text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
     }
     format!("{text}{prefix}")
+}
+
+/// A net's name as a circuit here has it, of a name a file gives one.
+pub(crate) fn net_name(given: &str) -> String {
+    let mut name: String = given
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name.bytes().all(|c| c.is_ascii_digit()) {
+        name = format!("n{name}");
+    }
+    name
+}
+
+/// Where a part goes so that its pins are most nearly where a file has
+/// them, and how it is turned and mirrored for that. `there` is where
+/// the file has the pins of what the part was made of, on our grid, each
+/// with its net. A part with no symbol of ours, or none of whose nets is
+/// there, goes to the middle of them.
+pub(crate) fn fitted(part: &Part, there: &[&([f64; 2], String)]) -> Option<([i32; 2], u16, bool)> {
+    if there.is_empty() {
+        return None;
+    }
+    let middle = |points: &[[f64; 2]]| -> [f64; 2] {
+        let n = points.len().max(1) as f64;
+        [
+            points.iter().map(|p| p[0]).sum::<f64>() / n,
+            points.iter().map(|p| p[1]).sum::<f64>() / n,
+        ]
+    };
+    let everything: Vec<[f64; 2]> = there.iter().map(|anchor| anchor.0).collect();
+    let plainly = || {
+        let [x, y] = middle(&everything);
+        Some(([x.round() as i32, y.round() as i32], 0, false))
+    };
+    let Some(symbol) = symbol_for(&part.kind) else {
+        return plainly();
+    };
+    // Each pin of ours with where the file has its net at this part.
+    let mut pairs: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    for pin in &symbol.pins {
+        let Some(Some(net)) = part.pins.get(pin.name) else {
+            continue;
+        };
+        let at: Vec<[f64; 2]> = there
+            .iter()
+            .filter(|anchor| anchor.1 == *net)
+            .map(|anchor| anchor.0)
+            .collect();
+        if !at.is_empty() {
+            pairs.push(([f64::from(pin.x), f64::from(pin.y)], middle(&at)));
+        }
+    }
+    if pairs.is_empty() {
+        return plainly();
+    }
+    let theirs: Vec<[f64; 2]> = pairs.iter().map(|pair| pair.1).collect();
+    let centre = middle(&theirs);
+    let mut best: Option<(f64, [i32; 2], u16, bool)> = None;
+    for mirror in [false, true] {
+        for rot in ROTATIONS {
+            let ours: Vec<[f64; 2]> = pairs
+                .iter()
+                .map(|pair| {
+                    let [x, y] = pair.0;
+                    rotated(if mirror { [-x, y] } else { [x, y] }, rot)
+                })
+                .collect();
+            let own = middle(&ours);
+            let alike: f64 = ours
+                .iter()
+                .zip(&theirs)
+                .map(|(a, b)| {
+                    (a[0] - own[0]) * (b[0] - centre[0]) + (a[1] - own[1]) * (b[1] - centre[1])
+                })
+                .sum();
+            if best.is_none_or(|known| alike > known.0 + 1e-9) {
+                let at = [
+                    (centre[0] - own[0]).round() as i32,
+                    (centre[1] - own[1]).round() as i32,
+                ];
+                best = Some((alike, at, rot, mirror));
+            }
+        }
+    }
+    best.map(|(_, at, rot, mirror)| (at, rot, mirror))
 }
 
 /// Names put together as a sentence has them: `a`, `a and b`, `a, b and c`.
@@ -554,7 +652,23 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
     // stage is a frame about its parts, and the frames of stages cut
     // along the signal's way would lie across a drawing made another way.
     let placed = draft.parts.iter().any(|part| part.place.is_some());
-    let cuts = if placed {
+    let cuts = if !draft.sheets.is_empty() {
+        notes.push(
+            "the parts are where the file has them, on this grid, sheet beside sheet, and \
+             the wires are drawn again; each sheet is a stage"
+                .to_owned(),
+        );
+        draft
+            .sheets
+            .iter()
+            .enumerate()
+            .map(|(at, (name, parts))| Cut {
+                id: format!("stage-{}", at + 1),
+                name: name.clone(),
+                parts: parts.clone(),
+            })
+            .collect()
+    } else if placed {
         notes.push(
             "the parts are where the file has them, on this grid, and the wires are drawn \
              again; no stages are cut, since the file has none: make them as you come to know \
@@ -678,7 +792,7 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
         .iter()
         .map(|cut| format!("{} ({})", cut.name, cut.parts.len()))
         .collect();
-    if !said.is_empty() {
+    if !said.is_empty() && !placed {
         notes.push(format!(
             "cut into {} along the signal's way{}: {}",
             if said.len() == 1 {

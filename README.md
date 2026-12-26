@@ -194,7 +194,15 @@ daudio import ltspice fuzz.asc --project fuzz --dry-run
 daudio import ltspice fuzz.asc --project fuzz --symbol TL072.asy   # a symbol that is not LTspice's own
 ```
 
-It is read as the netlist LTspice would make of it, so everything above holds; each part is put where the schematic has it, on this grid, and the wires are drawn again. LTspice's own symbols for the parts an audio circuit is drawn with are known; any other needs its `.asy` file, or what is drawn with it is left out and said.
+A KiCad schematic too, with the sheets inside it read from beside it:
+
+```sh
+daudio import kicad preamp.kicad_sch --project preamp --dry-run
+```
+
+Its symbols are taken by their pins' names and their references (resistors, capacitors, potentiometers, diodes, transistors, operational amplifiers, valves), what is none of those is listed, each sheet is a stage, and a part's maker and number go into the catalogue.
+
+An LTspice schematic is read as the netlist LTspice would make of it, so everything above holds; each part is put where the schematic has it, on this grid, and the wires are drawn again. LTspice's own symbols for the parts an audio circuit is drawn with are known; any other needs its `.asy` file, or what is drawn with it is left out and said.
 
 ## References
 

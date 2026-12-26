@@ -6,109 +6,10 @@
 //! file is data: nothing in it is run or followed anywhere.
 
 use super::footprint::{Footprint, Pad, mm, name_problem};
-
-/// A piece of an S-expression: a word, or a list of pieces.
-#[derive(Debug, Clone, PartialEq)]
-enum Piece {
-    Word(String),
-    List(Vec<Piece>),
-}
+use crate::sexpr::{Piece, children, head, pieces};
 
 /// The largest file read: a footprint is a few kilobytes.
 const LARGEST: usize = 2_000_000;
-/// How deep lists may nest.
-const DEEPEST: usize = 64;
-
-fn pieces(text: &str) -> Result<Piece, String> {
-    if text.len() > LARGEST {
-        return Err("the file is larger than 2 MB: that is not one footprint".to_owned());
-    }
-    let mut stack: Vec<Vec<Piece>> = Vec::new();
-    let mut top: Option<Piece> = None;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '(' => {
-                if top.is_some() {
-                    return Err("there is something after the footprint's closing bracket".into());
-                }
-                if stack.len() >= DEEPEST {
-                    return Err("its lists are nested too deep to be a footprint".to_owned());
-                }
-                stack.push(Vec::new());
-            }
-            ')' => {
-                let done = stack.pop().ok_or("a closing bracket has no opening one")?;
-                match stack.last_mut() {
-                    Some(parent) => parent.push(Piece::List(done)),
-                    None => top = Some(Piece::List(done)),
-                }
-            }
-            '"' => {
-                let mut word = String::new();
-                loop {
-                    match chars.next() {
-                        None => return Err("a quoted text does not end".to_owned()),
-                        Some('"') => break,
-                        Some('\\') => word.extend(chars.next()),
-                        Some(other) => word.push(other),
-                    }
-                }
-                stack
-                    .last_mut()
-                    .ok_or("the file does not start with a bracket")?
-                    .push(Piece::Word(word));
-            }
-            c if c.is_whitespace() => {}
-            c => {
-                let mut word = String::from(c);
-                while let Some(&next) = chars.peek() {
-                    if next.is_whitespace() || next == '(' || next == ')' {
-                        break;
-                    }
-                    word.push(next);
-                    chars.next();
-                }
-                stack
-                    .last_mut()
-                    .ok_or("the file does not start with a bracket")?
-                    .push(Piece::Word(word));
-            }
-        }
-    }
-    if !stack.is_empty() {
-        return Err("a bracket is not closed".to_owned());
-    }
-    top.ok_or_else(|| "the file is empty".to_owned())
-}
-
-impl Piece {
-    fn list(&self) -> Option<&[Piece]> {
-        match self {
-            Self::List(list) => Some(list),
-            Self::Word(_) => None,
-        }
-    }
-
-    fn word(&self) -> Option<&str> {
-        match self {
-            Self::Word(word) => Some(word),
-            Self::List(_) => None,
-        }
-    }
-}
-
-/// What a list is called: its first word.
-fn head(list: &[Piece]) -> &str {
-    list.first().and_then(Piece::word).unwrap_or_default()
-}
-
-/// The lists called `name` directly inside `list`.
-fn children<'a>(list: &'a [Piece], name: &'a str) -> impl Iterator<Item = &'a [Piece]> {
-    list.iter()
-        .filter_map(Piece::list)
-        .filter(move |child| head(child) == name)
-}
 
 /// The numbers after a list's name, in millimetres, as micrometres.
 fn lengths(list: &[Piece]) -> Vec<i32> {
@@ -135,7 +36,7 @@ fn on(list: &[Piece], layer: &str) -> bool {
 
 /// A footprint from the text of a KiCad footprint file.
 pub fn from_kicad(text: &str) -> Result<Footprint, String> {
-    let top = pieces(text)?;
+    let top = pieces(text, LARGEST, "footprint")?;
     let list = top.list().unwrap_or_default();
     if !matches!(head(list), "footprint" | "module") {
         return Err(

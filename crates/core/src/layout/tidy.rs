@@ -277,7 +277,19 @@ pub(crate) fn draw(circuit: &mut Circuit) -> Result<String, String> {
                     .count()
             })
             .sum();
-        if (2..=FEW).contains(&ends) && pins.iter().all(|component| placed(&component.reference)) {
+        // A port that has its place is an end of its net like a pin. As
+        // `tidy` does, a net that runs from one stage to another is named
+        // at its pins and not drawn across the frames.
+        let ports = circuit
+            .ports
+            .iter()
+            .filter(|port| port.net == net && port.at.is_some())
+            .count();
+        let together = pins.windows(2).all(|pair| pair[0].stage == pair[1].stage);
+        if together
+            && (2..=FEW).contains(&(ends + ports))
+            && pins.iter().all(|component| placed(&component.reference))
+        {
             wanted.push(net);
         } else {
             named += 1;

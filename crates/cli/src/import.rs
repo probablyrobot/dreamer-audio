@@ -10,13 +10,14 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use daudio_core::ProjectPath;
-use daudio_core::import::{Asked, Read, ltspice, spice};
+use daudio_core::circuit::{CircuitOp, Field};
+use daudio_core::import::{Asked, Read, kicad, ltspice, spice};
 use daudio_core::reference::What;
 use daudio_server::models::Import;
 use daudio_server::refs::New;
 use serde_json::{Value, json};
 
-use crate::{circuit, models, refs};
+use crate::{circuit, models, parts, refs};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -47,8 +48,27 @@ pub(crate) const ABOUT_LTSPICE: &str = "Reads an LTspice schematic (.asc) into t
     behavioural source, a switch, a part's series resistance, a device with no model chosen) \
     is said and not guessed. One sheet is read. The file is kept in the project's refs/.";
 
+pub(crate) const ABOUT_KICAD: &str = "Reads a KiCad schematic (.kicad_sch) into the project's \
+    circuit, which must be empty. A schematic holds the symbols it is drawn with, so nothing of \
+    KiCad's libraries is needed. Wires, junctions and labels make the nets; a power symbol \
+    names one everywhere, GND the ground, and one whose name says a voltage (+9V, -15V) is a \
+    supply of that voltage. The sheets inside it are read from the files beside it, each joined \
+    through its pins, and each sheet is a stage. A symbol is a drawing and not a kind of \
+    component: the kind is worked out from its pins' names, its reference and what its library \
+    calls it (resistors, capacitors, inductors, potentiometers, diodes, transistors, \
+    operational amplifiers by their sections, triodes and pentodes). What that does not settle \
+    (a connector, a switch, a regulator, a transistor of which nothing says the kind) is \
+    listed with the nets it was on, and left out. A value is read however it was typed (10K, \
+    100nF, 4k7). A part whose value names a model of the library gets it; one that names \
+    another is listed to be found. A maker's part number in a symbol's fields goes into the \
+    parts catalogue, which needs the backend, and the component is that part. Each part is put \
+    where the file has it and the wires are drawn again. The files are kept in the project's \
+    refs/.";
+
 /// The form of the file that is brought in.
 pub(crate) enum Form<'a> {
+    /// With the files of its sheets read from beside it.
+    Kicad,
     Spice,
     /// With the symbol files that came with the schematic.
     Ltspice {
@@ -58,6 +78,31 @@ pub(crate) enum Form<'a> {
 
 #[derive(Subcommand)]
 pub enum ImportCommand {
+    /// Read a KiCad schematic into a project with no circuit yet.
+    #[command(after_help = ABOUT_KICAD)]
+    Kicad {
+        /// The schematic: the first sheet, if it has several.
+        file: PathBuf,
+        /// The net the signal comes in on, where the file does not show it.
+        #[arg(long, value_name = "NET")]
+        input: Option<String>,
+        /// The net it goes out on.
+        #[arg(long, value_name = "NET")]
+        output: Option<String>,
+        /// The kind of component a part is, where its symbol does not
+        /// say: `J201=jfet_n`.
+        #[arg(long = "as", value_name = "VALUE=KIND")]
+        kinds: Vec<String>,
+        /// What to call the circuit, if not by the file's name.
+        #[arg(long)]
+        name: Option<String>,
+        /// The address the file was fetched from: https://...
+        #[arg(long, value_name = "ADDRESS")]
+        source: Option<String>,
+        /// Say what would be made, and make nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Read an LTspice schematic into a project with no circuit yet.
     #[command(after_help = ABOUT_LTSPICE)]
     Ltspice {
@@ -119,6 +164,11 @@ pub(crate) struct Imported {
     /// What the library said of each model that was brought in, or why
     /// it was not.
     pub models: Vec<String>,
+    /// What the catalogue said of each part the file names by its
+    /// maker's number.
+    pub parts: Vec<String>,
+    /// The files of the sheets that were read with it.
+    pub sheets: Vec<PathBuf>,
     /// Where the file is kept.
     pub kept: Option<String>,
     pub problems: Vec<String>,
@@ -136,6 +186,7 @@ impl Imported {
             "needs": self.read.needs,
             "names": self.read.names,
             "models": self.models,
+            "parts": self.parts,
             "kept": self.kept,
             "problems": self.problems,
         })
@@ -174,6 +225,7 @@ impl Imported {
         section("left out", &read.left);
         section("to find", &read.needs);
         section("models", &self.models);
+        section("parts", &self.parts);
         if !read.names.is_empty() {
             let mut called: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
             for (theirs, ours) in &read.names {
@@ -253,6 +305,8 @@ pub(crate) async fn file(
     dry: bool,
 ) -> Result<Imported, Failure> {
     let text = match form {
+        Form::Kicad => String::from_utf8(bytes_of(file)?)
+            .map_err(|_| format!("{} is not text: a schematic is", file.display()))?,
         Form::Spice => models::file_text(file)?.0,
         Form::Ltspice { .. } => ltspice::text_of(&bytes_of(file)?),
     };
@@ -287,14 +341,53 @@ pub(crate) async fn file(
             .lines()
             .next()
             .is_none_or(|line| line.trim().is_empty()),
-        Form::Ltspice { .. } => true,
+        Form::Kicad | Form::Ltspice { .. } => true,
     };
     if asked.name.is_none() && untitled {
         asked.name = file
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned());
     }
+    let mut ordered = Vec::new();
+    let mut sheet_files: Vec<PathBuf> = Vec::new();
     let read = match form {
+        Form::Kicad => {
+            // The sheets inside it are files beside it, named by it: each
+            // is read from there and from nowhere else.
+            let beside = file.parent().unwrap_or(Path::new("."));
+            let mut sheets = kicad::Sheets::default();
+            let mut waiting = kicad::sheets_of(&text)?;
+            let mut seen: Vec<String> = Vec::new();
+            while let Some(name) = waiting.pop() {
+                if seen.contains(&name) {
+                    continue;
+                }
+                seen.push(name.clone());
+                let inside = Path::new(&name);
+                let plain = inside
+                    .components()
+                    .all(|piece| matches!(piece, std::path::Component::Normal(_)));
+                let path = beside.join(inside);
+                if !plain || !path.is_file() {
+                    // Said by the reader, as a sheet that was not given.
+                    continue;
+                }
+                let inner = String::from_utf8(bytes_of(&path)?)
+                    .map_err(|_| format!("{} is not text: a schematic is", path.display()))?;
+                waiting.extend(kicad::sheets_of(&inner)?);
+                sheets.add(&name, inner);
+                sheet_files.push(path);
+            }
+            let (read, found) = kicad::read(
+                &text,
+                asked.name.as_deref().unwrap_or("schematic"),
+                &sheets,
+                &library,
+                &asked,
+            )?;
+            ordered = found;
+            read
+        }
         Form::Spice => spice::read(&text, &library, &asked)?,
         Form::Ltspice { symbols } => {
             let mut given = ltspice::Symbols::default();
@@ -314,10 +407,16 @@ pub(crate) async fn file(
         read,
         dry,
         models: Vec::new(),
+        parts: Vec::new(),
+        sheets: sheet_files,
         kept: None,
         problems: Vec::new(),
     };
     if dry {
+        imported.parts = ordered
+            .iter()
+            .map(|one| format!("{} is {} {}", one.reference, one.manufacturer, one.number))
+            .collect();
         return Ok(imported);
     }
 
@@ -365,11 +464,62 @@ pub(crate) async fn file(
         )
         .collect();
 
+    // The parts the file names by their makers' numbers: each goes into
+    // the catalogue, and the component is that part. One the catalogue
+    // has already is used as it is.
+    let mut chosen: Vec<CircuitOp> = Vec::new();
+    for one in &ordered {
+        let known = parts::shown(projects, &one.number).is_ok();
+        let record = daudio_core::parts::Part {
+            id: one.number.clone(),
+            kind: one.kind.clone(),
+            manufacturer: one.manufacturer.clone(),
+            number: one.number.clone(),
+            datasheet: Some(one.datasheet.clone())
+                .filter(|address| daudio_core::parts::is_address(address))
+                .unwrap_or_default(),
+            source: from.clone(),
+            ..daudio_core::parts::Part::default()
+        };
+        let said = if known {
+            Ok(format!(
+                "{} is {}, which the catalogue has",
+                one.reference, one.number
+            ))
+        } else {
+            parts::add(projects, &record)
+                .await
+                .map(|added| format!("{} is {}, added to the catalogue", one.reference, added.id))
+        };
+        match said {
+            Ok(said) => {
+                imported.parts.push(said);
+                chosen.push(CircuitOp::Set {
+                    reference: one.reference.clone(),
+                    field: Field::Part,
+                    value: Some(one.number.clone()),
+                });
+            }
+            Err(error) => imported.parts.push(format!(
+                "{} is {} {}, which was not added to the catalogue: {error}",
+                one.reference, one.manufacturer, one.number
+            )),
+        }
+    }
+    if !chosen.is_empty()
+        && let Err(error) = circuit::change(projects, Some(&project), &chosen, false).await
+    {
+        imported.problems.push(format!(
+            "the parts were not set on their components: {error}"
+        ));
+    }
+
     let new = New {
         address: source.map_or_else(|| format!("file:{called}"), str::to_owned),
         what: What::Schematic,
         title: imported.read.name.clone(),
         taken: match form {
+            Form::Kicad => "the circuit, read from this schematic",
             Form::Spice => "the circuit, read from this netlist",
             Form::Ltspice { .. } => "the circuit, read from this schematic",
         }
@@ -393,6 +543,27 @@ pub(crate) async fn file(
             .problems
             .push(format!("the file was not kept as a reference: {error}")),
     }
+    // The sheets that were read with it are kept beside it.
+    for sheet in imported.sheets.clone() {
+        let name = sheet
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let new = New {
+            address: format!("file:{name}"),
+            what: What::Schematic,
+            title: format!("{}: the sheet {name}", imported.read.name),
+            taken: "a sheet of the circuit".to_owned(),
+            part: None,
+            fetched: None,
+            file: Some(std::path::absolute(&sheet)?),
+        };
+        if let Err(error) = refs::add(projects, Some(&project), &new).await {
+            imported.problems.push(format!(
+                "the sheet {name} was not kept as a reference: {error}"
+            ));
+        }
+    }
     Ok(imported)
 }
 
@@ -403,7 +574,26 @@ pub async fn run(
     projects: std::io::Result<PathBuf>,
 ) -> Result<ExitCode, Failure> {
     let projects = projects?;
+    let mut kicad = false;
     let (path, symbols, asked, source, dry_run) = match command {
+        ImportCommand::Kicad {
+            file,
+            input,
+            output,
+            kinds,
+            name,
+            source,
+            dry_run,
+        } => {
+            kicad = true;
+            let asked = Asked {
+                name,
+                input,
+                output,
+                kinds: kinds_of(&kinds)?,
+            };
+            (file, None, asked, source, dry_run)
+        }
         ImportCommand::Spice {
             file,
             input,
@@ -441,6 +631,7 @@ pub async fn run(
         }
     };
     let form = match &symbols {
+        None if kicad => Form::Kicad,
         None => Form::Spice,
         Some(symbols) => Form::Ltspice { symbols },
     };

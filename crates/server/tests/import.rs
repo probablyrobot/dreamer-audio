@@ -8,7 +8,7 @@ use std::fs;
 use std::time::Duration;
 
 use daudio_core::circuit::Circuit;
-use daudio_core::import::{Asked, ltspice, spice};
+use daudio_core::import::{Asked, kicad, ltspice, spice};
 use daudio_core::layout::lint;
 use daudio_core::models::Library;
 use daudio_core::netlist::{NameMap, Netlist, Options, netlist};
@@ -135,19 +135,32 @@ async fn our_sample_schematics_come_in_as_circuits_that_rest_where_their_netlist
     // Each schematic with how many parts it gives, how many of its nets
     // are compared, and a net that does not rest at nothing: a circuit
     // that was joined wrongly would not put it there.
-    for (name, parts, nets, telling, between) in [
-        ("booster", 9, 6, "c", (2.0, 8.0)),
-        ("clipper", 14, 11, "d", (0.3, 0.8)),
-        ("leftovers", 4, 3, "out", (4.4, 4.6)),
+    for (form, name, parts, nets, telling, between) in [
+        ("ltspice", "booster", 9, 6, "c", (2.0, 8.0)),
+        ("ltspice", "clipper", 14, 11, "d", (0.3, 0.8)),
+        ("ltspice", "leftovers", 4, 3, "out", (4.4, 4.6)),
+        ("kicad", "booster", 9, 5, "c", (2.0, 8.0)),
+        ("kicad", "preamp", 13, 7, "o", (4.4, 4.6)),
     ] {
-        let text = fixture(&format!("fixtures/import/ltspice/{name}.asc"));
-        let read = ltspice::read(
-            &text,
-            &ltspice::Symbols::default(),
-            Library::generic(),
-            &Asked::default(),
-        )
-        .unwrap();
+        let read = if form == "kicad" {
+            let text = fixture(&format!("fixtures/import/kicad/{name}.kicad_sch"));
+            let mut sheets = kicad::Sheets::default();
+            for sheet in kicad::sheets_of(&text).unwrap() {
+                sheets.add(&sheet, fixture(&format!("fixtures/import/kicad/{sheet}")));
+            }
+            kicad::read(&text, name, &sheets, Library::generic(), &Asked::default())
+                .unwrap()
+                .0
+        } else {
+            let text = fixture(&format!("fixtures/import/ltspice/{name}.asc"));
+            ltspice::read(
+                &text,
+                &ltspice::Symbols::default(),
+                Library::generic(),
+                &Asked::default(),
+            )
+            .unwrap()
+        };
         assert_eq!(read.needs, Vec::<String>::new(), "{name}");
         let empty = Circuit::from_json("{\"format\": 1, \"name\": \"empty\"}").unwrap();
         let (circuit, _) = empty.changed_by(&read.ops).unwrap();
@@ -159,7 +172,7 @@ async fn our_sample_schematics_come_in_as_circuits_that_rest_where_their_netlist
 
         // The netlist the schematic stands for, written by hand beside
         // it, with its input held at nothing.
-        let written = fixture(&format!("fixtures/import/ltspice/{name}.cir"));
+        let written = fixture(&format!("fixtures/import/{form}/{name}.cir"));
         let original = Netlist {
             text: format!("* {name}, as it was written\n{models}\n{written}\nVIN in 0 DC 0\n"),
             map: NameMap::default(),

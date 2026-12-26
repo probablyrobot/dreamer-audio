@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use daudio_core::circuit::Circuit;
+use daudio_core::import::kicad::{self, Sheets};
 use daudio_core::import::ltspice::{self, Symbols};
 use daudio_core::import::{Asked, Read, spice};
 use daudio_core::layout::lint;
@@ -782,4 +783,270 @@ fn what_is_no_schematic_is_refused() {
          symbol file, box.asy; it is left out)"
     );
     assert_eq!(read("Version 4\0"), "this is not text: a schematic is");
+}
+
+// KiCad schematics: two of ours in `fixtures/import/kicad/`, each with
+// the netlist it stands for beside it.
+
+fn kicad_sample(name: &str) -> String {
+    fs::read_to_string(fixtures().join("import/kicad").join(name)).unwrap()
+}
+
+fn preamp(asked: &Asked) -> (Read, Vec<kicad::Ordered>) {
+    let root = kicad_sample("preamp.kicad_sch");
+    assert_eq!(kicad::sheets_of(&root).unwrap(), ["preamp-gain.kicad_sch"]);
+    let mut sheets = Sheets::default();
+    sheets.add(
+        "preamp-gain.kicad_sch",
+        kicad_sample("preamp-gain.kicad_sch"),
+    );
+    kicad::read(&root, "preamp", &sheets, Library::generic(), asked).unwrap()
+}
+
+#[test]
+fn a_kicad_schematic_comes_in_by_its_symbols_pins_and_its_labels() {
+    let text = kicad_sample("booster.kicad_sch");
+    let (read, ordered) = kicad::read(
+        &text,
+        "booster",
+        &Sheets::default(),
+        Library::generic(),
+        &Asked::default(),
+    )
+    .unwrap();
+    let circuit = made(&read);
+    assert_eq!(circuit.problems(), Vec::new());
+    assert!(lint(&circuit).is_empty(), "{:?}", lint(&circuit));
+    assert_eq!(circuit.components.len(), 9);
+    // The transistor by its pins' names, wherever its symbol's numbers
+    // put them; its model is its value, which the library has.
+    assert_eq!(
+        said(&circuit, "Q1"),
+        ("npn".to_owned(), None, Some("QN_SMALL".to_owned()))
+    );
+    assert_eq!(net(&circuit, "Q1", "c"), "c");
+    assert_eq!(net(&circuit, "Q1", "b"), "b");
+    assert_eq!(net(&circuit, "Q1", "e"), "e");
+    // A value however it was typed.
+    for (reference, value) in [("R3", "10k"), ("C3", "22u"), ("C1", "100n"), ("C2", "1u")] {
+        assert_eq!(said(&circuit, reference).1.as_deref(), Some(value));
+    }
+    // A power symbol is a net everywhere: the ground, and a supply of
+    // the voltage its name says.
+    assert_eq!(net(&circuit, "R4", "2"), "gnd");
+    assert_eq!(net(&circuit, "R2", "1"), "gnd");
+    assert_eq!(net(&circuit, "R3", "1"), "+9v");
+    assert_eq!(net(&circuit, "R1", "1"), "+9v");
+    has(
+        &read.notes,
+        "+9v (9 V) is taken as a supply by its power symbol in the file: a schematic has no \
+         source for it, and the voltage is the one its name says",
+    );
+    // A wire's end in the middle of another, and a pin on a wire.
+    assert_eq!(net(&circuit, "C3", "1"), "e");
+    assert_eq!(net(&circuit, "C1", "2"), "b");
+    assert_eq!(net(&circuit, "R2", "2"), "b");
+    // A label joins what no wire does.
+    assert_eq!(net(&circuit, "R5", "1"), "out");
+    has(&read.notes, "the input is taken to be in, by its name");
+    has(&read.notes, "the output is taken to be out, by its name");
+    // What is no kind of part here is said, with where it was.
+    assert_eq!(
+        read.left,
+        ["CONN_01X02 (is not a kind of part that is known here): J1 on gnd and out is left out"]
+    );
+    // A part named by its maker's number is for the catalogue.
+    assert_eq!(
+        ordered,
+        [kicad::Ordered {
+            reference: "R3".to_owned(),
+            kind: "resistor".to_owned(),
+            manufacturer: "Acme Resistor".to_owned(),
+            number: "AR-025-10K".to_owned(),
+            datasheet: String::new(),
+        }]
+    );
+    // The parts are where the file has them: the transistor between its
+    // divider and its load, the emitter's parts below it.
+    let at = |reference: &str| place(&circuit, reference).0;
+    assert!(at("R1")[0] < at("Q1")[0] && at("Q1")[0] < at("R5")[0]);
+    assert!(at("R3")[1] < at("Q1")[1] && at("Q1")[1] < at("R4")[1]);
+    assert!(at("C1")[0] < at("R1")[0]);
+    assert_eq!(stages(&circuit), named(&[]));
+    assert_eq!(op_names(&read).last().map(String::as_str), Some("route"));
+}
+
+#[test]
+fn the_sheets_of_a_kicad_schematic_are_joined_through_their_pins_and_are_stages() {
+    let (read, ordered) = preamp(&Asked::default());
+    let circuit = made(&read);
+    assert_eq!(circuit.problems(), Vec::new());
+    assert!(lint(&circuit).is_empty(), "{:?}", lint(&circuit));
+    assert_eq!(ordered, []);
+    assert_eq!(stages(&circuit), named(&[("preamp", 6), ("gain", 7)]));
+    // A symbol of several units is a part for each section, with the
+    // supply pins of its own unit on every one.
+    for section in ["U1a", "U1b"] {
+        assert_eq!(
+            said(&circuit, section),
+            ("opamp".to_owned(), None, Some("OPAMP_AUDIO".to_owned()))
+        );
+        assert_eq!(net(&circuit, section, "v+"), "+9v");
+        assert_eq!(net(&circuit, section, "v-"), "gnd");
+    }
+    // Through the sheet's pins: the capacitor on the first sheet to the
+    // amplifier on the second, and back.
+    assert_eq!(net(&circuit, "C2", "2"), net(&circuit, "U1a", "+"));
+    assert_eq!(net(&circuit, "C3", "1"), net(&circuit, "U1b", "out"));
+    assert_eq!(net(&circuit, "U1b", "-"), net(&circuit, "U1b", "out"));
+    assert_eq!(net(&circuit, "R4", "2"), "vref");
+    assert_eq!(net(&circuit, "R1", "2"), "vref");
+    // Two nets of one name on two sheets are two nets, and the first
+    // sheet's keeps the name.
+    assert_eq!(net(&circuit, "C2", "1"), "in");
+    assert_eq!(net(&circuit, "C2", "2"), "in_2");
+    assert_eq!(net(&circuit, "R3", "1"), "out");
+    // The potentiometer by its numbers, and a control.
+    assert_eq!(said(&circuit, "RV1").0, "potentiometer");
+    assert_eq!(net(&circuit, "RV1", "1"), "o");
+    assert_eq!(net(&circuit, "RV1", "2"), "w");
+    assert_eq!(net(&circuit, "RV1", "3"), "gnd");
+    assert_eq!(circuit.controls.len(), 1);
+    has(
+        &read.notes,
+        "RV1 is a control, set at its middle and called by its reference: a schematic says \
+         neither",
+    );
+    assert_eq!(said(&circuit, "R4").1.as_deref(), Some("1M"));
+    assert_eq!(said(&circuit, "R6").1.as_deref(), Some("4.7k"));
+    // The second sheet is beside the first.
+    let at = |reference: &str| place(&circuit, reference).0;
+    assert!(at("R3")[0] < at("R4")[0]);
+    assert_eq!(read.left, Vec::<String>::new());
+}
+
+#[test]
+fn what_a_kicad_schematic_does_not_settle_is_said_and_never_guessed() {
+    // A sheet that was not given.
+    let root = kicad_sample("preamp.kicad_sch");
+    let (read, _) = kicad::read(
+        &root,
+        "preamp",
+        &Sheets::default(),
+        Library::generic(),
+        &Asked::default(),
+    )
+    .unwrap();
+    has(
+        &read.left,
+        "the sheet gain is the file preamp-gain.kicad_sch, which was not given: what is on it \
+         is left out",
+    );
+    // A transistor whose symbol says nothing of its polarity, a model
+    // the library has not, a rail with no voltage in its name, a symbol
+    // with no number.
+    let text = kicad_sample("booster.kicad_sch")
+        .replace("transistor NPN", "transistor")
+        .replace("Q_NPN_BCE", "Q_BCE")
+        .replace("QN_SMALL", "BC999")
+        .replace("+9V", "VCC")
+        .replace("\"R5\"", "\"R?\"");
+    let read_with = |asked: &Asked| {
+        kicad::read(
+            &text,
+            "booster",
+            &Sheets::default(),
+            Library::generic(),
+            asked,
+        )
+        .unwrap()
+        .0
+    };
+    let read = read_with(&Asked::default());
+    has(
+        &read.left,
+        "Q_BCE (is a transistor, and nothing says which way it conducts: say the kind \
+         (BC999=npn)): Q1 on b, c and e is left out",
+    );
+    has(
+        &read.left,
+        "VCC has a power symbol and no voltage in its name: give it a supply port with the \
+         voltage it has",
+    );
+    has(
+        &read.left,
+        "1 symbol has no number in the file (`R?`): each is given the next free one; annotate \
+         the schematic to have them as it would number them",
+    );
+    let asked = Asked {
+        kinds: [("BC999".to_owned(), "pnp".to_owned())].into(),
+        ..Asked::default()
+    };
+    let read = read_with(&asked);
+    let circuit = made(&read);
+    assert_eq!(said(&circuit, "Q1").0, "pnp");
+    // The resistor with no number has the next free one: R5 is not there.
+    assert_eq!(said(&circuit, "R5").1.as_deref(), Some("100k"));
+    assert_eq!(
+        read.needs,
+        ["BC999 is named and is not in the library: find its model and bring it in"]
+    );
+    // What is asked for and is not there.
+    let wrong = Asked {
+        input: Some("nowhere".to_owned()),
+        ..Asked::default()
+    };
+    assert_eq!(
+        kicad::read(
+            &text,
+            "booster",
+            &Sheets::default(),
+            Library::generic(),
+            &wrong
+        )
+        .unwrap_err(),
+        "the input is said to be nowhere, and no net is called that"
+    );
+}
+
+#[test]
+fn what_is_no_kicad_schematic_is_refused() {
+    let read = |text: &str| {
+        kicad::read(
+            text,
+            "it",
+            &Sheets::default(),
+            Library::generic(),
+            &Asked::default(),
+        )
+        .unwrap_err()
+    };
+    assert_eq!(
+        read("(kicad_pcb (version 1))"),
+        "it does not begin as a KiCad schematic does, with `(kicad_sch`: it is a board"
+    );
+    assert_eq!(
+        read("Version 4\nSHEET 1 880 680\n"),
+        "it is not a KiCad schematic: the file does not start with a bracket"
+    );
+    assert!(
+        read("(kicad_sch (version 1) (lib_symbols))").starts_with(
+            "nothing in this schematic can be taken: it has no symbol of a kind of part"
+        ),
+    );
+    // A sheet inside itself.
+    let root = kicad_sample("preamp.kicad_sch");
+    let mut sheets = Sheets::default();
+    sheets.add("preamp-gain.kicad_sch", root.clone());
+    assert_eq!(
+        kicad::read(
+            &root,
+            "preamp",
+            &sheets,
+            Library::generic(),
+            &Asked::default()
+        )
+        .unwrap_err(),
+        "the sheet preamp-gain.kicad_sch is inside itself, or sheets are more than 6 deep"
+    );
 }

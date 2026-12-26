@@ -137,6 +137,18 @@ An `.asc` file is brought in with `import_ltspice`, and everything said of a net
 - LTspice's own models (`UniversalOpamp2`'s `level2`, `opamp`) are not here: `to find` lists them. Set the component's `model` to a library opamp that is like what the designer meant, and say which.
 - The directives for analyses (`.tran`, `.ac`, `.step`) are not taken. If the user wants what the file ran, say it with `sim_set`.
 
+## A circuit that exists as a KiCad schematic
+
+A `.kicad_sch` file is brought in with `import_kicad`. Give the first sheet; the sheets inside it are read from the files beside it, so fetch them all into one directory first. Try it with `dry_run` and read the answer:
+
+- `left out` lists every symbol that is no kind of part here, with the nets it was on: connectors, switches, regulators. Decide for each whether the circuit needs something in its place (a jack is the input or the output port; a regulator may be a supply port at its output) and say what you did.
+- A transistor whose symbol does not say which way it conducts is left out until you say: `kinds: {"BC550": "npn"}`, by the part's value. Look the part up; do not guess.
+- A power net whose name has no voltage (`VCC`) has no supply port: ask the user or read the schematic's notes, then `add_port`.
+- `to find` lists the models: a KiCad schematic names parts, and holds no models. Find each as for a netlist.
+- `parts` says what went into the catalogue from the symbols' fields. That needs the backend.
+- The parts are where the file has them and each sheet is a stage; as with an LTspice schematic, do not `tidy` the whole circuit unless the user asks.
+- A potentiometer is a control at its middle, called by its reference: give it its name (`control` sets it again) once you know what it does.
+
 ## Where things came from
 
 Write this down as you go, in the project's `notes.md`, under a heading `Sources`:

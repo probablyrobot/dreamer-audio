@@ -1,0 +1,454 @@
+(kicad_sch
+	(version 20250114)
+	(generator "dreamer-audio-tests")
+	(uuid "00000000-0000-4000-8000-000000000000")
+	(paper "A4")
+	(title_block
+		(comment 1 "The second sheet of the preamplifier, drawn for the tests of dreamer-audio.")
+	)
+	(lib_symbols
+		(symbol "Amplifier_Operational:Dual"
+			(property "ki_keywords" "dual opamp"
+				(at 0 0 0)
+			)
+			(symbol "Dual_1_1"
+				(pin passive line
+					(at -7.62 2.54 0)
+					(length 1.27)
+					(name "+")
+					(number "3")
+				)
+				(pin passive line
+					(at -7.62 -2.54 0)
+					(length 1.27)
+					(name "-")
+					(number "2")
+				)
+				(pin passive line
+					(at 7.62 0 0)
+					(length 1.27)
+					(name "~")
+					(number "1")
+				)
+			)
+			(symbol "Dual_2_1"
+				(pin passive line
+					(at -7.62 2.54 0)
+					(length 1.27)
+					(name "+")
+					(number "5")
+				)
+				(pin passive line
+					(at -7.62 -2.54 0)
+					(length 1.27)
+					(name "-")
+					(number "6")
+				)
+				(pin passive line
+					(at 7.62 0 0)
+					(length 1.27)
+					(name "~")
+					(number "7")
+				)
+			)
+			(symbol "Dual_3_1"
+				(pin passive line
+					(at -2.54 7.62 0)
+					(length 1.27)
+					(name "V+")
+					(number "8")
+				)
+				(pin passive line
+					(at -2.54 -7.62 0)
+					(length 1.27)
+					(name "V-")
+					(number "4")
+				)
+			)
+		)
+		(symbol "Device:R"
+			(property "ki_keywords" "R res resistor"
+				(at 0 0 0)
+			)
+			(symbol "R_1_1"
+				(pin passive line
+					(at 0 3.81 0)
+					(length 1.27)
+					(name "~")
+					(number "1")
+				)
+				(pin passive line
+					(at 0 -3.81 0)
+					(length 1.27)
+					(name "~")
+					(number "2")
+				)
+			)
+		)
+		(symbol "Device:C"
+			(property "ki_keywords" "cap capacitor"
+				(at 0 0 0)
+			)
+			(symbol "C_1_1"
+				(pin passive line
+					(at 0 3.81 0)
+					(length 1.27)
+					(name "~")
+					(number "1")
+				)
+				(pin passive line
+					(at 0 -3.81 0)
+					(length 1.27)
+					(name "~")
+					(number "2")
+				)
+			)
+		)
+		(symbol "Device:R_Potentiometer"
+			(property "ki_keywords" "resistor variable"
+				(at 0 0 0)
+			)
+			(symbol "R_Potentiometer_1_1"
+				(pin passive line
+					(at 0 3.81 0)
+					(length 1.27)
+					(name "1")
+					(number "1")
+				)
+				(pin passive line
+					(at 3.81 0 0)
+					(length 1.27)
+					(name "2")
+					(number "2")
+				)
+				(pin passive line
+					(at 0 -3.81 0)
+					(length 1.27)
+					(name "3")
+					(number "3")
+				)
+			)
+		)
+		(symbol "power:+9V"
+			(power)
+			(property "ki_keywords" "global power"
+				(at 0 0 0)
+			)
+			(symbol "+9V_1_1"
+				(pin passive line
+					(at 0 0 0)
+					(length 1.27)
+					(name "+9V")
+					(number "1")
+				)
+			)
+		)
+		(symbol "power:GND"
+			(power)
+			(property "ki_keywords" "global ground"
+				(at 0 0 0)
+			)
+			(symbol "GND_1_1"
+				(pin passive line
+					(at 0 0 0)
+					(length 1.27)
+					(name "GND")
+					(number "1")
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Amplifier_Operational:Dual")
+		(at 100 100 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000001")
+		(property "Reference" "U1"
+			(at 100 100 0)
+		)
+		(property "Value" "OPAMP_AUDIO"
+			(at 100 100 0)
+		)
+	)
+	(symbol
+		(lib_id "Amplifier_Operational:Dual")
+		(at 140 106.54 0)
+		(unit 2)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000002")
+		(property "Reference" "U1"
+			(at 140 106.54 0)
+		)
+		(property "Value" "OPAMP_AUDIO"
+			(at 140 106.54 0)
+		)
+	)
+	(symbol
+		(lib_id "Amplifier_Operational:Dual")
+		(at 160 125 0)
+		(unit 3)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000003")
+		(property "Reference" "U1"
+			(at 160 125 0)
+		)
+		(property "Value" "OPAMP_AUDIO"
+			(at 160 125 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 86 104 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000004")
+		(property "Reference" "R4"
+			(at 86 104 0)
+		)
+		(property "Value" "1Meg"
+			(at 86 104 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 100 112 90)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000005")
+		(property "Reference" "R5"
+			(at 100 112 0)
+		)
+		(property "Value" "47k"
+			(at 100 112 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 92.38 120 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000006")
+		(property "Reference" "R6"
+			(at 92.38 120 0)
+		)
+		(property "Value" "4k7"
+			(at 92.38 120 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 92.38 131 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000007")
+		(property "Reference" "C4"
+			(at 92.38 131 0)
+		)
+		(property "Value" "1uF"
+			(at 92.38 131 0)
+		)
+	)
+	(symbol
+		(lib_id "Device:R_Potentiometer")
+		(at 120 104 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000008")
+		(property "Reference" "RV1"
+			(at 120 104 0)
+		)
+		(property "Value" "100k"
+			(at 120 104 0)
+		)
+	)
+	(symbol
+		(lib_id "power:+9V")
+		(at 157.46 117.38 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000010")
+		(property "Reference" "#PWR009"
+			(at 157.46 117.38 0)
+		)
+		(property "Value" "+9V"
+			(at 157.46 117.38 0)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 157.46 132.62 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000012")
+		(property "Reference" "#PWR011"
+			(at 157.46 132.62 0)
+		)
+		(property "Value" "GND"
+			(at 157.46 132.62 0)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 92.38 134.81 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000014")
+		(property "Reference" "#PWR013"
+			(at 92.38 134.81 0)
+		)
+		(property "Value" "GND"
+			(at 92.38 134.81 0)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 120 107.81 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(uuid "00000000-0000-4000-8000-000000000016")
+		(property "Reference" "#PWR015"
+			(at 120 107.81 0)
+		)
+		(property "Value" "GND"
+			(at 120 107.81 0)
+		)
+	)
+	(wire
+		(pts
+			(xy 80 97.46) (xy 92.38 97.46)
+		)
+		(uuid "00000000-0000-4000-8000-000000000017")
+	)
+	(hierarchical_label "in"
+		(shape input)
+		(at 80 97.46 0)
+		(uuid "00000000-0000-4000-8000-000000000018")
+	)
+	(wire
+		(pts
+			(xy 86 97.46) (xy 86 100.19)
+		)
+		(uuid "00000000-0000-4000-8000-000000000019")
+	)
+	(junction
+		(at 86 97.46)
+		(uuid "00000000-0000-4000-8000-000000000020")
+	)
+	(hierarchical_label "vref"
+		(shape input)
+		(at 86 107.81 0)
+		(uuid "00000000-0000-4000-8000-000000000021")
+	)
+	(wire
+		(pts
+			(xy 92.38 102.54) (xy 92.38 112)
+		)
+		(uuid "00000000-0000-4000-8000-000000000022")
+	)
+	(wire
+		(pts
+			(xy 92.38 112) (xy 96.19 112)
+		)
+		(uuid "00000000-0000-4000-8000-000000000023")
+	)
+	(wire
+		(pts
+			(xy 103.81 112) (xy 107.62 112)
+		)
+		(uuid "00000000-0000-4000-8000-000000000024")
+	)
+	(wire
+		(pts
+			(xy 107.62 112) (xy 107.62 100)
+		)
+		(uuid "00000000-0000-4000-8000-000000000025")
+	)
+	(wire
+		(pts
+			(xy 92.38 112) (xy 92.38 116.19)
+		)
+		(uuid "00000000-0000-4000-8000-000000000026")
+	)
+	(wire
+		(pts
+			(xy 92.38 123.81) (xy 92.38 127.19)
+		)
+		(uuid "00000000-0000-4000-8000-000000000027")
+	)
+	(wire
+		(pts
+			(xy 107.62 100) (xy 120 100)
+		)
+		(uuid "00000000-0000-4000-8000-000000000028")
+	)
+	(wire
+		(pts
+			(xy 120 100) (xy 120 100.19)
+		)
+		(uuid "00000000-0000-4000-8000-000000000029")
+	)
+	(wire
+		(pts
+			(xy 123.81 104) (xy 132.38 104)
+		)
+		(uuid "00000000-0000-4000-8000-000000000030")
+	)
+	(wire
+		(pts
+			(xy 132.38 109.08) (xy 132.38 116)
+		)
+		(uuid "00000000-0000-4000-8000-000000000031")
+	)
+	(wire
+		(pts
+			(xy 132.38 116) (xy 147.62 116)
+		)
+		(uuid "00000000-0000-4000-8000-000000000032")
+	)
+	(wire
+		(pts
+			(xy 147.62 116) (xy 147.62 106.54)
+		)
+		(uuid "00000000-0000-4000-8000-000000000033")
+	)
+	(wire
+		(pts
+			(xy 147.62 106.54) (xy 152 106.54)
+		)
+		(uuid "00000000-0000-4000-8000-000000000034")
+	)
+	(hierarchical_label "out"
+		(shape input)
+		(at 152 106.54 0)
+		(uuid "00000000-0000-4000-8000-000000000035")
+	)
+	(label "n"
+		(at 92.38 112 0)
+		(uuid "00000000-0000-4000-8000-000000000036")
+	)
+	(label "o"
+		(at 120 100 0)
+		(uuid "00000000-0000-4000-8000-000000000037")
+	)
+	(label "m"
+		(at 92.38 123.81 0)
+		(uuid "00000000-0000-4000-8000-000000000038")
+	)
+	(label "w"
+		(at 123.81 104 0)
+		(uuid "00000000-0000-4000-8000-000000000039")
+	)
+)

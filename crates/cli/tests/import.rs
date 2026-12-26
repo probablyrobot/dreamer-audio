@@ -531,3 +531,117 @@ fn a_schematic_becomes_a_projects_circuit_where_the_file_has_its_parts() {
         Err("`symbols` is the paths of symbol files")
     );
 }
+
+#[test]
+fn a_kicad_schematic_becomes_a_projects_circuit_with_its_sheets_and_its_parts() {
+    let home = Home::with(&["boost", "again", "pre"]);
+    let booster = fixture("import/kicad/booster.kicad_sch");
+    let preamp = fixture("import/kicad/preamp.kicad_sch");
+    let circuit = |project: &str| -> Value {
+        serde_json::from_str(
+            &fs::read_to_string(home.project(project).join("circuit.json")).unwrap(),
+        )
+        .unwrap()
+    };
+
+    let tried = home
+        .run(&[
+            "import",
+            "kicad",
+            &booster,
+            "--project",
+            "boost",
+            "--dry-run",
+        ])
+        .unwrap();
+    assert!(
+        tried.starts_with(
+            "boost: would read booster from booster.kicad_sch\n9 components, 0 stages, 0 \
+             controls, 3 ports\ntaken:\n"
+        ),
+        "{tried}"
+    );
+    assert!(
+        tried.contains("\nparts:\n  R3 is Acme Resistor AR-025-10K\n"),
+        "{tried}"
+    );
+    assert!(tried.ends_with("\nnothing was made"), "{tried}");
+
+    // Without the backend the catalogue cannot be written: the circuit
+    // is made, and the part is said not to have been added.
+    let said = home
+        .run(&["import", "kicad", &booster, "--project", "boost"])
+        .unwrap();
+    assert!(
+        said.contains(
+            "\nparts:\n  R3 is Acme Resistor AR-025-10K, which was not added to the catalogue: \
+             the backend is not running"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("\nthe file is kept as refs/"), "{said}");
+    let made = circuit("boost");
+    assert_eq!(made["components"].as_array().unwrap().len(), 9);
+    let r3 = |made: &Value| {
+        made["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| part["ref"] == "R3")
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(r3(&made).get("part"), None);
+
+    // With it the part is a record of the catalogue, with where it came
+    // from, and the component is that part. The tool is the command.
+    home.with_backend(|| {
+        let answers = home.tools(&[
+            (
+                "import_kicad",
+                json!({ "project": "again", "file": booster }),
+            ),
+            ("parts_show", json!({ "id": "AR-025-10K" })),
+        ]);
+        let said = both(&answers[0]).unwrap();
+        assert!(
+            said.contains("\nparts:\n  R3 is AR-025-10K, added to the catalogue\n"),
+            "{said}"
+        );
+        let shown = both(&answers[1]).unwrap();
+        assert!(shown.contains("Acme Resistor"), "{shown}");
+        assert!(shown.contains("the file booster.kicad_sch"), "{shown}");
+    });
+    assert_eq!(r3(&circuit("again"))["part"], "AR-025-10K");
+
+    // The sheets inside a schematic are read from beside it, and kept
+    // with it.
+    let said = home
+        .run(&["import", "kicad", &preamp, "--project", "pre"])
+        .unwrap();
+    assert!(
+        said.starts_with(
+            "pre: read preamp from preamp.kicad_sch\n13 components, 2 stages, 1 control, 3 \
+             ports\n"
+        ),
+        "{said}"
+    );
+    let refs: Value =
+        serde_json::from_str(&fs::read_to_string(home.project("pre").join("refs.json")).unwrap())
+            .unwrap();
+    let kept: Vec<&str> = refs["references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kept,
+        ["file:preamp.kicad_sch", "file:preamp-gain.kicad_sch"]
+    );
+    // A project that has a circuit is not read into.
+    let again = home
+        .run(&["import", "kicad", &booster, "--project", "pre"])
+        .unwrap_err();
+    assert!(again.contains("has a circuit"), "{again}");
+}

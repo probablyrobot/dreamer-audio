@@ -22,8 +22,8 @@ pub const LONGEST: usize = 4 * 1024 * 1024;
 /// How deep subcircuits may use each other.
 const DEEPEST: usize = 8;
 /// The names a net that carries the signal in, and out, usually has.
-const INPUTS: [&str; 5] = ["in", "input", "vin", "inp", "sig_in"];
-const OUTPUTS: [&str; 6] = ["spk", "speaker", "out", "output", "vout", "outp"];
+pub(crate) const INPUTS: [&str; 5] = ["in", "input", "vin", "inp", "sig_in"];
+pub(crate) const OUTPUTS: [&str; 6] = ["spk", "speaker", "out", "output", "vout", "outp"];
 /// Windings coupled at least this closely are a transformer.
 const CLOSE: f64 = 0.95;
 
@@ -1973,6 +1973,7 @@ pub(crate) fn drafted(
         output,
         ground: GROUND.to_owned(),
         ports: BTreeMap::new(),
+        sheets: Vec::new(),
     };
     let notes = std::mem::take(&mut reader.notes);
     let needs = reader
