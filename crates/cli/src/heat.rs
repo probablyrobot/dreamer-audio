@@ -9,6 +9,7 @@ use clap::{Args, Subcommand};
 use daudio_core::ProjectPath;
 use daudio_core::analysis::Signal;
 use daudio_core::heat::{Heat, HeatOp, Sink};
+use daudio_core::thermal::Thermal;
 use daudio_server::heat;
 use daudio_server::parts;
 use serde_json::json;
@@ -37,8 +38,18 @@ pub(crate) const ABOUT: &str = "Heat is what each part dissipates, how warm that
     K/W it may have for every junction on it to stay 25 K under its limit, and the catalogue's \
     heatsinks that would do. It is a chain of resistances, good to some 10 K, and is said \
     with what it rests on. What a project keeps (heat.json): the air's temperature (25 °C if \
-    not said), the signal, and the heatsinks with the devices on each. Give the devices their \
-    parts with `daudio circuit set REF part ID`.";
+    not said), the signal, the heatsinks with the devices on each, and the devices fixed to a \
+    wall. With a board or an enclosure in the project the answer goes on to where the heat \
+    ends up, as a network of thermal resistances: a part's heat goes into the air about it \
+    and the copper of its nets within 10 mm, into its heatsink (in the air inside the box, or \
+    the room's when it is `outside`), or into the wall it is fixed to; the air inside gives \
+    the walls 5 W/m²K, the heat crosses the wall by the material's `thermal_conductivity`, \
+    and the outside loses 5 W/m²K to still air and radiates by the emissivity the material's \
+    record states for the finish; vents carry air through. It says the air inside, the \
+    outside against what can be touched (55 °C for metal, 70 °C for what does not conduct), \
+    how long the box takes to reach nine tenths of its rise, and each part's temperature \
+    there. A tube through a panel stands outside, a fifth of its heat reaching the chassis. \
+    Give the devices their parts with `daudio circuit set REF part ID`.";
 
 #[derive(Args)]
 pub struct Target {
@@ -103,9 +114,24 @@ pub enum HeatCommand {
         /// washer with compound]
         #[arg(long, value_name = "K/W")]
         interface: Option<f64>,
+        /// It stands outside the enclosure, in the room's air; without
+        /// this it warms the air inside.
+        #[arg(long)]
+        outside: bool,
     },
     /// Take a heatsink away.
     Unsink { name: String },
+    /// Fix devices to a wall of the enclosure, which is then their
+    /// heatsink. A device comes off any heatsink it was on.
+    Fix {
+        #[arg(required = true, value_name = "REF")]
+        devices: Vec<String>,
+    },
+    /// Take devices off the wall.
+    Unfix {
+        #[arg(required = true, value_name = "REF")]
+        devices: Vec<String>,
+    },
 }
 
 /// The heat of a project's parts. The circuit is run at rest, and under
@@ -117,7 +143,7 @@ pub(crate) async fn shown(
     chosen: Option<&ProjectPath>,
     at_rest: bool,
     tries: &[HeatOp],
-) -> Result<(ProjectPath, Heat, Vec<String>), Failure> {
+) -> Result<(ProjectPath, Heat, Option<Thermal>, Vec<String>), Failure> {
     let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
     let catalogue = parts::all_of(store.repository())?;
     let directory = store.directory(&project);
@@ -138,7 +164,8 @@ pub(crate) async fn shown(
         None => None,
     };
     let found = heat::of(&circuit, &catalogue, &kept, &rest, under.as_ref());
-    Ok((project, found, tried))
+    let thermal = heat::thermal(&directory, &circuit, &catalogue, &kept, &found);
+    Ok((project, found, thermal, tried))
 }
 
 /// Changes what the project keeps, all or none. What each change did.
@@ -154,12 +181,21 @@ pub(crate) async fn edit(
 }
 
 /// The heat as a command and a tool say it, with what was only tried.
-pub(crate) fn shown_text(project: &ProjectPath, found: &Heat, tried: &[String]) -> String {
+pub(crate) fn shown_text(
+    project: &ProjectPath,
+    found: &Heat,
+    thermal: Option<&Thermal>,
+    tried: &[String],
+) -> String {
     let mut text = format!("{project}:\n");
     if !tried.is_empty() {
         text.push_str(&format!("tried, not kept: {}\n", tried.join("; ")));
     }
     text.push_str(&found.text());
+    if let Some(thermal) = thermal {
+        text.push('\n');
+        text.push_str(&thermal.text());
+    }
     text
 }
 
@@ -182,22 +218,26 @@ pub async fn run(
                         .map_err(|error| format!("`{text}` is not a change to try: {error}"))
                 })
                 .collect::<Result<_, _>>()?;
-            let (project, found, tried) = shown(&projects, chosen, at_rest, &tries).await?;
+            let (project, found, thermal, tried) =
+                shown(&projects, chosen, at_rest, &tries).await?;
             if target.json {
                 println!(
                     "{:#}",
-                    json!({ "project": project, "heat": found, "tried": tried })
+                    json!({ "project": project, "heat": found, "thermal": thermal,
+                        "tried": tried })
                 );
             } else {
-                print!("{}", shown_text(&project, &found, &tried));
+                print!("{}", shown_text(&project, &found, thermal.as_ref(), &tried));
             }
             // Something too hot is an answer, and also a failure to a
             // script that asks.
-            return Ok(if found.over() {
-                ExitCode::from(1)
-            } else {
-                ExitCode::SUCCESS
-            });
+            return Ok(
+                if found.over() || thermal.as_ref().is_some_and(Thermal::over) {
+                    ExitCode::from(1)
+                } else {
+                    ExitCode::SUCCESS
+                },
+            );
         }
         HeatCommand::Ambient { celsius } => HeatOp::Ambient { celsius },
         HeatCommand::Signal {
@@ -218,14 +258,18 @@ pub async fn run(
             part,
             rth,
             interface,
+            outside,
         } => HeatOp::Sink(Sink {
             name,
             devices,
             part,
             rth,
             interface,
+            outside,
         }),
         HeatCommand::Unsink { name } => HeatOp::Unsink { name },
+        HeatCommand::Fix { devices } => HeatOp::Fix { devices },
+        HeatCommand::Unfix { devices } => HeatOp::Unfix { devices },
     };
     let (project, said) = edit(&projects, chosen, &[op]).await?;
     if target.json {

@@ -50,6 +50,7 @@ A value is text, written as on a schematic: `400`, `625m`, `10M`, `1%`. These na
 | `temp_max`, `derate_above` | number | the air's temperature at which it may dissipate nothing, and the one above which it may dissipate less than its `power`, falling in a line between them, in degrees Celsius |
 | `density` | number | a material's mass for its volume, in kilograms a cubic metre |
 | `thermal_conductivity` | number | how well a material carries heat, in watts a metre and kelvin |
+| `specific_heat` | number | the heat a kilogram of a material takes to warm by a kelvin, in joules |
 | `emissivity_bare`, `emissivity_painted`, `emissivity_anodised` | number | how much of a black body's heat a material's surface radiates, from 0 to 1: bare, with paint, powder coat or varnish on it, and anodised |
 | `conducts` | text | whether a material conducts electricity, and so screens what is inside it: `yes` or `no` |
 | `cost_per_kg`, `cost_currency` | text | what a kilogram of a material costs, as money is written (`4.20`), and its currency (`EUR`) |

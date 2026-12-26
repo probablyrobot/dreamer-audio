@@ -65,7 +65,15 @@ stroke-width:0.1;stroke-linejoin:round}\
 .pcb.keepout rect{fill:currentColor;fill-opacity:0.12;stroke:currentColor;stroke-width:0.12;\
 stroke-dasharray:0.3 0.5}\
 .pcb.keepout text{font-size:1.1px}\
-.pcb.tray rect{fill:none;stroke:var(--line,#303843);stroke-width:0.12;stroke-dasharray:0.8 0.6}";
+.pcb.tray rect{fill:none;stroke:var(--line,#303843);stroke-width:0.12;stroke-dasharray:0.8 0.6}\
+.pcb.heat{display:none;color:var(--ok,#6fd08c)}\
+.pcb.heat.warm{color:var(--changed,#e8a23d)}\
+.pcb.heat.over{color:var(--bad,#ff7b6e)}\
+.pcb.heat.unknown{color:var(--faint,#8b97a5)}\
+.pcb.heat circle{fill:currentColor;fill-opacity:0.22;stroke:currentColor;stroke-width:0.15}\
+.pcb.heat.unknown circle{fill:none;stroke-dasharray:0.5 0.4}\
+.pcb.heat text{font-size:1.5px;fill:currentColor;text-anchor:middle;paint-order:stroke;\
+stroke:var(--paper,#11151a);stroke-width:0.35px}";
 
 /// How a board is looked at.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1077,12 +1085,104 @@ pub struct Sheet<'a> {
 /// The picture of a board: the canvas's pieces, text for text, with the
 /// colours written out. Its size is in millimetres.
 pub fn picture(board: &Board, circuit: &Circuit, catalogue: &[Part], sheet: &Sheet<'_>) -> Picture {
+    picture_with(board, circuit, catalogue, sheet, &[])
+}
+
+/// The same with pieces laid over it, which are then shown: the warm
+/// areas [`heat`] gives.
+pub fn picture_with(
+    board: &Board,
+    circuit: &Circuit,
+    catalogue: &[Part],
+    sheet: &Sheet<'_>,
+    over: &[Item],
+) -> Picture {
     let drawing = drawing(board, circuit, catalogue, sheet.seen);
+    let mut style = STYLE.to_owned();
+    if !over.is_empty() {
+        style.push_str(".pcb.heat{display:inline}");
+    }
     on_sheet(
         drawing.bounds,
-        &style_in(STYLE, &sheet.palette),
+        &style_in(&style, &sheet.palette),
         &sheet.palette,
         sheet.title,
-        drawing.items.iter().map(|item| item.svg.as_str()),
+        drawing
+            .items
+            .iter()
+            .chain(over)
+            .map(|item| item.svg.as_str()),
     )
+}
+
+/// Where the board is warm, as pieces to lay over its drawing: a spot on
+/// each part that has a temperature in the network, larger the more it
+/// rises over the room, in its state's colour, with its temperature and
+/// its whole sentence as its title. A part whose temperature is not
+/// found is a dashed ring. They are hidden until asked for.
+pub fn heat(
+    board: &Board,
+    circuit: &Circuit,
+    catalogue: &[Part],
+    thermal: &crate::thermal::Thermal,
+    seen: Seen<'_>,
+) -> Vec<Item> {
+    let pen = Pen { back: seen.back };
+    let pads = board.pads(circuit, catalogue);
+    let mut items = Vec::new();
+    for part in &thermal.parts {
+        let placed = board
+            .placed(Key::Part(&part.reference))
+            .is_some_and(|placed| placed.at.is_some());
+        let own: Vec<[f64; 2]> = pads
+            .iter()
+            .filter(|pad| pad.of == part.reference)
+            .map(|pad| pen.at(pad.at))
+            .collect();
+        if !placed || own.is_empty() {
+            continue;
+        }
+        let count = own.len() as f64;
+        let middle = [
+            own.iter().map(|at| at[0]).sum::<f64>() / count,
+            own.iter().map(|at| at[1]).sum::<f64>() / count,
+        ];
+        // A millimetre and a half, and one more for every twenty kelvin
+        // of rise.
+        let rise = part
+            .temperature
+            .map_or(0.0, |temperature| (temperature - thermal.ambient).max(0.0));
+        let radius = (1.5 + rise / 20.0).min(crate::thermal::REACH);
+        let mut svg = format!(
+            "<g class=\"pcb heat {}\" data-key=\"heat:{}\"><title>{}</title>\
+             <circle cx=\"{}\" cy=\"{}\" r=\"{}\"/>",
+            part.state,
+            esc(&part.reference),
+            esc(&part.text),
+            n(middle[0]),
+            n(middle[1]),
+            n(radius)
+        );
+        if let Some(temperature) = part.temperature {
+            let _ = write!(
+                svg,
+                "<text x=\"{}\" y=\"{}\">{}</text>",
+                n(middle[0]),
+                n(middle[1] + 0.5),
+                esc(&crate::heat::degrees(temperature))
+            );
+        }
+        svg.push_str("</g>");
+        items.push(Item {
+            key: format!("heat:{}", part.reference),
+            svg,
+            bounds: [
+                middle[0] - radius,
+                middle[1] - radius,
+                middle[0] + radius,
+                middle[1] + radius,
+            ],
+        });
+    }
+    items
 }

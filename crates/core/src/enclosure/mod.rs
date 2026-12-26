@@ -767,7 +767,58 @@ impl Enclosure {
         self.items.iter().flat_map(Item::openings).collect()
     }
 
-    fn material_of<'a>(&self, catalogue: &'a [Part]) -> Option<&'a Part> {
+    /// Its panels' area together, in square metres: what it has of
+    /// outside surface.
+    pub fn area(&self) -> Option<f64> {
+        let shape = self.shape.as_ref()?;
+        shape.size()?;
+        Some(
+            shape
+                .panels()
+                .iter()
+                .filter_map(|name| shape.panel(name))
+                .map(|[w, h]| f64::from(w) * f64::from(h) / 1e12)
+                .sum(),
+        )
+    }
+
+    /// The room inside it, in cubic metres.
+    pub fn volume(&self) -> Option<f64> {
+        let shape = self.shape.as_ref()?;
+        let wall = 2.0 * f64::from(shape.thickness());
+        let inside = shape
+            .size()?
+            .map(|length| (f64::from(length) - wall).max(0.0) / 1e6);
+        Some(inside.iter().product())
+    }
+
+    /// The open area of its vents, in square metres.
+    pub fn vents(&self) -> f64 {
+        self.items
+            .iter()
+            .filter(|item| item.kind == "vent")
+            .flat_map(Item::openings)
+            .map(|opening| std::f64::consts::FRAC_PI_4 * (f64::from(opening.drill) / 1e6).powi(2))
+            .sum()
+    }
+
+    /// What its material weighs, in grams: its panels less their holes,
+    /// at the record's density. None where the record states none.
+    pub fn grams(&self, material: &Part) -> Option<f64> {
+        let shape = self.shape.as_ref()?;
+        let mut area = self.area()? * 1e6;
+        for opening in self.openings() {
+            area -= match opening.cut {
+                Some([w, h]) => f64::from(w) * f64::from(h) / 1e6,
+                None => std::f64::consts::FRAC_PI_4 * (f64::from(opening.drill) / 1e3).powi(2),
+            };
+        }
+        let cubic_mm = area * f64::from(shape.thickness()) / 1e3;
+        Some(cubic_mm * material.number("density")? / 1e6)
+    }
+
+    /// The catalogue's material it is made of.
+    pub fn material_of<'a>(&self, catalogue: &'a [Part]) -> Option<&'a Part> {
         let chosen = self.material.as_deref()?;
         catalogue
             .iter()

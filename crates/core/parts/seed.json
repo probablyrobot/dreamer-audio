@@ -1244,6 +1244,7 @@
     "emissivity_anodised": "0.8",
     "emissivity_bare": "0.1",
     "emissivity_painted": "0.9",
+    "specific_heat": "900",
     "thermal_conductivity": "100"
    },
    "model": "",
@@ -1261,6 +1262,7 @@
     "emissivity_anodised": "0.8",
     "emissivity_bare": "0.1",
     "emissivity_painted": "0.9",
+    "specific_heat": "900",
     "thermal_conductivity": "200"
    },
    "model": "",
@@ -1277,6 +1279,7 @@
     "density": "7850",
     "emissivity_bare": "0.3",
     "emissivity_painted": "0.9",
+    "specific_heat": "490",
     "thermal_conductivity": "50"
    },
    "model": "",
@@ -1293,6 +1296,7 @@
     "density": "680",
     "emissivity_bare": "0.9",
     "emissivity_painted": "0.9",
+    "specific_heat": "1200",
     "thermal_conductivity": "0.13"
    },
    "model": "",
@@ -1309,6 +1313,7 @@
     "density": "500",
     "emissivity_bare": "0.9",
     "emissivity_painted": "0.9",
+    "specific_heat": "1600",
     "thermal_conductivity": "0.12"
    },
    "model": "",
@@ -1325,6 +1330,7 @@
     "density": "1190",
     "emissivity_bare": "0.9",
     "emissivity_painted": "0.9",
+    "specific_heat": "1470",
     "thermal_conductivity": "0.19"
    },
    "model": "",
@@ -1342,6 +1348,7 @@
     "emissivity_anodised": "0.8",
     "emissivity_bare": "0.1",
     "emissivity_painted": "0.9",
+    "specific_heat": "900",
     "thermal_conductivity": "200"
    },
    "model": "",
@@ -1358,6 +1365,7 @@
     "density": "8000",
     "emissivity_bare": "0.3",
     "emissivity_painted": "0.9",
+    "specific_heat": "500",
     "thermal_conductivity": "16"
    },
    "model": "",
@@ -1374,6 +1382,7 @@
     "density": "1200",
     "emissivity_bare": "0.9",
     "emissivity_painted": "0.9",
+    "specific_heat": "1500",
     "thermal_conductivity": "0.2"
    },
    "model": "",

@@ -1402,6 +1402,11 @@ pub(crate) fn style_in(style: &str, palette: &Palette) -> String {
             "ground" => palette.ground,
             "paper" | "well" => palette.paper,
             "pad" => palette.pad,
+            // A state's colour is the same on every sheet: the one the
+            // stylesheet falls back to.
+            "ok" | "changed" | "bad" => rest[start + 6..end]
+                .split_once(',')
+                .map_or(palette.ink, |(_, colour)| colour),
             name if name.starts_with("copper-") => COPPER_NAMES
                 .iter()
                 .position(|layer| name[7..] == **layer)

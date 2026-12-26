@@ -322,6 +322,8 @@ function lay(found) {
   heatButton.title = [
     "Show what each part dissipates and how warm it gets (H)",
     ...(results?.heat?.assumptions ?? []),
+    // On the board and in the box, as the backend says it.
+    ...(results?.thermal_said ? ["", results.thermal_said.trimEnd()] : []),
   ].join("\n");
   if (results === null) {
     resultsLine.textContent = "";

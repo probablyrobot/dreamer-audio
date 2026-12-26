@@ -151,3 +151,25 @@ pub fn of(
     let found = under_signal.and_then(under);
     derive(circuit, catalogue, kept, rest, found.as_ref())
 }
+
+/// Heat on the project's board and in its box, from the heat of its
+/// parts: none where it has neither.
+pub fn thermal(
+    directory: &Path,
+    circuit: &Circuit,
+    catalogue: &[Part],
+    kept: &Kept,
+    heat: &Heat,
+) -> Option<daudio_core::thermal::Thermal> {
+    let board = crate::enclosure::board(directory);
+    // An enclosure that does not read is said by its own command.
+    let enclosure = crate::enclosure::kept(directory).ok();
+    daudio_core::thermal::derive(
+        circuit,
+        catalogue,
+        heat,
+        kept,
+        board.as_ref(),
+        enclosure.as_ref(),
+    )
+}

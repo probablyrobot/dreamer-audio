@@ -21,6 +21,7 @@ pub mod scene;
 mod server_info;
 pub mod sound;
 pub mod symbol;
+pub mod thermal;
 pub mod websearch;
 mod workspace;
 

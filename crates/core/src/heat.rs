@@ -64,6 +64,10 @@ pub struct Sink {
     /// From each case to it, in kelvin a watt; [`INTERFACE`] unless said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interface: Option<f64>,
+    /// Whether it stands outside the enclosure, in the room's air; one
+    /// that does not warms the air inside.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
 }
 
 /// What a project keeps about heat. Nothing here can be had from a run.
@@ -77,6 +81,9 @@ pub struct Kept {
     /// Shares of its amplitude to try; [`LEVELS`] unless said.
     pub levels: Vec<f64>,
     pub sinks: Vec<Sink>,
+    /// The devices that are fixed to a wall of the enclosure, which is
+    /// then their heatsink.
+    pub fixed: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +98,8 @@ struct OnDisk {
     levels: Vec<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sinks: Vec<Sink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fixed: Vec<String>,
 }
 
 /// One change to what is kept.
@@ -115,6 +124,11 @@ pub enum HeatOp {
     Sink(Sink),
     /// A heatsink taken away.
     Unsink { name: String },
+    /// Devices fixed to a wall of the enclosure, with a washer between:
+    /// the wall is their heatsink. A device comes off any heatsink.
+    Fix { devices: Vec<String> },
+    /// Devices taken off the wall.
+    Unfix { devices: Vec<String> },
 }
 
 fn name_problem(name: &str) -> Option<String> {
@@ -186,6 +200,11 @@ impl Kept {
                 if on.contains(&device.as_str()) {
                     found.push(format!("{device} is on two heatsinks"));
                 }
+                if self.fixed.contains(device) {
+                    found.push(format!(
+                        "{device} is on a heatsink and fixed to the wall: it is one or the other"
+                    ));
+                }
                 on.push(device);
             }
             if sink.part.is_some() && sink.rth.is_some() {
@@ -221,6 +240,7 @@ impl Kept {
             signal: read.signal,
             levels: read.levels,
             sinks: read.sinks,
+            fixed: read.fixed,
         };
         match kept.problems().into_iter().next() {
             Some(problem) => Err(problem),
@@ -238,6 +258,7 @@ impl Kept {
             signal: self.signal.clone(),
             levels: self.levels.clone(),
             sinks,
+            fixed: self.fixed.clone(),
         })
         .expect("what is kept is JSON");
         text.push('\n');
@@ -312,6 +333,7 @@ impl Kept {
                 }
                 kept.sinks
                     .retain(|other| other.name != sink.name && !other.devices.is_empty());
+                kept.fixed.retain(|device| !sink.devices.contains(device));
                 let said = format!(
                     "the heatsink {} holds {}",
                     sink.name,
@@ -327,6 +349,45 @@ impl Kept {
                     return Err(format!("there is no heatsink `{name}`"));
                 }
                 format!("the heatsink {name} is gone")
+            }
+            HeatOp::Fix { devices: wanted } | HeatOp::Unfix { devices: wanted } => {
+                let known = devices(circuit);
+                let mut named = Vec::new();
+                for device in wanted {
+                    let wanted = split_reference(device).map_or(device.as_str(), |(of, _)| of);
+                    match known.iter().find(|known| **known == wanted) {
+                        Some(found) => named.push((*found).to_owned()),
+                        None => return Err(format!("there is no {device} in the circuit")),
+                    }
+                }
+                if named.is_empty() {
+                    return Err("no device was named".to_owned());
+                }
+                if matches!(op, HeatOp::Fix { .. }) {
+                    for sink in &mut kept.sinks {
+                        sink.devices.retain(|device| !named.contains(device));
+                    }
+                    kept.sinks.retain(|sink| !sink.devices.is_empty());
+                    kept.fixed.extend(named.iter().cloned());
+                    kept.fixed
+                        .sort_by(|a, b| crate::circuit::natural_order(a, b));
+                    kept.fixed.dedup();
+                    format!(
+                        "{} {} fixed to the enclosure's wall",
+                        named.join(", "),
+                        if named.len() == 1 { "is" } else { "are" }
+                    )
+                } else {
+                    if let Some(loose) = named.iter().find(|device| !kept.fixed.contains(device)) {
+                        return Err(format!("{loose} is not fixed to the wall"));
+                    }
+                    kept.fixed.retain(|device| !named.contains(device));
+                    format!(
+                        "{} {} off the enclosure's wall",
+                        named.join(", "),
+                        if named.len() == 1 { "is" } else { "are" }
+                    )
+                }
             }
         };
         match kept.problems().into_iter().next() {
@@ -437,6 +498,8 @@ pub struct Heat {
     /// The devices that dissipate, the warmest first.
     pub parts: Vec<PartHeat>,
     pub sinks: Vec<SinkHeat>,
+    /// What the whole circuit dissipates: every device at its most.
+    pub total: f64,
     /// What it rests on, said with every result.
     pub assumptions: Vec<String>,
 }
@@ -874,11 +937,24 @@ pub fn derive(
          than this"
             .to_owned()
     });
+    // A source gives power and does not turn it into heat here.
+    let total = found
+        .iter()
+        .filter(|known| !matches!(known.kind, "voltage_source" | "current_source"))
+        .map(|known| {
+            known
+                .rest
+                .unwrap_or(0.0)
+                .max(known.under.map_or(0.0, |under| under.power))
+                .max(0.0)
+        })
+        .sum();
     Heat {
         ambient,
         under_signal: under.is_some(),
         parts,
         sinks,
+        total,
         assumptions,
     }
 }
@@ -1131,6 +1207,7 @@ mod tests {
                 part: None,
                 rth: Some(1.5),
                 interface: None,
+                outside: false,
             }],
             ..Kept::default()
         };
