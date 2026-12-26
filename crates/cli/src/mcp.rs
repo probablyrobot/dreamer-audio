@@ -25,6 +25,7 @@ use crate::projects::{Backend, backend, without_status};
 use crate::refs;
 use crate::search;
 use crate::sim;
+use crate::sounds;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -223,67 +224,6 @@ pub fn tools() -> Value {
             },
         },
         {
-            "name": "play_list",
-            "description": "The sounds there are to play in a project: what each render made \
-                since the window started gave, named like `7:out` (what came out), `7:in` \
-                (what went in), `7:dry` (before the cabinet) and `7.2:out` (the second setting \
-                of a sweep), each with its length and its level. Needs the running window.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "project": project },
-                "additionalProperties": false,
-            },
-        },
-        {
-            "name": "play_start",
-            "description": "Play a rendered sound to the user in the analysis pane, round and \
-                round until stopped; or two in time with each other, to switch between: the \
-                input against the output, two settings, before and after a change. You cannot \
-                hear it: judge the sound from the measurements, and use this to let the user \
-                listen. Asked again with the same sounds it goes on from where it is, so this \
-                is also how to switch (`hear`), to match levels and to set the loop. The \
-                answer says what the pane says: a page may not make sound until the user has \
-                clicked in it, and then it is waiting. Needs the running window.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "project": project,
-                    "sound": { "type": "string", "description":
-                        "The sound to play (A), as `play_list` names it; the newest render's output if not given." },
-                    "against": { "type": "string", "description":
-                        "A second sound (B), played in time with the first." },
-                    "hear": { "type": "string", "enum": ["a", "b"], "description":
-                        "Which of the two is heard; `a` if not given." },
-                    "match": { "type": "boolean", "description":
-                        "Bring the louder of the two down to the quieter's root mean square." },
-                    "loop": { "type": "string", "description":
-                        "A stretch to go round, in seconds: `0.5..1.2`. The whole sound if not given." },
-                },
-                "additionalProperties": false,
-            },
-        },
-        {
-            "name": "play_stop",
-            "description": "Stop what is playing in the analysis pane. Needs the running window.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "project": project },
-                "additionalProperties": false,
-            },
-        },
-        {
-            "name": "play_status",
-            "description": "What is asked to be played (which sound, which of two is heard, \
-                whether they are matched, the stretch it goes round) and what the analysis \
-                pane says it is doing: playing and where, waiting for a click, or not there. \
-                Needs the running window.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "project": project },
-                "additionalProperties": false,
-            },
-        },
-        {
             "name": "sim_set",
             "description": format!("Keep an analysis in the project, replacing the one of its \
                 name, so that it can be run by name again after each change. {}", sim::SETTINGS),
@@ -453,7 +393,15 @@ pub fn tools() -> Value {
             },
         },
     ]);
-    // In two lists: one is more than the macro that makes them will nest.
+    // In several lists: one is more than the macro that makes them will
+    // nest.
+    if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), sound_tools(&project)) {
+        let at = all
+            .iter()
+            .position(|tool| tool["name"] == "sim_set")
+            .unwrap_or(all.len());
+        all.splice(at..at, more);
+    }
     if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), catalogue_tools()) {
         let at = all
             .iter()
@@ -511,6 +459,222 @@ fn web_tools() -> Value {
                          repository, or a whole path." },
                 },
                 "required": ["address"],
+                "additionalProperties": false,
+            },
+        },
+    ])
+}
+
+/// The tools of the sound library and of playing: the second list.
+fn sound_tools(project: &Value) -> Value {
+    json!([
+        {
+            "name": "sounds_list",
+            "description": "The sound library, shared by every project: guitar, bass, piano \
+                and other sounds to play through a circuit, each with its instrument, how it \
+                was taken, what full scale stands for, the source to model behind it and its \
+                licence. With `text`, those that answer the words; with `instrument`, only \
+                that instrument's. A starter set comes with the app, synthesized and not \
+                recorded. Use one as a `signal` of {\"kind\": \"sound\", \"name\": NAME} in \
+                a `tran` or a `render`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "Words to look for." },
+                    "instrument": { "type": "string", "description":
+                        "guitar, bass, piano, keys, drums, voice, synth, mix or test." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sounds_show",
+            "description": "Everything known of one sound of the library: what it is, its \
+                level and source, where it came from, its licence, its file and hash.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sounds_add",
+            "description": "Add a sound to the library from a WAV or FLAC file on this \
+                computer. It is kept only under a licence that allows keeping it: without one \
+                it is refused. Say what it is truthfully: a guitar plugged straight in (`di`, \
+                behind a pickup) and a piano at line level are not the same to a circuit. \
+                Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "The file, by its whole path." },
+                    "from": { "type": "string", "description":
+                        "The address it was fetched from, if it was." },
+                    "instrument": { "type": "string", "description":
+                        "What plays: guitar, bass, piano, keys, drums, voice, synth, mix or test." },
+                    "capture": { "type": "string", "description":
+                        "How it was taken: `di` (straight from the instrument), `line`, `microphone` or `made`." },
+                    "licence": { "type": "string", "description":
+                        "The licence it is kept under, as its source states it: own, PD, CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0, CC-BY-NC-4.0 and their kin, or permission. Never guess one." },
+                    "by": { "type": "string", "description":
+                        "Whoever made it, where the licence wants them named." },
+                    "name": { "type": "string", "description":
+                        "What to call it: small letters, digits, `-` and `_`; the file's name if not given." },
+                    "full_scale": { "type": "string", "description":
+                        "The voltage a full-scale sample stands for; `1V` if not given." },
+                    "source": { "type": "object", "description":
+                        "The source to model behind it: {\"kind\": \"pickup\", \"resistance\": \"6k\", \"inductance\": \"2.5\", \"capacitance\": \"500p\"} or {\"kind\": \"line\", \"resistance\": \"100\"}. A pickup for `di` and a line output for `line` if not given." },
+                    "note": { "type": "string", "description": "Anything else worth knowing of it." },
+                },
+                "required": ["file", "instrument", "capture", "licence"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sounds_fetch",
+            "description": "Fetch a sound from an address (https, a WAV or FLAC file) and add \
+                it to the library, with its address, the day and a hash of the file in its \
+                record. The licence is asked for before anything is fetched: find what the \
+                source says, and if it does not say, do not fetch it. Nothing goes with the \
+                request but the request. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "address": { "type": "string", "description": "https://... of the file itself." },
+                    "instrument": { "type": "string", "description":
+                        "What plays: guitar, bass, piano, keys, drums, voice, synth, mix or test." },
+                    "capture": { "type": "string", "description":
+                        "How it was taken: `di` (straight from the instrument), `line`, `microphone` or `made`." },
+                    "licence": { "type": "string", "description":
+                        "The licence it is kept under, as its source states it: own, PD, CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0, CC-BY-NC-4.0 and their kin, or permission. Never guess one." },
+                    "by": { "type": "string", "description":
+                        "Whoever made it, where the licence wants them named." },
+                    "name": { "type": "string", "description":
+                        "What to call it: small letters, digits, `-` and `_`; the file's name if not given." },
+                    "full_scale": { "type": "string", "description":
+                        "The voltage a full-scale sample stands for; `1V` if not given." },
+                    "source": { "type": "object", "description":
+                        "The source to model behind it: {\"kind\": \"pickup\", \"resistance\": \"6k\", \"inductance\": \"2.5\", \"capacitance\": \"500p\"} or {\"kind\": \"line\", \"resistance\": \"100\"}. A pickup for `di` and a line output for `line` if not given." },
+                    "note": { "type": "string", "description": "Anything else worth knowing of it." },
+                },
+                "required": ["address", "instrument", "capture", "licence"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sounds_get",
+            "description": "Put back the file of a sound whose file is not here (the list \
+                says so): fetched again from the address in its record, or taken from `file`. \
+                It is kept only if it is the same bytes, by its hash.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "file": { "type": "string", "description":
+                        "The file, by its whole path, if it is not to be fetched." },
+                },
+                "required": ["name"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sounds_make",
+            "description": "Keep what the signal generator makes as a sound of the library, \
+                for every project. `sim_generator` lists the settings. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "What to call it." },
+                    "signal": { "type": "object", "description":
+                        "{\"kind\": \"generator\", \"wave\": \"strum\", \"chord\": \"E\", ...}" },
+                    "time": { "type": "string", "description": "How long, like `3s`." },
+                },
+                "required": ["name", "signal"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sounds_copy",
+            "description": "Copy a sound of the library into a project's `audio/`, as a clip \
+                of its own, NAME.wav. A project can play a library sound by its name without \
+                this; copy one when the project should carry it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project, "name": { "type": "string" } },
+                "required": ["name"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sounds_remove",
+            "description": "Take a sound out of the library: its record and its file go to \
+                the projects repository's trash. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "play_list",
+            "description": "The sounds there are to play in a project: what each render made \
+                since the window started gave, named like `7:out` (what came out), `7:in` \
+                (what went in), `7:dry` (before the cabinet) and `7.2:out` (the second setting \
+                of a sweep), each with its length and its level. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "play_start",
+            "description": "Play a rendered sound to the user in the analysis pane, round and \
+                round until stopped; or two in time with each other, to switch between: the \
+                input against the output, two settings, before and after a change. You cannot \
+                hear it: judge the sound from the measurements, and use this to let the user \
+                listen. Asked again with the same sounds it goes on from where it is, so this \
+                is also how to switch (`hear`), to match levels and to set the loop. The \
+                answer says what the pane says: a page may not make sound until the user has \
+                clicked in it, and then it is waiting. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "sound": { "type": "string", "description":
+                        "The sound to play (A), as `play_list` names it; the newest render's output if not given." },
+                    "against": { "type": "string", "description":
+                        "A second sound (B), played in time with the first." },
+                    "hear": { "type": "string", "enum": ["a", "b"], "description":
+                        "Which of the two is heard; `a` if not given." },
+                    "match": { "type": "boolean", "description":
+                        "Bring the louder of the two down to the quieter's root mean square." },
+                    "loop": { "type": "string", "description":
+                        "A stretch to go round, in seconds: `0.5..1.2`. The whole sound if not given." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "play_stop",
+            "description": "Stop what is playing in the analysis pane. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "play_status",
+            "description": "What is asked to be played (which sound, which of two is heard, \
+                whether they are matched, the stretch it goes round) and what the analysis \
+                pane says it is doing: playing and where, waiting for a click, or not there. \
+                Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
                 "additionalProperties": false,
             },
         },
@@ -1000,6 +1164,81 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 }
                 _ => daudio_core::generator::about(),
             },
+            "sounds_list" => {
+                let library = sounds::library(projects)?;
+                sounds::listed(
+                    &library,
+                    arguments["text"].as_str().unwrap_or_default(),
+                    arguments["instrument"]
+                        .as_str()
+                        .filter(|name| !name.is_empty()),
+                )
+            }
+            "sounds_show" => {
+                let name = arguments["name"].as_str().ok_or("give `name`")?;
+                let library = sounds::library(projects)?;
+                let sound = library.find(name)?;
+                let mut text = sound.text();
+                if !library.present(sound) {
+                    text.push_str("  its file is not here: `sounds_get` puts it back\n");
+                }
+                text
+            }
+            "sounds_add" | "sounds_fetch" => {
+                let text = |key: &str| arguments[key].as_str();
+                let needed = |key: &str| text(key).ok_or_else(|| format!("give `{key}`"));
+                let source = match &arguments["source"] {
+                    Value::Null => None,
+                    source => Some(source.to_string()),
+                };
+                let new = sounds::new(
+                    text("file")
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_default(),
+                    text("name"),
+                    needed("instrument")?,
+                    needed("capture")?,
+                    needed("licence")?,
+                    text("by"),
+                    text("full_scale"),
+                    source.as_deref(),
+                    text("note"),
+                    text("from"),
+                )?;
+                let added = if name == "sounds_fetch" {
+                    sounds::fetch(projects, needed("address")?, &new).await?
+                } else {
+                    needed("file")?;
+                    sounds::add(projects, &new).await?
+                };
+                added.text()
+            }
+            "sounds_get" => {
+                let name = arguments["name"].as_str().ok_or("give `name`")?;
+                let file = arguments["file"].as_str().map(std::path::Path::new);
+                sounds::restored_text(&sounds::get(projects, name, file).await?)
+            }
+            "sounds_make" => {
+                let name = arguments["name"].as_str().ok_or("give `name`")?;
+                let added = sounds::make(
+                    projects,
+                    name,
+                    &arguments["signal"].to_string(),
+                    arguments["time"].as_str(),
+                )
+                .await?;
+                added.text()
+            }
+            "sounds_copy" => {
+                let project = project_of(arguments)?;
+                let name = arguments["name"].as_str().ok_or("give `name`")?;
+                let (project, file) = sounds::copy(projects, name, project.as_ref()).await?;
+                format!("{project}: audio/{file}\n")
+            }
+            "sounds_remove" => {
+                let name = arguments["name"].as_str().ok_or("give `name`")?;
+                sounds::removed_text(&sounds::remove(projects, name).await?)
+            }
             "play_list" => {
                 let project = project_of(arguments)?;
                 let (project, sounds, _) = play::state(projects, project.as_ref()).await?;

@@ -741,6 +741,15 @@ struct Bench<'a> {
     /// A volume control at the driven pickup: its resistance, and how
     /// much of it lies under the wiper.
     volume: Option<(f64, f64)>,
+    /// The sound of the library the analysis plays, when it plays one.
+    played: Option<&'a Played>,
+}
+
+/// A sound of the library, read for a run.
+struct Played {
+    sound: daudio_dsp::wav::Wav,
+    /// What its record says full scale stands for, in volts.
+    scale: f64,
 }
 
 impl Bench<'_> {
@@ -1554,10 +1563,8 @@ impl Bench<'_> {
                     time.unwrap_or(ends * 3.0),
                 )
             }
-            Signal::Clip { file, full_scale } => {
-                let scale =
-                    self.quantity("signal.full_scale", full_scale.as_ref(), Unit::Volt, 1.0)?;
-                let (clip, _) = self.sound(file, "clip")?;
+            Signal::Clip { .. } | Signal::Sound { .. } => {
+                let (clip, scale, _) = self.heard(signal)?;
                 let length = time.unwrap_or_else(|| clip.seconds().min(LONGEST_CLIP));
                 if length > LONGEST_CLIP {
                     return Err(RunError::Settings(vec![format!(
@@ -1882,7 +1889,7 @@ impl Bench<'_> {
                     ),
                 });
             }
-            Signal::Clip { .. } => levels_report(&mut part, &waves),
+            Signal::Clip { .. } | Signal::Sound { .. } => levels_report(&mut part, &waves),
             Signal::Generator(generated) => self.generated(&mut part, &waves, generated)?,
         }
         part.tables.insert(0, waves.table("waveforms", 0));
@@ -2020,13 +2027,17 @@ fn no_results() -> RunError {
 pub async fn run(
     runner: &Runner,
     library: &Library,
+    sounds: &crate::sounds::Library,
     directory: &Path,
     project: &ProjectPath,
     analysis: &Analysis,
 ) -> Result<Report, RunError> {
     let (_, circuit) = circuits::read(&directory.join(CIRCUIT_FILE))
         .map_err(|error| RunError::Io(format!("the circuit cannot be read: {error}")))?;
-    run_on(runner, library, circuit, directory, project, analysis).await
+    run_on(
+        runner, library, sounds, circuit, directory, project, analysis,
+    )
+    .await
 }
 
 /// Runs an analysis on a circuit. `directory` is where the files its
@@ -2034,6 +2045,7 @@ pub async fn run(
 pub async fn run_on(
     runner: &Runner,
     library: &Library,
+    sounds: &crate::sounds::Library,
     mut circuit: Circuit,
     directory: &Path,
     project: &ProjectPath,
@@ -2053,9 +2065,27 @@ pub async fn run_on(
     for (control, setting) in &analysis.controls {
         hold(&mut circuit, control, setting).map_err(settings)?;
     }
+    // A sound of the library brings what full scale stands for and the
+    // source to model behind it, which the analysis's own `driver`
+    // goes before.
+    let mut played = None;
+    let mut behind = None;
+    if let Some(Signal::Sound { name, .. }) = &analysis.signal {
+        let record = sounds
+            .find(name)
+            .map_err(|error| settings(error.to_string()))?;
+        let sound = sounds
+            .audio(record)
+            .map_err(|error| settings(error.to_string()))?;
+        played = Some(Played {
+            sound,
+            scale: record.volts().unwrap_or(1.0),
+        });
+        behind.clone_from(&record.source);
+    }
     // What drives the input and what the output drives, where this
     // analysis says other than the circuit does.
-    if let Some(driver) = &analysis.driver {
+    if let Some(driver) = analysis.driver.as_ref().or(behind.as_ref()) {
         let name = input_port(&circuit, analysis.input.as_deref())?
             .name
             .clone();
@@ -2126,6 +2156,7 @@ pub async fn run_on(
         analysis,
         limit: Duration::from_secs_f64(limit.clamp(0.1, 3600.0)),
         volume,
+        played: played.as_ref(),
     };
     let mut report = Report {
         project: project.clone(),

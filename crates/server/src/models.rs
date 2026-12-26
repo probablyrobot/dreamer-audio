@@ -922,6 +922,7 @@ pub async fn check(
     let report = analyses::run_on(
         runner,
         library,
+        &crate::sounds::Library::starter_only(),
         circuit,
         Path::new(""),
         &ProjectPath::root(),

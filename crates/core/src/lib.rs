@@ -15,6 +15,7 @@ pub mod reference;
 pub mod results;
 pub mod scene;
 mod server_info;
+pub mod sound;
 pub mod symbol;
 pub mod websearch;
 mod workspace;

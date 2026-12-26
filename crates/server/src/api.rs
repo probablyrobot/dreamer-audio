@@ -58,6 +58,17 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/refs", get(refs_linked))
         .route("/api/refs/add", post(refs_add))
         .route("/api/refs/remove", post(refs_remove))
+        .route("/api/sounds", get(sounds_list))
+        .route("/api/sounds/picture", get(sounds_picture))
+        .route("/api/sounds/add", post(sounds_add))
+        .route(
+            "/api/sounds/drop",
+            post(sounds_drop).layer(axum::extract::DefaultBodyLimit::max(DROP_LIMIT)),
+        )
+        .route("/api/sounds/make", post(sounds_make))
+        .route("/api/sounds/restore", post(sounds_restore))
+        .route("/api/sounds/copy", post(sounds_copy))
+        .route("/api/sounds/remove", post(sounds_remove))
         .route("/api/search", get(search))
         .route("/api/symbols", get(symbols))
         .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
@@ -569,9 +580,13 @@ async fn sim_run(
         )))
     })?;
     let stamp = stamp(&shared, &circuit);
+    let sounds = shared
+        .sounds()
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
     let report = analyses::run_on(
         &shared.runner,
         &library,
+        &sounds,
         circuit,
         &directory,
         &project,
@@ -1015,6 +1030,275 @@ async fn refs_remove(
         .map_err(|error| ref_error(&error))?
     };
     shared.emit(Event::RefsChanged { project: None });
+    Ok(Json(json!({ "removed": removed })))
+}
+
+/// The largest file dropped on a pane that is taken: 256 MB.
+const DROP_LIMIT: usize = 256 * 1024 * 1024;
+
+fn sound_error(error: &crate::sounds::SoundError) -> Response {
+    use crate::sounds::SoundError;
+    let status = match error {
+        SoundError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        SoundError::NotFound(_) => StatusCode::NOT_FOUND,
+        SoundError::Missing(_) => StatusCode::CONFLICT,
+        SoundError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    refuse(status, error.code(), &error.to_string())
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+#[derive(Deserialize)]
+struct SoundsWanted {
+    #[serde(default)]
+    text: String,
+    instrument: Option<String>,
+}
+
+/// The sounds of the library that answer a search, with what a record
+/// can say: the instruments, the ways of capture and the licences.
+async fn sounds_list(
+    State(shared): State<Arc<Shared>>,
+    Query(wanted): Query<SoundsWanted>,
+) -> Result<Json<Value>, Response> {
+    use daudio_core::sound::{CAPTURES, INSTRUMENTS, LICENCES};
+    let library = shared
+        .sounds()
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    let instrument = wanted.instrument.as_deref().filter(|name| !name.is_empty());
+    let sounds: Vec<Value> = library
+        .search(&wanted.text, instrument)
+        .into_iter()
+        .map(|sound| {
+            let mut value = json!(sound);
+            value["present"] = json!(library.present(sound));
+            value["line"] = json!(library.line(sound));
+            value["text"] = json!(sound.text());
+            value
+        })
+        .collect();
+    let named = |pairs: &[(&str, &str)]| -> Vec<Value> {
+        pairs
+            .iter()
+            .map(|(name, about)| json!({ "name": name, "about": about }))
+            .collect()
+    };
+    Ok(Json(json!({
+        "sounds": sounds,
+        "unread": library.unread,
+        "instruments": named(&INSTRUMENTS),
+        "captures": named(&CAPTURES),
+        "licences": LICENCES
+            .iter()
+            .map(|licence| json!({ "id": licence.id, "name": licence.name, "credit": licence.credit }))
+            .collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct PictureWanted {
+    name: String,
+    columns: Option<usize>,
+}
+
+/// A sound to look at: its envelope and its levels.
+async fn sounds_picture(
+    State(shared): State<Arc<Shared>>,
+    Query(wanted): Query<PictureWanted>,
+) -> Result<Json<Value>, Response> {
+    let library = shared
+        .sounds()
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    let columns = wanted.columns.unwrap_or(600).clamp(16, 4000);
+    let picture = crate::sounds::picture(&library, &wanted.name, columns)
+        .map_err(|error| sound_error(&error))?;
+    Ok(Json(json!(picture)))
+}
+
+/// Adds a sound from a file on this computer.
+async fn sounds_add(
+    State(shared): State<Arc<Shared>>,
+    Json(new): Json<crate::sounds::New>,
+) -> Result<Json<Value>, Response> {
+    let added = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::sounds::add(&mut database, shared.store.repository(), &new, &today())
+            .map_err(|error| sound_error(&error))?
+    };
+    shared.emit(Event::SoundsChanged);
+    Ok(Json(json!(added)))
+}
+
+/// What a file dropped on a pane is: everything of a `New` but the file,
+/// which is the request's body, and the name the file had.
+#[derive(Deserialize)]
+struct Dropped {
+    file: String,
+    name: Option<String>,
+    instrument: String,
+    capture: String,
+    full_scale: Option<String>,
+    licence: String,
+    #[serde(default)]
+    by: String,
+    #[serde(default)]
+    note: String,
+}
+
+/// Adds a sound from a file dropped on a pane: its bytes are the body.
+async fn sounds_drop(
+    State(shared): State<Arc<Shared>>,
+    Query(dropped): Query<Dropped>,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>, Response> {
+    // Refused before the bytes are written anywhere.
+    if let Some(problem) = daudio_core::sound::keeping_problem(&dropped.licence, &dropped.by) {
+        return Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            &format!("this sound is not kept: {problem}"),
+        ));
+    }
+    let io =
+        |error: std::io::Error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &error.to_string());
+    // Under a name of ours: the dropped file's own name is only said.
+    let directory = shared.store.repository().cache_dir().join("dropped");
+    std::fs::create_dir_all(&directory).map_err(io)?;
+    let held = {
+        use sha2::Digest as _;
+        let hash = sha2::Sha256::digest(&body);
+        let name: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+        directory.join(name)
+    };
+    std::fs::write(&held, &body).map_err(io)?;
+    let name = dropped
+        .name
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| crate::sounds::name_from(&dropped.file));
+    let new = crate::sounds::New {
+        file: held.clone(),
+        name: Some(name),
+        instrument: dropped.instrument,
+        capture: dropped.capture,
+        full_scale: dropped.full_scale.filter(|scale| !scale.is_empty()),
+        source: None,
+        licence: dropped.licence,
+        by: dropped.by,
+        // Where it came from is the name the file had, and nothing of
+        // where it was.
+        from: Some(
+            dropped
+                .file
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect(),
+        ),
+        note: dropped.note,
+    };
+    let added = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::sounds::add(&mut database, shared.store.repository(), &new, &today())
+    };
+    let _ = std::fs::remove_file(&held);
+    let added = added.map_err(|error| sound_error(&error))?;
+    shared.emit(Event::SoundsChanged);
+    Ok(Json(json!(added)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SoundMade {
+    name: String,
+    signal: daudio_core::generator::Generated,
+    /// Seconds.
+    time: Option<f64>,
+}
+
+/// Keeps what the signal generator makes as a sound of the library.
+async fn sounds_make(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<SoundMade>,
+) -> Result<Json<Value>, Response> {
+    let added = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::sounds::make(
+            &mut database,
+            shared.store.repository(),
+            &body.name,
+            &body.signal,
+            body.time,
+            &today(),
+        )
+        .map_err(|error| sound_error(&error))?
+    };
+    shared.emit(Event::SoundsChanged);
+    Ok(Json(json!(added)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SoundRestored {
+    name: String,
+    /// The file that was fetched or found again, on this computer.
+    file: std::path::PathBuf,
+}
+
+/// Puts back the file of a sound whose file is absent, if it is the
+/// same bytes.
+async fn sounds_restore(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<SoundRestored>,
+) -> Result<Json<Value>, Response> {
+    let library = shared
+        .sounds()
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    let sound = crate::sounds::restore(&library, &body.name, &body.file)
+        .map_err(|error| sound_error(&error))?;
+    shared.emit(Event::SoundsChanged);
+    Ok(Json(json!({ "restored": sound })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SoundNamed {
+    name: String,
+    #[serde(default)]
+    project: Option<ProjectPath>,
+}
+
+/// Copies a sound of the library into a project's `audio/`, as a clip.
+async fn sounds_copy(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<SoundNamed>,
+) -> Result<Json<Value>, Response> {
+    let (project, _) = read_circuit(&shared, body.project)?;
+    let library = shared
+        .sounds()
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    let file = crate::sounds::copy(&library, &body.name, &shared.store.directory(&project))
+        .map_err(|error| sound_error(&error))?;
+    Ok(Json(json!({ "project": project, "file": file })))
+}
+
+/// Takes a sound out of the library; its record and its file go to the
+/// trash.
+async fn sounds_remove(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<SoundNamed>,
+) -> Result<Json<Value>, Response> {
+    let removed = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::sounds::remove(&mut database, shared.store.repository(), &body.name)
+            .map_err(|error| sound_error(&error))?
+    };
+    shared.emit(Event::SoundsChanged);
     Ok(Json(json!({ "removed": removed })))
 }
 

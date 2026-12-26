@@ -14,6 +14,7 @@ mod refs;
 mod search;
 mod settings;
 mod sim;
+mod sounds;
 mod up;
 
 use std::io;
@@ -117,6 +118,18 @@ enum Command {
         json: bool,
         #[command(subcommand)]
         command: parts::PartsCommand,
+    },
+    /// The sound library: guitar, piano and other sounds to play through
+    /// any project's circuit
+    #[command(after_help = sounds::ABOUT)]
+    Sounds {
+        #[command(flatten)]
+        place: Where,
+        /// Print the answer as JSON.
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        command: Option<sounds::SoundsCommand>,
     },
     /// The clips of a project: sound to play through its circuit
     #[command(after_help = audio::ABOUT)]
@@ -272,6 +285,11 @@ fn main() -> ExitCode {
                 json,
                 command,
             } => parts::run(command, place.projects(), json).await,
+            Command::Sounds {
+                place,
+                json,
+                command,
+            } => sounds::run(command, place.projects(), json).await,
             Command::Audio {
                 place,
                 target,

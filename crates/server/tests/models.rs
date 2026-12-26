@@ -278,6 +278,7 @@ async fn models_from_outside_are_checked_kept_and_used() {
             let report = run_on(
                 &runner,
                 &all,
+                &daudio_server::sounds::Library::starter_only(),
                 Circuit::from_json(&text).unwrap(),
                 directory.path(),
                 &ProjectPath::root(),

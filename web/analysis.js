@@ -12,6 +12,7 @@ import { events, hasToken, request, requestBytes } from "./lib/bench.js";
 import { Picture, Plot, between, traceColour } from "./lib/plot.js";
 import { generator } from "./generator.js";
 import { player } from "./player.js";
+import { sounds } from "./sounds.js";
 
 const root = document.getElementById("page");
 const projectName = root.querySelector("[data-project]");
@@ -58,6 +59,8 @@ let asked = 0;
 let chosen = null;
 // The sound panel, once the DSP crate is there to read sound with.
 let sound = null;
+// The sound library's panel.
+let library = null;
 
 const section = (view) => root.querySelector(`[data-view="${view}"]`);
 const part = (view, name) => section(view).querySelector(`[data-${name}]`);
@@ -748,6 +751,12 @@ async function start() {
       window.daudioAnalysis.generator = made;
     })
     .catch((error) => console.error(error));
+  sounds(root.querySelector("[data-sounds]"), () => project)
+    .then((made) => {
+      library = made;
+      window.daudioAnalysis.library = made;
+    })
+    .catch((error) => console.error(error));
   for (const view of Object.keys(NEEDS)) {
     for (const select of section(view).querySelectorAll("select")) {
       select.addEventListener("change", () => draw());
@@ -771,8 +780,11 @@ async function start() {
         if (next !== project) chosen = null;
         project = next;
         panel?.projectChanged();
+        library?.projectChanged();
         sound?.refresh();
         load();
+      } else if (event.type === "sounds.changed") {
+        library?.refresh();
       } else if (event.type === "playback.changed") {
         if (event.data.project === project) sound?.refresh();
       } else if (

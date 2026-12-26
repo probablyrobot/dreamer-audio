@@ -689,6 +689,7 @@ body.pane {
 /* The signal generator: its settings in a row, as on an instrument's
    front, and a small display of what they make. */
 .analysis-pane .generator,
+.analysis-pane .library,
 .analysis-pane .player {
   margin-top: 0.5rem;
   padding-bottom: 0.4rem;
@@ -696,11 +697,14 @@ body.pane {
 }
 
 .analysis-pane .generator[hidden],
+.analysis-pane .library[hidden],
+.analysis-pane .library .drop[hidden],
 .analysis-pane .player[hidden] {
   display: none;
 }
 
 .analysis-pane .generator .settings,
+.analysis-pane .library .settings,
 .analysis-pane .player .settings {
   display: flex;
   flex-wrap: wrap;
@@ -714,7 +718,8 @@ body.pane {
   display: contents;
 }
 
-.analysis-pane .generator input:not([type="checkbox"]) {
+.analysis-pane .generator input:not([type="checkbox"]),
+.analysis-pane .library input {
   padding: 0.05rem 0.3rem;
   border: 1px solid var(--line);
   border-radius: 2px;
@@ -724,11 +729,13 @@ body.pane {
   font-size: 0.94em;
 }
 
-.analysis-pane .generator input:focus-visible {
+.analysis-pane .generator input:focus-visible,
+.analysis-pane .library input:focus-visible {
   border-color: var(--mark);
   outline: none;
 }
 
+.analysis-pane .library canvas,
 .analysis-pane .generator canvas {
   flex: none;
   height: 7.5rem;
@@ -749,6 +756,17 @@ body.pane {
   color: var(--ink);
 }
 
+/* A sound's licence is said wherever the sound is. */
+.analysis-pane .library .licence {
+  color: var(--faint);
+}
+
+.analysis-pane .library .drop .file {
+  color: var(--ink);
+  font-family: var(--mono);
+}
+
+.analysis-pane .library .readout.bad,
 .analysis-pane .generator .readout.bad {
   color: var(--bad);
   white-space: pre-line;

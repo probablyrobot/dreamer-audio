@@ -55,6 +55,7 @@ impl Bench {
         run(
             &self.runner,
             daudio_core::models::Library::generic(),
+            &daudio_server::sounds::Library::starter_only(),
             self.path(),
             &self.project,
             &analysis,

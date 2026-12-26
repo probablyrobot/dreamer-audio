@@ -43,6 +43,7 @@ A part over its rated voltage or power is not warned of yet: a part has no ratin
 | `burst` | `frequency`, `amplitude`, `cycles`; then silence |
 | `clip` | `file`, a WAV in the project's `audio/` (uncompressed; channels are mixed to one); `full_scale`, the voltage a full-scale sample stands for (1 V). At most 5 seconds in a `tran`; a `render` takes the whole clip. |
 
+| `sound` | `name`, a sound of the library ([sounds.md](sounds.md)); `full_scale`, if other than its record says. Its record's source is put behind it unless `driver` says another. As long as a clip may be. |
 | `generator` | The signal generator: a `wave` and its settings. See [The signal generator](#the-signal-generator). |
 
 ## The signal generator
@@ -111,6 +112,7 @@ daudio sim run --settings '{"name": "riff", "kind": "render",
   "volume": {"pot": "500k", "at": 1}}'
 ```
 
+- **A sound of the library** (`{"kind": "sound", "name": "guitar-single-chords"}`) plays the same way as a clip, and brings its own calibration: its record says what full scale stands for and what source to model, so a guitar taken straight in arrives behind a pickup and a piano behind a line output without the analysis saying so. `signal.full_scale` and `driver` go before the record. [sounds.md](sounds.md) has the library.
 - **Clips** are WAV files in the project's `audio/`: uncompressed, any rate, channels mixed to one. `daudio audio` lists them, and `daudio audio add` brings in a file or one of the three that come with the app. Those three (`guitar`, `bass`, `music`) are synthesized by `crates/server/src/audio.rs`, the same every time: they are not recordings, and stand in until the user has their own.
 - **Calibration.** A clip is the voltage of the source before its own impedance: what a pickup's coil makes, or a line output unloaded. A full-scale sample stands for `signal.full_scale`, 1 V if not said. What is written is the output's voltage over `output_full_scale`, the same as the clip's if not said; a power amplifier's output passes that, the answer says so, and a larger `output_full_scale` writes it lower. The files are 32-bit floating point, so nothing is lost by passing full scale but a player will clip it.
 - **The source and the load** are the ports' own unless `driver`, `volume` and `load` say others. A pickup's inductance with the cable's capacitance and the circuit's input impedance makes the resonance a guitar has; into a low input impedance the treble goes, as it does on the bench.
@@ -201,7 +203,9 @@ The analysis pane draws what the selected project's runs found. The backend keep
 
 Above the views is the **generator**: a preset, the waveform, its level with the unit, the waveform's own settings, and how long to run for. Under them a small display shows what the settings make, with its peak and its root mean square; both come from the backend (`POST /api/sim/signal`), which makes them as a run would. Settings that make nothing say why in place of the display's reading. **Run** puts the signal through the circuit as a `tran` named `generator`, which is then drawn like any run. The panel is as it was left when the pane comes back. To keep a setting with the project, `daudio sim set` it: the panel writes nothing into a project.
 
-Under the generator, once a render has run, is the **sound** panel: see [Playing sound](#playing-sound).
+Under the generator is the **sounds** panel, the library ([sounds.md](sounds.md)): a search, an instrument to keep to, the sound chosen with its picture, its levels and its licence, and the level and the source its record gives, which can be set another way for a run without changing the record. **Run** plays it through the circuit as a `tran`, **Render** as a `render`. A WAV or FLAC file dropped on the panel is added to the library once what it is and its licence have been said. The picture and the levels are the backend's (`GET /api/sounds/picture`).
+
+Under that, once a render has run, is the **sound** panel: see [Playing sound](#playing-sound).
 
 A pane tall enough shows them under one another; a shorter one has a tab for each. A run of another kind than the last takes the pane to its own view. **against** lays an earlier run of the same kind under the newest, dashed: run, change the circuit, run again, and both are there. A view of a run made before the circuit last changed says it is stale.
 

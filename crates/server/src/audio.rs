@@ -15,7 +15,7 @@ use daudio_dsp::signal::Noise;
 use daudio_dsp::wav::{self, Format, Wav};
 
 /// Samples a second of the clips that come with the app.
-const RATE: f64 = 48_000.0;
+pub(crate) const RATE: f64 = 48_000.0;
 
 /// A clip that comes with the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub const SHIPPED: [Shipped; 3] = [
 ];
 
 /// The frequency of a note by its number, 69 being the A of 440 Hz.
-fn pitch(note: f64) -> f64 {
+pub(crate) fn pitch(note: f64) -> f64 {
     440.0 * 2f64.powf((note - 69.0) / 12.0)
 }
 
@@ -53,7 +53,7 @@ fn pitch(note: f64) -> f64 {
 /// (Karplus and Strong's string). `bright` from 0 to 1 is how hard it is
 /// picked, `sustain` how many seconds it takes to fall to a thousandth.
 #[allow(clippy::too_many_arguments)]
-fn pluck(
+pub(crate) fn pluck(
     out: &mut [f64],
     noise: &mut Noise,
     at: f64,
@@ -105,7 +105,7 @@ fn pluck(
 }
 
 /// Adds a tone with a few harmonics that swells and fades: a pad.
-fn pad(out: &mut [f64], at: f64, note: f64, loudness: f64, lasts: f64) {
+pub(crate) fn pad(out: &mut [f64], at: f64, note: f64, loudness: f64, lasts: f64) {
     let frequency = pitch(note);
     let start = (at * RATE) as usize;
     let count = ((lasts * RATE) as usize).min(out.len().saturating_sub(start));
@@ -122,7 +122,7 @@ fn pad(out: &mut [f64], at: f64, note: f64, loudness: f64, lasts: f64) {
 }
 
 /// Adds a drum: a tone that drops in pitch as it dies.
-fn thump(out: &mut [f64], at: f64, loudness: f64) {
+pub(crate) fn thump(out: &mut [f64], at: f64, loudness: f64) {
     let start = (at * RATE) as usize;
     let count = ((0.25 * RATE) as usize).min(out.len().saturating_sub(start));
     let mut angle = 0.0;
@@ -134,7 +134,7 @@ fn thump(out: &mut [f64], at: f64, loudness: f64) {
 }
 
 /// Adds a short hiss: a cymbal's tick.
-fn tick(out: &mut [f64], noise: &mut Noise, at: f64, loudness: f64) {
+pub(crate) fn tick(out: &mut [f64], noise: &mut Noise, at: f64, loudness: f64) {
     let start = (at * RATE) as usize;
     let count = ((0.05 * RATE) as usize).min(out.len().saturating_sub(start));
     let mut before = 0.0;
@@ -148,7 +148,7 @@ fn tick(out: &mut [f64], noise: &mut Noise, at: f64, loudness: f64) {
 }
 
 /// Samples scaled so that the largest is `peak`, as sound.
-fn finished(mut samples: Vec<f64>, peak: f64) -> Wav {
+pub(crate) fn finished(mut samples: Vec<f64>, peak: f64) -> Wav {
     let most = samples.iter().fold(0.0f64, |most, s| most.max(s.abs()));
     if most > 0.0 {
         for sample in &mut samples {
@@ -227,7 +227,7 @@ fn bass() -> Wav {
     finished(out, 0.3)
 }
 
-fn music() -> Wav {
+pub(crate) fn music() -> Wav {
     let mut out = vec![0.0; (8.0 * RATE) as usize];
     let mut noise = Noise::new(0x6d75_7369);
     // Four bars of two seconds: A minor, F, C, G.
@@ -414,6 +414,10 @@ pub fn make(
 /// Writes a clip into a project's `audio/`, in one step. One of that
 /// name that is there already is left if it is the same, and refused if
 /// it is not.
+pub(crate) fn put_clip(directory: &Path, file: String, bytes: &[u8]) -> Result<String, String> {
+    put(directory, file, bytes)
+}
+
 fn put(directory: &Path, file: String, bytes: &[u8]) -> Result<String, String> {
     let audio = directory.join("audio");
     let to = audio.join(&file);

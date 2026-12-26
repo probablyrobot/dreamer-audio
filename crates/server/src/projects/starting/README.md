@@ -14,6 +14,7 @@ Open the workbench with `daudio up`.
 | `projects/…/<project>/analysis.json` | Which analyses to run, and their settings. |
 | `projects/…/<project>/audio/` | Input clips to play through the circuit. |
 | `projects/…/<project>/refs/` | Datasheets, models and schematics fetched for the project. |
+| `sounds/` | The sound library every project shares: guitar, piano and other sounds to play through a circuit. Their records are in `bench.sqlite`. Large ones can be kept out of git or in Git LFS; a sound whose file is absent is fetched again with `daudio sounds get`. |
 | `bench.sqlite` | The parts catalogue, references and where they came from, the search index, and the measurement history. `git diff` shows it as text, once `daudio projects init` has been run in a clone. |
 | `.cache/` | Rendered audio and waveforms. Not versioned: it is made again when needed. |
 | `.trash/` | Deleted projects, each with the time it was deleted. Not versioned. Nothing empties it but you. |

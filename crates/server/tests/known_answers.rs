@@ -129,6 +129,7 @@ impl Bench {
         run_on(
             &self.runner,
             Library::generic(),
+            &daudio_server::sounds::Library::starter_only(),
             circuit.clone(),
             Path::new(self.directory.path()),
             &ProjectPath::root(),

@@ -2669,3 +2669,175 @@ async fn the_sound_panel_plays_a_render_and_switches_between_two_sounds() {
     drop(page);
     server.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn the_sound_library_is_searched_shown_added_to_and_played_through_the_circuit() {
+    use daudio_server::sounds;
+
+    if !ngspice() || !dsp_for_pages() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("overdrive.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 900, 900).await;
+    let state = "document.querySelector('[data-sounds-state]').textContent";
+    let says = "document.querySelector('[data-sound-says]').textContent";
+    let names = "[...document.querySelector('[data-sound-list]').options].map((o) => o.value)";
+    let value = |name: &str| format!("document.querySelector('[data-{name}]').value");
+    page.wait_for(&format!(
+        "window.daudioAnalysis?.library !== undefined && {state} === '12 sounds'"
+    ))
+    .await;
+    shares_the_tokens(&mut page).await;
+
+    // The starter set, and the ones that answer a search.
+    page.eval(
+        "(() => { const search = document.querySelector('[data-sound-search]'); \
+         search.value = 'bass-di'; search.dispatchEvent(new Event('input', { bubbles: true })); })()",
+    )
+    .await;
+    page.wait_for(&format!("{state} === '1 sound'")).await;
+    assert_eq!(page.eval(names).await, json!(["bass-di"]));
+    // What the pane says of it and draws is the backend's picture of
+    // it, and its level and source are its record's.
+    let library = sounds::Library::starter_only();
+    let wanted = sounds::picture(&library, "bass-di", 600).unwrap();
+    page.wait_for(&format!("{says}.endsWith({:?})", wanted.text))
+        .await;
+    let record = library.find("bass-di").unwrap();
+    let source = record.source.as_ref().unwrap();
+    assert_eq!(
+        page.eval(&format!(
+            "[{}, {}, {}]",
+            value("sound-full-scale"),
+            value("source-kind"),
+            value("source-resistance")
+        ))
+        .await,
+        json!([record.full_scale, source.kind, source.resistance])
+    );
+    assert_eq!(
+        page.eval(
+            "(({ y }) => [y.length, y[200], y[201]])(window.daudioAnalysis.library.plot.traces[0])"
+        )
+        .await,
+        json!([1200, wanted.low[100], wanted.high[100]])
+    );
+    let licence = page
+        .eval("document.querySelector('[data-sound-licence]').textContent")
+        .await;
+    assert!(licence.as_str().unwrap().starts_with("made"), "{licence}");
+    page.shot("sounds").await;
+
+    // A file dropped on the panel: half a second of a note. Without a
+    // licence it is not added.
+    page.eval(
+        "(() => { const rate = 48000, count = rate / 2; \
+         const bytes = new DataView(new ArrayBuffer(44 + 2 * count)); \
+         const text = (at, word) => [...word].forEach((c, n) => bytes.setUint8(at + n, c.charCodeAt(0))); \
+         text(0, 'RIFF'); bytes.setUint32(4, 36 + 2 * count, true); text(8, 'WAVEfmt '); \
+         bytes.setUint32(16, 16, true); bytes.setUint16(20, 1, true); bytes.setUint16(22, 1, true); \
+         bytes.setUint32(24, rate, true); bytes.setUint32(28, 2 * rate, true); \
+         bytes.setUint16(32, 2, true); bytes.setUint16(34, 16, true); text(36, 'data'); \
+         bytes.setUint32(40, 2 * count, true); \
+         for (let n = 0; n < count; n += 1) \
+           bytes.setInt16(44 + 2 * n, 16384 * Math.sin((2 * Math.PI * 110 * n) / rate), true); \
+         window.daudioAnalysis.library.offer(new File([bytes], 'My Riff (take 2).wav')); })()",
+    )
+    .await;
+    page.wait_for("!document.querySelector('[data-drop]').hidden")
+        .await;
+    assert_eq!(
+        page.eval(&value("drop-name")).await,
+        json!("my-riff-take-2")
+    );
+    page.shot("sounds-drop").await;
+    page.click("[data-drop-add]").await;
+    page.wait_for(&format!("{state} === 'not added'")).await;
+    let refused = page.eval(says).await;
+    assert!(
+        refused
+            .as_str()
+            .unwrap()
+            .starts_with("this sound is not kept: its licence is not known"),
+        "{refused}"
+    );
+    assert!(!bench.projects.path().join("sounds").exists());
+    // With one it is, as a guitar straight in, and is the one chosen.
+    page.eval(
+        "(() => { document.querySelector('[data-drop-licence]').value = 'own'; \
+         document.querySelector('[data-drop-instrument]').value = 'guitar'; \
+         document.querySelector('[data-drop-capture]').value = 'di'; })()",
+    )
+    .await;
+    page.click("[data-drop-add]").await;
+    page.wait_for(&format!(
+        "{} === 'my-riff-take-2' && {says}.startsWith('added my-riff-take-2')",
+        value("sound-list")
+    ))
+    .await;
+    assert!(
+        bench
+            .projects
+            .path()
+            .join("sounds/my-riff-take-2.wav")
+            .is_file()
+    );
+    assert_eq!(
+        page.eval(&format!(
+            "[{}, {}, document.querySelector('[data-drop]').hidden]",
+            value("source-kind"),
+            value("sound-full-scale")
+        ))
+        .await,
+        json!(["pickup", "1V", true])
+    );
+
+    // Rendered through the circuit at another level than its record's:
+    // full scale as 200 mV, so the note of half of it is 100 mV.
+    page.eval("(() => { document.querySelector('[data-sound-full-scale]').value = '200mV'; })()")
+        .await;
+    assert_eq!(
+        page.eval("window.daudioAnalysis.library.settings('render')")
+            .await,
+        json!({
+            "name": "sound-render",
+            "kind": "render",
+            "signal": { "kind": "sound", "name": "my-riff-take-2", "full_scale": "200mV" },
+            "driver": { "kind": "pickup", "resistance": "6k", "inductance": "2.5", "capacitance": "500p" },
+        })
+    );
+    page.click("[data-sound-render]").await;
+    page.wait_for(&format!("{state} === 'rendered'")).await;
+    let runs = client::get(&info, "/api/sim/runs?project=overdrive")
+        .await
+        .unwrap();
+    assert_eq!(runs["runs"][0]["name"], "sound-render", "{runs}");
+    assert!(runs["runs"][0]["audio"].as_u64().unwrap() > 0, "{runs}");
+    page.shot("sounds-rendered").await;
+    server.shutdown().await.unwrap();
+}

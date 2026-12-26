@@ -107,9 +107,17 @@ pub async fn at_rest(
     project: &ProjectPath,
 ) -> Result<OperatingPoint, String> {
     let analysis = analyses::named(directory, "op").map_err(|error| error.to_string())?;
-    let report = analyses::run(runner, library, directory, project, &analysis)
-        .await
-        .map_err(|error| error.to_string())?;
+    let report = analyses::run(
+        runner,
+        library,
+        // The run at rest plays no sound.
+        &crate::sounds::Library::starter_only(),
+        directory,
+        project,
+        &analysis,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     report
         .at_rest()
         .ok_or_else(|| "the analysis `op` did not give the circuit at rest".to_owned())
