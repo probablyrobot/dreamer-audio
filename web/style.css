@@ -976,6 +976,246 @@ body.pane {
   color: var(--ink);
 }
 
+/* The controls: a knob for each potentiometer, keys for a switch. The
+   pointer is where it stands; the short mark outside the cap is where
+   it is stored. One that is tried and not stored is lit as a change
+   is, with the word beside the lamp. */
+.controls[hidden],
+.controls [hidden] {
+  display: none;
+}
+
+.analysis-pane .controls {
+  margin-top: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.knobs,
+.knobs .group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.4rem 1rem;
+}
+
+.knobs {
+  margin-top: 0.4rem;
+}
+
+.knobs .trimmers {
+  padding-left: 1rem;
+  border-left: 1px solid var(--line);
+}
+
+.knobs .label {
+  align-self: center;
+  color: var(--faint);
+}
+
+.knob {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-items: start;
+  gap: 0 0.5rem;
+  min-width: 9.5rem;
+}
+
+.knob .dial {
+  grid-row: span 3;
+  width: 3.4rem;
+  height: 3.4rem;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.knob .dial:focus-visible {
+  outline: 1px solid var(--mark);
+  outline-offset: 1px;
+}
+
+.knob .travel {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+
+.knob .cap {
+  fill: var(--well);
+  stroke: var(--faint);
+  stroke-width: 1;
+}
+
+.knob .pointer {
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.knob .stored {
+  stroke: var(--faint);
+  stroke-width: 1.5;
+}
+
+.knob[data-tried="true"] .pointer,
+.knob[data-tried="true"] .cap {
+  stroke: var(--changed);
+}
+
+.knob .name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.knob .figure,
+.knob .typed {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+.knob[data-tried="true"] .figure {
+  color: var(--changed);
+}
+
+.knob .typed {
+  padding: 0.05rem 0.3rem;
+  border: 1px solid var(--mark);
+  border-radius: 2px;
+  background: var(--well);
+  color: var(--ink);
+}
+
+.knob .reset,
+.knob .sweep {
+  padding: 0 0.4rem;
+  font-size: 0.9em;
+}
+
+.knob .sweep {
+  grid-column: 2;
+}
+
+.knob.switch {
+  grid-template-columns: auto;
+}
+
+.knob .positions {
+  display: inline-flex;
+}
+
+.knob .positions button {
+  margin-left: -1px;
+  padding: 0.1rem 0.6rem;
+  font-family: var(--mono);
+}
+
+.knob .positions button[aria-pressed="true"] {
+  position: relative;
+  border-color: var(--mark);
+  color: var(--ink);
+}
+
+.knob[data-tried="true"] .positions button[aria-pressed="true"] {
+  border-color: var(--changed);
+}
+
+/* The controls page: the build's face. With a box, its top at the
+   box's own proportions, each knob where its hole is; the page is
+   narrow, and is turned by a finger as well as a pointer. */
+.controls-page {
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: 0.6rem 0.8rem;
+}
+
+.controls-page header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.8rem;
+}
+
+.controls-page .face {
+  --dial: 3.6rem;
+  position: relative;
+  width: min(100%, 19rem);
+  margin: 0.8rem auto;
+  border: 1px solid var(--faint);
+  border-radius: 0.5rem;
+  background: var(--well);
+}
+
+.controls-page .face[hidden] {
+  display: none;
+}
+
+.controls-page .face .knob {
+  position: absolute;
+  display: flex;
+  /* The name above, as it is printed on a box: what is under a knob
+     there (the lamp) stays in sight. */
+  flex-direction: column-reverse;
+  align-items: center;
+  min-width: 0;
+  width: max-content;
+  transform: translate(-50%, calc(var(--dial) / 2 - 100%));
+}
+
+.controls-page .knob .dial {
+  width: var(--dial, 4.2rem);
+  height: var(--dial, 4.2rem);
+}
+
+.controls-page .face .knob .figure,
+.controls-page .face .knob .reset,
+.controls-page .knob .sweep {
+  display: none;
+}
+
+.on-face {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--faint);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.on-face[data-kind="footswitch"] {
+  width: 2.6rem;
+  height: 2.6rem;
+  background: var(--panel);
+}
+
+.on-face[data-kind="lamp"] {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.controls-page .keeping {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.8rem 0 0.4rem;
+}
+
+.controls-page .said {
+  margin: 0;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 0.94em;
+  white-space: pre-wrap;
+}
+
+/* What is drawn from a run of other positions, or of a circuit that
+   has changed since, is dimmed until the new run arrives. */
+.analysis-pane .view.stale canvas {
+  opacity: 0.45;
+}
+
 /* The signal generator: its settings in a row, as on an instrument's
    front, and a small display of what they make. */
 .analysis-pane .generator,

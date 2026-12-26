@@ -14,6 +14,7 @@ import { generator } from "./generator.js";
 import { player } from "./player.js";
 import { sounds } from "./sounds.js";
 import { source } from "./source.js";
+import { strip } from "./strip.js";
 
 const root = document.getElementById("page");
 const projectName = root.querySelector("[data-project]");
@@ -65,6 +66,10 @@ let sound = null;
 let library = null;
 // The source bar.
 let bar = null;
+// The controls strip.
+let controls = null;
+// The runs held as A while the knobs are turned on, or null.
+let heldRuns = null;
 // The run the user asked to see, or null for the newest of each kind.
 let pinned = null;
 const shownRun = root.querySelector("[data-shown-run]");
@@ -151,9 +156,10 @@ function fromLine(view, kept, extra = "") {
   const from = part(view, "from");
   from.dataset.lamp = kept.stale ? "warn" : "ok";
   from.textContent = `from ${kept.report.name}, ${when(kept.at)}${extra}${
-    kept.stale ? " · stale: the circuit has changed since" : ""
+    kept.stale ? " · stale: the circuit or its controls have changed since" : ""
   }`;
   from.classList.toggle("stale", kept.stale);
+  section(view).classList.toggle("stale", kept.stale);
 }
 
 // The earlier runs a view can lay under its newest.
@@ -166,7 +172,10 @@ function offer(view, source) {
     new Option("nothing", ""),
     ...others.map((run) => new Option(`${run.name}, ${when(run.at)}${run.stale ? " (stale)" : ""}`, String(run.id))),
   );
-  select.value = others.some((run) => String(run.id) === was) ? was : "";
+  // A run held as A is what a view is laid against, unless another is
+  // chosen.
+  const held = others.find((run) => heldRuns?.has(run.id));
+  select.value = others.some((run) => String(run.id) === was) ? was : held ? String(held.id) : "";
   select.closest("label").hidden = others.length === 0;
   return select.value === "" ? null : Number(select.value);
 }
@@ -303,6 +312,24 @@ const VIEWS = {
         return `${name}${signed(peak, "dB")} at ${dsp.eng(at, "Hz")}, ${within}`;
       })
       .join(" · ");
+    // Against another run: how much more gain this one has than that,
+    // where each is largest and at three frequencies across the band.
+    const differs = part("response", "differs");
+    differs.textContent = "";
+    const [mine, theirs] = [gain[0], gain.find((trace) => trace.dashed)];
+    if (mine && theirs) {
+      const more = (frequency) =>
+        dsp.between_marks(frequency, dsp.at(theirs.x, theirs.y, frequency), frequency, dsp.at(mine.x, mine.y, frequency))[1];
+      const [peak] = dsp.band(mine.x, mine.y, 3);
+      const [was] = dsp.band(theirs.x, theirs.y, 3);
+      const [low, high] = [Math.max(mine.x[0], theirs.x[0]), Math.min(mine.x.at(-1), theirs.x.at(-1))];
+      differs.textContent = [
+        `against ${theirs.name}: largest gain ${signed(dsp.between_marks(0, was, 0, peak)[1], "dB")}`,
+        ...[100, 1000, 10000]
+          .filter((frequency) => frequency >= low && frequency <= high)
+          .map((frequency) => `${signed(more(frequency), "dB")} at ${dsp.eng(frequency, "Hz")}`),
+      ].join(" · ");
+    }
   },
 
   spectrum(kept, other) {
@@ -818,6 +845,16 @@ async function start() {
       window.daudioAnalysis.source = made;
     })
     .catch((error) => console.error(error));
+  controls = strip(root.querySelector("[data-controls]"), {
+    project: () => project,
+    sound: () => sound,
+    held: (ids) => {
+      heldRuns = ids === null ? null : new Set(ids);
+      // Letting go lays the views against nothing again.
+      if (ids === null) for (const select of root.querySelectorAll("[data-compare]")) select.value = "";
+      draw();
+    },
+  });
   shownRun.addEventListener("change", () => {
     pinned = shownRun.value === "" ? null : Number(shownRun.value);
     chosen = null;
@@ -838,7 +875,7 @@ async function start() {
     }
   }).observe(root);
   // For looking in from outside: a test, or the console.
-  window.daudioAnalysis = { plots, drawn, dsp, sound };
+  window.daudioAnalysis = { plots, drawn, dsp, sound, controls };
   events(
     (event) => {
       if (event.type === "hello" || event.type === "project.selected") {
@@ -848,16 +885,24 @@ async function start() {
         panel?.projectChanged();
         library?.projectChanged();
         bar?.projectChanged();
+        controls?.refresh();
         sound?.refresh();
         load();
       } else if (event.type === "sounds.changed") {
         library?.refresh();
       } else if (event.type === "playback.changed") {
         if (event.data.project === project) sound?.refresh();
+      } else if (event.type === "controls.changed" && event.data.project === project) {
+        // A knob was turned, here or by a command: what is shown is of
+        // other positions now, and is made again.
+        sound?.refresh();
+        load();
+        controls?.changed();
       } else if (
         (event.type === "results.changed" || event.type === "circuit.changed") &&
         event.data.project === project
       ) {
+        if (event.type === "circuit.changed") controls?.refresh();
         // A new run, or a change that makes the ones shown stale.
         sound?.refresh();
         load();

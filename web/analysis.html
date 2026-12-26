@@ -48,6 +48,22 @@
         </div>
         <p class="readout" data-source-readout></p>
       </section>
+      <section class="controls" data-controls aria-label="Controls" hidden>
+        <div class="view-top">
+          <h2>Controls</h2>
+          <span class="from lamp" data-controls-state></span>
+          <button type="button" data-controls-keep disabled>Keep these positions</button>
+          <button type="button" data-controls-back disabled>Back to stored</button>
+          <button type="button" data-controls-hold title="What has run at these positions is A: what runs after is laid over it">Hold as A</button>
+          <button type="button" data-controls-release hidden>Let A go</button>
+          <label title="When a knob moves, make again what is shown: the response and the figures at rest at once, a transient or a render when the knob rests">
+            <input type="checkbox" data-controls-follow checked /> the runs follow
+          </label>
+          <button type="button" data-controls-cancel hidden>Cancel</button>
+        </div>
+        <div class="knobs" data-knobs></div>
+        <p class="readout" data-controls-says></p>
+      </section>
       <p class="state" data-state role="status"></p>
       <section class="generator" data-generator aria-label="Signal generator" hidden>
         <div class="view-top">
@@ -178,6 +194,7 @@
         <p class="readout" data-readout></p>
         <p class="readout delta" data-delta></p>
         <p class="figures" data-figures></p>
+        <p class="figures" data-differs></p>
       </section>
 
       <section class="view" data-view="spectrum" hidden>

@@ -109,6 +109,8 @@ daudio circuit add R3 resistor 10k 1=vcc 2=out --stage gain
 daudio circuit connect out R3.2 C2.1
 daudio circuit set R3 value 22k
 daudio circuit control RV1 0.7
+daudio circuit control RV1 0.9 --try     # tried, not stored: runs use it, the panes show it
+daudio circuit controls                  # where each control stands; --keep stores what is tried, --back drops it
 daudio circuit replace Q1 jfet_n c=d b=g e=s --model JN_LOW
 daudio circuit apply changes.json        # several as one: all of them or none
 daudio circuit undo                      # and redo, for as long as the backend runs

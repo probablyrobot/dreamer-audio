@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Controls</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="pane">
+    <main id="page" class="controls-page">
+      <header>
+        <h1 data-project>Controls</h1>
+        <span class="lamp" data-controls-state></span>
+      </header>
+      <p class="state" data-state role="status"></p>
+      <div class="face" data-face hidden></div>
+      <div class="knobs" data-knobs></div>
+      <div class="keeping">
+        <button type="button" data-controls-keep disabled>Keep these positions</button>
+        <button type="button" data-controls-back disabled>Back to stored</button>
+      </div>
+      <pre class="said" data-said></pre>
+    </main>
+    <script type="module" src="controls.js"></script>
+  </body>
+</html>

@@ -32,6 +32,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | read the netlist the simulator is given, or why there is none | `sim_netlist` | `daudio sim netlist` |
 | see the analyses there are, and the controls they can hold or sweep | `sim_list` | `daudio sim list` |
 | simulate: run an analysis and read what it found | `sim_run` | `daudio sim run NAME`, or `--settings JSON` |
+| see where each control stands, try one at a position without storing it (every run then uses it, and the user's panes show it), keep what is tried or go back | `circuit_controls` | `daudio circuit controls`, `daudio circuit control RV1 0.9 --try`, `controls --keep`, `controls --back` |
 | keep an analysis to run by name again, or take one out | `sim_set`, `sim_remove` | `daudio sim set JSON`, `daudio sim remove NAME` |
 | stop a run that is going: a long render, a sweep | `sim_cancel` | `daudio sim cancel` |
 | see the clips there are to play through the circuit, or add one | `audio_list`, `audio_add` | `daudio audio`, `daudio audio add guitar` (or `bass`, `music`, or a WAV file's path) |
