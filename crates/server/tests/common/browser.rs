@@ -301,18 +301,40 @@ impl Page<'_> {
         self.call("Input.insertText", json!({ "text": text })).await;
     }
 
+    /// The middle of the first element matching the selector, once it
+    /// has stopped moving: a page that is still laying itself out, or a
+    /// canvas that sets its view on its next frame, has the element
+    /// somewhere else a moment later, and a mouse sent to where it was
+    /// misses it. Two frames apart it must be in the same place.
+    async fn middle_of(&mut self, selector: &str, into_view: bool) -> Value {
+        let quoted = serde_json::to_string(selector).unwrap();
+        let scroll = if into_view {
+            "e.scrollIntoView({ block: 'nearest' });"
+        } else {
+            ""
+        };
+        let expression = format!(
+            "(async () => {{ const e = document.querySelector({quoted}); if (!e) return null; \
+             {scroll} const frame = () => new Promise((done) => {{ \
+               const timer = setTimeout(done, 100); \
+               requestAnimationFrame(() => {{ clearTimeout(timer); done(); }}); }}); \
+             const at = () => {{ const r = e.getBoundingClientRect(); \
+               return [r.x + r.width / 2, r.y + r.height / 2]; }}; \
+             let was = at(); \
+             for (let tries = 0; tries < 40; tries += 1) {{ \
+               await frame(); await frame(); const now = at(); \
+               if (now[0] === was[0] && now[1] === was[1]) return now; was = now; }} \
+             return was; }})()"
+        );
+        let at = self.eval(&expression).await;
+        assert!(at.is_array(), "nothing matches `{selector}`");
+        at
+    }
+
     /// Clicks the middle of the first element matching the selector, with
     /// the mouse.
     pub async fn click(&mut self, selector: &str) {
-        let quoted = serde_json::to_string(selector).unwrap();
-        let at = self
-            .eval(&format!(
-                "(() => {{ const e = document.querySelector({quoted}); if (!e) return null; \
-                 e.scrollIntoView({{ block: 'nearest' }}); const r = e.getBoundingClientRect(); \
-                 return [r.x + r.width / 2, r.y + r.height / 2]; }})()"
-            ))
-            .await;
-        assert!(at.is_array(), "nothing matches `{selector}`");
+        let at = self.middle_of(selector, true).await;
         for kind in ["mousePressed", "mouseReleased"] {
             self.call(
                 "Input.dispatchMouseEvent",
@@ -363,15 +385,7 @@ impl Page<'_> {
     /// Moves the mouse to the middle of the first element matching the
     /// selector.
     pub async fn hover(&mut self, selector: &str) {
-        let quoted = serde_json::to_string(selector).unwrap();
-        let at = self
-            .eval(&format!(
-                "(() => {{ const e = document.querySelector({quoted}); if (!e) return null; \
-                 const r = e.getBoundingClientRect(); \
-                 return [r.x + r.width / 2, r.y + r.height / 2]; }})()"
-            ))
-            .await;
-        assert!(at.is_array(), "nothing matches `{selector}`");
+        let at = self.middle_of(selector, false).await;
         self.call(
             "Input.dispatchMouseEvent",
             json!({ "type": "mouseMoved", "x": at[0], "y": at[1] }),

@@ -69,7 +69,10 @@ let solid = false;
 let turn = 30;
 // The enclosure as a shaded solid that the pointer turns, where the
 // page can draw one; what draws it; and the size of the box it has.
-const canShade = shadedAvailable();
+// Opened with `&no3d` after its token, the pane keeps to the drawing:
+// for a computer whose 3D is there and slow, and for a test of this.
+const canShade =
+  !new URLSearchParams(location.hash.slice(1)).has("no3d") && shadedAvailable();
 let shaded = canShade;
 // Whether the solid is what is seen: in the enclosure view, wanted, and
 // with nothing laid over the view, which only the drawing can show.
@@ -289,6 +292,8 @@ window.daudioCanvas = {
   // The shaded solid: whether it is shown, and what it draws and how.
   shaded: () => (inThree() ? (viewer?.state() ?? null) : null),
   solid: () => viewer,
+  // Whether this page can draw the solid at all.
+  can3d: () => canShade,
 };
 
 function limits() {

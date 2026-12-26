@@ -3034,6 +3034,10 @@ async fn the_canvas_shows_the_board_with_what_was_picked_on_the_schematic() {
     for word in ["U1", "DIP-8", "side", "front", "takes", "pad 1", "U1a.out"] {
         assert!(shown.contains(word), "nothing of {word} in: {shown}");
     }
+    // The scale is written on the frame that sets the view, which is
+    // waited for: a slow browser has not drawn it yet when it is asked.
+    page.wait_for("document.querySelector('[data-zoom]').textContent.endsWith('px/mm')")
+        .await;
     assert!(
         page.eval("document.querySelector('[data-zoom]').textContent")
             .await
@@ -3484,6 +3488,10 @@ async fn the_canvas_goes_from_schematic_to_board_to_enclosure_and_back_with_a_pa
         .await,
         json!([true, true, false, true, false])
     );
+    // The scale is written on the frame that sets the view, which is
+    // waited for: a slow browser has not drawn it yet when it is asked.
+    page.wait_for("document.querySelector('[data-zoom]').textContent.endsWith('px/mm')")
+        .await;
     assert!(
         page.eval("document.querySelector('[data-zoom]').textContent")
             .await
@@ -3843,6 +3851,10 @@ async fn a_source_is_picked_and_played_through_the_circuit_from_the_pane() {
     page.wait_for("document.querySelector('[data-sound-list]').value === 'low-a-110'")
         .await;
     page.shot("source-library").await;
+    // The list was read again after the rename, and its buttons are
+    // not to be had while it is.
+    page.wait_for(&format!("!{}", disabled("sound-remove")))
+        .await;
     page.click("[data-sound-remove]").await;
     page.wait_for("!document.querySelector('[data-ask]').hidden")
         .await;
@@ -4297,9 +4309,27 @@ async fn the_enclosure_is_a_shaded_solid_turned_by_the_pointer_and_by_a_command(
         info.port, info.token
     );
     let mut page = browser.open(&url, 1300, 850).await;
-    page.wait_for("window.daudioCanvas?.view() === 'schematic'")
+    // The project is drawn before a key is pressed: until then the pane
+    // is still putting the view back as it was last looked at, and a
+    // key pressed then is undone.
+    page.wait_for("document.querySelector('[data-scene] > [data-key]') !== null")
         .await;
+    // The test browser draws 3D with the processor (`browser.rs`), so
+    // the page can: where it cannot, that is said here and not passed
+    // over. The drawing that stands in for it has its own test below.
+    assert_eq!(
+        page.eval("window.daudioCanvas.can3d()").await,
+        true,
+        "the test browser has no WebGL: {}",
+        page.eval(
+            "(() => { const c = document.createElement('canvas'); \
+             return ['webgl2', 'webgl'].map((name) => name + ': ' + (c.getContext(name) ? 'yes' : 'no')).join(', '); })()"
+        )
+        .await
+    );
     page.press("e").await;
+    page.wait_for("window.daudioCanvas.view() === 'enclosure'")
+        .await;
     page.wait_for("(window.daudioCanvas.shaded()?.solids ?? 0) > 0")
         .await;
     let state = page.eval("window.daudioCanvas.shaded()").await;
@@ -4450,5 +4480,89 @@ async fn the_enclosure_is_a_shaded_solid_turned_by_the_pointer_and_by_a_command(
         )
         .await,
         json!([true, "visible"])
+    );
+}
+
+/// Where the page cannot draw in three dimensions, the enclosure is the
+/// drawing it was, and nothing of the solid is offered or breaks: opened
+/// with `&no3d`, which is what a browser without WebGL gets.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_3d_the_enclosure_is_its_drawing_and_a_command_to_turn_it_harms_nothing() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    fs::write(directory.join("circuit.json"), fixture("overdrive.json")).unwrap();
+    let from = format!(
+        "{}/../../fixtures/enclosures/overdrive-125B.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    fs::copy(from, directory.join("enclosure.json")).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}&no3d",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1300, 850).await;
+    page.wait_for("document.querySelector('[data-scene] > [data-key]') !== null")
+        .await;
+    assert_eq!(page.eval("window.daudioCanvas.can3d()").await, false);
+    page.press("e").await;
+    page.wait_for("window.daudioCanvas.view() === 'enclosure'")
+        .await;
+    page.wait_for("document.querySelector(\"[data-scene] > [data-key='panel:top']\") !== null")
+        .await;
+    // The drawing is seen, the solid and its buttons are not.
+    let seen = "[document.querySelector('[data-solid-canvas]').hidden, \
+                document.querySelector('[data-shaded-tools]').hidden, \
+                document.querySelector('[data-box-tools]').hidden, \
+                getComputedStyle(document.querySelector('[data-canvas]')).visibility, \
+                window.daudioCanvas.shaded()]";
+    assert_eq!(
+        page.eval(seen).await,
+        json!([true, true, false, "visible", null])
+    );
+    // Its key does nothing, and the drawn box still turns.
+    page.press("3").await;
+    page.press("o").await;
+    page.wait_for("window.daudioCanvas.look().solid === true")
+        .await;
+    assert_eq!(
+        page.eval(seen).await,
+        json!([true, true, false, "visible", null])
+    );
+    // A command that turns the solid is answered, and changes nothing
+    // here: the artwork is still on the drawing.
+    client::post(
+        &info,
+        "/api/enclosure/look",
+        &json!({ "project": "overdrive", "orbit": [140, 25] }),
+    )
+    .await
+    .unwrap();
+    page.press("o").await;
+    page.wait_for("window.daudioCanvas.look().solid === false")
+        .await;
+    assert_eq!(
+        page.eval(seen).await,
+        json!([true, true, false, "visible", null])
+    );
+    assert_eq!(
+        page.eval("document.querySelector(\"[data-scene] > [data-key='art:title']\") !== null")
+            .await,
+        true
     );
 }
