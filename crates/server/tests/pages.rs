@@ -4566,3 +4566,249 @@ async fn without_3d_the_enclosure_is_its_drawing_and_a_command_to_turn_it_harms_
         true
     );
 }
+
+/// What is wrong with where a page's words are: every piece of text that
+/// is seen, as the boxes its lines take, held against every other and
+/// against the panel it is in. A text cut short by its own box (a long
+/// name with an ellipsis) is taken as what is left of it. Two texts may
+/// not be drawn over one another, none may be outside its panel, none
+/// under a plot, and no panel may be over the next. Nothing is said of a
+/// page that is right.
+const TEXTS: &str = r#"(() => {
+  const seen = (element) => {
+    for (let e = element; e; e = e.parentElement) {
+      const style = getComputedStyle(e);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    }
+    return true;
+  };
+  // What of a box its ancestors let through.
+  const clipped = (box, element) => {
+    let [left, top, right, bottom] = box;
+    for (let e = element; e && e !== document.documentElement; e = e.parentElement) {
+      const style = getComputedStyle(e);
+      if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+        const r = e.getBoundingClientRect();
+        left = Math.max(left, r.left); top = Math.max(top, r.top);
+        right = Math.min(right, r.right); bottom = Math.min(bottom, r.bottom);
+      }
+    }
+    return [left, top, right, bottom];
+  };
+  const panel = (element) => element.closest('section, nav, header, footer, aside, dialog, .bar, [data-panel]') ?? document.body;
+  const texts = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const words = node.textContent.trim();
+    const parent = node.parentElement;
+    if (!words || !parent || parent.closest('option, script, style, svg, title') || !seen(parent)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const r of range.getClientRects()) {
+      const box = clipped([r.left, r.top, r.right, r.bottom], parent);
+      if (box[2] - box[0] < 1 || box[3] - box[1] < 1) continue;
+      texts.push({ words: words.slice(0, 40), box, raw: [r.left, r.top, r.right, r.bottom], parent, panel: panel(parent) });
+    }
+  }
+  const over = (a, b, by) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > by && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > by;
+  const wrong = [];
+  for (let i = 0; i < texts.length; i += 1) {
+    for (let j = i + 1; j < texts.length; j += 1) {
+      const [a, b] = [texts[i], texts[j]];
+      if (a.parent === b.parent && a.words === b.words) continue;
+      if (over(a.box, b.box, 1.5)) wrong.push(`"${a.words}" and "${b.words}" are drawn over one another`);
+    }
+  }
+  for (const text of texts) {
+    const r = text.panel.getBoundingClientRect();
+    const [left, top, right, bottom] = text.box;
+    if (left < r.left - 1 || top < r.top - 1 || right > r.right + 1 || bottom > r.bottom + 1) {
+      wrong.push(`"${text.words}" is outside its panel (${text.panel.className || text.panel.tagName})`);
+    }
+    if (right > document.documentElement.clientWidth + 1) wrong.push(`"${text.words}" is off the page's right edge`);
+    // A text that its own box cuts to nothing readable.
+    const whole = text.raw[2] - text.raw[0];
+    if (whole > 40 && right - left < 24) wrong.push(`"${text.words}" is cut to ${Math.round(right - left)} px`);
+  }
+  for (const canvas of document.querySelectorAll('canvas')) {
+    if (!seen(canvas)) continue;
+    const r = canvas.getBoundingClientRect();
+    const box = clipped([r.left, r.top, r.right, r.bottom], canvas.parentElement);
+    for (const text of texts) {
+      if (over(box, text.box, 1.5)) wrong.push(`"${text.words}" is over a plot`);
+    }
+  }
+  const panels = [...new Set(texts.map((text) => text.panel))].filter((p) => p !== document.body);
+  for (let i = 0; i < panels.length; i += 1) {
+    for (let j = i + 1; j < panels.length; j += 1) {
+      const [a, b] = [panels[i], panels[j]];
+      if (a.contains(b) || b.contains(a)) continue;
+      const [ra, rb] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
+      if (over([ra.left, ra.top, ra.right, ra.bottom], [rb.left, rb.top, rb.right, rb.bottom], 1.5)) {
+        wrong.push(`the panels ${a.className || a.tagName} and ${b.className || b.tagName} are over one another`);
+      }
+    }
+  }
+  return [...new Set(wrong)];
+})()"#;
+
+/// The widths a pane is held at: the bench's own, a narrower and a wider.
+const WIDTHS: [u32; 3] = [650, 420, 1100];
+
+/// Issue 141: in the analysis pane at the bench's width, after a
+/// transient and a response that are both stale, no text is over another
+/// and none is outside its panel, with every view under the last and
+/// with one view at a time; and so for the other panes' chrome.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_text_of_a_pane_is_over_another_or_outside_its_panel_at_any_width() {
+    if !ngspice() || !dsp_for_pages() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&path("reference"), "overdrive", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("overdrive.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "reference/overdrive" }),
+    )
+    .await
+    .unwrap();
+    for settings in [
+        json!({ "name": "op", "kind": "op" }),
+        json!({ "name": "play", "kind": "tran",
+                "signal": { "kind": "sine", "frequency": "1k", "amplitude": "200m" } }),
+        json!({ "name": "ac", "kind": "ac" }),
+    ] {
+        client::post(&info, "/api/sim/run", &json!({ "settings": settings }))
+            .await
+            .unwrap();
+    }
+    client::post(
+        &info,
+        "/api/circuit/edit",
+        &json!({ "ops": [{ "op": "set", "ref": "C3", "field": "value", "value": "470n" }] }),
+    )
+    .await
+    .unwrap();
+    let address =
+        |pane: &str| format!("http://127.0.0.1:{}/{pane}#token={}", info.port, info.token);
+
+    // The analysis pane, as tall as the bench's and tall enough for
+    // every view at once.
+    let mut page = browser.open(&address("analysis"), 650, 900).await;
+    page.wait_for("window.daudioAnalysis?.drawn.response !== undefined")
+        .await;
+    page.wait_for(
+        "document.querySelector('[data-view=\"response\"] [data-from]').textContent.includes('stale') \
+         || document.querySelector('[data-view=\"response\"]').hidden",
+    )
+    .await;
+    let shown = "[...document.querySelectorAll('[data-view]')].filter((v) => !v.hidden).map((v) => v.dataset.view)";
+    for height in [900, 2400] {
+        for width in WIDTHS {
+            page.resize(width, height).await;
+            page.wait_for("window.daudioAnalysis.settled()").await;
+            page.shot_whole(&format!("layout-analysis-{width}x{height}"))
+                .await;
+            let views = page.eval(shown).await;
+            assert_eq!(
+                page.eval(TEXTS).await,
+                json!([]),
+                "the analysis pane {width} by {height}, showing {views}"
+            );
+            // A plot is tall enough to read, and a view holds all that
+            // is in it.
+            let plots = page
+                .eval(
+                    "[...document.querySelectorAll('[data-view]:not([hidden]) canvas')].map((c) => \
+                     [c.matches('.lesser'), Math.round(c.getBoundingClientRect().height)])",
+                )
+                .await;
+            for plot in plots.as_array().unwrap() {
+                let least = if plot[0] == json!(true) { 70 } else { 130 };
+                assert!(
+                    plot[1].as_i64().unwrap() >= least,
+                    "a plot is {} px tall in a pane {width} by {height}",
+                    plot[1]
+                );
+            }
+            assert_eq!(
+                page.eval(
+                    "[...document.querySelectorAll('[data-view]:not([hidden])')].filter((v) => \
+                     v.scrollHeight > v.clientHeight + 1).map((v) => v.dataset.view)"
+                )
+                .await,
+                json!([]),
+                "a view is shorter than what is in it, {width} by {height}"
+            );
+        }
+    }
+    // In the tall pane every view is there; each tab of the short one
+    // is held to the same.
+    page.resize(650, 2400).await;
+    page.wait_for(&format!("{shown}.length >= 3")).await;
+    page.resize(650, 900).await;
+    page.wait_for("window.daudioAnalysis.settled()").await;
+    let tabs = page
+        .eval("[...document.querySelectorAll('[data-tabs] button')].map((b) => b.dataset.tab)")
+        .await;
+    for tab in tabs.as_array().unwrap() {
+        let tab = tab.as_str().unwrap();
+        page.click(&format!("[data-tab='{tab}']")).await;
+        page.wait_for(&format!("{shown}.join() === '{tab}'")).await;
+        page.wait_for("window.daudioAnalysis.settled()").await;
+        page.shot_whole(&format!("layout-analysis-650-{tab}")).await;
+        assert_eq!(page.eval(TEXTS).await, json!([]), "the {tab} view alone");
+    }
+    // The header says the whole of the project's name.
+    assert_eq!(
+        page.eval(
+            "(() => { const e = document.querySelector('.bar [data-project]'); \
+             return [e.textContent, e.scrollWidth <= e.clientWidth + 1]; })()"
+        )
+        .await,
+        json!(["reference/overdrive", true])
+    );
+
+    // The other panes' chrome, at the same widths.
+    for (pane, ready) in [
+        (
+            "bom",
+            "document.querySelectorAll('[data-lines] tr').length > 0",
+        ),
+        (
+            "projects",
+            "document.querySelectorAll('[data-list] li').length > 0",
+        ),
+        (
+            "circuit",
+            "document.querySelector('[data-scene] > [data-key]') !== null",
+        ),
+    ] {
+        let mut page = browser.open(&address(pane), 650, 900).await;
+        page.wait_for(ready).await;
+        for width in WIDTHS {
+            page.resize(width, 900).await;
+            page.shot_whole(&format!("layout-{pane}-{width}")).await;
+            assert_eq!(
+                page.eval(TEXTS).await,
+                json!([]),
+                "the {pane} pane {width} wide"
+            );
+        }
+    }
+    server.shutdown().await.unwrap();
+}

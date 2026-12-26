@@ -161,27 +161,31 @@ main {
   outline-offset: 1px;
 }
 
-/* A pane's header: one thin line. What the pane is about, which is a
-   path and so in the figures' face; then its lamps; then what can be
-   done, at the right. */
+/* A pane's header: one thin line where the pane is wide enough for
+   it, and as many as it takes where it is not. What the pane is about,
+   which is a path and so in the figures' face, and is there in full:
+   the rest goes under it before any of it is cut. Then its lamps; then
+   what can be done, at the right. */
 .bar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.7rem;
+  gap: 0.1rem 0.7rem;
   min-height: 1.75rem;
-  padding: 0 0.5rem;
+  padding: 0.1rem 0.5rem;
+  box-sizing: border-box;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
 .bar .project {
-  flex: 0 1 auto;
-  min-width: 3ch;
+  flex: none;
+  max-width: 100%;
   margin: 0;
-  overflow: hidden;
   font: 600 0.94em var(--mono);
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .bar .project.none {
@@ -823,11 +827,13 @@ body.pane {
   color: var(--ink);
 }
 
+/* A view is as tall as what is in it, and takes what the pane has to
+   spare: it is never shorter than its plots and its lines, so nothing
+   of it can fall into the view under it. */
 .analysis-pane .view {
   display: flex;
   flex-direction: column;
-  flex: 1 1 14rem;
-  min-height: 13rem;
+  flex: 1 0 auto;
   margin-top: 0.6rem;
 }
 
@@ -846,6 +852,33 @@ body.pane {
 
 .bar .showing[hidden] {
   display: none;
+}
+
+/* The analysis pane's header says whose runs these are: the project's
+   name in full, then the newest run, which wraps where the pane is
+   narrow, and the choice of run, which gives way before either. */
+.analysis-pane .bar {
+  white-space: normal;
+}
+
+.analysis-pane .bar .lamp {
+  flex: 1 1 14ch;
+  overflow: visible;
+  white-space: normal;
+}
+
+.analysis-pane .bar .showing {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 0.4em;
+  min-width: 0;
+}
+
+.analysis-pane .bar .showing select {
+  flex: 0 1 auto;
+  width: 22ch;
+  min-width: 8ch;
 }
 
 .analysis-pane .source {
@@ -975,6 +1008,11 @@ body.pane {
 .analysis-pane .source .readout,
 .analysis-pane .clips .readout {
   margin: 0.25rem 0 0;
+}
+
+/* With nothing to say the source bar has no empty line under it. */
+.analysis-pane .source .readout:empty {
+  display: none;
 }
 
 .analysis-pane .clips {
@@ -1339,26 +1377,39 @@ body.pane {
   font-weight: 600;
 }
 
+/* Where a view's run is from, and that it is stale: as long as it
+   needs to be, on as many lines as the pane's width makes of it. */
 .analysis-pane .view-top .from {
-  flex: 1 1 auto;
+  flex: 1 1 12ch;
+  min-width: 0;
+  white-space: normal;
 }
 
 .analysis-pane .view-top label[hidden] {
   display: none;
 }
 
-.analysis-pane canvas {
+/* A plot has a height it can be read at, and grows with its view; it
+   does not shrink, so a second plot or a wrapped line makes the view
+   taller and not the plot shorter. */
+.analysis-pane .view canvas {
   display: block;
-  flex: 3 1 6rem;
+  flex: 3 0 10rem;
   width: 100%;
-  min-height: 6rem;
+  min-height: 10rem;
   margin-top: 0.3rem;
   cursor: crosshair;
 }
 
-.analysis-pane canvas.lesser {
-  flex: 1 1 4rem;
-  min-height: 4rem;
+.analysis-pane .view canvas.lesser {
+  flex: 1 0 6rem;
+  min-height: 6rem;
+}
+
+.analysis-pane canvas {
+  display: block;
+  width: 100%;
+  cursor: crosshair;
 }
 
 .analysis-pane .readout,
