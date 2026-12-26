@@ -35,6 +35,9 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | measure with the generator: intermodulation, or the response and the distortion against frequency from one sweep | `sim_run` with a `tran` whose `signal` is of kind `generator` | `daudio sim run --settings '{"name": "imd", "kind": "tran", "signal": {"kind": "generator", "wave": "smpte", "level": "100mV"}}'` |
 | keep what the generator makes as a clip: a string, a chord, a tone | `audio_make` | `daudio audio make e-chord '{"kind": "generator", "wave": "strum", "chord": "E"}'` |
 | play a clip through the circuit and have it as sound | `sim_run` with a `render` | `daudio sim run --settings '{"name": "riff", "kind": "render", "signal": {"kind": "clip", "file": "guitar.wav"}}'` |
+| see the sounds there are to play: what the renders gave | `play_list` | `daudio play` |
+| play one to the user, or two to switch between (input against output, two settings, before against after), matched in level, round a stretch | `play_start` | `daudio play start 1:out --against 1:in --match --loop 0.5..1.2` |
+| stop it, or see what is played and whether the pane is playing it | `play_stop`, `play_status` | `daudio play stop`, `daudio play status` |
 | see the device models a component can name, or one of them | `models_list`, `models_show` | `daudio models list [--for KIND]`, `daudio models show NAME` |
 | bring in a part's own model, or make one of a measured JFET | `models_import`, `models_jfet` | `daudio models import FILE --trust ...`, `daudio models jfet NAME --vp V --idss I` |
 | take an imported model out | `models_remove` | `daudio models remove NAME` |

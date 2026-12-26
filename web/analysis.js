@@ -8,9 +8,10 @@
 // Every number read out here is worked out by the DSP crate, built to
 // WebAssembly (web/pkg/, from tools/build-web.sh): the same code the
 // backend runs. Re-windowing, zooming and the cursors need no new run.
-import { events, hasToken, request } from "./lib/bench.js";
+import { events, hasToken, request, requestBytes } from "./lib/bench.js";
 import { Picture, Plot, between, traceColour } from "./lib/plot.js";
 import { generator } from "./generator.js";
+import { player } from "./player.js";
 
 const root = document.getElementById("page");
 const projectName = root.querySelector("[data-project]");
@@ -55,6 +56,8 @@ const reports = new Map();
 let asked = 0;
 // The view the user chose, or null to follow the newest run.
 let chosen = null;
+// The sound panel, once the DSP crate is there to read sound with.
+let sound = null;
 
 const section = (view) => root.querySelector(`[data-view="${view}"]`);
 const part = (view, name) => section(view).querySelector(`[data-${name}]`);
@@ -160,9 +163,43 @@ function offer(view, source) {
 
 async function reportOf(id) {
   if (!reports.has(id)) {
-    reports.set(id, await request(`/api/sim/report?project=${encodeURIComponent(project)}&id=${id}`));
+    const kept = await request(`/api/sim/report?project=${encodeURIComponent(project)}&id=${id}`);
+    await heard(id, kept.report);
+    reports.set(id, kept);
   }
   return reports.get(id);
+}
+
+// A render's sound as the waveforms the views draw: what went in and
+// what came out, in volts, read from the files it wrote. One table for
+// each setting of a sweep, as a transient has them.
+async function heard(id, report) {
+  const sounds = report.audio ?? [];
+  if (sounds.length === 0 || !dsp) return;
+  const from = `/api/play/sound?project=${encodeURIComponent(project)}&id=${id}`;
+  const volts = async (which, fullScale) => {
+    const sound = dsp.sound(await requestBytes(`${from}${which}`));
+    const read = { rate: sound.rate, values: sound.volts(fullScale) };
+    sound.free();
+    return read;
+  };
+  const output = report.summary[0]?.match(/^`?([^`:]+)`?/)?.[1] ?? "out";
+  for (const [n, sound] of sounds.entries()) {
+    const setting = n === 0 ? "" : `.${n + 1}`;
+    const [went, came] = await Promise.all([
+      volts(`${setting}:in`, sound.full_scale),
+      volts(`${setting}:out`, sound.output_full_scale),
+    ]);
+    report.tables.push({
+      name: sound.at ? `waveforms with ${sound.at}` : "waveforms",
+      rows: [],
+      columns: [
+        { name: "time", unit: "s", values: Float64Array.from(went.values, (_, k) => k / went.rate) },
+        { name: "in", unit: "V", values: went.values },
+        { name: sound.cabinet ? `${output}, cabinet` : output, unit: "V", values: came.values },
+      ],
+    });
+  }
 }
 
 // The samples of a transient: their rate, and each trace by name.
@@ -211,7 +248,8 @@ const VIEWS = {
       });
     }
     plots.scope.set(traces);
-    drawn.scope = { traces };
+    drawn.scope = { traces, run: kept.id };
+    sound?.scopeMoved();
     part("scope", "figures").textContent = traces
       .filter((trace) => !trace.dashed)
       .map((trace) => {
@@ -514,7 +552,9 @@ function readouts() {
 
 // Whether a run has what a view draws.
 const feeds = (run, view) =>
-  run.tables.some((name) => name === NEEDS[view] || name.startsWith(`${NEEDS[view]} with `));
+  run.tables.some((name) => name === NEEDS[view] || name.startsWith(`${NEEDS[view]} with `)) ||
+  // A render's sound is drawn as waveforms, read from its files.
+  (NEEDS[view] === "waveforms" && run.audio > 0);
 
 // The view a run is first looked at in: what it was run for.
 const firstView = (run) =>
@@ -686,6 +726,20 @@ async function start() {
     state.textContent = unbuilt;
   }
   if (dsp) readouts();
+  if (dsp) {
+    sound = player(root.querySelector("[data-player]"), {
+      project: () => project,
+      dsp,
+      shown: () => ({ run: drawn.scope?.run, range: plots.scope.view?.x ?? null }),
+      onRegion: (region) => {
+        plots.scope.setRegion(region);
+        plots.spectrogram.setRegion(region);
+      },
+    });
+    plots.scope.onView = () => sound.scopeMoved();
+    // A stretch dragged out on the spectrogram is gone round.
+    plots.spectrogram.onRegion = (region) => sound.loop(region);
+  }
   // The generator needs none of that: its picture is the backend's.
   let panel = null;
   generator(root.querySelector("[data-generator]"), () => project)
@@ -709,7 +763,7 @@ async function start() {
     }
   }).observe(root);
   // For looking in from outside: a test, or the console.
-  window.daudioAnalysis = { plots, drawn, dsp };
+  window.daudioAnalysis = { plots, drawn, dsp, sound };
   events(
     (event) => {
       if (event.type === "hello" || event.type === "project.selected") {
@@ -717,12 +771,16 @@ async function start() {
         if (next !== project) chosen = null;
         project = next;
         panel?.projectChanged();
+        sound?.refresh();
         load();
+      } else if (event.type === "playback.changed") {
+        if (event.data.project === project) sound?.refresh();
       } else if (
         (event.type === "results.changed" || event.type === "circuit.changed") &&
         event.data.project === project
       ) {
         // A new run, or a change that makes the ones shown stale.
+        sound?.refresh();
         load();
       }
     },

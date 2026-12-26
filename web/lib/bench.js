@@ -35,6 +35,21 @@ export async function request(path, body) {
   return answer;
 }
 
+// GET of something that is not JSON: its bytes.
+export async function requestBytes(path) {
+  const response = await fetch(path, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) {
+    const answer = await response.json().catch(() => ({}));
+    const error = answer.error ?? {};
+    throw new RequestError(
+      response.status,
+      error.code ?? "failed",
+      error.message ?? `the request failed (${response.status})`,
+    );
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 // Calls `handler(event)` for every event, starting with `hello`, and
 // `status(connected)` when the connection comes or goes. Reconnects by
 // itself; each new connection starts from `hello` again.

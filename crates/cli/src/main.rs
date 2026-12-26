@@ -8,6 +8,7 @@ mod dream;
 mod mcp;
 mod models;
 mod parts;
+mod play;
 mod projects;
 mod refs;
 mod search;
@@ -117,8 +118,6 @@ enum Command {
         #[command(subcommand)]
         command: parts::PartsCommand,
     },
-    /// The bill of materials: what to buy to build the project's
-    /// circuit, with what each part must withstand.
     /// The clips of a project: sound to play through its circuit
     #[command(after_help = audio::ABOUT)]
     Audio {
@@ -129,6 +128,18 @@ enum Command {
         #[command(subcommand)]
         command: Option<audio::AudioCommand>,
     },
+    /// Play rendered sound in the analysis pane, and say what is played
+    #[command(after_help = play::ABOUT)]
+    Play {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        target: circuit::Target,
+        #[command(subcommand)]
+        command: Option<play::PlayCommand>,
+    },
+    /// The bill of materials: what to buy to build the project's
+    /// circuit, with what each part must withstand.
     Bom {
         #[command(flatten)]
         place: Where,
@@ -266,6 +277,11 @@ fn main() -> ExitCode {
                 target,
                 command,
             } => audio::run(command, target, place.projects()).await,
+            Command::Play {
+                place,
+                target,
+                command,
+            } => play::run(command, target, place.projects()).await,
             Command::Bom {
                 place,
                 target,

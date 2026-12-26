@@ -236,6 +236,15 @@ daudio sim run --settings '{"name": "imd", "kind": "tran", "signal": {"kind": "g
 
 Six kinds: `op`, `ac`, `tran` (a sine, two tones, a step, a burst, an audio clip or the signal generator at the input: its sweep gives the response and the distortion against frequency in one run, its two-tone pairs the intermodulation), `dc`, `transfer` (the output against the input: where a stage clips) and `noise`. Any of them can hold controls somewhere else than the circuit has them, or be run over a potentiometer's travel or a switch's positions. Each answers with a few lines and tables of numbers; `--json` gives all of it. One of each kind with its usual settings is there in every project without being written down. `docs/analyses.md` has the settings and how each number is made.
 
+What a render gave is played in the analysis pane, from there or from the command:
+
+```sh
+daudio play                                      # the sounds there are
+daudio play start 1:out --against 1:in --match   # what came out against what went in, equally loud
+daudio play hear b
+daudio play stop
+```
+
 With the backend running, it makes the runs, so the window hears of them; without it, the command makes them itself. Either way a run that was made before is read from the repository's `.cache/sim/`.
 
 ## Pictures
@@ -253,7 +262,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 

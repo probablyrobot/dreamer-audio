@@ -121,6 +121,26 @@ daudio sim run --settings '{"name": "riff", "kind": "render",
 
 A sine rendered this way and measured with `daudio-dsp` gives the THD the `tran` analysis gives for the same sine, which a test holds.
 
+## Playing sound
+
+```sh
+daudio play                                   # what there is to hear
+daudio play start 7:out --against 7:in --match
+daudio play hear b
+daudio play start --loop 0.5..1.2
+daudio play status
+daudio play stop
+```
+
+- **What there is to hear** are the sounds of the renders made since the backend started (it keeps the last sixteen reports of a project): what came out (`7:out`), what went in (`7:in`), with a cabinet what came out before it (`7:dry`), and for a render made over a sweep the same for each setting (`7.2:out` is the second). The number is the report's. `daudio play` lists them with their length and level.
+- **One sound or two.** One is played, or two in time with each other with one of them heard: A and B. Switching goes to the same moment of the other over five milliseconds, so that there is no click. That is how the input is held against the output, one setting of a control against another (a render with a `sweep`), and the circuit before a change against after it (the same render run again: both reports are kept). Two sounds must be at one `rate`.
+- **Matched in level** (`--match`), the louder of the two is brought down to the other's root mean square, never the quieter up: louder is easily taken for better. The levels are those of the files, measured by `daudio-dsp`.
+- **Round and round.** It goes round the whole sound, or a stretch of it (`--loop 0.5..1.2`, in seconds, at least 10 ms), until it is stopped. Asked to start what is already playing, it goes on from where it is, with the changes: that is how the stretch or the matching is changed from a command.
+- **Who plays.** The backend makes no sound. It holds what is to be played, in memory, and the analysis pane plays it; so playing needs the window. The pane says back what it is doing, and `daudio play status` says that: playing and where, or waiting, or that no pane has answered. A browser lets a page make sound only after someone has clicked or typed in it. Started from a command into a pane nobody has touched, it waits and says so, and starts at the first click.
+- **What cannot hear says so.** A command and an agent's tool start and stop the playing and say what is played; whether it sounds right is for whoever listens, and anything said about the sound is from the measurements.
+- **In the pane** the sound panel has the two sounds, Play and Stop, which is heard, the matching, and the loop: **Loop what the scope shows** takes the stretch the scope is zoomed to when the scope shows the render that is A, and dragging across the spectrogram picks one there. The stretch is marked on both. The scope, the spectrum and the spectrogram draw a render from the files it wrote, as volts, as they draw a transient.
+- **How it is played.** Behind one small interface (`web/lib/player.js`) are two engines. The first runs on the audio thread a block at a time (an AudioWorklet, `web/lib/player-worklet.js`) and keeps between blocks all it needs to go on; the second gives the browser whole buffers, where the first cannot be had (`?engine=buffer` in the pane's address asks for it). Sound is played at the rate it was rendered at; the browser brings it to the device's. A sample past full scale is held to full scale as it is played.
+
 ## `analysis.json`
 
 A project keeps its named analyses in `analysis.json`, beside its circuit:
@@ -173,13 +193,15 @@ The analysis pane draws what the selected project's runs found. The backend keep
 
 | View | From | What it shows |
 | --- | --- | --- |
-| Scope | a `tran` | The input, the output and the probes over time; every setting of a sweep. |
+| Scope | a `tran`, or a `render` | The input, the output and the probes over time; every setting of a sweep. |
 | Response | an `ac`, or a `tran` with the generator's sweep or noise | Gain, and under it the phase as one line. The −3 dB points, and at the cursor the gain, the phase and the group delay. |
-| Spectrum | a `tran` | The output's spectrum through the window chosen, in dBV or dBu. For a sine, its harmonics are marked, with THD, THD+N, and the even and odd parts. |
+| Spectrum | a `tran`, or a `render` | The output's spectrum through the window chosen, in dBV or dBu. For a sine, its harmonics are marked, with THD, THD+N, and the even and odd parts. |
 | Distortion | a `tran` sweeping `amplitude` or `frequency`, or one with the generator's sweep | THD and its even and odd parts against what was swept. |
-| Spectrogram | a `tran` | The output's level over time and frequency. |
+| Spectrogram | a `tran`, or a `render` | The output's level over time and frequency. |
 
 Above the views is the **generator**: a preset, the waveform, its level with the unit, the waveform's own settings, and how long to run for. Under them a small display shows what the settings make, with its peak and its root mean square; both come from the backend (`POST /api/sim/signal`), which makes them as a run would. Settings that make nothing say why in place of the display's reading. **Run** puts the signal through the circuit as a `tran` named `generator`, which is then drawn like any run. The panel is as it was left when the pane comes back. To keep a setting with the project, `daudio sim set` it: the panel writes nothing into a project.
+
+Under the generator, once a render has run, is the **sound** panel: see [Playing sound](#playing-sound).
 
 A pane tall enough shows them under one another; a shorter one has a tab for each. A run of another kind than the last takes the pane to its own view. **against** lays an earlier run of the same kind under the newest, dashed: run, change the circuit, run again, and both are there. A view of a run made before the circuit last changed says it is stale.
 

@@ -9,6 +9,7 @@ pub mod layout;
 pub mod models;
 pub mod netlist;
 pub mod parts;
+pub mod playback;
 mod project;
 pub mod reference;
 pub mod results;
