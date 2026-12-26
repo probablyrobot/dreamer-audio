@@ -167,11 +167,7 @@ async fn project_op(
     State(shared): State<Arc<Shared>>,
     Json(op): Json<ProjectOp>,
 ) -> Result<Json<ProjectOpResult>, Response> {
-    let (result, effect) = shared
-        .store
-        .apply(&op)
-        .map_err(|error| project_error(&error))?;
-    shared.tree_changed(&effect);
+    let result = shared.apply(&op).map_err(|error| project_error(&error))?;
     Ok(Json(result))
 }
 

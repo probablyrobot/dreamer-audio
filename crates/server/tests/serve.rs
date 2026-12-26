@@ -231,6 +231,45 @@ async fn the_selected_project_is_remembered_across_a_restart() {
     }
 }
 
+/// The selection follows a rename however the watcher's notice of an
+/// earlier change falls: the backend sees its own change on disk too,
+/// some time after, and that notice must not find the selected project
+/// gone between a rename and the selection following it. Renames at
+/// every interval about the watcher's quiet time, in a backend on
+/// several threads as the real one is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_selection_follows_a_rename_while_the_watcher_is_reporting_the_last() {
+    use daudio_core::ProjectPath;
+    use daudio_server::projects::Start;
+    let bench = Bench::new();
+    let store = bench.store();
+    store
+        .create(&ProjectPath::root(), "a0", &Start::Empty)
+        .unwrap();
+    let server = bench.start().await;
+    let info = server.info().clone();
+    client::post(&info, "/api/project/select", &json!({ "project": "a0" }))
+        .await
+        .unwrap();
+    for turn in 1..=12_u64 {
+        let (from, to) = (format!("a{}", turn - 1), format!("a{turn}"));
+        client::post(
+            &info,
+            "/api/projects/op",
+            &json!({ "op": "rename", "path": from, "name": to }),
+        )
+        .await
+        .unwrap();
+        let selected = client::get(&info, "/api/state").await.unwrap()["project"].clone();
+        assert_eq!(selected, json!(to), "after rename {turn}");
+        // The next rename comes while the notice of this one is due.
+        tokio::time::sleep(Duration::from_millis(140 + turn % 20)).await;
+        let selected = client::get(&info, "/api/state").await.unwrap()["project"].clone();
+        assert_eq!(selected, json!(to), "a while after rename {turn}");
+    }
+    server.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn requests_without_the_token_or_from_elsewhere_are_refused() {
     let bench = Bench::new();

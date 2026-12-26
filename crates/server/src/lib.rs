@@ -125,6 +125,13 @@ pub(crate) struct Shared {
     pub web: WebSource,
     pub events: broadcast::Sender<Event>,
     pub selected: Mutex<Option<ProjectPath>>,
+    /// Held from a change to the tree until the selection has followed
+    /// it, and while the watcher's notice of a change looks whether the
+    /// selected project is still there: the notice of the backend's own
+    /// rename comes while the rename is still being followed, and would
+    /// find the old name gone and select nothing after the new one was
+    /// selected.
+    pub tree: Mutex<()>,
     /// Where the selection is remembered for the next backend: beside the
     /// lock, never in the projects repository.
     pub files: RuntimeFiles,
@@ -235,9 +242,23 @@ impl Shared {
         }
     }
 
+    /// Makes one change to the tree, after which the selection follows
+    /// what it pointed at and every page is told to read the tree
+    /// again. Nothing else looks at the tree and the selection between
+    /// the two.
+    pub fn apply(
+        &self,
+        op: &daudio_core::ProjectOp,
+    ) -> Result<daudio_core::ProjectOpResult, projects::ProjectError> {
+        let _held = self.tree.lock().expect("tree lock");
+        let (result, effect) = self.store.apply(op)?;
+        self.tree_changed(&effect);
+        Ok(result)
+    }
+
     /// After the tree changed: the selection follows what it pointed at,
     /// and every page is told to read the tree again.
-    pub fn tree_changed(&self, effect: &Effect) {
+    fn tree_changed(&self, effect: &Effect) {
         let selected = self.selected();
         let follows = match (&selected, effect) {
             (Some(selected), Effect::Relocated(from, to)) => selected.rebased(from, to),
@@ -279,6 +300,9 @@ impl Shared {
     /// After the tree changed behind the backend's back: a selected project
     /// that is no longer there is no longer selected.
     pub fn tree_changed_outside(&self) {
+        // Not while a change of the backend's own is being followed:
+        // what is gone is asked and acted on in one piece.
+        let _held = self.tree.lock().expect("tree lock");
         let gone = self
             .selected()
             .is_some_and(|selected| self.store.must_be_project(&selected).is_err());
@@ -357,6 +381,7 @@ impl Server {
             web: config.web,
             events,
             selected: Mutex::new(remembered),
+            tree: Mutex::new(()),
             files: files.clone(),
             history: Mutex::new(circuits::History::default()),
             runner,
