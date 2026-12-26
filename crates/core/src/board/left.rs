@@ -418,6 +418,9 @@ impl Board {
     /// The pads of each net, and which of them the copper joins: for
     /// each net, its pads' places in `pads` by piece.
     pub(super) fn pieces(&self, pads: &[PadAt]) -> BTreeMap<String, Vec<Vec<usize>>> {
+        if let Some(strips) = &self.strips {
+            return self.strip_pieces(strips, pads);
+        }
         let mut nets: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for (index, pad) in pads.iter().enumerate() {
             if let Some(net) = &pad.net {
@@ -641,7 +644,9 @@ impl Board {
                 .footprint
                 .and_then(|footprint| super::Room::of(known.placed, footprint))
             {
-                if !self.holds(room.yard) {
+                // A stripboard's edge is tight about its holes, and what
+                // matters there is that each lead is in one.
+                if self.strips.is_none() && !self.holds(room.yard) {
                     left.push(Left::new(
                         "place",
                         name,

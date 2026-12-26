@@ -87,12 +87,13 @@
       "properties": { "op": { "const": "unimport" }, "name": { "type": "string" } }
     },
     {
-      "description": "Put a part, a port or a pad at a place: where its footprint's middle is. With `side` and `rot`, on that side and turned so.",
+      "description": "Put a part, a port or a pad at a place: `at` where its footprint's middle is, or on a stripboard the `hole` its first lead goes in. With `side` and `rot`, on that side and turned so.",
       "type": "object",
-      "required": ["op", "at"],
+      "required": ["op"],
       "additionalProperties": false,
       "properties": {
         "op": { "const": "place" },
+        "hole": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 },
         "ref": { "type": "string" },
         "port": { "type": "string" },
         "pad": { "type": "string" },
@@ -279,6 +280,39 @@
       "required": ["op"],
       "additionalProperties": false,
       "properties": { "op": { "const": "route_all" } }
+    },
+    {
+      "description": "Make the board a stripboard of so many holes across and down, its strips running across (the usual) or down. Its outline becomes its holes'. With no size, a printed board again: its cuts and links go.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "strips" },
+        "across": { "type": "integer", "minimum": 2, "maximum": 200 },
+        "down": { "type": "integer", "minimum": 2, "maximum": 200 },
+        "run": { "enum": ["across", "down"] }
+      }
+    },
+    {
+      "description": "Cut the strip at a hole (across, down, from 1); with `mend`, take the cut away.",
+      "type": "object",
+      "required": ["op", "at"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "cut" }, "at": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 }, "mend": { "type": "boolean" } }
+    },
+    {
+      "description": "A wire on the parts' side from one hole to another, joining their strips; with `remove`, take it away.",
+      "type": "object",
+      "required": ["op", "from", "to"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "link" }, "from": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 }, "to": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 }, "remove": { "type": "boolean" } }
+    },
+    {
+      "description": "Lay the whole circuit out on stripboard: every part in holes, with the cuts and links that make it the circuit, on as small a board as is found. Controls and whatever has leads that fit no holes go off the board on wires. It replaces every place, cut and link.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "strip_all" } }
     }
   ]
 }

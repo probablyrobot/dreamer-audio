@@ -150,6 +150,15 @@ impl Board {
             .sort_by(|a, b| natural_order(&a.name, &b.name));
         self.keepouts
             .sort_by(|a, b| natural_order(&a.name, &b.name));
+        if let Some(strips) = &mut self.strips {
+            strips.cuts.sort_by_key(|cut| (cut[1], cut[0]));
+            strips.cuts.dedup();
+            for link in &mut strips.links {
+                link.sort();
+            }
+            strips.links.sort();
+            strips.links.dedup();
+        }
         self.rules.also.sort();
         self.rules.also.dedup();
         // A net's own width before a class's, each by name.
@@ -206,6 +215,12 @@ impl Board {
                 "keepouts",
                 ordered.keepouts.iter().map(keepout).collect(),
                 false,
+            ));
+        }
+        if let Some(strips) = &ordered.strips {
+            out.push_str(&format!(
+                "  \"strips\": {},\n",
+                serde_json::to_string(strips).expect("strips are plain data")
             ));
         }
         if !ordered.rules.is_usual() {

@@ -3,6 +3,9 @@
 //! as the circuit and the copper change; every broken file with its
 //! message; and the schema against the code.
 
+#![recursion_limit = "256"]
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -611,6 +614,8 @@ fn an_operation_says_what_it_changed_or_why_it_cannot() {
         { "op": "route" }, { "op": "unroute" }, { "op": "via", "net": "a", "at": [0, 0] },
         { "op": "zone", "net": "a", "layer": "back" }, { "op": "unzone", "net": "a" },
         { "op": "width" }, { "op": "rules" }, { "op": "route_all" },
+        { "op": "strips" }, { "op": "cut", "at": [1, 1] },
+        { "op": "link", "from": [1, 1], "to": [1, 2] }, { "op": "strip_all" },
     ]))
     .iter()
     .map(BoardOp::name)
@@ -682,6 +687,12 @@ fn the_schema_lists_what_the_code_knows() {
     board.footprints[0].holes.push([0, 0, 1000]);
     board.footprints[0].panel = Some([0, 0, 7200]);
     board.enclosure = Some("125B".to_owned());
+    board.strips = Some(
+        serde_json::from_value(json!({
+            "across": 10, "down": 8, "run": "down", "cuts": [[2, 3]], "links": [[[1, 1], [1, 4]]]
+        }))
+        .unwrap(),
+    );
     board.rules = serde_json::from_value(json!({
         "set": "jlcpcb", "also": ["separation"],
         "widths": [{ "net": "in", "width": 400 }, { "class": "supply", "width": 800 }]
@@ -734,6 +745,14 @@ fn the_schema_lists_what_the_code_knows() {
             .iter()
             .map(|known| known.name)
             .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        keys(&written["strips"]),
+        keys(&schema["properties"]["strips"]["properties"])
+    );
+    assert_eq!(
+        schema["properties"]["strips"]["additionalProperties"],
+        false
     );
     let rules = &schema["properties"]["rules"]["properties"];
     assert_eq!(keys(&written["rules"]), keys(rules));
@@ -816,6 +835,7 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "unimport", "name": "OWN" },
         { "op": "place", "ref": "R1", "at": [10000, 12000] },
         { "op": "place", "port": "in", "at": [3000, 12000], "side": "back", "rot": 90 },
+        { "op": "place", "ref": "R1", "hole": [3, 1], "rot": 270 },
         { "op": "turn", "ref": "R1", "rot": 270 },
         { "op": "flip", "pad": "gnd" },
         { "op": "move", "things": ["R1", "port:in"], "by": [2540, 0] },
@@ -846,6 +866,14 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "rules", "set": "jlcpcb" },
         { "op": "rules", "also": ["star_ground", "separation"] },
         { "op": "route_all" },
+        { "op": "strips", "across": 24, "down": 12 },
+        { "op": "strips", "across": 24, "down": 12, "run": "down" },
+        { "op": "strips" },
+        { "op": "cut", "at": [5, 3] },
+        { "op": "cut", "at": [5, 3], "mend": true },
+        { "op": "link", "from": [2, 3], "to": [2, 7] },
+        { "op": "link", "from": [2, 3], "to": [2, 7], "remove": true },
+        { "op": "strip_all" },
     ]);
     let mut seen = Vec::new();
     for example in examples.as_array().unwrap() {
@@ -2060,4 +2088,375 @@ fn what_breaks_a_rule_is_said_with_its_place() {
         .unwrap_err()
         .to_string();
     assert!(said.contains("the board has no edge yet"), "{said}");
+}
+
+#[test]
+fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
+    use daudio_core::board::scene::{Seen, Sheet, drawing, picture};
+    let catalogue = catalogue();
+    let circuit = circuit("booster.json");
+    let (board, _) = Board::started(&circuit, &catalogue).unwrap();
+    let change = |board: &Board, value: Value| board.changed_by(&ops(value), &circuit, &catalogue);
+    let (laid, changes) = change(&board, json!([{ "op": "strip_all" }])).unwrap();
+    assert_eq!(
+        changes,
+        [
+            "RV1 is off the board, on wires: WIRE-3 in place of POT-16",
+            "SW1 is off the board, on wires: WIRE-3 in place of TOGGLE-3",
+            "12 things are laid out on a stripboard of 12 holes by 8, with 4 cuts and 3 links",
+        ]
+    );
+    // Sound, with nothing left to do and nothing against the check:
+    // every net is one conductor and no conductor holds two nets.
+    assert_eq!(laid.problems(), Vec::new());
+    assert_eq!(laid.left(&circuit, &catalogue), Vec::new());
+    assert_eq!(laid.faults(&circuit, &catalogue, None), Vec::new());
+    let strips = laid.strips.clone().unwrap();
+    assert_eq!(
+        (strips.across, strips.down, strips.run.as_str()),
+        (12, 8, "across")
+    );
+    assert_eq!(
+        laid.outline,
+        [[0, 0], [30_480, 0], [30_480, 20_320], [0, 20_320]]
+    );
+    assert!(laid.tracks.is_empty() && laid.vias.is_empty() && laid.zones.is_empty());
+    // Worked out apart from the layout: each lead's conductor, by net.
+    let pads = laid.pads(&circuit, &catalogue);
+    assert_eq!(pads.len(), 23);
+    let mut of_net: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    let mut of_conductor: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    let mut holes = BTreeSet::new();
+    for pad in &pads {
+        let hole = strips
+            .hole_of(pad.at)
+            .unwrap_or_else(|| panic!("{}", pad.name()));
+        assert!(holes.insert(hole), "{}", pad.name());
+        assert!(!strips.cuts.contains(&hole));
+        let conductor = strips.conductor(hole).unwrap();
+        // A lead on nothing (the switch's spare) is on a strip of its
+        // own.
+        let net = pad
+            .net
+            .clone()
+            .unwrap_or_else(|| format!("nothing, {}", pad.name()));
+        of_net.entry(net.clone()).or_default().insert(conductor);
+        of_conductor.entry(conductor).or_default().insert(net);
+    }
+    assert_eq!(
+        of_net
+            .keys()
+            .filter(|net| !net.starts_with("nothing"))
+            .count(),
+        8
+    );
+    assert!(
+        of_net.values().all(|conductors| conductors.len() == 1),
+        "{of_net:?}"
+    );
+    assert!(
+        of_conductor.values().all(|nets| nets.len() == 1),
+        "{of_conductor:?}"
+    );
+    // The same again changes nothing.
+    let (again, changes) = change(&laid, json!([{ "op": "strip_all" }])).unwrap();
+    assert_eq!((again, changes), (laid.clone(), Vec::new()));
+
+    // The list a builder works from.
+    let list = laid.strips_text(&circuit, &catalogue).unwrap();
+    assert!(
+        list.starts_with(
+            "stripboard, 12 holes across and 8 down, the strips running across; holes are \
+             counted from the top left, seen from the parts' side\ncuts (4) "
+        ),
+        "{list}"
+    );
+    assert!(list.contains("\nlinks (3) "), "{list}");
+    assert!(list.contains("\n  Q1: 1 in "), "{list}");
+    assert_eq!(board.strips_text(&circuit, &catalogue), None);
+
+    // Drawn from both sides: the strips and the cuts are on the back,
+    // the links on the parts' side.
+    let front = drawing(&laid, &circuit, &catalogue, Seen::default());
+    let keys: Vec<&str> = front.items.iter().map(|item| item.key.as_str()).collect();
+    assert_eq!(keys[..2], ["edge", "strips"]);
+    assert_eq!(keys.iter().filter(|key| key.starts_with("cut:")).count(), 4);
+    assert_eq!(
+        keys.iter().filter(|key| key.starts_with("link:")).count(),
+        3
+    );
+    assert!(!keys.iter().any(|key| key.starts_with("air:")));
+    assert_eq!(front.items[1].svg.matches("class=\"strip\"").count(), 8);
+    assert_eq!(front.items[1].svg.matches("class=\"bore\"").count(), 96);
+    assert_eq!(
+        front.about["strips"],
+        [
+            [
+                "strips".to_owned(),
+                "running across, on the back".to_owned()
+            ],
+            [
+                "holes".to_owned(),
+                "12 across, 8 down, 2.54 mm apart".to_owned()
+            ],
+            ["cuts".to_owned(), "4".to_owned()],
+            ["links".to_owned(), "3".to_owned()],
+        ]
+    );
+    let back = drawing(
+        &laid,
+        &circuit,
+        &catalogue,
+        Seen {
+            back: true,
+            layers: None,
+        },
+    );
+    assert!(
+        back.items[1].svg.contains("x=\"-30.226\""),
+        "{}",
+        &back.items[1].svg[..200]
+    );
+    let file = fixtures().join("boards/placed/booster-stripboard.json");
+    for (seen, name) in [
+        (Seen::default(), "svg"),
+        (
+            Seen {
+                back: true,
+                layers: None,
+            },
+            "back.svg",
+        ),
+    ] {
+        let sheet = Sheet {
+            seen,
+            palette: daudio_core::scene::PAPER,
+            title: None,
+        };
+        let made = picture(&laid, &circuit, &catalogue, &sheet);
+        if std::env::var_os("DAUDIO_UPDATE_BOARDS").is_some() {
+            fs::write(&file, laid.to_json()).unwrap();
+            fs::write(file.with_extension(name), &made.svg).unwrap();
+        }
+        assert_eq!(
+            made.svg,
+            fs::read_to_string(file.with_extension(name)).unwrap()
+        );
+    }
+    assert_eq!(
+        laid.to_json(),
+        fs::read_to_string(&file).unwrap(),
+        "the stripboard is not the one kept; store it again with DAUDIO_UPDATE_BOARDS=1 and \
+         look at its pictures"
+    );
+    assert_eq!(Board::from_json(&laid.to_json()).unwrap(), laid);
+}
+
+#[test]
+fn a_stripboard_is_made_by_hand_and_held_to_its_circuit() {
+    let catalogue = catalogue();
+    let circuit = divider();
+    let (board, _) = Board::started(&circuit, &catalogue).unwrap();
+    let change = |board: &Board, value: Value| board.changed_by(&ops(value), &circuit, &catalogue);
+    let found = |board: &Board| -> Vec<String> {
+        board
+            .faults(&circuit, &catalogue, None)
+            .into_iter()
+            .map(|fault| format!("{}: {}", fault.rule, fault.text))
+            .collect()
+    };
+    // The divider: in - R1 - out - R2 - gnd. Strips across; both
+    // resistors upright in one column would share no strip, so R1 goes
+    // from row 1 to row 5 and R2 from row 5 to row 9.
+    let (made, changes) = change(
+        &board,
+        json!([
+            { "op": "strips", "across": 6, "down": 9 },
+            { "op": "place", "ref": "R1", "hole": [3, 1], "rot": 270 },
+            { "op": "place", "ref": "R2", "hole": [4, 5], "rot": 270 },
+            { "op": "place", "port": "in", "hole": [1, 1] },
+            { "op": "place", "port": "out", "hole": [1, 5] },
+            { "op": "place", "pad": "gnd", "hole": [1, 9] },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes[0],
+        "the board is a stripboard of 6 holes across and 9 down, its strips running across"
+    );
+    assert_eq!(made.problems(), Vec::new());
+    let list = made.strips_text(&circuit, &catalogue).unwrap();
+    assert!(
+        list.contains("  R1: 1 in 3,1, 2 in 3,5\n  R2: 1 in 4,5, 2 in 4,9\n"),
+        "{list}"
+    );
+    assert_eq!(made.left(&circuit, &catalogue), Vec::new());
+    assert_eq!(found(&made), Vec::<String>::new());
+
+    // A cut between the port and the resistor parts the net, and the
+    // check says so; a link over the cut mends it.
+    let (cut, changes) = change(&made, json!([{ "op": "cut", "at": [2, 5] }])).unwrap();
+    assert_eq!(changes, ["the strip is cut at hole 2,5"]);
+    assert_eq!(
+        found(&cut),
+        ["unrouted: net mid has 1 connection not made, the first, at 1.27, 11.43 mm"]
+    );
+    assert_eq!(kinds(&cut.left(&circuit, &catalogue), "unrouted").len(), 1);
+    let (linked, changes) = change(
+        &cut,
+        json!([{ "op": "link", "from": [1, 4], "to": [5, 5] }, { "op": "link", "from": [1, 4], "to": [1, 5] }]),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        changes,
+        ["a link from hole 1,4 to 5,5", "a link from hole 1,4 to 1,5"]
+    );
+    // The second link ends where the port's lead is, and that is said;
+    // the net is whole again all the same.
+    assert_eq!(
+        found(&linked),
+        ["strip: a link ends in hole 1,5, where port out is, at 1.27, 11.43 mm"]
+    );
+    let (mended, changes) = change(
+        &linked,
+        json!([
+            { "op": "link", "from": [1, 5], "to": [1, 4], "remove": true },
+            { "op": "link", "from": [5, 5], "to": [1, 4], "remove": true },
+            { "op": "cut", "at": [2, 5], "mend": true },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes.last().unwrap(),
+        "the strip is whole again at hole 2,5"
+    );
+    assert_eq!(mended, made);
+
+    // Two nets on one strip are a short, said where.
+    let (short, _) = change(&made, json!([{ "op": "place", "port": "in", "hole": [1, 5] }, { "op": "place", "port": "out", "hole": [2, 1] }])).unwrap();
+    let said = found(&short);
+    assert!(
+        said.iter()
+            .any(|line| line.starts_with("short: ") && line.contains("is on the same strip as")),
+        "{said:?}"
+    );
+    // A lead in a cut hole, two leads in one hole, a lead in no hole.
+    let (bad, _) = change(
+        &made,
+        json!([
+            { "op": "cut", "at": [1, 9] },
+            { "op": "place", "port": "out", "hole": [3, 5] },
+            { "op": "place", "port": "in", "at": [2540, 1270] },
+        ]),
+    )
+    .unwrap();
+    let said = found(&bad);
+    for wanted in [
+        "strip: pad gnd is in hole 1,9, where the strip is cut, at 1.27, 21.59 mm",
+        "strip: R1.2 and port out are in one hole, 3,5, at 6.35, 11.43 mm",
+        "strip: port in is in no hole of the board, at 2.54, 1.27 mm",
+    ] {
+        assert!(said.contains(&wanted.to_owned()), "{wanted}: {said:?}");
+    }
+
+    // Strips running down; and back to a printed board.
+    let (down, changes) = change(
+        &made,
+        json!([{ "op": "strips", "across": 6, "down": 9, "run": "down" }]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        ["the board is a stripboard of 6 holes across and 9 down, its strips running down"]
+    );
+    // Now each resistor's two leads are on one strip: shorts.
+    assert!(found(&down).iter().any(|line| line.starts_with("short: ")));
+    let (printed, changes) = change(&made, json!([{ "op": "strips" }])).unwrap();
+    assert_eq!(
+        changes,
+        ["the board is a printed board again; its cuts and links are gone"]
+    );
+    assert!(printed.strips.is_none());
+
+    // What cannot be carried out.
+    for (value, wanted) in [
+        (
+            json!([{ "op": "strips", "across": 1, "down": 9 }]),
+            "a stripboard is from 2 to 200 holes",
+        ),
+        (
+            json!([{ "op": "strips", "across": 6 }]),
+            "holes across and down, both",
+        ),
+        (
+            json!([{ "op": "strips", "across": 6, "down": 9, "run": "round" }]),
+            "strips run across or down, not `round`",
+        ),
+        (
+            json!([{ "op": "cut", "at": [7, 1] }]),
+            "the board has no hole 7,1: it is 6 across and 9 down",
+        ),
+        (
+            json!([{ "op": "cut", "at": [2, 2], "mend": true }]),
+            "there is no cut at hole 2,2",
+        ),
+        (
+            json!([{ "op": "link", "from": [1, 1], "to": [1, 1] }]),
+            "a link goes from one hole to another",
+        ),
+        (
+            json!([{ "op": "link", "from": [1, 1], "to": [1, 10] }]),
+            "the board has no hole 1,10",
+        ),
+        (
+            json!([{ "op": "link", "from": [1, 1], "to": [1, 2], "remove": true }]),
+            "there is no link from hole 1,1 to 1,2",
+        ),
+        (
+            json!([{ "op": "place", "ref": "R1", "hole": [9, 9] }]),
+            "the board has no hole 9,9",
+        ),
+        (
+            json!([{ "op": "place", "ref": "R1" }]),
+            "`at` a point or in a `hole`",
+        ),
+        (
+            json!([{ "op": "route_all" }]),
+            "a stripboard has no tracks to route",
+        ),
+        (json!([{ "op": "place_all" }]), "`strip_all` lays it out"),
+        (
+            json!([{ "op": "enclosure", "name": "125B" }]),
+            "it takes no enclosure",
+        ),
+        (
+            json!([{ "op": "via", "net": "in", "at": [0, 0] }]),
+            "a stripboard has no tracks, vias or pours",
+        ),
+    ] {
+        let said = change(&made, value.clone()).unwrap_err().to_string();
+        assert!(said.contains(wanted), "{value}: {said}");
+    }
+    for (value, wanted) in [
+        (
+            json!([{ "op": "cut", "at": [1, 1] }]),
+            "only a stripboard has strips to cut",
+        ),
+        (
+            json!([{ "op": "link", "from": [1, 1], "to": [1, 2] }]),
+            "only a stripboard has links",
+        ),
+        (
+            json!([{ "op": "place", "ref": "R1", "hole": [1, 1] }]),
+            "only a stripboard has holes to place by",
+        ),
+    ] {
+        let said = change(&board, value.clone()).unwrap_err().to_string();
+        assert!(said.contains(wanted), "{value}: {said}");
+    }
+    let (locked, _) = change(&board, json!([{ "op": "lock", "things": ["R1"] }])).unwrap();
+    let said = change(&locked, json!([{ "op": "strip_all" }]))
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("R1 is locked"), "{said}");
 }

@@ -909,3 +909,109 @@ fn a_board_is_routed_and_held_to_its_rules_by_commands_and_tools() {
         "{found}"
     );
 }
+
+#[test]
+fn a_stripboard_is_laid_out_and_built_from_by_commands_and_tools() {
+    let home = Home::new();
+    let file = home.project().join("board.json");
+    home.board(&["new"]).unwrap();
+    // No stripboard yet: the list says how to get one.
+    let said = home.board(&["strips"]).unwrap_err();
+    assert!(said.contains("the board is not a stripboard"), "{said}");
+
+    // Everything at once, and the check finds it equal to the circuit.
+    let laid = home.board(&["strip-all"]).unwrap();
+    assert!(
+        laid.contains(
+            "12 things are laid out on a stripboard of 12 holes by 8, with 4 cuts and 3 links"
+        ),
+        "{laid}"
+    );
+    assert!(laid.contains("nothing is left to do"), "{laid}");
+    let passed = home.board(&["faults", "--no-run"]).unwrap();
+    assert!(passed.contains("the board passes its rules"), "{passed}");
+    let board: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(board["strips"]["across"], 12);
+    assert_eq!(board["strips"]["cuts"].as_array().unwrap().len(), 4);
+    // Again writes nothing.
+    let before = fs::read_to_string(&file).unwrap();
+    home.board(&["strip-all"]).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+    // The list to build from, the same to the command and the agent.
+    let list = home.board(&["strips"]).unwrap();
+    assert!(
+        list.contains("stripboard, 12 holes across and 8 down, the strips running across"),
+        "{list}"
+    );
+    assert!(
+        list.contains("\ncuts (4) ") && list.contains("\nlinks (3) "),
+        "{list}"
+    );
+    let answers = home.tools(&[("board_strips", json!({ "project": "booster" }))]);
+    assert_eq!(answers[0].as_ref().unwrap().trim_end(), list.trim_end());
+
+    // By hand: a cut parts a net and the check says where; taking it
+    // away mends it.
+    let cut = board["strips"]["links"][0][0].clone();
+    let (across, down) = (cut[0].as_u64().unwrap(), cut[1].as_u64().unwrap());
+    let (from, to) = (format!("{across},{down}"), {
+        let end = &board["strips"]["links"][0][1];
+        format!("{},{}", end[0], end[1])
+    });
+    let said = home.board(&["unlink", &from, &to]).unwrap();
+    assert!(
+        said.contains(&format!("the link from hole {from} to {to} is gone")),
+        "{said}"
+    );
+    let (fine, said, _) = home.ran(&["board", "--project", "booster", "faults", "--no-run"]);
+    assert!(!fine);
+    assert!(said.contains("unrouted: net "), "{said}");
+    home.board(&["link", &from, &to]).unwrap();
+    home.board(&["faults", "--no-run"]).unwrap();
+    let said = home.board(&["cut", "1,8"]).unwrap();
+    assert!(said.contains("the strip is cut at hole 1,8"), "{said}");
+    let said = home.board(&["uncut", "1,8"]).unwrap();
+    assert!(
+        said.contains("the strip is whole again at hole 1,8"),
+        "{said}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap()["strips"],
+        board["strips"]
+    );
+
+    // A part by its first lead's hole; what cannot be is said.
+    let said = home.board(&["place", "R1", "--hole", "40,1"]).unwrap_err();
+    assert!(said.contains("the board has no hole 40,1"), "{said}");
+    let said = home.board(&["cut", "five"]).unwrap_err();
+    assert!(said.contains("`five` is not a hole"), "{said}");
+    let said = home.board(&["route-all"]).unwrap_err();
+    assert!(
+        said.contains("a stripboard has no tracks to route"),
+        "{said}"
+    );
+    // Drawn from the back, the strips are there.
+    let picture = home.project().join("strip.svg");
+    home.board(&["render", "--back", "--svg", picture.to_str().unwrap()])
+        .unwrap();
+    assert!(
+        fs::read_to_string(&picture)
+            .unwrap()
+            .contains("class=\"strip\"")
+    );
+
+    // A printed board again.
+    let said = home.board(&["strips", "none"]).unwrap();
+    assert!(
+        said.contains("the board is a printed board again"),
+        "{said}"
+    );
+    let said = home.board(&["strips", "24x12", "--run", "down"]).unwrap();
+    assert!(
+        said.contains("a stripboard of 24 holes across and 12 down, its strips running down"),
+        "{said}"
+    );
+    let said = home.board(&["strips", "wide"]).unwrap_err();
+    assert!(said.contains("`wide` is not a size in holes"), "{said}");
+}

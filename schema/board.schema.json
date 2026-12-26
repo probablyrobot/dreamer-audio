@@ -23,6 +23,19 @@
       "type": "array",
       "items": { "$ref": "#/$defs/keepout" }
     },
+    "strips": {
+      "description": "On a stripboard: its holes, a tenth of an inch apart, its cuts and its links. Holes are counted from 1, across from the left and down from the top, seen from the parts' side. A board with strips has no tracks, vias or zones, and its outline is its holes'.",
+      "type": "object",
+      "required": ["across", "down"],
+      "additionalProperties": false,
+      "properties": {
+        "across": { "type": "integer", "minimum": 2, "maximum": 200 },
+        "down": { "type": "integer", "minimum": 2, "maximum": 200 },
+        "run": { "description": "Which way the strips run; across unless said.", "enum": ["across", "down"] },
+        "cuts": { "description": "Holes where the strip is cut.", "type": "array", "items": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 } },
+        "links": { "description": "Wires on the parts' side, each from one hole to another.", "type": "array", "items": { "type": "array", "items": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 }, "minItems": 2, "maxItems": 2 } }
+      }
+    },
     "rules": {
       "description": "The rules the board is held to, where they are not the usual: a rule set, the optional rules asked for, the widths its nets are to have.",
       "type": "object",

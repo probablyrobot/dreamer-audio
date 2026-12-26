@@ -1,0 +1,1 @@
+{"format": 1, "outline": [[0, 0], [1000, 0], [1000, 1000]], "strips": {"across": 1, "down": 4, "run": "round", "cuts": [[9, 9]], "links": [[[1, 1], [1, 1]], [[1, 1], [5, 5]]]}, "tracks": [{"net": "a", "layer": "front", "width": 300, "points": [[0, 0], [1000, 0]]}]}

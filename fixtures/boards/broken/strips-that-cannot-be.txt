@@ -1,0 +1,7 @@
+strips: a stripboard is from 2 to 200 holes across and down
+strips.run: strips run across or down, not `round`
+strips.cuts: the board has no hole 9,9
+strips.links: the link at 1,1 goes from a hole to itself
+strips.links: the board has no hole for the link from 1,1 to 5,5
+strips: a stripboard has no tracks, vias or pours
+outline: a stripboard's edge is its holes': half a pitch about them

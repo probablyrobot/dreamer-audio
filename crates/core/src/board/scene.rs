@@ -53,6 +53,14 @@ stroke-width:0.1;stroke-linejoin:round}\
 .pcb.behind .silk,.pcb.behind text{opacity:0.4}\
 .pcb.unplaced .silk,.pcb.unplaced text{stroke-dasharray:0.5 0.3;color:var(--faint,#8b97a5)}\
 .pcb.tray text{font-size:1.4px;fill:var(--faint,#8b97a5)}\
+.pcb.copper .strip{fill:currentColor;fill-opacity:0.55}\
+.pcb.copper .bore{fill:var(--well,#11151a)}\
+.pcb.cut circle{fill:var(--well,#11151a);stroke:var(--faint,#8b97a5);stroke-width:0.15}\
+.pcb.cut path{stroke:var(--faint,#8b97a5);stroke-width:0.2;fill:none}\
+.pcb.link{color:var(--ink,#e6e9ed)}\
+.pcb.link line{stroke:currentColor;stroke-width:0.45;stroke-linecap:round}\
+.pcb.link circle{fill:currentColor}\
+.pcb.link.behind{opacity:0.4}\
 .pcb.keepout{color:var(--faint,#8b97a5)}\
 .pcb.keepout rect{fill:currentColor;fill-opacity:0.12;stroke:currentColor;stroke-width:0.12;\
 stroke-dasharray:0.3 0.5}\
@@ -544,6 +552,158 @@ pub fn drawing(board: &Board, circuit: &Circuit, catalogue: &[Part], seen: Seen<
             ),
             bounds: held.bounds([0.0, 0.0]),
         });
+    }
+
+    // A stripboard's strips, then its cuts and its links.
+    if let Some(strips) = &board.strips {
+        let hidden = seen
+            .layers
+            .is_some_and(|only| !only.iter().any(|layer| layer == "back"));
+        let down = strips.run == "down";
+        let pitch = f64::from(super::PITCH) / 1000.0;
+        if !hidden {
+            let mut svg = String::from("<g class=\"pcb copper l-back\" data-key=\"strips\">");
+            let (count, long) = if down {
+                (strips.across, strips.down)
+            } else {
+                (strips.down, strips.across)
+            };
+            for strip in 1..=count {
+                // From the first hole to the last, a little less wide than
+                // the pitch.
+                let (first, last) = if down {
+                    ([strip, 1], [strip, long])
+                } else {
+                    ([1, strip], [long, strip])
+                };
+                let (a, b) = (
+                    pen.at(super::Strips::at(first)),
+                    pen.at(super::Strips::at(last)),
+                );
+                let (left, top) = (a[0].min(b[0]) - pitch * 0.4, a[1].min(b[1]) - pitch * 0.4);
+                let _ = write!(
+                    svg,
+                    "<rect class=\"strip\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/>",
+                    n(left),
+                    n(top),
+                    n((a[0] - b[0]).abs() + pitch * 0.8),
+                    n((a[1] - b[1]).abs() + pitch * 0.8)
+                );
+            }
+            for r in 1..=strips.down {
+                for c in 1..=strips.across {
+                    let at = pen.at(super::Strips::at([c, r]));
+                    let _ = write!(
+                        svg,
+                        "<circle class=\"bore\" cx=\"{}\" cy=\"{}\" r=\"0.5\"/>",
+                        n(at[0]),
+                        n(at[1])
+                    );
+                }
+            }
+            svg.push_str("</g>");
+            let corner = pen.at([
+                i32::from(strips.across) * super::PITCH,
+                i32::from(strips.down) * super::PITCH,
+            ]);
+            about.insert(
+                "strips".to_owned(),
+                vec![
+                    row("strips", format!("running {}, on the back", strips.run)),
+                    row(
+                        "holes",
+                        format!(
+                            "{} across, {} down, 2.54 mm apart",
+                            strips.across, strips.down
+                        ),
+                    ),
+                    row("cuts", strips.cuts.len().to_string()),
+                    row("links", strips.links.len().to_string()),
+                ],
+            );
+            items.push(Item {
+                svg,
+                bounds: [corner[0].min(0.0), 0.0, corner[0].max(0.0), corner[1]],
+                key: "strips".to_owned(),
+            });
+            for cut in &strips.cuts {
+                let at = pen.at(super::Strips::at(*cut));
+                let key = format!("cut:{}", super::hole_said(*cut));
+                about.insert(
+                    key.clone(),
+                    vec![row(
+                        "cut",
+                        format!("the strip is cut at hole {}", super::hole_said(*cut)),
+                    )],
+                );
+                items.push(Item {
+                    svg: format!(
+                        "<g class=\"pcb cut\" data-key=\"{}\"><circle cx=\"{}\" cy=\"{}\" \
+                         r=\"1.1\"/><path d=\"M{} {}L{} {}M{} {}L{} {}\"/></g>",
+                        attr(&key),
+                        n(at[0]),
+                        n(at[1]),
+                        n(at[0] - 0.6),
+                        n(at[1] - 0.6),
+                        n(at[0] + 0.6),
+                        n(at[1] + 0.6),
+                        n(at[0] - 0.6),
+                        n(at[1] + 0.6),
+                        n(at[0] + 0.6),
+                        n(at[1] - 0.6)
+                    ),
+                    bounds: [at[0] - 1.1, at[1] - 1.1, at[0] + 1.1, at[1] + 1.1],
+                    key,
+                });
+            }
+        }
+        for link in &strips.links {
+            let (a, b) = (
+                pen.at(super::Strips::at(link[0])),
+                pen.at(super::Strips::at(link[1])),
+            );
+            let said = format!(
+                "{} to {}",
+                super::hole_said(link[0]),
+                super::hole_said(link[1])
+            );
+            let key = format!(
+                "link:{}-{}",
+                super::hole_said(link[0]),
+                super::hole_said(link[1])
+            );
+            about.insert(
+                key.clone(),
+                vec![row(
+                    "link",
+                    format!("a wire from hole {said}, on the parts' side"),
+                )],
+            );
+            items.push(Item {
+                svg: format!(
+                    "<g class=\"pcb link{}\" data-key=\"{}\"><line x1=\"{}\" y1=\"{}\" x2=\"{}\" \
+                     y2=\"{}\"/><circle cx=\"{}\" cy=\"{}\" r=\"0.45\"/><circle cx=\"{}\" \
+                     cy=\"{}\" r=\"0.45\"/></g>",
+                    if seen.back { " behind" } else { "" },
+                    attr(&key),
+                    n(a[0]),
+                    n(a[1]),
+                    n(b[0]),
+                    n(b[1]),
+                    n(a[0]),
+                    n(a[1]),
+                    n(b[0]),
+                    n(b[1])
+                ),
+                bounds: [
+                    a[0].min(b[0]) - 0.5,
+                    a[1].min(b[1]) - 0.5,
+                    a[0].max(b[0]) + 0.5,
+                    a[1].max(b[1]) + 0.5,
+                ],
+                key,
+            });
+        }
     }
 
     // What is kept free.

@@ -551,6 +551,9 @@ impl Board {
         catalogue: &[Part],
         point: Option<&OperatingPoint>,
     ) -> Vec<Fault> {
+        if let Some(strips) = &self.strips {
+            return self.strip_faults(strips, circuit, catalogue);
+        }
         let set = self.rules.set();
         let mut faults = Vec::new();
 
