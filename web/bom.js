@@ -183,8 +183,15 @@ function needCell(row) {
 
 function draw() {
   const shown = visible();
-  body.replaceChildren(
-    ...shown.map((row) => {
+  // A row that is as it was is kept, not made again: the list is drawn
+  // whenever the backend says something changed, and a row made anew
+  // between a press and its release would lose the click.
+  const had = new Map([...body.children].map((line) => [line.dataset.id, line]));
+  const kept = (line) => {
+    const was = had.get(line.dataset.id);
+    return was && was.outerHTML === line.outerHTML ? was : line;
+  };
+  const made = shown.map((row) => {
       const what = element("td", { class: "what" }, [
         element("span", { class: "text", text: row.what }),
         ...(row.fit ? [] : [element("span", { class: "mark open", text: "not fitted" })]),
@@ -211,9 +218,13 @@ function draw() {
           element("td", { class: "sheet" }, row.datasheet ? [link(row.datasheet, "PDF")] : []),
         ],
       );
-      return line;
-    }),
-  );
+      return kept(line);
+  });
+  // Nothing is taken out and put back when the rows are the same ones
+  // in the same order.
+  if (made.length !== body.children.length || made.some((line, at) => body.children[at] !== line)) {
+    body.replaceChildren(...made);
+  }
   for (const button of root.querySelectorAll("[data-sort]")) {
     const mine = button.dataset.sort === sort.by;
     button.parentElement.setAttribute(
