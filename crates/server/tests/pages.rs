@@ -4137,7 +4137,7 @@ async fn the_controls_page_shows_the_face_of_the_build_with_knobs_that_turn() {
         directory.join("enclosure.json"),
         fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/enclosures/overdrive-125b.json"
+            "/../../fixtures/enclosures/overdrive-125B.json"
         ))
         .unwrap(),
     )
