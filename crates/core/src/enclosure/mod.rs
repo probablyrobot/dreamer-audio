@@ -62,10 +62,42 @@ pub const CLEARANCE: i32 = 1_000;
 /// something that does not conduct.
 pub const FINISHES: [&str; 5] = ["bare", "painted", "powder", "anodised", "varnished"];
 
-/// What comes through a panel, with the hole it usually takes, how wide
-/// it is behind the panel and how far it reaches in. These are the usual
-/// sizes of such parts and no maker's: an item may say its own, and the
-/// part in hand is measured before anything is drilled.
+/// Where a kind's figures were read: whose sheet, of which part, at
+/// which address, on which day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Source {
+    pub whose: &'static str,
+    pub part: &'static str,
+    pub page: &'static str,
+    pub day: &'static str,
+}
+
+/// What lies on the outside of a panel round a thing's hole: a knob, a
+/// washer, a collar, a flange.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outside {
+    /// Across and down; a round one's diameter twice.
+    pub size: [i32; 2],
+    pub round: bool,
+    pub what: &'static str,
+}
+
+const fn round_outside(across: i32, what: &'static str) -> Option<Outside> {
+    Some(Outside {
+        size: [across, across],
+        round: true,
+        what,
+    })
+}
+
+/// What comes through a panel: the hole it takes, how wide it is behind
+/// the panel and how far it reaches in, what lies round its hole
+/// outside, and the screws beside it. A kind that names a sheet is that
+/// maker's part as the sheet has it; `said` tells which figure is the
+/// sheet's, which is worked out from it and which is ours, and `lacks`
+/// what the sheet does not state, which is filled in nowhere. An item
+/// may say its own sizes, and the part in hand is measured before
+/// anything is drilled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemKind {
     pub name: &'static str,
@@ -73,15 +105,41 @@ pub struct ItemKind {
     /// A round hole's diameter, or a cut-out's width and height.
     pub drill: i32,
     pub cut: Option<[i32; 2]>,
-    pub body: i32,
+    /// How wide it is behind the panel, across and down.
+    pub body: [i32; 2],
     pub behind: i32,
+    pub outside: Option<Outside>,
+    /// Two screws, one on each side of its middle: how far apart their
+    /// holes are, and how wide each is.
+    pub ears: Option<[i32; 2]>,
+    pub sheet: Option<Source>,
+    /// Whether it is put in from behind, so that the face it sits
+    /// against is the panel's inside: what it reaches in is then behind
+    /// that, and the panel's thickness more from outside.
+    pub inside: bool,
+    pub said: &'static str,
+    pub lacks: &'static str,
 }
+
+const DAY: &str = "2026-12-26";
+
+/// ISO 273's clearance holes, read in IS 1821-1987, which is identical
+/// with ISO 273-1979: for M3 3.2, 3.4 and 3.6 mm (fine, medium, coarse),
+/// for M4 4.3, 4.5 and 4.8 mm.
+const ISO_273: Source = Source {
+    whose: "ISO 273, as IS 1821-1987 has it",
+    part: "clearance holes for bolts and screws",
+    page: "https://law.resource.org/pub/in/bis/S01/is.1821.1987.pdf",
+    day: DAY,
+};
+/// An M3 screw's hole beside a part that is screwed on: ISO 273, medium.
+const M3_HOLE: i32 = 3_400;
 
 const fn item_kind(
     name: &'static str,
     about: &'static str,
     drill: i32,
-    body: i32,
+    body: [i32; 2],
     behind: i32,
 ) -> ItemKind {
     ItemKind {
@@ -91,80 +149,375 @@ const fn item_kind(
         cut: None,
         body,
         behind,
+        outside: None,
+        ears: None,
+        sheet: None,
+        inside: false,
+        said: "",
+        lacks: "",
     }
 }
 
-pub const ITEM_KINDS: [ItemKind; 16] = [
-    // Taiwan Alpha's 16 mm metal shaft series (RV16AF), from the maker's
-    // sheet, https://www.taiwanalpha.com/downloads?id=94&target=products,
-    // read 2026-12-26: a panel hole of 7.5 mm for its M7 bush, a body of
-    // 17 mm, 9.1 mm deep behind the mounting surface for a single unit.
-    item_kind(
-        "control",
-        "a 16 mm potentiometer's bush (Alpha RV16AF), with a hole for its tab",
-        7_500,
-        17_000,
-        9_100,
-    ),
-    item_kind(
-        "switch",
-        "a miniature toggle switch's bush",
-        6_400,
-        13_000,
-        20_000,
-    ),
-    item_kind("jack", "a 6.35 mm jack's bush", 9_500, 16_000, 21_000),
-    item_kind(
-        "socket",
-        "a supply socket for a panel",
-        12_000,
-        14_000,
-        15_000,
-    ),
-    item_kind("footswitch", "a footswitch's bush", 12_000, 18_000, 25_000),
-    item_kind("lamp", "a 5 mm LED in its bezel", 8_000, 9_000, 12_000),
-    item_kind(
-        "tube_noval",
-        "a nine-pin tube's socket",
-        19_000,
-        28_000,
-        20_000,
-    ),
-    item_kind(
-        "tube_octal",
-        "an octal tube's socket",
-        28_600,
-        38_000,
-        20_000,
-    ),
+pub const ITEM_KINDS: [ItemKind; 17] = [
     ItemKind {
-        cut: Some([27_500, 20_000]),
+        inside: true,
+        outside: round_outside(art::KNOB, "knob"),
+        sheet: Some(Source {
+            whose: "Taiwan Alpha",
+            part: "RV16AF, the 16 mm metal shaft series",
+            page: "https://www.taiwanalpha.com/downloads?id=94&target=products",
+            day: DAY,
+        }),
+        said: "the sheet's: the hole for its M7 bush, the hole of 3 mm for its tab 7.8 mm from \
+               the shaft, the body, the depth of a single unit (a dual one is 11.5 mm: say \
+               `behind`); ours: the knob, 15 mm across",
+        lacks: "",
         ..item_kind(
-            "mains",
-            "a mains inlet (IEC C14, screwed on)",
-            0,
-            31_000,
-            25_000,
+            "control",
+            "a 16 mm potentiometer's bush, with a hole for its tab",
+            7_500,
+            [17_000, 17_000],
+            9_100,
         )
     },
-    item_kind("fuse", "a panel fuse holder", 12_700, 15_000, 35_000),
-    item_kind("bond", "an M4 earth stud", 4_200, 8_000, 6_000),
-    item_kind("mount", "an M3 screw", 3_200, 6_000, 0),
-    item_kind("vent", "holes for air", 4_000, 0, 0),
-    item_kind("hole", "a hole", 3_200, 0, 0),
-    item_kind("cutout", "a cut-out", 0, 0, 0),
+    ItemKind {
+        inside: true,
+        sheet: Some(Source {
+            whose: "E-Switch",
+            part: "100 series miniature toggle, two poles, 1/4-40 bush, solder lugs",
+            page: "https://configured-product-images.s3.amazonaws.com/Datasheets/100.pdf",
+            day: DAY,
+        }),
+        said: "the sheet's: the hole (it draws it with a keyway 0.85 by 0.55 mm, which is not \
+               made here), the body; worked out: the depth, its 8.89 mm of body and 3.96 mm of \
+               lugs",
+        lacks: "its nut and washer, and the thickest panel it takes",
+        ..item_kind(
+            "switch",
+            "a miniature toggle switch's bush",
+            6_350,
+            [12_700, 11_430],
+            12_850,
+        )
+    },
+    // Switchcraft's 11, an open jack, was read too: a body of 19.1 mm
+    // and 25.4 mm deep, which does not go beside a supply socket across
+    // the end of a pedal's box. This is the slim one that does.
+    ItemKind {
+        inside: true,
+        sheet: Some(Source {
+            whose: "Lumberg",
+            part: "KLB 3, an enclosed 6.35 mm jack put in from behind",
+            page: "https://downloads.lumberg.com/datenblaetter/en/klb3.pdf",
+            day: DAY,
+        }),
+        said: "the sheet's: the hole, the body; worked out: the depth to the ends of its lugs, \
+               its 29.5 mm less the 7.5 mm in front of its mounting face. The plug's axis is \
+               not in the middle of its body: 0.9 mm off across and 0.7 mm down, which way \
+               depending on how it is turned, and that is not in the check",
+        lacks: "its nut's thickness and its washer (the nut is 12 mm across its flats), and the \
+                thickest panel it takes",
+        ..item_kind(
+            "jack",
+            "a 6.35 mm jack's bush",
+            9_200,
+            [14_750, 14_600],
+            22_000,
+        )
+    },
+    ItemKind {
+        outside: round_outside(16_000, "flange"),
+        sheet: Some(Source {
+            whose: "Lumberg",
+            part: "NEB/J 21 C, a 2.1 mm supply socket put in from the front",
+            page: "https://downloads.lumberg.com/datenblaetter/en/neb_j21c.pdf",
+            day: DAY,
+        }),
+        said: "the sheet's: the hole, which it draws 12.8 mm with two flats 11.8 mm apart that \
+               keep it from turning and a drill does not make, and the flange; worked out: the \
+               width behind the panel, the corners of its nut of 14 mm across the flats, and the \
+               depth, its 18.3 mm less the 2 mm of its nose (its flange, which is thin, is not \
+               taken off)",
+        lacks: "its flange's thickness, and the thickest panel it takes",
+        ..item_kind(
+            "socket",
+            "a supply socket for a panel",
+            12_800,
+            [16_170, 16_170],
+            16_300,
+        )
+    },
+    ItemKind {
+        inside: true,
+        outside: round_outside(16_000, "washer"),
+        sheet: Some(Source {
+            whose: "Taiwan Alpha",
+            part: "SF17020F-0302-21R-L, a footswitch of three poles",
+            page: "https://www.taiwanalpha.com/downloads?id=243&target=products",
+            day: DAY,
+        }),
+        said: "the sheet's: the body; worked out: the depth, its 16.7 mm of body and 3 mm of \
+               lugs; its older drawing's (97.7.21): the washer, 16 mm across; ours: the hole, \
+               12.5 mm for its M12 bush, whose washer has a bore of 12.3 mm",
+        lacks: "the hole in the panel, and the thickest panel it takes",
+        ..item_kind(
+            "footswitch",
+            "a footswitch's bush",
+            12_500,
+            [19_600, 17_000],
+            19_700,
+        )
+    },
+    ItemKind {
+        outside: round_outside(10_000, "flange"),
+        sheet: Some(Source {
+            whose: "Bivar",
+            part: "MPC5, a holder for a 5 mm LED",
+            page: "https://www.bivar.com/parts_content/Datasheets/MPC5XX24VWX-ER.pdf",
+            day: DAY,
+        }),
+        said: "the sheet's: the hole, 0.315 in, and the flange; ours: the width and the depth \
+               behind the panel",
+        lacks: "its nut's size, how far it reaches in (its drawing does not name that length), \
+                and the thickest panel it takes",
+        ..item_kind(
+            "lamp",
+            "a 5 mm LED in its bezel",
+            8_000,
+            [9_000, 9_000],
+            12_000,
+        )
+    },
+    ItemKind {
+        ears: Some([28_000, M3_HOLE]),
+        sheet: Some(Source {
+            whose: "Belton",
+            part: "VT9-ST-1, a nine-pin socket on a saddle",
+            page: "https://partsconnexion.com/product_images/downloads/BELTON-75293.pdf",
+            day: DAY,
+        }),
+        said: "the sheet's: its screws 28 mm apart, the saddle's width; worked out: the depth, \
+               its 8.5 mm of body and 8 mm of tags; ours: the hole, 19 mm for a body of 18.5 mm, \
+               and its screws' holes, ISO 273's for M3",
+        lacks: "the hole in the chassis, and the saddle's length",
+        ..item_kind(
+            "tube_noval",
+            "a nine-pin tube's socket, with its two screws",
+            19_000,
+            [23_600, 23_600],
+            16_500,
+        )
+    },
+    ItemKind {
+        ears: Some([40_000, M3_HOLE]),
+        sheet: Some(Source {
+            whose: "Belton",
+            part: "VT8-ST, an octal socket on a saddle",
+            page: "https://partsconnexion.com/product_images/downloads/BELTON-54795.pdf",
+            day: DAY,
+        }),
+        said: "the sheet's: its screws 40 mm apart, the saddle; worked out: the depth, 13.5 mm \
+               and 9.3 mm; ours: the hole, 26 mm for a body of 25.4 mm under the saddle, and its \
+               screws' holes, ISO 273's for M3",
+        lacks: "the hole in the chassis",
+        ..item_kind(
+            "tube_octal",
+            "an octal tube's socket, with its two screws",
+            26_000,
+            [50_000, 34_000],
+            22_800,
+        )
+    },
+    ItemKind {
+        cut: Some([28_000, 20_000]),
+        outside: Some(Outside {
+            size: [48_000, 23_000],
+            round: false,
+            what: "flange",
+        }),
+        ears: Some([40_000, 3_500]),
+        sheet: Some(Source {
+            whose: "Schurter",
+            part: "6100-3, an IEC C14 inlet screwed on from the front",
+            page: "https://www.schurter.com/en/datasheet/typ_6100-3.pdf",
+            day: DAY,
+        }),
+        said: "the sheet's: the cut-out, with corners of 3 mm at most, its two holes of 3.5 mm \
+               40 mm apart, the flange, the depth with solder terminals (23.5 mm with \
+               quick-connect ones: say `behind`)",
+        lacks: "",
+        ..item_kind(
+            "mains",
+            "a mains inlet (IEC C14), with its two screws",
+            0,
+            [28_000, 20_000],
+            20_500,
+        )
+    },
+    ItemKind {
+        outside: round_outside(15_000, "collar"),
+        sheet: Some(Source {
+            whose: "Schurter",
+            part: "FEF 0031.1081, a holder for a 5 by 20 mm fuse",
+            page: "https://www.schurter.com/en/datasheet/typ_FEF.pdf",
+            day: DAY,
+        }),
+        said: "the sheet's: the hole, which it draws with a flat 12 mm across that keeps it \
+               from turning and a drill does not make, the collar, the width across its nut, \
+               the depth with its terminals",
+        lacks: "",
+        ..item_kind(
+            "fuse",
+            "a panel fuse holder",
+            12_700,
+            [16_200, 16_200],
+            33_000,
+        )
+    },
+    ItemKind {
+        outside: round_outside(9_000, "washer"),
+        sheet: Some(ISO_273),
+        said: "the standard's: the hole, fine; a washer of 9 mm (ISO 7089, as Fabory lists it); \
+               ours: how far the stud reaches in",
+        lacks: "",
+        ..item_kind("bond", "an M4 earth stud", 4_300, [9_000, 9_000], 6_000)
+    },
+    ItemKind {
+        outside: round_outside(7_000, "washer"),
+        sheet: Some(ISO_273),
+        said: "the standard's: the hole, fine; a washer of 7 mm (ISO 7089, as Fabory lists it)",
+        lacks: "",
+        ..item_kind("mount", "an M3 screw", 3_200, [7_000, 7_000], 0)
+    },
+    item_kind("vent", "holes for air", 4_000, [0, 0], 0),
+    item_kind("hole", "a hole", 3_200, [0, 0], 0),
+    item_kind("cutout", "a cut-out", 0, [0, 0], 0),
     // Four bolts on the mounting centres its `size` gives, which are its
     // maker's drawing's and nothing's usual: without them it has no
-    // holes. The hole is ISO 273's for an M4 bolt, where the item does
-    // not say its drawing's own.
-    item_kind(
-        "transformer",
-        "a transformer bolted on above the panel, on its drawing's mounting centres",
-        4_500,
-        0,
-        0,
-    ),
+    // holes.
+    ItemKind {
+        sheet: Some(ISO_273),
+        said: "the standard's: its bolts' holes, medium for M4, where the item does not say \
+               its drawing's own; its mounting centres are its maker's drawing's, given as \
+               `size`",
+        lacks: "",
+        ..item_kind(
+            "transformer",
+            "a transformer bolted on above the panel, on its drawing's mounting centres",
+            4_500,
+            [0, 0],
+            0,
+        )
+    },
+    // Stuck on: nothing goes through the panel.
+    ItemKind {
+        outside: round_outside(13_000, "foot"),
+        sheet: Some(Source {
+            whose: "Hammond",
+            part: "1421T2, a flat round foot that sticks on",
+            page: "https://www.hammfg.com/electronics/small-case/accessories/1421-feet",
+            day: DAY,
+        }),
+        said: "the page's: 0.50 in across (13 mm) and 0.14 in tall (4 mm); it has no hole",
+        lacks: "",
+        ..item_kind("foot", "a foot stuck on under the box", 0, [0, 0], 0)
+    },
 ];
+
+impl ItemKind {
+    /// What is known of it and where from, as a command and a tool say
+    /// it: every figure with whose it is, and what is not known.
+    pub fn text(&self) -> String {
+        let said = crate::board::said;
+        let mut text = format!("{}: {}\n", self.name, self.about);
+        match self.sheet {
+            Some(sheet) => {
+                text.push_str(&format!(
+                    "  as {} {}\n  read on {} from {}\n",
+                    sheet.whose, sheet.part, sheet.day, sheet.page
+                ));
+            }
+            None if self.said.is_empty() => {}
+            None => text.push_str("  no maker's part\n"),
+        }
+        match (self.cut, self.drill) {
+            (Some([w, h]), _) => {
+                text.push_str(&format!("  cut-out: {} by {}\n", said(w), said(h)));
+            }
+            (None, 0) if self.name == "cutout" => text.push_str("  cut-out: its `size`\n"),
+            (None, 0) => text.push_str("  hole: none\n"),
+            (None, drill) => text.push_str(&format!("  hole: {}\n", said(drill))),
+        }
+        if self.name == "control" {
+            text.push_str(&format!(
+                "  tab's hole: {}, {} to the left of the shaft\n",
+                said(TAB_HOLE),
+                said(TAB_AWAY)
+            ));
+        }
+        if let Some([apart, hole]) = self.ears {
+            text.push_str(&format!(
+                "  screws: two holes of {}, {} apart\n",
+                said(hole),
+                said(apart)
+            ));
+        }
+        if self.body != [0, 0] {
+            text.push_str(&format!(
+                "  behind the panel: {} by {}, reaching {} in{}\n",
+                said(self.body[0]),
+                said(self.body[1]),
+                said(self.behind),
+                if self.inside {
+                    " from the panel's inside, against which it sits"
+                } else {
+                    ""
+                }
+            ));
+        }
+        if let Some(outside) = self.outside {
+            text.push_str(&format!(
+                "  outside the panel: its {}, {}\n",
+                outside.what,
+                if outside.round {
+                    format!("{} across", said(outside.size[0]))
+                } else {
+                    format!("{} by {}", said(outside.size[0]), said(outside.size[1]))
+                }
+            ));
+        }
+        if !self.said.is_empty() {
+            text.push_str(&format!("  whose figures: {}\n", self.said));
+        }
+        if !self.lacks.is_empty() {
+            text.push_str(&format!("  not known: {}\n", self.lacks));
+        }
+        text
+    }
+}
+
+/// What is known of one kind, or of them all.
+pub fn kinds_text(name: Option<&str>) -> Result<String, String> {
+    match name {
+        Some(name) => item_kind_named(name).map(ItemKind::text).ok_or_else(|| {
+            format!(
+                "`{name}` is not a kind of thing to place; there are: {}",
+                ITEM_KINDS
+                    .iter()
+                    .map(|kind| kind.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }),
+        None => Ok(ITEM_KINDS
+            .iter()
+            .map(ItemKind::text)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\nMeasure the part in hand before drilling: an item says its own `drill`, `size`, \
+               `body` and `behind` where it differs.\n"),
+    }
+}
 
 pub fn item_kind_named(name: &str) -> Option<&'static ItemKind> {
     ITEM_KINDS.iter().find(|kind| kind.name == name)
@@ -371,15 +724,59 @@ impl Item {
                 .size
                 .map_or([drill; 2], |[w, h]| [w + drill, h + drill]);
         }
-        let body = self.body.unwrap_or(self.of_kind().body);
+        if self.kind == "foot" {
+            // Nothing of it is behind the panel: it is as wide as it is.
+            return self
+                .of_kind()
+                .outside
+                .map_or([0, 0], |outside| outside.size);
+        }
+        let body = self.body.map_or(self.of_kind().body, |body| [body, body]);
         match self.cut() {
-            Some([w, h]) => [w.max(body), h.max(body)],
-            None => [self.drill().max(body); 2],
+            Some([w, h]) => [w.max(body[0]), h.max(body[1])],
+            None => {
+                let drill = self.drill();
+                [drill.max(body[0]), drill.max(body[1])]
+            }
         }
     }
 
     pub fn behind(&self) -> i32 {
         self.behind.unwrap_or(self.of_kind().behind)
+    }
+
+    /// How far it reaches in from the panel's outside, through a panel
+    /// this thick: a part put in from behind sits against the inside.
+    pub fn reach(&self, thickness: i32) -> i32 {
+        let behind = self.behind();
+        if behind > 0 && self.of_kind().inside {
+            behind + thickness
+        } else {
+            behind
+        }
+    }
+
+    /// Whether it is its kind's own part: it says no hole of its own.
+    fn as_its_kind(&self) -> bool {
+        self.drill.is_none() && (self.size.is_none() || self.kind == "transformer")
+    }
+
+    /// What lies round its hole on the outside of the panel, where its
+    /// kind says: another part's is not known.
+    pub fn outside(&self) -> Option<Outside> {
+        self.as_its_kind().then(|| self.of_kind().outside).flatten()
+    }
+
+    /// Where its two screws are, with their hole.
+    pub fn ears(&self) -> Option<([[i32; 2]; 2], i32)> {
+        let [apart, hole] = self.as_its_kind().then(|| self.of_kind().ears).flatten()?;
+        Some((
+            [
+                [self.at[0] - apart / 2, self.at[1]],
+                [self.at[0] + apart / 2, self.at[1]],
+            ],
+            hole,
+        ))
     }
 
     /// What it takes of its panel, holes and body together: left, top,
@@ -424,6 +821,9 @@ impl Item {
                 })
                 .collect();
         }
+        if self.kind == "foot" {
+            return Vec::new();
+        }
         if self.kind != "vent" {
             let mut holes = vec![match self.cut() {
                 Some(cut) => one(self.at, 0, Some(cut)),
@@ -433,6 +833,9 @@ impl Item {
             // keeps it from turning, and the tab has a hole.
             if self.kind == "control" && self.drill.is_none() {
                 holes.push(one([self.at[0] - TAB_AWAY, self.at[1]], TAB_HOLE, None));
+            }
+            if let Some((places, hole)) = self.ears() {
+                holes.extend(places.map(|at| one(at, hole, None)));
             }
             return holes;
         }
@@ -1810,7 +2213,7 @@ impl Enclosure {
         let [x, y, z] = self.shape.as_ref()?.size()?;
         let [w, h] = item.footprint();
         let (u, v) = (item.at[0], item.at[1]);
-        let deep = item.behind();
+        let deep = item.reach(self.shape.as_ref()?.thickness());
         let span = |middle: i32, width: i32| [middle - width / 2, middle + width / 2];
         Some(match item.panel.as_str() {
             "top" => [span(u, w), span(v, h), [0, deep]],
@@ -1905,6 +2308,10 @@ impl Enclosure {
                 ));
                 continue;
             };
+            if item.kind == "foot" {
+                // Nothing of it is behind the panel.
+                continue;
+            }
             let [w, h] = item.footprint();
             // Behind a cast box's face the walls are where its floor
             // ends, further in than at the rim.
@@ -1999,6 +2406,74 @@ impl Enclosure {
                         one.panel
                     ));
                 }
+            }
+        }
+        // What lies on the outside of a panel: a knob against its
+        // neighbour's, a washer or a flange over the panel's edge.
+        let outside: Vec<(&Item, Outside)> = self
+            .items
+            .iter()
+            .filter(|item| shape.panel(&item.panel).is_some())
+            .filter_map(|item| Some((item, item.outside()?)))
+            .collect();
+        for (index, (one, first)) in outside.iter().enumerate() {
+            if let Some([across, down]) = shape.panel(&one.panel) {
+                let [w, h] = first.size;
+                if one.at[0] - w / 2 < 0
+                    || one.at[1] - h / 2 < 0
+                    || one.at[0] + w / 2 > across
+                    || one.at[1] + h / 2 > down
+                {
+                    check.faults.push(format!(
+                        "{}'s {}, {} across, is over the edge of the {}",
+                        one.what,
+                        first.what,
+                        said(w.max(h)),
+                        one.panel
+                    ));
+                }
+            }
+            for (other, second) in &outside[index + 1..] {
+                if one.panel != other.panel {
+                    continue;
+                }
+                let (dx, dy) = (
+                    i64::from(one.at[0] - other.at[0]),
+                    i64::from(one.at[1] - other.at[1]),
+                );
+                let meets = if first.round && second.round {
+                    let reach = i64::from(first.size[0] + second.size[0]) / 2;
+                    dx * dx + dy * dy < reach * reach
+                } else {
+                    dx.abs() < i64::from(first.size[0] + second.size[0]) / 2
+                        && dy.abs() < i64::from(first.size[1] + second.size[1]) / 2
+                };
+                if meets {
+                    check.faults.push(format!(
+                        "{}'s {} and {}'s {} are in each other's way outside the {}: they are \
+                         {} and {} across",
+                        one.what,
+                        first.what,
+                        other.what,
+                        second.what,
+                        one.panel,
+                        said(first.size[0].max(first.size[1])),
+                        said(second.size[0].max(second.size[1]))
+                    ));
+                }
+            }
+        }
+        // What a maker's sheet does not state is not checked, and said.
+        for kind in &ITEM_KINDS {
+            let used = self
+                .items
+                .iter()
+                .any(|item| item.kind == kind.name && item.as_its_kind());
+            if let (true, Some(sheet), false) = (used, kind.sheet, kind.lacks.is_empty()) {
+                check.notes.push(format!(
+                    "{} is taken to be {} {}, whose sheet does not state {}: that is not checked",
+                    kind.about, sheet.whose, sheet.part, kind.lacks
+                ));
             }
         }
         // A name that has no clear place beside its thing, and a word
@@ -2375,6 +2850,8 @@ impl Enclosure {
                 )
             });
         }
+        // Each as the part its kind is checked as, where every one of
+        // them is that part; a part with sizes of its own is only named.
         for (id, kind, what) in [
             ("knob", "control", "knob for a 6 mm shaft"),
             ("jack-socket", "jack", "6.35 mm jack socket for a panel"),
@@ -2398,11 +2875,41 @@ impl Enclosure {
                 "bond",
                 "M4 earth stud with a toothed washer and a tag",
             ),
+            ("foot", "foot", "foot that sticks on"),
         ] {
-            let count = self.items.iter().filter(|item| item.kind == kind).count();
-            if count > 0 {
-                lines.push(line(id, what.to_owned(), count));
+            let of: Vec<&Item> = self.items.iter().filter(|item| item.kind == kind).collect();
+            if of.is_empty() {
+                continue;
             }
+            // The knob is ours: the potentiometer is the circuit's.
+            let sheet = item_kind_named(kind)
+                .and_then(|known| known.sheet)
+                .filter(|_| kind != "control" && of.iter().all(|item| item.as_its_kind()));
+            lines.push(line(
+                id,
+                match sheet {
+                    Some(sheet) => format!(
+                        "{what}: checked as {} {}",
+                        sheet.whose,
+                        sheet.part.split(',').next().unwrap_or(sheet.part)
+                    ),
+                    None => what.to_owned(),
+                },
+                of.len(),
+            ));
+        }
+        let screwed = self
+            .items
+            .iter()
+            .filter(|item| item.ears().is_some())
+            .count();
+        if screwed > 0 {
+            lines.push(line(
+                "socket-screw",
+                "M3 screw with its nut and a washer, for a tube socket's or an inlet's two holes"
+                    .to_owned(),
+                2 * screwed,
+            ));
         }
         let bolted = self
             .items
@@ -2487,6 +2994,7 @@ impl Enclosure {
                         )
                     }
                     (_, Some([w, h])) => format!("a cut-out of {} by {}", said(w), said(h)),
+                    ("foot", _) => "no hole".to_owned(),
                     _ => format!("a hole of {}", said(item.drill())),
                 };
                 let _ = writeln!(

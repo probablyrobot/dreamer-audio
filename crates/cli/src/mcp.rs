@@ -1396,6 +1396,24 @@ fn catalogue_tools() -> Value {
             },
         },
         {
+            "name": "enclosure_kinds",
+            "description": "What is known of each kind of thing that goes through a panel \
+                (control, switch, jack, socket, footswitch, lamp, tube_noval, tube_octal, mains, \
+                fuse, bond, mount, vent, hole, cutout, transformer, foot), or of one by `name`, \
+                and where from: the hole it takes, the holes of its screws, what it takes behind \
+                the panel and outside it, the maker's part and sheet the figures were read from \
+                with the day, which figures are ours, and what the sheet does not state, which \
+                is not checked. Read it before placing a part that is not that maker's: give \
+                such an item its own sizes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "One kind; all of them without." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "enclosure_export",
             "description": "Write the drawings a project's enclosure is made from into a \
                 directory on this computer: each panel's drilling template as a PDF at full \
@@ -2539,6 +2557,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 format!("{project}: {}\n", said.join("; "))
             }
             "enclosure_boxes" => enclosure::boxes_text(arguments["name"].as_str())?,
+            "enclosure_kinds" => daudio_core::enclosure::kinds_text(arguments["name"].as_str())?,
             "enclosure_export" => {
                 let project = project_of(arguments)?;
                 let directory = arguments["directory"].as_str().unwrap_or_default();

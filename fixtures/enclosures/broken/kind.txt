@@ -1,1 +1,1 @@
-`knob` is not a kind of thing to place; there are: control, switch, jack, socket, footswitch, lamp, tube_noval, tube_octal, mains, fuse, bond, mount, vent, hole, cutout, transformer
+`knob` is not a kind of thing to place; there are: control, switch, jack, socket, footswitch, lamp, tube_noval, tube_octal, mains, fuse, bond, mount, vent, hole, cutout, transformer, foot

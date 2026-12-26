@@ -59,26 +59,34 @@ The panels are `top`, `bottom`, `front`, `back`, `left` and `right`. Each is see
 
 An item is `what` it is for, its `kind`, its `panel` and the place of its middle. `what` is a component's reference (`RV1`; `V1` for the two halves `V1a` and `V1b`), a port's name (`in`), or a name of its own (`footswitch`, `vent`). Which controls and ports there are is read from the circuit each time and never copied into the file: what the circuit has and no panel does is left to do, and so is a control on a panel that the circuit no longer has.
 
-| Kind | The hole | Behind the panel | Reaches in |
-| --- | --- | --- | --- |
-| `control` | 7.5 mm, a 16 mm potentiometer's bush, and 7.8 mm to its left a hole of 3 mm for the tab that keeps it from turning | 17 mm | 9.1 mm |
-| `switch` | 6.4 mm, a miniature toggle's bush | 13 mm | 20 mm |
-| `jack` | 9.5 mm, a 6.35 mm jack's bush | 16 mm | 21 mm |
-| `socket` | 12 mm, a supply socket for a panel | 14 mm | 15 mm |
-| `footswitch` | 12 mm | 18 mm | 25 mm |
-| `lamp` | 8 mm, a 5 mm LED in its bezel | 9 mm | 12 mm |
-| `tube_noval` | 19 mm, a nine-pin socket | 28 mm | 20 mm |
-| `tube_octal` | 28.6 mm, an octal socket | 38 mm | 20 mm |
-| `mains` | a cut-out of 27.5 by 20 mm, an IEC C14 inlet | 31 mm | 25 mm |
-| `fuse` | 12.7 mm, a panel fuse holder | 15 mm | 35 mm |
-| `bond` | 4.2 mm, an M4 earth stud | 8 mm | 6 mm |
-| `mount` | 3.2 mm, an M3 screw | 6 mm | |
-| `vent` | holes of 4 mm, spread over its `size`, a `pitch` apart (twice the hole if not said) | | |
-| `hole` | 3.2 mm | | |
-| `cutout` | its `size` | | |
-| `transformer` | four holes of 4.5 mm (ISO 273's for an M4 bolt) on the mounting centres its `size` gives, which are its maker's drawing's: without them it is refused | | |
+| Kind | Checked as | The hole | Behind the panel | Reaches in | Outside the panel |
+| --- | --- | --- | --- | --- | --- |
+| `control` | Taiwan Alpha RV16AF, the 16 mm metal shaft series | 7.5 mm, and 7.8 mm to its left a hole of 3 mm for the tab that keeps it from turning | 17 mm | 9.1 mm from the panel's inside | a knob of 15 mm, which is ours |
+| `switch` | E-Switch 100 series, two poles, 1/4-40 bush | 6.35 mm | 12.7 by 11.43 mm | 12.85 mm from the panel's inside | not known |
+| `jack` | Lumberg KLB 3, enclosed, put in from behind | 9.2 mm | 14.75 by 14.6 mm | 22 mm from the panel's inside | not known |
+| `socket` | Lumberg NEB/J 21 C, put in from the front | 12.8 mm (the sheet's has two flats 11.8 mm apart) | 16.17 mm, the corners of its nut | 16.3 mm | a flange of 16 mm |
+| `footswitch` | Taiwan Alpha SF17020F-0302-21R-L, three poles | 12.5 mm, which is ours: the sheet gives none | 19.6 by 17 mm | 19.7 mm from the panel's inside | a washer of 16 mm |
+| `lamp` | Bivar MPC5, a holder for a 5 mm LED | 8 mm | 9 mm, ours | 12 mm, ours | a flange of 10 mm |
+| `tube_noval` | Belton VT9-ST-1 | 19 mm, ours, and two holes of 3.4 mm for its screws, 28 mm apart | 23.6 mm | 16.5 mm | not known |
+| `tube_octal` | Belton VT8-ST | 26 mm, ours, and two holes of 3.4 mm for its screws, 40 mm apart | 50 by 34 mm | 22.8 mm | not known |
+| `mains` | Schurter 6100-3, an IEC C14 inlet screwed on from the front | a cut-out of 28 by 20 mm, and two holes of 3.5 mm, 40 mm apart | 28 by 20 mm | 20.5 mm | a flange of 48 by 23 mm |
+| `fuse` | Schurter FEF 0031.1081 | 12.7 mm (the sheet's has a flat 12 mm across) | 16.2 mm | 33 mm | a collar of 15 mm |
+| `bond` | an M4 earth stud | 4.3 mm, ISO 273 fine | 9 mm | 6 mm, ours | a washer of 9 mm |
+| `mount` | an M3 screw | 3.2 mm, ISO 273 fine | 7 mm | | a washer of 7 mm |
+| `vent` | | holes of 4 mm, spread over its `size`, a `pitch` apart (twice the hole if not said) | | | |
+| `hole` | | 3.2 mm | | | |
+| `cutout` | | its `size` | | | |
+| `transformer` | | four holes of 4.5 mm (ISO 273 medium for an M4 bolt) on the mounting centres its `size` gives, which are its maker's drawing's: without them it is refused | | | |
+| `foot` | Hammond 1421T2, a flat round foot that sticks on | none | | | 13 mm across, 4 mm tall |
 
-The `control` is Taiwan Alpha's 16 mm metal shaft series (RV16AF) as its maker's sheet has it ([the sheet](https://www.taiwanalpha.com/downloads?id=94&target=products), read on 2026-12-26): a panel hole of 7.5 mm for the M7 bush, one of 3 mm for the tab 7.8 mm from the shaft, a body of 17 mm, 9.1 mm deep behind the mounting surface for a single unit (11.5 mm for a dual one: say `behind`). The tab is to the left of the shaft as the panel is seen from outside, which is where it is with the terminals towards the panel's lower edge; an item that says its own `drill` is another part and gets no tab's hole. The other kinds are still the usual sizes of such parts, written from memory, and no maker's: **measure the part in hand before drilling**, and give an item its own `drill`, `size`, `body` (how wide behind the panel) and `behind` (how far it reaches in) where it differs.
+**A kind is a maker's part as its sheet has it**, and `daudio enclosure kinds` (`enclosure_kinds`) says of each which: the part, the address of the sheet and the day it was read (all on 2026-12-26), which figure is the sheet's, which is worked out from the sheet's and how, which is ours, and what the sheet does not state. What a sheet does not state is filled in nowhere: it is in the check's *to know* list for each kind that is used, and nothing is checked for it. The records are `ITEM_KINDS` in `crates/core/src/enclosure/mod.rs`; no maker's drawing is in the repository.
+
+- **A depth is behind the face the part sits against.** A part put in from behind (a potentiometer, a toggle, a jack, a footswitch) sits against the panel's inside, and reaches the panel's thickness further in from outside: the check and the solid count that. One put in from the front is measured from the panel's outside.
+- **What lies outside** (a knob, a washer, a collar, a flange) is checked against its neighbours' and the panel's edge. Where the sheet gives no size for the nut and washer, that is not known and not checked.
+- **Screws beside a part** (a tube's socket, the inlet) are holes of their own in every drawing and file, on a line across the panel as it is seen; a socket cannot yet be turned.
+- **What a drill does not make**: a keyway, a flat in a hole. The template shows the round hole, and the kind says what the sheet draws.
+- **The part in hand may be another.** Measure it before drilling, and give its item its own `drill`, `size`, `body` (how wide behind the panel) and `behind` (how far it reaches in): it is then checked as that, with no screws beside it and nothing taken for what lies outside. A `control` that says its own `drill` gets no tab's hole.
+- Also read, and not what a kind is: Switchcraft's 11, an open jack with a body of 19.1 mm that reaches 25.4 mm in. Two of them and a supply socket do not go across the end of a 125B between its bosses (49 mm); the slimmer KLB 3 does, with 1 mm between.
 
 What a circuit brings: each potentiometer is a `control`, each switch a `switch`, each LED a `lamp`, each input and output a `jack`, each tube a socket (`tube_noval` for a triode, `tube_octal` for a pentode or a rectifier, unless the chosen part's record states a `package` of `noval` or `octal`), and, where the box is not fed from the mains, its first supply a `socket`. In what is fed from the mains each transformer of the circuit is a `transformer`, bolted to the chassis: place all does not place it, because where its bolts go is its maker's drawing's to say, and it is left to do until it is placed with them.
 
@@ -147,9 +155,12 @@ The `finish` is `bare`, `painted`, `powder`, `anodised` or `varnished`. All but 
 | a thing too near a panel's edge: what is behind the panel would be in the wall | wrong |
 | two things in each other's way, on one panel or round a corner behind two | wrong |
 | two things on one panel whose outlines are nearer than 1 mm | wrong |
+| what lies outside the panel round two things' holes (a knob, a washer, a collar, a flange) in each other's way | wrong |
+| what lies outside the panel round a thing's hole over the panel's edge | wrong |
+| a kind that is used whose maker's sheet does not state something (a nut's size, the thickest panel): what, and that it is not checked | to know |
 | a thing's name that has no clear place beside it: under it, above it, right or left of it, on the panel and under no other thing or name | wrong |
 | a word of a legend that lies over a hole | wrong |
-| a mark of the artwork under a control's knob, or under the nut and washer of what is held by one | wrong |
+| a mark of the artwork under a control's knob, or under what lies outside the panel round another thing's hole: its washer, collar or flange as its kind has it, and 5 mm more than its hole where its sheet gives none | wrong |
 | a mark within 1.5 mm of its panel's edge, or over it | wrong |
 | letters under 1.2 mm high, or a line under 0.15 mm wide | wrong |
 | a mark too like the box's colour to be read (a contrast under 2.5 to 1) | wrong |
@@ -163,7 +174,7 @@ The `finish` is `bare`, `painted`, `powder`, `anodised` or `varnished`. All but 
 
 A thing's name is written in one place for every drawing (`Enclosure::labels`): the view, the drilling template and a picture all ask there, so a name is never under another thing in one and clear in another. `place_all` puts a pedal's lamp a row's pitch under its controls, clear of their outlines and of their names.
 
-Each thing is taken as a block: as wide as its kind is behind the panel and as deep as it reaches in. The board is a block too: its outline's rectangle, `under` the top's inside (11 mm unless said, where board-mounted potentiometers hang it) and `tall` (12 mm unless said) with its parts. That is coarse, and errs towards saying that things meet.
+Each thing is taken as a block: as wide as its kind is behind the panel and as deep as it reaches in, from the panel's inside where it is put in from behind. In a standard box the board is 26 mm under the jacks' end where the jacks come through it: a jack reaches 22 mm in from a wall of 2 to 3 mm. The board is a block too: its outline's rectangle, `under` the top's inside (11 mm unless said, where board-mounted potentiometers hang it) and `tall` (12 mm unless said) with its parts. That is coarse, and errs towards saying that things meet.
 
 A circuit with a supply over 60 V is taken to be fed from the mains; `daudio enclosure mains yes|no|auto` says otherwise. **Mains is only reminded of here.** Creepage and clearance of the wiring, the fuse's rating and the earth's continuity are not checked: they are checked on the build, by someone who knows how.
 
@@ -195,7 +206,7 @@ With `--shaded` the picture is of the solids, lit, with what is on the box and i
 
 ## In the bill
 
-While there is a box, the bill of materials ([bom](bom.md)) has a line for it and for what is on its panels: `enclosure` (a standard box with its maker's number for the natural finish), `lid-screw` (the screws a standard box comes with, noted as such), `knob`, `transformer-bolt` (four for each transformer bolted on), `jack-socket`, `supply-socket`, `footswitch`, `lamp-bezel`, `tube-socket-noval`, `tube-socket-octal`, `mains-inlet`, `fuse-holder`, `earth-stud`. They are derived each time and not kept. To price one, keep a line of the same name (`daudio bom extra enclosure --description ... --price ...`): it goes before the derived one.
+While there is a box, the bill of materials ([bom](bom.md)) has a line for it and for what is on its panels: `enclosure` (a standard box with its maker's number for the natural finish), `lid-screw` (the screws a standard box comes with, noted as such), `knob`, `transformer-bolt` (four for each transformer bolted on), `jack-socket`, `supply-socket`, `footswitch`, `lamp-bezel`, `tube-socket-noval`, `tube-socket-octal`, `mains-inlet`, `fuse-holder`, `earth-stud`, `socket-screw` (two M3 screws for each tube's socket and for the inlet), `foot`. A line names the maker's part its kind is checked as (`6.35 mm jack socket for a panel: checked as Lumberg KLB 3`) where every item of that kind is that part: it is the part the holes and the fit were checked for, and no order for it; the knob is ours and names none. They are derived each time and not kept. To price one, keep a line of the same name (`daudio bom extra enclosure --description ... --price ...`): it goes before the derived one.
 
 ## The file
 

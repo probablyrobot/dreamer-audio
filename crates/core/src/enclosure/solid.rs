@@ -816,12 +816,26 @@ fn looks(item: &Item, wall: i32) -> Vec<(&'static str, Vec<[i32; 2]>, i32, i32)>
     let at = item.at;
     let drill = item.drill();
     let [w, h] = item.footprint();
-    let behind = item.behind();
+    let behind = item.reach(wall);
     let body = |role: &'static str, outline: Vec<[i32; 2]>| {
         (behind > wall + 500).then_some((role, outline, -behind, -wall - 100))
     };
     let nut = |across: i32| ("nut", round(at, across, 6), 100, 2_300);
+    // What lies round the hole outside is its kind's record's, where it
+    // has one.
+    let outside = item.outside();
+    let lies = |otherwise: i32| match outside {
+        Some(outside) if outside.round => round(at, outside.size[0], 24),
+        Some(outside) => square(at, outside.size),
+        None => round(at, otherwise, 24),
+    };
     let mut parts: Vec<(&'static str, Vec<[i32; 2]>, i32, i32)> = Vec::new();
+    // The heads of the screws beside it.
+    if let Some((places, hole)) = item.ears() {
+        for place in places {
+            parts.push(("metal", round(place, hole + 2_500, 12), 100, 2_100));
+        }
+    }
     match item.kind.as_str() {
         "control" => {
             parts.extend(body("metal", round(at, w, 24)));
@@ -840,12 +854,13 @@ fn looks(item: &Item, wall: i32) -> Vec<(&'static str, Vec<[i32; 2]>, i32, i32)>
         }
         "footswitch" => {
             parts.extend(body("plastic", square(at, [w, h])));
-            parts.push(nut(drill + 5_000));
+            parts.push(("nut", lies(drill + 4_000), 100, 600));
+            parts.push(("nut", round(at, drill + 3_600, 6), 600, 2_900));
             parts.push(("metal", round(at, drill - 400, 24), 2_300, 8_000));
             parts.push(("metal", round(at, 9_000, 24), 8_000, 14_000));
         }
         "lamp" => {
-            parts.push(("metal", round(at, drill + 2_500, 24), 100, 2_000));
+            parts.push(("metal", lies(drill + 2_500), 100, 2_000));
             parts.push(("lamp", round(at, 5_000, 16), 2_000, 5_500));
         }
         "tube_noval" | "tube_octal" => {
@@ -869,13 +884,20 @@ fn looks(item: &Item, wall: i32) -> Vec<(&'static str, Vec<[i32; 2]>, i32, i32)>
             let front = item.cut().unwrap_or([drill + 4_000; 2]);
             parts.push((
                 "plastic",
-                square(at, [front[0] + 4_000, front[1] + 4_000]),
+                match outside {
+                    Some(_) => lies(0),
+                    None => square(at, [front[0] + 4_000, front[1] + 4_000]),
+                },
                 100,
                 2_500,
             ));
         }
         "bond" | "mount" => {
-            parts.push(("metal", round(at, drill + 3_500, 6), 100, 2_500));
+            parts.push(("metal", lies(drill + 3_500), 100, 900));
+            parts.push(("metal", round(at, drill + 3_500, 6), 900, 3_300));
+        }
+        "foot" => {
+            parts.push(("plastic", lies(13_000), 100, 4_000));
         }
         _ => {}
     }

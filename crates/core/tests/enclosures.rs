@@ -87,6 +87,11 @@ fn overdrive_box() -> (Circuit, Vec<Part>, Enclosure) {
             { "op": "material", "id": "AL-DIECAST", "finish": "powder" },
             { "op": "place_all" },
             { "op": "legend", "panel": "top", "at": [33000, 10000], "text": "OVERDRIVE" },
+            // Four feet stuck on under it, clear of the lid's screws.
+            { "op": "place", "what": "foot1", "kind": "foot", "panel": "bottom", "at": [15000, 16000] },
+            { "op": "place", "what": "foot2", "kind": "foot", "panel": "bottom", "at": [50500, 16000] },
+            { "op": "place", "what": "foot3", "kind": "foot", "panel": "bottom", "at": [15000, 105500] },
+            { "op": "place", "what": "foot4", "kind": "foot", "panel": "bottom", "at": [50500, 105500] },
             // Its artwork: the first design, and a graphic that is ours.
             { "op": "art_colours", "colour": "#2f3338", "ink": "#f2f2f2" },
             { "op": "art_first", "title": "OVERDRIVE" },
@@ -268,6 +273,7 @@ fn the_overdrive_gets_a_125b_with_its_controls_jacks_footswitch_and_lamp() {
         ("supply-socket", 1),
         ("footswitch", 1),
         ("lamp-bezel", 1),
+        ("foot", 4),
     ];
     assert_eq!(
         lines,
@@ -679,7 +685,9 @@ fn what_is_in_the_way_or_missing_is_said() {
         check.faults,
         [
             "RV3 is too near the edge of the top: it is 17 mm wide behind the panel, and the wall \
-             is 2.645 mm"
+             is 2.645 mm",
+            // And its knob, which is outside, hangs over the edge.
+            "RV3's knob, 15 mm across, is over the edge of the top"
         ]
     );
     // In each other's way on one panel.
@@ -687,13 +695,18 @@ fn what_is_in_the_way_or_missing_is_said() {
         after(json!([{ "op": "place", "what": "RV1", "panel": "top", "at": [40000, 33000] }]));
     assert_eq!(
         check.faults,
-        ["RV1 and RV2 are in each other's way on the top"]
+        [
+            "RV1 and RV2 are in each other's way on the top",
+            "RV1's knob and RV2's knob are in each other's way outside the top: they are 15 mm \
+             and 15 mm across"
+        ]
     );
-    // Round a corner: a jack through the back reaches 21 mm in, and one
+    // Round a corner: a jack through the back reaches 22 mm in from the
+    // wall's inside, and one
     // put high on its panel is where a control near the back edge hangs
     // 9.1 mm down.
     let check = after(json!([
-        { "op": "place", "what": "in", "panel": "back", "at": [16500, 12000] },
+        { "op": "place", "what": "in", "panel": "back", "at": [16000, 12000] },
         { "op": "place", "what": "RV3", "panel": "top", "at": [48500, 14000] },
     ]));
     assert_eq!(
@@ -755,10 +768,10 @@ fn what_is_in_the_way_or_missing_is_said() {
     assert!(holes.iter().all(|hole| hole.drill == 4000));
     let across: Vec<i32> = holes.iter().take(5).map(|hole| hole.at[0]).collect();
     assert_eq!(across, [17000, 25000, 33000, 41000, 49000]);
-    assert!(
-        vented.check(&circuit, None, &catalogue).weight
-            < found.check(&circuit, None, &catalogue).weight
-    );
+    // Fifteen holes of 4 mm are about a gram of the lid: the
+    // weight is asked before it is rounded.
+    let material = found.material_of(&catalogue).unwrap();
+    assert!(vented.grams(material).unwrap() < found.grams(material).unwrap() - 0.5);
     // No box at all.
     let check = Enclosure::new().check(&circuit, None, &catalogue);
     assert_eq!(
@@ -1381,18 +1394,18 @@ fn every_name_is_clear_of_every_hole_and_the_lamp_of_every_control() {
     let rv2 = labels.iter().find(|label| label.what == "RV2").unwrap();
     // The board is 3.7 mm in from the side and RV2 in its middle.
     assert_eq!(rv2.at[0], 32_700);
-    assert!(rv2.about[1] > 33_000 + 8_500);
+    assert!(rv2.about[1] > 37_000 + 8_500);
 
     // The lamp where it used to be, right under RV2: the check says the
     // outlines all but touch, and RV2's name goes above it, clear.
     let old =
-        boxed(json!([{ "op": "place", "what": "lamp", "panel": "top", "at": [33000, 46500] }]));
+        boxed(json!([{ "op": "place", "what": "lamp", "panel": "top", "at": [33000, 50500] }]));
     assert_eq!(
         old.check(&circuit, None, &catalogue).faults,
         [
             "RV2 and lamp are nearer than 1 mm on the top: their outlines all but touch",
             // And RV2's scale is printed where the lamp's nut sits.
-            "the mark `scale-RV2` on the top is under lamp's nut and washer"
+            "the mark `scale-RV2` on the top is under lamp's flange"
         ]
     );
     let rv2 = old
@@ -1401,7 +1414,7 @@ fn every_name_is_clear_of_every_hole_and_the_lamp_of_every_control() {
         .find(|label| label.what == "RV2")
         .unwrap();
     assert!(rv2.clear);
-    assert!(rv2.about[3] < 33_000 - 8_500, "{rv2:?}");
+    assert!(rv2.about[3] < 37_000 - 8_500, "{rv2:?}");
     // The drilling template writes the name there too, with the size.
     let sheet = old
         .sheets()
@@ -1419,11 +1432,11 @@ fn every_name_is_clear_of_every_hole_and_the_lamp_of_every_control() {
     // Hemmed in on every side, a name has no clear place, and that is
     // said.
     let hemmed = boxed(json!([
-        { "op": "place", "what": "a", "kind": "hole", "panel": "top", "at": [33000, 45000] },
-        { "op": "place", "what": "b", "kind": "hole", "panel": "top", "at": [33000, 21000] },
-        { "op": "place", "what": "c", "kind": "cutout", "panel": "top", "at": [44500, 33000],
+        { "op": "place", "what": "a", "kind": "hole", "panel": "top", "at": [33000, 49000] },
+        { "op": "place", "what": "b", "kind": "hole", "panel": "top", "at": [33000, 25000] },
+        { "op": "place", "what": "c", "kind": "cutout", "panel": "top", "at": [44500, 37000],
           "size": [3000, 3000] },
-        { "op": "place", "what": "d", "kind": "cutout", "panel": "top", "at": [21500, 33000],
+        { "op": "place", "what": "d", "kind": "cutout", "panel": "top", "at": [21500, 37000],
           "size": [3000, 3000] },
         { "op": "remove", "what": "lamp" }
     ]));
@@ -1734,7 +1747,7 @@ fn artwork_is_marks_on_panels_changed_all_or_none_and_checked() {
         .at;
     assert_eq!(
         art_faults(&found, text([switch[0], switch[1] + 8000], 3000)),
-        ["the mark `x` on the top is under footswitch's nut and washer"]
+        ["the mark `x` on the top is under footswitch's washer"]
     );
     assert_eq!(
         art_faults(&found, text([4000, 60000], 3000)),
@@ -2099,8 +2112,8 @@ fn a_board_in_the_wrong_place_is_said_to_be_so_and_refit_puts_it_right() {
     assert!(
         faults.contains(
             &"the board, 58 mm by 62 mm, fits the box but not where it is put, 2.75 mm from the \
-              left and 22 mm from the back: it is 0.616 mm too near the left wall, with 1 mm to \
-              spare. It fits at 3.366 mm and 22 mm; `refit` puts it and what place all placed \
+              left and 26 mm from the back: it is 0.616 mm too near the left wall, with 1 mm to \
+              spare. It fits at 3.366 mm and 26 mm; `refit` puts it and what place all placed \
               where they go in this box"
                 .to_owned()
         ),
@@ -2124,4 +2137,135 @@ fn a_board_in_the_wrong_place_is_said_to_be_so_and_refit_puts_it_right() {
         .unwrap();
     assert_eq!(said, "everything is where place all puts it already");
     assert_eq!(again, after);
+}
+
+/// A kind that is a maker's part says whose sheet it was read from and
+/// when, and what that sheet does not state is said and not filled in.
+#[test]
+fn a_kind_says_whose_sheet_its_figures_are_and_what_the_sheet_lacks() {
+    for kind in &ITEM_KINDS {
+        if let Some(sheet) = kind.sheet {
+            assert!(sheet.page.starts_with("https://"), "{}", kind.name);
+            assert_eq!(sheet.day.len(), 10, "{}", kind.name);
+            assert!(
+                !kind.said.is_empty(),
+                "{} says nothing of its figures",
+                kind.name
+            );
+        } else {
+            // Ours, and said to be, or nothing but a hole.
+            assert!(
+                kind.said.starts_with("ours") || kind.said.is_empty(),
+                "{}",
+                kind.name
+            );
+            assert!(kind.lacks.is_empty(), "{}", kind.name);
+        }
+    }
+    let named = |name: &str| ITEM_KINDS.iter().find(|kind| kind.name == name).unwrap();
+    // A board's drilling template drills the same holes.
+    assert_eq!(named("jack").drill, daudio_core::board::JACK);
+    assert_eq!(named("socket").drill, daudio_core::board::SOCKET);
+    assert_eq!(named("footswitch").drill, daudio_core::board::FOOTSWITCH);
+    // Belton's sockets are screwed on: 28 mm apart for nine pins, 40 mm
+    // for eight, each hole ISO 273's for M3.
+    assert_eq!(named("tube_noval").ears, Some([28_000, 3_400]));
+    assert_eq!(named("tube_octal").ears, Some([40_000, 3_400]));
+    // Schurter's inlet: a cut-out of 28 by 20 mm, two holes 40 mm apart,
+    // under a flange of 48 by 23 mm.
+    let inlet = named("mains");
+    assert_eq!(inlet.cut, Some([28_000, 20_000]));
+    assert_eq!(inlet.ears, Some([40_000, 3_500]));
+    assert_eq!(inlet.outside.unwrap().size, [48_000, 23_000]);
+
+    // The tube amplifier's chassis has the screws' holes of each socket
+    // and of its inlet, and the four of its transformer.
+    let (circuit, catalogue, found) = tube_chassis();
+    let holes = found.openings();
+    for item in found
+        .items
+        .iter()
+        .filter(|item| item.kind.starts_with("tube"))
+    {
+        let apart = named(&item.kind).ears.unwrap()[0];
+        let beside: Vec<i32> = holes
+            .iter()
+            .filter(|hole| hole.what == item.what && hole.drill == 3_400)
+            .map(|hole| hole.at[0] - item.at[0])
+            .collect();
+        assert_eq!(beside, [-apart / 2, apart / 2], "{}", item.what);
+    }
+    assert_eq!(
+        holes
+            .iter()
+            .filter(|hole| hole.what == "mains" && hole.drill == 3_500)
+            .count(),
+        2
+    );
+    assert_eq!(holes.iter().filter(|hole| hole.what == "T1").count(), 4);
+    // Screws for them are in the bill: two for each socket and the inlet.
+    let sockets = found
+        .items
+        .iter()
+        .filter(|item| item.kind.starts_with("tube"))
+        .count();
+    let bill = found.hardware();
+    let line = |id: &str| bill.iter().find(|line| line.id == id).unwrap();
+    assert_eq!(line("socket-screw").quantity as usize, 2 * (sockets + 1));
+    assert!(
+        line("mains-inlet")
+            .description
+            .ends_with("checked as Schurter 6100-3")
+    );
+    assert!(
+        line("tube-socket-octal")
+            .description
+            .ends_with("checked as Belton VT8-ST")
+    );
+
+    // What a sheet does not state is said once, and not checked.
+    let check = found.check(&circuit, None, &catalogue);
+    let said: Vec<&String> = check
+        .notes
+        .iter()
+        .filter(|note| note.contains("whose sheet does not state"))
+        .collect();
+    assert!(
+        said.iter().any(|note| note.starts_with(
+            "an octal tube's socket, with its two screws is taken to be Belton VT8-ST"
+        ) && note
+            .ends_with("does not state the hole in the chassis: that is not checked")),
+        "{said:?}"
+    );
+
+    // An inlet too near the panel's edge: its flange is over it, though
+    // its cut-out is not.
+    let moved = made(
+        &circuit,
+        None,
+        &catalogue,
+        &found,
+        json!([{ "op": "place", "what": "mains", "panel": "back", "at": [20000, 30000] }]),
+    );
+    let faults = moved.check(&circuit, None, &catalogue).faults;
+    assert!(
+        faults.contains(&"mains's flange, 48 mm across, is over the edge of the back".to_owned()),
+        "{faults:?}"
+    );
+
+    // A foot is stuck on: it has no hole, and is in the bill.
+    let (_, _, pedal) = overdrive_box();
+    assert!(
+        pedal
+            .openings()
+            .iter()
+            .all(|hole| !matches!(hole.what.as_str(), "foot1" | "foot2" | "foot3" | "foot4"))
+    );
+    let bill = pedal.hardware();
+    let feet = bill.iter().find(|line| line.id == "foot").unwrap();
+    assert_eq!(feet.quantity, 4);
+    assert_eq!(
+        feet.description,
+        "foot that sticks on: checked as Hammond 1421T2"
+    );
 }

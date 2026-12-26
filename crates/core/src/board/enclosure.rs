@@ -87,8 +87,8 @@ pub fn lamps_across(width: i32, height: i32, controls: usize, count: usize) -> V
 
 /// How wide a jack and a supply socket are behind a panel, as the
 /// enclosure's kinds have them, and what is left between two.
-const JACK_BODY: i32 = 16_000;
-const SOCKET_BODY: i32 = 14_000;
+const JACK_BODY: i32 = 14_750;
+const SOCKET_BODY: i32 = 16_170;
 const BESIDE: i32 = 1_000;
 
 impl Enclosure {
@@ -128,6 +128,12 @@ impl Enclosure {
     }
 }
 
+/// How far under the jacks' end the board is where the jacks come
+/// through that end, in millimetres: a jack put in from behind reaches
+/// 22 mm in from the wall's inside, as its sheet has it, the wall is 2 to
+/// 3 mm, and a millimetre is left.
+const JACKS_END: f64 = 26.0;
+
 fn made(name: &'static str, about: &'static str, board: [f64; 2], from_top: f64) -> Enclosure {
     // As a pedal is held: its width across, its length down.
     let [length, width, height] = super::boxes::box_named(name)
@@ -161,32 +167,32 @@ pub fn enclosures() -> &'static [Enclosure] {
                 "1590B",
                 "the small standard box: two controls across",
                 [53.0, 50.0],
-                20.0,
+                JACKS_END,
             ),
             made(
                 "125B",
                 "the tall standard box, with room for jacks at the top: three controls across \
                  (the size Hammond makes as the 1590N1, whose figures these are)",
                 [58.0, 62.0],
-                22.0,
+                JACKS_END,
             ),
             made(
                 "1590BB",
                 "the wide box, for many controls or two footswitches: four controls across",
                 [86.0, 62.0],
-                22.0,
+                JACKS_END,
             ),
             made(
                 "1590XX",
                 "the large box, for a big circuit or several in one: five controls across",
                 [112.0, 80.0],
-                24.0,
+                JACKS_END,
             ),
             made(
                 "1590DD",
                 "the largest, held upright here: five controls across and a long board",
                 [110.0, 110.0],
-                24.0,
+                JACKS_END,
             ),
         ]
     })

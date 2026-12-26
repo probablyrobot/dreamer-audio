@@ -206,6 +206,16 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
             .unwrap(),
         "overdrive: `OVERDRIVE` is written on the top"
     );
+    // Four feet stuck on under it: a kind that has no hole.
+    for (name, at) in [
+        ("foot1", "15,16"),
+        ("foot2", "50.5,16"),
+        ("foot3", "15,105.5"),
+        ("foot4", "50.5,105.5"),
+    ] {
+        home.on(&["enclosure", "place", name, "bottom", at, "--kind", "foot"])
+            .unwrap();
+    }
     // Its artwork: the colours, a first design, and a graphic from a
     // file of ours, of which only the path is taken.
     assert_eq!(
@@ -271,9 +281,10 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
         "a 125B die-cast box, 65.5 by 121.2 by 39.8 mm",
         "material: AL-DIECAST, powder",
         "screening: the box conducts, and screens what is in it",
-        "  RV1 (control): a hole of 7.5 mm, 52.1 mm from the left, 33 mm from the top",
-        "  footswitch (footswitch): a hole of 12 mm, 32.75 mm from the left, 101.2 mm from the top",
-        "  in (jack): a hole of 9.5 mm, 16.5 mm from the left, 19.9 mm from the top",
+        "  RV1 (control): a hole of 7.5 mm, 52.1 mm from the left, 37 mm from the top",
+        "  footswitch (footswitch): a hole of 12.5 mm, 32.75 mm from the left, 101.2 mm from the top",
+        "  foot1 (foot): no hole, 15 mm from the left, 16 mm from the top",
+        "  in (jack): a hole of 9.2 mm, 16 mm from the left, 19.9 mm from the top",
         "legend on the top: OVERDRIVE",
         "artwork: 8 marks on the top",
         "nothing is left to do, and nothing is wrong",
@@ -418,8 +429,9 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
         "4 x lid-screw: 6-32 x 1/2 in cover screw for the lid, thread 6-32 UNC",
         "    note: they come with the box",
         "3 x knob: knob for a 6 mm shaft",
-        "2 x jack-socket: 6.35 mm jack socket for a panel",
-        "1 x footswitch: footswitch",
+        "2 x jack-socket: 6.35 mm jack socket for a panel: checked as Lumberg KLB 3",
+        "1 x footswitch: footswitch: checked as Taiwan Alpha SF17020F-0302-21R-L",
+        "4 x foot: foot that sticks on: checked as Hammond 1421T2",
     ] {
         assert!(
             bill.lines().any(|said| said == line),
@@ -549,7 +561,7 @@ fn the_tube_amplifier_gets_a_folded_chassis_through_the_tools() {
         "a tray folded from 1.5 mm sheet, 430 by 200 by 60 mm",
         "screening: the box conducts, and screens what is in it",
         "fed from the mains",
-        "  mains (mains): a cut-out of 27.5 mm by 20 mm, 53.7 mm from the left, 30 mm from the top",
+        "  mains (mains): a cut-out of 28 mm by 20 mm, 53.7 mm from the left, 30 mm from the top",
         "nothing is left to do, and nothing is wrong",
     ] {
         assert!(

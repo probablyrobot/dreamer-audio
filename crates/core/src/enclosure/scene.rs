@@ -481,6 +481,17 @@ pub fn drawing(
             y + tall / 2.0,
         ];
         let mut held = held.unwrap_or(behind);
+        if item.kind == "foot" {
+            // Nothing goes through the panel: it is drawn as wide as
+            // it is, on the panel.
+            let _ = write!(
+                inner,
+                "<circle class=\"body\" cx=\"{}\" cy=\"{}\" r=\"{}\"/>",
+                n(x),
+                n(y),
+                n(wide / 2.0)
+            );
+        }
         if item.kind != "vent"
             && (wide > held[2] - held[0] + 0.01 || tall > held[3] - held[1] + 0.01)
         {
