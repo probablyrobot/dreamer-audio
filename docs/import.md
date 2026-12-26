@@ -1,6 +1,6 @@
 # Bringing a circuit in
 
-A circuit that exists as somebody else's file becomes a project's circuit: drawn, editable, simulated like any other. Today that is a SPICE netlist.
+A circuit that exists as somebody else's file becomes a project's circuit: drawn, editable, simulated like any other. Today that is a SPICE netlist or an LTspice schematic.
 
 ```sh
 daudio projects new screamer
@@ -9,7 +9,7 @@ daudio import spice ~/Downloads/ts808.cir --project screamer --source https://ex
 daudio import spice amp.cir --input vin --output load --as TL072=opamp --as 2N5457=jfet_n
 ```
 
-The tool is `import_spice`. A file is brought into a project that has no circuit yet.
+The tools are `import_spice` and `import_ltspice`. A file is brought into a project that has no circuit yet.
 
 The reading is `crates/core/src/import/`, with no I/O: it gives a list of circuit operations, and they are applied by the one writer of a `circuit.json`. The models a file defines go in through the library's own import, which runs each first ([models](models.md)); the file itself is kept as a reference of the project ([references](references.md)).
 
@@ -59,11 +59,64 @@ A capacitor is never taken as polarized, and no part is chosen: a netlist says n
 
 A netlist has no stages and does not say which nets are rails; both are worked out, and said.
 
-- A net is a rail of the supply if a supply is on it, or if it is fed from a rail through a resistor or an inductor and held by a capacitor of at least 1 µF to the ground (directly, or through the resistor that stands for the capacitor's own loss).
+- A net is a rail of the supply if a supply is on it, or if it is fed from a rail through a resistor or an inductor and held by a capacitor of at least 1 µF to the ground (directly, or through the resistor that stands for the capacitor's own loss, of at most 100 Ω).
 - The devices that amplify are put in the order the signal reaches them from the input. Two that share a net of few pins, or a transformer, are one stage; devices of one kind in parallel count as one; a run of more than twelve directly joined is cut. Every other part goes with the nearest stage, and what is only on rails and the ground is the stage `Supply`.
 
-Then the whole circuit is laid out by `tidy` ([the circuit file](circuit-file.md)). It is a start: stages are named after their devices (`About Q1`), and the drawing is for an agent or a person to tidy from.
+Then the whole circuit is laid out by `tidy`, unless the file says where its parts are (below) ([the circuit file](circuit-file.md)). It is a start: stages are named after their devices (`About Q1`), and the drawing is for an agent or a person to tidy from.
+
+## An LTspice schematic
+
+```sh
+daudio import ltspice fuzz.asc --project fuzz --dry-run
+daudio import ltspice fuzz.asc --project fuzz --symbol TL072.asy --as TL072=opamp
+```
+
+The tool is `import_ltspice`, with `symbols` for the symbol files.
+
+A schematic (`.asc`) is symbols at places, wires between points, flags that name a net and texts that are directives. What it means is the netlist LTspice would make of it, so that netlist is made (`crates/core/src/import/ltspice.rs`) and read by the reader above: everything in the tables above is taken, refused and recognised the same way, and a thing is said by where it is in the schematic (`Q1 (at 128,80)`, `the text at 0,240`) instead of by its line.
+
+| In the file | Read as |
+| --- | --- |
+| `WIRE` | its two ends are one net, and so is any pin, flag or wire's end that lies on it. Wires that only cross are not joined. |
+| `FLAG x y NAME` | the net's name; `0` is the ground. Two names on one net are one net, and that is said. A net with no flag is numbered (`n001`). |
+| `SYMBOL name x y R0` | an element, turned `R0 R90 R180 R270` or mirrored first `M0 M90 M180 M270`, with its `InstName`, `Value`, `Value2`, `SpiceModel`, `SpiceLine`, `SpiceLine2` and `Prefix`. As LTspice does, a name that does not begin with the letter of its kind is given it (`U1` drawn as a subcircuit is `XU1`), and a transistor drawn with three pins has its body on its source. |
+| `TEXT ... !directive` | lines of the netlist: `.model`, `.param`, `.subckt`, a coupling `K`. A text that begins with `;` is a comment. |
+| `4k7`, `10µ` | `4.7k`, `10u`. |
+| everything else (`LINE`, `WINDOW`, `IOPIN`, ...) | how it is drawn, not what it is. |
+
+The file may be in sixteen-bit characters, as older versions wrote it, or one byte a character.
+
+### Symbols
+
+Where a wire has to end depends on the symbol, so the pins of LTspice's own symbols are written in the reader (`KNOWN`): read from the symbol files of LTspice 26.2.1 on 2026-12-26, as pins in the netlist's order, with nothing of a symbol's drawing. They are the ones an audio circuit is drawn with:
+
+`res` `res2` `cap` `polcap` `ind` `ind2` `FerriteBead` `diode` `zener` `schottky` `varactor` `LED` `TVSdiode` `npn` `npn2` `npn3` `npn4` `pnp` `pnp2` `pnp4` `lpnp` `njf` `pjf` `nmos` `pmos` `nmos4` `pmos4` `voltage` `current` `bv` `bi` `bi2` `e` `e2` `g` `g2` `f` `h` `sw` `csw` `tline`, and of its folders `Misc\battery` `cell` `signal` `EuropeanResistor` `EuropeanCap` `EuropeanPolcap` `triode` `tetrode` `pentode`, `Opamps\opamp` `opamp2` `UniversalOpamp2`.
+
+Any other symbol is somebody's own, or one of the many LTspice has for a maker's parts, and its pins are in its `.asy` file. Given with `--symbol` (the file's name is the symbol's), it is read as data: its `Prefix`, its values and each `PIN` with its `SpiceOrder`. Without it, what is drawn with the symbol is left out and said, with the file's name to give. A symbol that stands for another sheet is refused: one sheet is read.
+
+A symbol says more than a netlist's letter: `pmos` is a p-channel transistor, `zener` a zener diode, `Misc\triode` a triode, `opamp2` an operational amplifier. That is taken as the kind of the model it names, where nobody said otherwise with `--as`. The pentode's symbol has its pins in another order than a pentode's model has here, and says nothing.
+
+### What only LTspice has
+
+| In the file | What happens |
+| --- | --- |
+| a behavioural source (`bv`, `bi`), a controlled source, a switch, a transmission line | left out, said by name and place |
+| `Rser=`, `Rpar=`, `Cpar=` and the like on a resistor, capacitor, inductor or source | not taken, and the parts are listed |
+| a device with no model chosen (`NPN`, `D`), where LTspice takes one of its own | taken as the kind its symbol says, with the model listed to be found |
+| LTspice's own models (`level2` of `UniversalOpamp2`, `opamp`), `.lib` and `.include` | not here: listed to be found |
+| `.tran`, `.ac`, `.step`, `.meas`, `.options` | counted and not taken: analyses are said beside the circuit |
+| a bus tap, a second sheet, a symbol of a hierarchy | refused or said |
+
+### Where the parts go
+
+A schematic says where its parts are, and that is kept. Eight of LTspice's units are one of this grid: its resistor is 80 long and ours 6, so what did not touch there does not touch here. Each part goes where the middle of its pins is in the file, turned and mirrored the way that puts its pins most nearly where the file has them; a potentiometer or a transformer goes where the middle of what it was made of is. A supply's port is where its source was; the input and the output are beside the drawing, to its left and its right, as high as their nets.
+
+The wires are drawn again by `route`, an operation of the circuit (`daudio circuit route`): our symbols are not the size of LTspice's, so its wires would end beside our pins. `route` draws the signal nets that have no wire and join few pins where that can be done well, moves nothing, and leaves a net that is drawn as it is; the rest are named at their pins.
+
+No stages are cut: a stage is a frame about its parts, and the frames of stages cut along the signal's way would lie across a drawing made another way. Whoever comes to know the circuit makes them.
 
 ## Held to
 
 `crates/server/tests/import.rs` brings in the three netlists of `fixtures/spice/` and runs each beside its original with ngspice: every net rests within a thousandth, or a millivolt, of where it rests in the original, the circuit has no problems and its drawing no findings. `fixtures/import/mixed.cir` is ours, written to hold one of each thing that is taken and a few that are not.
+
+`fixtures/import/ltspice/` holds three schematics of ours, each with the netlist it stands for written by hand beside it (`booster`, `clipper`, `leftovers`), and a symbol file (`fuzz.asy`). The same test brings each schematic in and runs it beside its netlist: every net rests where the netlist's does, and one net of each that does not rest at nothing is held to where it should be. `crates/core/tests/import.rs` holds what is joined, where each part is put and how it is turned, and what is left out, word for word. No file of LTspice's is in the repository.

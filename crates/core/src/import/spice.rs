@@ -297,11 +297,29 @@ fn words(line: &str) -> Vec<String> {
     joined
 }
 
-/// One line of the file after its continuations are joined, with the
-/// number of the line it starts on.
+/// Where in the file a thing is said: the line it starts on, or, for a
+/// netlist that another reader made of a file of another form, what that
+/// reader says of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place {
+    line: usize,
+    said: Option<String>,
+}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.said {
+            Some(said) => f.write_str(said),
+            None => write!(f, "line {}", self.line),
+        }
+    }
+}
+
+/// One line of the file after its continuations are joined, with where it
+/// starts.
 #[derive(Debug, Clone)]
 struct Line {
-    number: usize,
+    number: Place,
     text: String,
 }
 
@@ -345,7 +363,10 @@ fn lines(text: &str) -> (String, Vec<Line>) {
                 last.text.push_str(more.trim());
             }
             _ => found.push(Line {
-                number: index + 1,
+                number: Place {
+                    line: index + 1,
+                    said: None,
+                },
                 text: said.to_owned(),
             }),
         }
@@ -390,7 +411,7 @@ struct Element {
     coils: Vec<String>,
     /// A source's signal: `AC`, `SIN`.
     signal: Option<String>,
-    line: usize,
+    line: Place,
     taken: bool,
 }
 
@@ -517,15 +538,14 @@ impl Reader<'_> {
     fn value(
         &mut self,
         name: &str,
-        line: usize,
+        line: &Place,
         word: Option<&str>,
         params: &BTreeMap<String, f64>,
         own: bool,
     ) -> Option<(f64, Option<String>)> {
         let Some(word) = word else {
-            self.left.push(format!(
-                "{name} (line {line}) has no value, and is left out"
-            ));
+            self.left
+                .push(format!("{name} ({line}) has no value, and is left out"));
             return None;
         };
         if let Some(value) = number(word) {
@@ -538,7 +558,7 @@ impl Reader<'_> {
             }
             None => {
                 self.left.push(format!(
-                    "{name} (line {line}): its value `{word}` could not be worked out, and it is \
+                    "{name} ({line}): its value `{word}` could not be worked out, and it is \
                      left out"
                 ));
                 None
@@ -563,7 +583,7 @@ impl Reader<'_> {
             let Some(head) = said.first() else { continue };
             let letter = head.chars().next().unwrap_or(' ').to_ascii_uppercase();
             let name = format!("{path}{head}");
-            let number_of = line.number;
+            let number_of = line.number.clone();
             if letter == '.' {
                 if !own && head.eq_ignore_ascii_case(".param") {
                     for word in &said[1..] {
@@ -578,7 +598,7 @@ impl Reader<'_> {
             }
             if !TAKEN.contains(letter) {
                 self.left.push(format!(
-                    "{name} (line {number_of}) is {}, which a circuit here has no part for: it \
+                    "{name} ({number_of}) is {}, which a circuit here has no part for: it \
                      is left out",
                     what_of(letter)
                 ));
@@ -605,12 +625,12 @@ impl Reader<'_> {
                 model: None,
                 coils: Vec::new(),
                 signal: None,
-                line: number_of,
+                line: number_of.clone(),
                 taken: false,
             };
             let short = |reader: &mut Self| {
                 reader.left.push(format!(
-                    "{name} (line {number_of}) is not whole: `{}`; it is left out",
+                    "{name} ({number_of}) is not whole: `{}`; it is left out",
                     line.text
                 ));
             };
@@ -630,7 +650,7 @@ impl Reader<'_> {
                             Some(_) => None,
                         }
                     });
-                    let Some((value, written)) = self.value(&name, number_of, word, &params, own)
+                    let Some((value, written)) = self.value(&name, &number_of, word, &params, own)
                     else {
                         continue;
                     };
@@ -643,7 +663,8 @@ impl Reader<'_> {
                         continue;
                     }
                     let last = &said[said.len() - 1];
-                    let Some((value, _)) = self.value(&name, number_of, Some(last), &params, false)
+                    let Some((value, _)) =
+                        self.value(&name, &number_of, Some(last), &params, false)
                     else {
                         continue;
                     };
@@ -706,7 +727,7 @@ impl Reader<'_> {
                     if !is_device && self.subs.contains_key(&model) {
                         if !self.plain(&model, depth) {
                             self.left.push(format!(
-                                "{name} (line {number_of}) uses the subcircuit {}, which holds \
+                                "{name} ({number_of}) uses the subcircuit {}, which holds \
                                  what a circuit here has no part for; if it is a model of a \
                                  device, say of which kind ({}=opamp), and it is taken as one",
                                 self.subs[&model].name, self.subs[&model].name
@@ -716,7 +737,7 @@ impl Reader<'_> {
                         let sub = &self.subs[&model];
                         if sub.pins.len() != element.nodes.len() {
                             self.left.push(format!(
-                                "{name} (line {number_of}) gives {} {} nodes, and it has {} \
+                                "{name} ({number_of}) gives {} {} nodes, and it has {} \
                                  pins: it is left out",
                                 sub.name,
                                 element.nodes.len(),
@@ -784,7 +805,7 @@ impl Reader<'_> {
                     element.value = match steady {
                         None => Some(0.0),
                         Some(word) => {
-                            match self.value(&name, number_of, Some(word), &params, false) {
+                            match self.value(&name, &number_of, Some(word), &params, false) {
                                 Some((value, _)) => Some(value),
                                 None => continue,
                             }
@@ -919,9 +940,49 @@ fn capital(name: &str) -> String {
     })
 }
 
+/// What a netlist says, before it is operations.
+pub(crate) struct Drafted {
+    pub draft: Draft,
+    pub models: Vec<Defined>,
+    pub definitions: String,
+    pub needs: Vec<String>,
+    pub notes: Vec<String>,
+    pub left: Vec<String>,
+    pub names: Vec<(String, String)>,
+}
+
+impl Drafted {
+    /// The operations that make it, and what there is to say of it.
+    pub(crate) fn read(mut self) -> Read {
+        let ops = ops_of(&self.draft, &mut self.notes);
+        Read {
+            name: self.draft.name,
+            ops,
+            models: self.models,
+            definitions: self.definitions,
+            needs: self.needs,
+            notes: self.notes,
+            left: self.left,
+            names: self.names,
+        }
+    }
+}
+
 /// Reads a netlist. The library is where a model that the file only
 /// names is looked for.
 pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String> {
+    Ok(drafted(text, library, asked, &[])?.read())
+}
+
+/// Reads a netlist as far as its parts on their nets. `places` says where
+/// each line is, for a netlist that was made of a file of another form:
+/// the first is the first line's, and an empty one is said as a line.
+pub(crate) fn drafted(
+    text: &str,
+    library: &Library,
+    asked: &Asked,
+    places: &[String],
+) -> Result<Drafted, String> {
     if text.len() > LONGEST {
         return Err(format!(
             "the file is {} bytes, and a netlist is read up to {LONGEST}",
@@ -940,7 +1001,15 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
             ));
         }
     }
-    let (title, all) = lines(text);
+    let (title, mut all) = lines(text);
+    for line in &mut all {
+        if let Some(said) = places
+            .get(line.number.line - 1)
+            .filter(|said| !said.is_empty())
+        {
+            line.number.said = Some(said.clone());
+        }
+    }
     let mut reader = Reader {
         library,
         asked,
@@ -982,7 +1051,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
             }
             if head == ".subckt" {
                 return Err(format!(
-                    "line {}: a subcircuit is defined inside the subcircuit {}, which this does \
+                    "{}: a subcircuit is defined inside the subcircuit {}, which this does \
                      not read",
                     line.number, sub.name
                 ));
@@ -995,7 +1064,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
         match head.as_str() {
             ".subckt" => {
                 let Some(name) = said.get(1) else {
-                    return Err(format!("line {}: a subcircuit with no name", line.number));
+                    return Err(format!("{}: a subcircuit with no name", line.number));
                 };
                 let mut pins = Vec::new();
                 let mut defaults = Vec::new();
@@ -1019,7 +1088,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
             ".model" => {
                 let (Some(name), Some(kind)) = (said.get(1), said.get(2)) else {
                     reader.left.push(format!(
-                        "line {}: a model with no name or no type: `{}`",
+                        "{}: a model with no name or no type: `{}`",
                         line.number, line.text
                     ));
                     continue;
@@ -1047,7 +1116,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
                             reader.params.insert(key.to_ascii_lowercase(), value);
                         }
                         None => reader.left.push(format!(
-                            "line {}: the parameter {key} is `{value}`, which could not be \
+                            "{}: the parameter {key} is `{value}`, which could not be \
                              worked out",
                             line.number
                         )),
@@ -1055,12 +1124,12 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
                 }
             }
             ".include" | ".inc" | ".lib" => reader.left.push(format!(
-                "line {}: `{}` is not followed: one file is read, and a model it only names is \
+                "{}: `{}` is not followed: one file is read, and a model it only names is \
                  looked for in the library",
                 line.number, line.text
             )),
             ".global" => reader.left.push(format!(
-                "line {}: `{}` is not taken: a net here is one net by its name everywhere",
+                "{}: `{}` is not taken: a net here is one net by its name everywhere",
                 line.number, line.text
             )),
             ".control" => {
@@ -1285,6 +1354,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
                 value: Some(written(*ohms)),
                 model: None,
                 pins: pins(&[("1", &ends[0]), ("2", &ends[1]), ("3", &ends[2])]),
+                ..Part::default()
             },
         });
     }
@@ -1326,7 +1396,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
             .collect();
         if coils.len() != element.coils.len() || coils.len() < 2 {
             reader.left.push(format!(
-                "{} (line {}) couples {}, and not all of them are inductors of the file: it is \
+                "{} ({}) couples {}, and not all of them are inductors of the file: it is \
                  left out",
                 element.name,
                 element.line,
@@ -1535,6 +1605,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
             )),
             model: None,
             pins: pins(&on),
+            ..Part::default()
         };
         // What a transformer here is given that the file has otherwise.
         let mut differs = Vec::new();
@@ -1621,6 +1692,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
             value,
             model: None,
             pins: pins(&[(first, &nodes[0]), (second, &nodes[1])]),
+            ..Part::default()
         };
         let value = element.value.map(written);
         let (prefix, sections, part) = match element.letter {
@@ -1679,7 +1751,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
                         reader.needs.insert(written_as.clone());
                     }
                     reader.left.push(format!(
-                        "{name} (line {}) names the model {written_as}{}, and nothing says \
+                        "{name} ({}) names the model {written_as}{}, and nothing says \
                          what kind of component that is a model of: it is left out; say the \
                          kind ({written_as}={})",
                         element.line,
@@ -1700,7 +1772,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
                 };
                 if !fits(letter, &kind) {
                     reader.left.push(format!(
-                        "{name} (line {}) is written as {} and its model {written_as} is of {}: \
+                        "{name} ({}) is written as {} and its model {written_as} is of {}: \
                          it is left out",
                         element.line,
                         match letter {
@@ -1726,7 +1798,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
                     });
                 if order.len() != nodes.len() {
                     reader.left.push(format!(
-                        "{name} (line {}) is on {} nodes, and a model of {} has {} pins ({}): it \
+                        "{name} ({}) is on {} nodes, and a model of {} has {} pins ({}): it \
                          is left out",
                         element.line,
                         nodes.len(),
@@ -1781,6 +1853,7 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
                         value: None,
                         model: Some(written_as),
                         pins: on,
+                        ..Part::default()
                     },
                 )
             }
@@ -1876,17 +1949,32 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
         )
     };
     let draft = Draft {
-        name: name.clone(),
+        name,
         description,
-        parts: found.into_iter().map(|found| found.part).collect(),
+        parts: found
+            .into_iter()
+            .map(|found| {
+                let mut part = found.part;
+                part.from = if found.original.is_empty() {
+                    names
+                        .iter()
+                        .filter(|(_, reference)| *reference == part.reference)
+                        .map(|(original, _)| original.clone())
+                        .collect()
+                } else {
+                    vec![found.original]
+                };
+                part
+            })
+            .collect(),
         controls,
         supplies,
         input,
         output,
         ground: GROUND.to_owned(),
+        ports: BTreeMap::new(),
     };
-    let mut notes = std::mem::take(&mut reader.notes);
-    let ops = ops_of(&draft, &mut notes);
+    let notes = std::mem::take(&mut reader.notes);
     let needs = reader
         .needs
         .iter()
@@ -1897,9 +1985,8 @@ pub fn read(text: &str, library: &Library, asked: &Asked) -> Result<Read, String
             )
         })
         .collect();
-    Ok(Read {
-        name,
-        ops,
+    Ok(Drafted {
+        draft,
         models,
         definitions,
         needs,
@@ -1973,6 +2060,9 @@ mod tests {
         let (title, found) = lines("A title\n* a comment\nR1 a b\n+ 10k ; said after\n\n.end\n");
         assert_eq!(title, "A title");
         assert_eq!(found.len(), 2);
-        assert_eq!((found[0].number, found[0].text.as_str()), (3, "R1 a b 10k"));
+        assert_eq!(
+            (found[0].number.line, found[0].text.as_str()),
+            (3, "R1 a b 10k")
+        );
     }
 }

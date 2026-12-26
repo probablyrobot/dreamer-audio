@@ -375,3 +375,159 @@ fn what_a_netlist_defines_goes_into_the_library_and_what_it_leaves_is_said() {
         assert!(shown.contains("BF=300"), "{shown}");
     });
 }
+
+#[test]
+fn a_schematic_becomes_a_projects_circuit_where_the_file_has_its_parts() {
+    let home = Home::with(&["clip", "rest"]);
+    let file = fixture("import/ltspice/clipper.asc");
+    let circuit =
+        |project: &str| fs::read_to_string(home.project(project).join("circuit.json")).unwrap();
+    let empty = circuit("clip");
+
+    let tried = home
+        .run(&["import", "ltspice", &file, "--project", "clip", "--dry-run"])
+        .unwrap();
+    assert!(
+        tried.starts_with(
+            "clip: would read clipper from clipper.asc\n14 components, 0 stages, 1 control, 4 \
+             ports\ntaken:\n"
+        ),
+        "{tried}"
+    );
+    assert!(tried.ends_with("\nnothing was made"), "{tried}");
+    assert_eq!(circuit("clip"), empty);
+
+    let said = home
+        .run(&["import", "ltspice", &file, "--project", "clip"])
+        .unwrap();
+    assert!(
+        said.contains(
+            "\n  the parts are where the file has them, on this grid, and the wires are drawn \
+             again; no stages are cut, since the file has none: make them as you come to know \
+             the circuit\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("\ncalled here:\n  Rvol_a Rvol_b = RV1\n"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("\nno problems; look at it with `daudio circuit lint` and a picture"),
+        "{said}"
+    );
+    assert_eq!(
+        home.run(&["circuit", "check", "--project", "clip"])
+            .unwrap(),
+        "clip: ok"
+    );
+    assert_eq!(
+        home.run(&["circuit", "lint", "--project", "clip"]).unwrap(),
+        "clip: reads well"
+    );
+    let made: Value = serde_json::from_str(&circuit("clip")).unwrap();
+    let u1 = made["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["ref"] == "U1")
+        .unwrap();
+    assert!(u1["at"].is_array(), "{u1}");
+
+    // The file is kept, byte for byte, as a reference of the project.
+    let refs: Value =
+        serde_json::from_str(&fs::read_to_string(home.project("clip").join("refs.json")).unwrap())
+            .unwrap();
+    let kept = &refs["references"][0];
+    assert_eq!(kept["address"], "file:clipper.asc");
+    assert_eq!(kept["taken"], "the circuit, read from this schematic");
+    assert_eq!(
+        fs::read(
+            home.project("clip")
+                .join("refs")
+                .join(kept["file"].as_str().unwrap())
+        )
+        .unwrap(),
+        fs::read(&file).unwrap()
+    );
+    // A second one is refused: a project that has a circuit takes none.
+    let again = home
+        .run(&["import", "ltspice", &file, "--project", "clip"])
+        .unwrap_err();
+    assert!(
+        again.contains("already has a circuit of 14 components"),
+        "{again}"
+    );
+
+    // What is left out is said, and the command says so by how it ends;
+    // with the symbol's file the box is read.
+    let leftovers = fixture("import/ltspice/leftovers.asc");
+    let symbol = fixture("import/ltspice/fuzz.asy");
+    let without = home
+        .run(&[
+            "import",
+            "ltspice",
+            &leftovers,
+            "--project",
+            "rest",
+            "--dry-run",
+        ])
+        .unwrap();
+    assert!(
+        without.contains(
+            "\nleft out:\n  U9 is drawn with the symbol Pedals\\fuzz, whose pins are not known \
+             here: give its symbol file, fuzz.asy; it is left out\n"
+        ),
+        "{without}"
+    );
+    let with = home
+        .run(&[
+            "import",
+            "ltspice",
+            &leftovers,
+            "--symbol",
+            &symbol,
+            "--project",
+            "rest",
+            "--as",
+            "FUZZ=opamp",
+            "--dry-run",
+        ])
+        .unwrap();
+    assert!(!with.contains("whose pins are not known"), "{with}");
+    assert!(
+        with.contains("XU9 (at 400,0) is on 3 nodes, and a model of opamp has 5 pins"),
+        "{with}"
+    );
+
+    // The tool is the command.
+    let answers = home.tools(&[
+        (
+            "import_ltspice",
+            json!({ "project": "rest", "file": leftovers, "symbols": [symbol], "dry_run": true }),
+        ),
+        (
+            "import_ltspice",
+            json!({ "project": "rest", "file": leftovers }),
+        ),
+        (
+            "import_ltspice",
+            json!({ "project": "rest", "file": leftovers, "symbols": "fuzz.asy" }),
+        ),
+    ]);
+    assert!(
+        both(&answers[0]).is_ok_and(|said| said.starts_with("rest: would read leftovers from")),
+        "{:?}",
+        answers[0]
+    );
+    assert!(
+        both(&answers[1])
+            .is_ok_and(|said| said.contains("\n  B1 (at 256,0) is a behavioural source")),
+        "{:?}",
+        answers[1]
+    );
+    assert_eq!(
+        both(&answers[2]),
+        Err("`symbols` is the paths of symbol files")
+    );
+}

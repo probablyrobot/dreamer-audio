@@ -1,0 +1,19 @@
+* Clipper: the netlist that clipper.asc stands for.
+.param vol=0.5
+V1 vp 0 12
+V2 0 vn 5
+R6 vp ref 10k
+R7 ref vn 22k
+R1 in 0 1Meg
+C1 p in 47n
+R2 p ref 470k
+XU1 p n vp vn o OPAMP_AUDIO
+R3 o n 47k
+R4 n m 4.7k
+C2 m 0 1u
+R5 d o 2.2k
+D1 d 0 D_SIGNAL
+D2 0 d D_SIGNAL
+C3 o2 d 1u
+Rvol_a o2 out {100k*(1-vol)+1}
+Rvol_b out 0 {100k*vol+1}

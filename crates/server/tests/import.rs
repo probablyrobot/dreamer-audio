@@ -8,7 +8,7 @@ use std::fs;
 use std::time::Duration;
 
 use daudio_core::circuit::Circuit;
-use daudio_core::import::{Asked, spice};
+use daudio_core::import::{Asked, ltspice, spice};
 use daudio_core::layout::lint;
 use daudio_core::models::Library;
 use daudio_core::netlist::{NameMap, Netlist, Options, netlist};
@@ -120,6 +120,74 @@ async fn the_reference_netlists_come_in_as_circuits_that_rest_where_the_original
         assert!(
             compared >= nets_at_least,
             "{name}: only {compared} nets compared"
+        );
+    }
+}
+
+#[tokio::test]
+async fn our_sample_schematics_come_in_as_circuits_that_rest_where_their_netlists_do() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = Runner::with(Ngspice::find(), directory.path().join("kept"), |_| {});
+    let models = fixture("crates/core/models/generic.lib");
+    // Each schematic with how many parts it gives, how many of its nets
+    // are compared, and a net that does not rest at nothing: a circuit
+    // that was joined wrongly would not put it there.
+    for (name, parts, nets, telling, between) in [
+        ("booster", 9, 6, "c", (2.0, 8.0)),
+        ("clipper", 14, 11, "d", (0.3, 0.8)),
+        ("leftovers", 4, 3, "out", (4.4, 4.6)),
+    ] {
+        let text = fixture(&format!("fixtures/import/ltspice/{name}.asc"));
+        let read = ltspice::read(
+            &text,
+            &ltspice::Symbols::default(),
+            Library::generic(),
+            &Asked::default(),
+        )
+        .unwrap();
+        assert_eq!(read.needs, Vec::<String>::new(), "{name}");
+        let empty = Circuit::from_json("{\"format\": 1, \"name\": \"empty\"}").unwrap();
+        let (circuit, _) = empty.changed_by(&read.ops).unwrap();
+        assert_eq!(circuit.components.len(), parts, "{name}");
+        assert_eq!(circuit.problems(), Vec::new(), "{name}");
+        assert!(circuit.components.iter().all(|part| part.at.is_some()));
+        let findings = lint(&circuit);
+        assert!(findings.is_empty(), "{name}: {findings:?}");
+
+        // The netlist the schematic stands for, written by hand beside
+        // it, with its input held at nothing.
+        let written = fixture(&format!("fixtures/import/ltspice/{name}.cir"));
+        let original = Netlist {
+            text: format!("* {name}, as it was written\n{models}\n{written}\nVIN in 0 DC 0\n"),
+            map: NameMap::default(),
+        };
+        let theirs = at_rest(&runner, original).await;
+        let made = netlist(&circuit, Library::generic(), Options::default()).unwrap();
+        let map = made.map.clone();
+        let ours = at_rest(&runner, made).await;
+        let mut compared = 0;
+        for net in &circuit.nets {
+            let Some(node) = map.node_of(&net.name) else {
+                continue;
+            };
+            let (Some(theirs), Some(ours)) = (theirs.get(&net.name), ours.get(node)) else {
+                continue;
+            };
+            compared += 1;
+            assert!(
+                near(*theirs, *ours),
+                "{name}: {} rests at {ours} V here and at {theirs} V in its netlist",
+                net.name
+            );
+        }
+        assert_eq!(compared, nets, "{name}");
+        let rests = ours[map.node_of(telling).unwrap()];
+        assert!(
+            rests > between.0 && rests < between.1,
+            "{name}: {telling} rests at {rests} V"
         );
     }
 }

@@ -1335,6 +1335,38 @@ fn catalogue_tools() -> Value {
             },
         },
         {
+            "name": "import_ltspice",
+            "description": format!("Bring a circuit in from an LTspice schematic. {}",
+                import::ABOUT_LTSPICE),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "file": { "type": "string", "description":
+                        "The schematic (.asc): its whole path, or one from the projects \
+                         repository." },
+                    "symbols": { "type": "array", "items": { "type": "string" },
+                        "description": "The files (.asy) of the symbols it uses that are not \
+                         LTspice's own: whole paths, or from the projects repository." },
+                    "input": { "type": "string", "description":
+                        "The net the signal comes in on, where the file does not show it." },
+                    "output": { "type": "string", "description":
+                        "The net it goes out on." },
+                    "kinds": { "type": "object", "additionalProperties": { "type": "string" },
+                        "description": "The kind of component a model is a model of, where \
+                         nothing settles it: {\"TL072\": \"opamp\"}." },
+                    "name": { "type": "string", "description":
+                        "What to call the circuit, if not by the file's name." },
+                    "source": { "type": "string", "description":
+                        "The address the file was fetched from: https://..." },
+                    "dry_run": { "type": "boolean", "description":
+                        "Say what would be made, and make nothing." },
+                },
+                "required": ["file"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "ref_add",
             "description": format!("Record a reference: where a part's ratings, a model or a \
                 circuit came from. {}", refs::ABOUT),
@@ -2269,8 +2301,25 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let to = arguments["to"].as_str().map(|file| projects.join(file));
                 search::fetched(address, ask, to).await?.text()
             }
-            "import_spice" => {
+            "import_spice" | "import_ltspice" => {
                 let project = project_of(arguments)?;
+                let symbols: Vec<std::path::PathBuf> = match arguments.get("symbols") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::Array(files)) if name == "import_ltspice" => files
+                        .iter()
+                        .map(|file| {
+                            file.as_str()
+                                .map(|file| projects.join(file))
+                                .ok_or("`symbols` is the paths of symbol files")
+                        })
+                        .collect::<Result<_, _>>()?,
+                    Some(_) => return Err("`symbols` is the paths of symbol files".into()),
+                };
+                let form = if name == "import_ltspice" {
+                    import::Form::Ltspice { symbols: &symbols }
+                } else {
+                    import::Form::Spice
+                };
                 let file = arguments["file"].as_str().ok_or("`file` is missing")?;
                 let text = |name: &str| arguments[name].as_str().map(str::to_owned);
                 let asked = daudio_core::import::Asked {
@@ -2284,10 +2333,11 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                         })?,
                     },
                 };
-                let imported = import::spice_file(
+                let imported = import::file(
                     projects,
                     project.as_ref(),
                     &projects.join(file),
+                    &form,
                     &asked,
                     arguments["source"].as_str(),
                     arguments["dry_run"].as_bool().unwrap_or(false),

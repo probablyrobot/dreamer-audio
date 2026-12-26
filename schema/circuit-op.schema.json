@@ -857,6 +857,19 @@
         "op"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Draw as wires the signal nets that have none and join few pins, where that can be done well. Moves nothing, and leaves a net that is drawn as it is: for parts that were placed by hand or came in with their places.",
+      "properties": {
+        "op": {
+          "const": "route"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": false
     }
   ]
 }

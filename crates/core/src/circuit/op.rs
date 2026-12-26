@@ -239,6 +239,9 @@ pub enum CircuitOp {
         #[serde(default)]
         stage: Option<String>,
     },
+    /// Draws as wires the signal nets that have none, where that can be
+    /// done well. Moves nothing.
+    Route {},
 }
 
 /// Why a change was refused. Nothing was changed.
@@ -298,7 +301,7 @@ fn point(at: Point) -> String {
 }
 
 /// Every operation, as written in `"op"`.
-pub const OP_NAMES: [&str; 28] = [
+pub const OP_NAMES: [&str; 29] = [
     "describe",
     "add",
     "remove",
@@ -327,6 +330,7 @@ pub const OP_NAMES: [&str; 28] = [
     "unflag",
     "place",
     "tidy",
+    "route",
 ];
 
 impl CircuitOp {
@@ -361,6 +365,7 @@ impl CircuitOp {
             Self::Unflag { .. } => "unflag",
             Self::Place { .. } => "place",
             Self::Tidy { .. } => "tidy",
+            Self::Route {} => "route",
         }
     }
 }
@@ -1038,6 +1043,7 @@ impl Circuit {
                 crate::layout::place_beside(self, reference, relation, of, *gap, facing)
             }
             CircuitOp::Tidy { stage } => crate::layout::tidy(self, stage.as_deref()),
+            CircuitOp::Route {} => crate::layout::draw(self),
         }
     }
 

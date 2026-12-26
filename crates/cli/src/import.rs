@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use daudio_core::ProjectPath;
-use daudio_core::import::{Asked, Read, spice};
+use daudio_core::import::{Asked, Read, ltspice, spice};
 use daudio_core::reference::What;
 use daudio_server::models::Import;
 use daudio_server::refs::New;
@@ -33,8 +33,58 @@ pub(crate) const ABOUT: &str = "Reads a SPICE netlist into the project's circuit
     there. The file is kept in the project's refs/, with the address it came from if one is \
     given.";
 
+pub(crate) const ABOUT_LTSPICE: &str = "Reads an LTspice schematic (.asc) into the project's \
+    circuit, which must be empty. Its symbols, wires, flags and directives are read as the \
+    netlist LTspice would make of them, and that is taken as `import spice` takes a netlist: \
+    the same parts, the same potentiometers, transformers, supplies and input recognised and \
+    said, the same models looked for, brought in or listed to be found. Each part is put \
+    where the file has it, turned the way the file turns it, on our grid; the wires are drawn \
+    again, since our symbols are not the size of LTspice's. The symbols that come with \
+    LTspice and that an audio circuit is drawn with are known (resistors, capacitors, \
+    inductors, diodes, transistors, sources, the triode, tetrode and pentode, opamp, opamp2, \
+    UniversalOpamp2); any other is somebody's own, and its pins are in its .asy file: give \
+    that file, or what is drawn with it is left out and said. What LTspice alone has (a \
+    behavioural source, a switch, a part's series resistance, a device with no model chosen) \
+    is said and not guessed. One sheet is read. The file is kept in the project's refs/.";
+
+/// The form of the file that is brought in.
+pub(crate) enum Form<'a> {
+    Spice,
+    /// With the symbol files that came with the schematic.
+    Ltspice {
+        symbols: &'a [PathBuf],
+    },
+}
+
 #[derive(Subcommand)]
 pub enum ImportCommand {
+    /// Read an LTspice schematic into a project with no circuit yet.
+    #[command(after_help = ABOUT_LTSPICE)]
+    Ltspice {
+        file: PathBuf,
+        /// The file of a symbol the schematic uses that is not one of
+        /// LTspice's own: TL072.asy. May be given more than once.
+        #[arg(long = "symbol", value_name = "FILE")]
+        symbols: Vec<PathBuf>,
+        /// The net the signal comes in on, where the file does not show it.
+        #[arg(long, value_name = "NET")]
+        input: Option<String>,
+        /// The net it goes out on.
+        #[arg(long, value_name = "NET")]
+        output: Option<String>,
+        /// The kind of component a model is a model of: `TL072=opamp`.
+        #[arg(long = "as", value_name = "MODEL=KIND")]
+        kinds: Vec<String>,
+        /// What to call the circuit, if not by the file's name.
+        #[arg(long)]
+        name: Option<String>,
+        /// The address the file was fetched from: https://...
+        #[arg(long, value_name = "ADDRESS")]
+        source: Option<String>,
+        /// Say what would be made, and make nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Read a SPICE netlist into a project with no circuit yet.
     #[command(after_help = ABOUT)]
     Spice {
@@ -175,16 +225,37 @@ pub(crate) fn kinds_of(said: &[String]) -> Result<BTreeMap<String, String>, Fail
         .collect()
 }
 
-/// Reads a netlist and makes its circuit in a project that has none.
-pub(crate) async fn spice_file(
+/// The bytes of a file that is read whole, if it is no longer than a
+/// file of its kind is read.
+fn bytes_of(file: &Path) -> Result<Vec<u8>, Failure> {
+    let size = std::fs::metadata(file)
+        .map_err(|error| format!("{}: {error}", file.display()))?
+        .len();
+    if size > spice::LONGEST as u64 {
+        return Err(format!(
+            "{} is {size} bytes, and a file is read up to {}",
+            file.display(),
+            spice::LONGEST
+        )
+        .into());
+    }
+    Ok(std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?)
+}
+
+/// Reads a file and makes its circuit in a project that has none.
+pub(crate) async fn file(
     projects: &Path,
     chosen: Option<&ProjectPath>,
     file: &Path,
+    form: &Form<'_>,
     asked: &Asked,
     source: Option<&str>,
     dry: bool,
 ) -> Result<Imported, Failure> {
-    let (text, _) = models::file_text(file)?;
+    let text = match form {
+        Form::Spice => models::file_text(file)?.0,
+        Form::Ltspice { .. } => ltspice::text_of(&bytes_of(file)?),
+    };
     let called = file
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -209,17 +280,34 @@ pub(crate) async fn spice_file(
     }
     let library = models::library(projects)?;
     let mut asked = asked.clone();
-    if asked.name.is_none()
-        && text
+    // A schematic has no title, and a netlist may have none: the file's
+    // name is the circuit's then.
+    let untitled = match form {
+        Form::Spice => text
             .lines()
             .next()
-            .is_none_or(|line| line.trim().is_empty())
-    {
+            .is_none_or(|line| line.trim().is_empty()),
+        Form::Ltspice { .. } => true,
+    };
+    if asked.name.is_none() && untitled {
         asked.name = file
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned());
     }
-    let read = spice::read(&text, &library, &asked)?;
+    let read = match form {
+        Form::Spice => spice::read(&text, &library, &asked)?,
+        Form::Ltspice { symbols } => {
+            let mut given = ltspice::Symbols::default();
+            for symbol in *symbols {
+                let name = symbol
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                given.add(&name, &ltspice::text_of(&bytes_of(symbol)?))?;
+            }
+            ltspice::read(&text, &given, &library, &asked)?
+        }
+    };
     let mut imported = Imported {
         project: project.clone(),
         file: called.clone(),
@@ -249,7 +337,7 @@ pub(crate) async fn spice_file(
             names: names.clone(),
             kind: Some(kind.to_owned()),
             source: from.clone(),
-            note: format!("Defined in a netlist that was brought in as {project}."),
+            note: format!("Defined in a file that was brought in as {project}."),
             ..Import::default()
         };
         match models::import(projects, &import).await {
@@ -281,7 +369,11 @@ pub(crate) async fn spice_file(
         address: source.map_or_else(|| format!("file:{called}"), str::to_owned),
         what: What::Schematic,
         title: imported.read.name.clone(),
-        taken: "the circuit, read from this netlist".to_owned(),
+        taken: match form {
+            Form::Spice => "the circuit, read from this netlist",
+            Form::Ltspice { .. } => "the circuit, read from this schematic",
+        }
+        .to_owned(),
         part: None,
         fetched: None,
         file: Some(std::path::absolute(file)?),
@@ -311,7 +403,7 @@ pub async fn run(
     projects: std::io::Result<PathBuf>,
 ) -> Result<ExitCode, Failure> {
     let projects = projects?;
-    match command {
+    let (path, symbols, asked, source, dry_run) = match command {
         ImportCommand::Spice {
             file,
             input,
@@ -327,25 +419,49 @@ pub async fn run(
                 output,
                 kinds: kinds_of(&kinds)?,
             };
-            let imported = spice_file(
-                &projects,
-                chosen.as_ref(),
-                &file,
-                &asked,
-                source.as_deref(),
-                dry_run,
-            )
-            .await?;
-            if as_json {
-                println!("{:#}", imported.json());
-            } else {
-                print!("{}", imported.text());
-            }
-            Ok(if imported.problems.is_empty() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            })
+            (file, None, asked, source, dry_run)
         }
+        ImportCommand::Ltspice {
+            file,
+            symbols,
+            input,
+            output,
+            kinds,
+            name,
+            source,
+            dry_run,
+        } => {
+            let asked = Asked {
+                name,
+                input,
+                output,
+                kinds: kinds_of(&kinds)?,
+            };
+            (file, Some(symbols), asked, source, dry_run)
+        }
+    };
+    let form = match &symbols {
+        None => Form::Spice,
+        Some(symbols) => Form::Ltspice { symbols },
+    };
+    let imported = file(
+        &projects,
+        chosen.as_ref(),
+        &path,
+        &form,
+        &asked,
+        source.as_deref(),
+        dry_run,
+    )
+    .await?;
+    if as_json {
+        println!("{:#}", imported.json());
+    } else {
+        print!("{}", imported.text());
     }
+    Ok(if imported.problems.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
