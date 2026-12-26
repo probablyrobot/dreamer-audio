@@ -20,12 +20,38 @@ daudio enclosure show --try '{"op": "material", "id": "PLYWOOD-BIRCH"}'
 
 | Shape | What it is | What is cut flat |
 | --- | --- | --- |
-| `box` | a standard die-cast box, by name: `1590A`, `1590B`, `125B`, `1590BB` ([the board file](board-file.md) has their sizes) | nothing: it is only drilled |
+| `box` | a standard die-cast box, by name: `1590A`, `1590B`, `125B`, `1590BB`, `1590XX`, `1590DD` (below) | nothing: it is only drilled |
 | `folded` | a tray folded from one sheet: the top and four flanges, open underneath. An amplifier's chassis | one blank with four bend lines |
 | `extrusion` | a length of extrusion, closed round its top, bottom and sides, with a panel at the front and one at the back | the two end panels |
 | `cabinet` | six boards: a cabinet of wood, a box of acrylic | the six boards |
 
-A box of one's own has a `size` (across, from back to front, and high) and a `thickness`. Lengths are whole micrometres in the file and in a change written as JSON, and millimetres in the command. A die-cast box's wall is taken to be 2 mm.
+A box of one's own has a `size` (across, from back to front, and high) and a `thickness`. Lengths are whole micrometres in the file and in a change written as JSON, and millimetres in the command. A die-cast box's wall is its maker's, at the rim.
+
+### The standard boxes, from their maker's drawings
+
+Every figure of a standard box is read from its maker's own drawing (`crates/core/src/board/boxes.rs`), which the record names with the day it was read. They are Hammond Manufacturing's, one PDF a box, read on 2026-12-26. `daudio enclosure boxes` prints what is known of each and where from, and `daudio enclosure boxes 125B` of one; the tool is `enclosure_boxes`. Millimetres:
+
+| Box | Outside, with its lid | Inside at the rim | Inside at the floor | Inside height | Floor | Between the corner bosses | Lid screws, on centres of | Drawing |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1590A` | 92.60 by 38.50 by 31.00 | 89.10 by 35.00 | 87.80 by 33.70 | 27.40 | 1.60 | 76.65 by 22.50 | 4, 82.60 by 28.50 | [1590A.pdf](https://www.hammfg.com/files/parts/pdf/1590A.pdf) |
+| `1590B` | 112.40 by 60.50 by 31.00 | 107.58 by 56.50 | 107.05 by 55.45 | 27.00 | 2.00 | 96.10 by 44.50 | 4, 102.10 by 50.50 | [1590B.pdf](https://www.hammfg.com/files/parts/pdf/1590B.pdf) |
+| `125B` (the 1590N1) | 121.20 by 65.50 by 39.80 | 117.70 by 62.00 | 115.91 by 60.21 | 35.30 | 2.90 | 104.10 by 49.00 | 4, 110.00 by 55.50 | [1590N1.pdf](https://www.hammfg.com/files/parts/pdf/1590N1.pdf) |
+| `1590BB` | 119.50 by 94.00 by 34.00 | 113.83 by 89.50 | 112.66 by 87.16 | 29.75 | 2.25 | 103.50 by 78.00 | 4, 109.50 by 84.00 | [1590BB.pdf](https://www.hammfg.com/files/parts/pdf/1590BB.pdf) |
+| `1590XX` | 145.20 by 121.20 by 39.30 | 140.70 by 116.70 | 139.00 by 115.00 | 35.05 | 2.25 | 126.00 by 102.00 | 4, 135.00 by 111.00 | [1590XX.pdf](https://www.hammfg.com/files/parts/pdf/1590XX.pdf) |
+| `1590DD` | 188.00 by 120.00 by 37.00 | 182.99 by 114.99 | 179.26 by 112.26 | 32.00 | 2.50 | not known | 6, 178.00 by 110.00 | [1590DD.pdf](https://www.hammfg.com/files/parts/pdf/1590DD.pdf) |
+
+The screws are 6-32 by 1/2 inch, in a 6-32 UNC thread, through holes of 4 mm in the lid (4.1 mm in the 1590XX's), and come with the box. The lid is 4 mm thick with its rib (4.1 mm).
+
+How a drawing is read, where it leaves a choice:
+
+- It gives two sizes of the inside, one in the section and a larger one in the view into the open box. The box is cast with draft, so the larger is taken as the opening at the rim and the smaller as the floor's, and the inside between them as straight. **The draft angle itself is not printed.**
+- The view into the open box gives a second pair between the corner bosses that the lid's screws go into: half the difference is how far a boss stands in from each wall. **How far down a boss reaches is not dimensioned**; it is drawn to the floor, and is taken so.
+- **Not stated by any of the drawings:** the corner radii, any tolerance, the walls' thickness other than at the rim. They are listed as not known and filled in nowhere. The 1590DD's drawing does not say how far its corner bosses stand in, so nothing is checked against them and its jacks are kept to the sides.
+- **The `125B`** is a size several makers cast. The figures here are Hammond's box of that size, the 1590N1. No drawing of another maker's 125B was read (the one seller's page that was tried refuses to be fetched by a program, and was left alone): such a box differs by fractions of a millimetre, so hold yours against these before drilling.
+
+No maker's solid model is in this repository; the box is modelled from the figures.
+
+A pedal is built in the box upside down: its face is the box's floor, and the lid is underneath. So the face is the narrowest part of the inside, the bosses are in the corners all the way up to it, and the screws are in the bottom.
 
 The panels are `top`, `bottom`, `front`, `back`, `left` and `right`. Each is seen from outside: the top and the bottom with the back edge up, the four sides with the top's edge up. A place on a panel is from its top left corner as it is seen. A pedal's face is its top, and its jacks' end its back; a tray has no bottom.
 
@@ -35,7 +61,7 @@ An item is `what` it is for, its `kind`, its `panel` and the place of its middle
 
 | Kind | The hole | Behind the panel | Reaches in |
 | --- | --- | --- | --- |
-| `control` | 7.2 mm, a 16 mm potentiometer's bush | 17 mm | 25 mm |
+| `control` | 7.5 mm, a 16 mm potentiometer's bush, and 7.8 mm to its left a hole of 3 mm for the tab that keeps it from turning | 17 mm | 9.1 mm |
 | `switch` | 6.4 mm, a miniature toggle's bush | 13 mm | 20 mm |
 | `jack` | 9.5 mm, a 6.35 mm jack's bush | 16 mm | 21 mm |
 | `socket` | 12 mm, a supply socket for a panel | 14 mm | 15 mm |
@@ -50,10 +76,11 @@ An item is `what` it is for, its `kind`, its `panel` and the place of its middle
 | `vent` | holes of 4 mm, spread over its `size`, a `pitch` apart (twice the hole if not said) | | |
 | `hole` | 3.2 mm | | |
 | `cutout` | its `size` | | |
+| `transformer` | four holes of 4.5 mm (ISO 273's for an M4 bolt) on the mounting centres its `size` gives, which are its maker's drawing's: without them it is refused | | |
 
-These are the usual sizes of such parts, written from memory, and no maker's: **measure the part in hand before drilling**, and give an item its own `drill`, `size`, `body` (how wide behind the panel) and `behind` (how far it reaches in) where it differs.
+The `control` is Taiwan Alpha's 16 mm metal shaft series (RV16AF) as its maker's sheet has it ([the sheet](https://www.taiwanalpha.com/downloads?id=94&target=products), read on 2026-12-26): a panel hole of 7.5 mm for the M7 bush, one of 3 mm for the tab 7.8 mm from the shaft, a body of 17 mm, 9.1 mm deep behind the mounting surface for a single unit (11.5 mm for a dual one: say `behind`). The tab is to the left of the shaft as the panel is seen from outside, which is where it is with the terminals towards the panel's lower edge; an item that says its own `drill` is another part and gets no tab's hole. The other kinds are still the usual sizes of such parts, written from memory, and no maker's: **measure the part in hand before drilling**, and give an item its own `drill`, `size`, `body` (how wide behind the panel) and `behind` (how far it reaches in) where it differs.
 
-What a circuit brings: each potentiometer is a `control`, each switch a `switch`, each LED a `lamp`, each input and output a `jack`, each tube a socket (`tube_noval` for a triode, `tube_octal` for a pentode or a rectifier, unless the chosen part's record states a `package` of `noval` or `octal`), and, where the box is not fed from the mains, its first supply a `socket`.
+What a circuit brings: each potentiometer is a `control`, each switch a `switch`, each LED a `lamp`, each input and output a `jack`, each tube a socket (`tube_noval` for a triode, `tube_octal` for a pentode or a rectifier, unless the chosen part's record states a `package` of `noval` or `octal`), and, where the box is not fed from the mains, its first supply a `socket`. In what is fed from the mains each transformer of the circuit is a `transformer`, bolted to the chassis: place all does not place it, because where its bolts go is its maker's drawing's to say, and it is left to do until it is placed with them.
 
 **Place all** (`place_all`) places everything of the circuit that is not placed yet, the same every time for the same box and circuit, and moves nothing.
 
@@ -94,7 +121,8 @@ The `finish` is `bare`, `painted`, `powder`, `anodised` or `varnished`. All but 
 | a thing's name that has no clear place beside it: under it, above it, right or left of it, on the panel and under no other thing or name | wrong |
 | a word of a legend that lies over a hole | wrong |
 | a thing in the board's way, unless it is soldered to the board | wrong |
-| the board not inside the walls with 1 mm to spare, or its parts reaching below the floor | wrong |
+| the board not inside the walls with 1 mm to spare, or its parts reaching below the floor; in a standard box the walls are where the maker's drawing has them at the board's depth, nearer than at the rim | wrong |
+| in a standard box, the board or a thing behind a panel where a corner boss of the lid's screws is | wrong |
 | a box that does not conduct round a circuit with an input: it screens nothing | wrong |
 | a metal box that nothing joins to ground (no jack, no earth stud) | left |
 | fed from the mains with no inlet, no fuse holder, or, in metal, no earth stud | left |
@@ -127,7 +155,7 @@ There is no 3D model yet.
 
 ## In the bill
 
-While there is a box, the bill of materials ([bom](bom.md)) has a line for it and for what is on its panels: `enclosure`, `knob`, `jack-socket`, `supply-socket`, `footswitch`, `lamp-bezel`, `tube-socket-noval`, `tube-socket-octal`, `mains-inlet`, `fuse-holder`, `earth-stud`. They are derived each time and not kept. To price one, keep a line of the same name (`daudio bom extra enclosure --description ... --price ...`): it goes before the derived one.
+While there is a box, the bill of materials ([bom](bom.md)) has a line for it and for what is on its panels: `enclosure` (a standard box with its maker's number for the natural finish), `lid-screw` (the screws a standard box comes with, noted as such), `knob`, `transformer-bolt` (four for each transformer bolted on), `jack-socket`, `supply-socket`, `footswitch`, `lamp-bezel`, `tube-socket-noval`, `tube-socket-octal`, `mains-inlet`, `fuse-holder`, `earth-stud`. They are derived each time and not kept. To price one, keep a line of the same name (`daudio bom extra enclosure --description ... --price ...`): it goes before the derived one.
 
 ## The file
 

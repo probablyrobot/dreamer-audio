@@ -97,6 +97,13 @@ fn tube_chassis() -> (Circuit, Vec<Part>, Enclosure) {
             { "op": "shape", "kind": "folded", "size": [430000, 200000, 60000], "thickness": 1500 },
             { "op": "material", "id": "STEEL-SHEET", "finish": "powder" },
             { "op": "place_all" },
+            // The output transformer, on the slots of its maker's drawing:
+            // Hammond's 1650KA (3400 ohms, 50 W), whose sheet,
+            // https://www.hammfg.com/files/parts/pdf/1650KA.pdf, read on
+            // 2026-12-26, prints centres of 2.500 by 2.688 in and slots
+            // 0.203 in wide: 63.5 by 68.28 mm, and 5.16 mm.
+            { "op": "place", "what": "T1", "kind": "transformer", "panel": "top",
+              "at": [370000, 140000], "size": [63500, 68280], "drill": 5160 },
         ]),
     );
     (circuit, catalogue, found)
@@ -226,11 +233,12 @@ fn the_overdrive_gets_a_125b_with_its_controls_jacks_footswitch_and_lamp() {
     drawn.sort_by(|a, b| a.partial_cmp(b).unwrap());
     holes.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert_eq!(drawn, holes);
-    assert_eq!(holes.len(), 5);
+    // Three controls with a tab's hole each, the footswitch and the lamp.
+    assert_eq!(holes.len(), 8);
     // The legend is artwork of its own, the panel's size.
     let art = found.legend_art();
     assert_eq!(art.len(), 1);
-    assert!(art[0].svg.contains("width=\"66mm\" height=\"121mm\""));
+    assert!(art[0].svg.contains("width=\"65.5mm\" height=\"121.2mm\""));
     assert!(art[0].svg.contains(">OVERDRIVE</text>"));
 
     // The box and what is on it are lines of the bill.
@@ -241,6 +249,7 @@ fn the_overdrive_gets_a_125b_with_its_controls_jacks_footswitch_and_lamp() {
         .collect();
     let expected = [
         ("enclosure", 1),
+        ("lid-screw", 4),
         ("knob", 3),
         ("jack-socket", 2),
         ("supply-socket", 1),
@@ -316,7 +325,7 @@ fn a_boards_controls_come_through_where_the_board_has_them() {
     let check = tall.check(&circuit, Some(&board), &catalogue);
     assert_eq!(
         check.faults,
-        ["the board's parts reach 42.6 mm under the top, and the box is 35.5 mm deep inside"]
+        ["the board's parts reach 42.6 mm under the top, and the box is 35.3 mm deep inside"]
     );
     let aside = made(
         &circuit,
@@ -331,7 +340,7 @@ fn a_boards_controls_come_through_where_the_board_has_them() {
             .faults
             .iter()
             .any(|fault| fault.starts_with("the board, ")
-                && fault.ends_with("does not fit inside the walls with 1 mm to spare")),
+                && fault.contains("does not fit inside the walls with 1 mm to spare")),
         "{:?}",
         check.faults
     );
@@ -653,7 +662,7 @@ fn what_is_in_the_way_or_missing_is_said() {
         check.faults,
         [
             "RV3 is too near the edge of the top: it is 17 mm wide behind the panel, and the wall \
-          is 2 mm"
+             is 2.645 mm"
         ]
     );
     // In each other's way on one panel.
@@ -663,10 +672,12 @@ fn what_is_in_the_way_or_missing_is_said() {
         check.faults,
         ["RV1 and RV2 are in each other's way on the top"]
     );
-    // Round a corner: a jack through the back reaches 21 mm in, where a
-    // control near the back edge hangs 25 mm down.
+    // Round a corner: a jack through the back reaches 21 mm in, and one
+    // put high on its panel is where a control near the back edge hangs
+    // 9.1 mm down.
     let check = after(json!([
-        { "op": "place", "what": "RV3", "panel": "top", "at": [55000, 14000] },
+        { "op": "place", "what": "in", "panel": "back", "at": [16500, 12000] },
+        { "op": "place", "what": "RV3", "panel": "top", "at": [48500, 14000] },
     ]));
     assert_eq!(
         check.faults,
@@ -749,7 +760,7 @@ fn an_operation_refuses_only_what_cannot_be() {
     };
     assert_eq!(
         refused(&found, json!({ "op": "box", "name": "1590Z" })),
-        "there is no box called `1590Z`; there are: 1590A, 1590B, 125B, 1590BB"
+        "there is no box called `1590Z`; there are: 1590A, 1590B, 125B, 1590BB, 1590XX, 1590DD"
     );
     assert_eq!(
         refused(&found, json!({ "op": "material", "id": "2N3904" })),
@@ -1034,7 +1045,10 @@ fn an_enclosure_is_drawn_as_its_panels_and_as_a_box_that_turns() {
         piece.svg
     );
     assert!(
-        near((piece.bounds[0] + piece.bounds[2]) / 2.0, x)
+        // Its body, 17 mm wide about the shaft, and on the left the hole
+        // for its tab: 3 mm wide, 7.8 mm from the shaft.
+        near(piece.bounds[2], x + 8.5)
+            && near(piece.bounds[0], x - 7.8 - 1.5)
             && near((piece.bounds[1] + piece.bounds[3]) / 2.0, y),
         "{:?} for {x}, {y}",
         piece.bounds
@@ -1050,18 +1064,18 @@ fn an_enclosure_is_drawn_as_its_panels_and_as_a_box_that_turns() {
     );
     assert_eq!(
         flat.about["panel:top"][0],
-        ["top".to_owned(), "66 mm by 121 mm".to_owned()]
+        ["top".to_owned(), "65.5 mm by 121.2 mm".to_owned()]
     );
     // The bottom is beside the top, a gap away.
     let (top, bottom) = (
         flat.item("panel:top").unwrap(),
         flat.item("panel:bottom").unwrap(),
     );
-    assert!(near(top.bounds[2], 66.0) && near(top.bounds[3], 121.0));
+    assert!(near(top.bounds[2], 65.5) && near(top.bounds[3], 121.2));
     assert!(bottom.bounds[0] > top.bounds[2] + 10.0 && near(bottom.bounds[1], 0.0));
 
     // The box, its front to the eye: only the top and the front, by hand.
-    // A 125B is 66 across, 121 from front to back and 39.5 high, tipped
+    // A 125B is 65.5 across, 121.2 from front to back and 39.8 high, tipped
     // 30 degrees: what is a millimetre further back is half of one
     // higher, and a millimetre up is cos 30 of one.
     let solid = |turn: i32| drawing(&boxed, &circuit, &catalogue, Seen { solid: true, turn });
@@ -1073,22 +1087,24 @@ fn an_enclosure_is_drawn_as_its_panels_and_as_a_box_that_turns() {
             .collect()
     };
     assert_eq!(seen_panels(0), ["top", "front"]);
-    let rise = 39.5 * 30.0_f64.to_radians().cos();
+    let rise = 39.8 * 30.0_f64.to_radians().cos();
     let straight = solid(0);
     let top = straight.item("panel:top").unwrap().bounds;
     let front = straight.item("panel:front").unwrap().bounds;
-    for (got, expected) in top.iter().zip([-33.0, -30.25 - rise, 33.0, 30.25 - rise]) {
+    for (got, expected) in top.iter().zip([-32.75, -30.3 - rise, 32.75, 30.3 - rise]) {
         assert!(near(*got, expected), "{top:?}");
     }
-    for (got, expected) in front.iter().zip([-33.0, 30.25 - rise, 33.0, 30.25]) {
+    for (got, expected) in front.iter().zip([-32.75, 30.3 - rise, 32.75, 30.3]) {
         assert!(near(*got, expected), "{front:?}");
     }
     // A control on the top: as far across as on its panel, and half as
     // far down the sheet as it is from the back edge.
     let knob = straight.item("part:RV1").unwrap().bounds;
-    assert!(near((knob[0] + knob[2]) / 2.0, x - 33.0), "{knob:?}");
+    // Its right edge is its body's, 8.5 mm from the shaft; its left has
+    // the tab's hole.
+    assert!(near(knob[2], x - 32.75 + 8.5), "{knob:?}");
     assert!(
-        near((knob[1] + knob[3]) / 2.0, -30.25 - rise + y / 2.0),
+        near((knob[1] + knob[3]) / 2.0, -30.3 - rise + y / 2.0),
         "{knob:?}"
     );
     // Turned, other sides come round, and the ones that face away are
@@ -1111,7 +1127,7 @@ fn an_enclosure_is_drawn_as_its_panels_and_as_a_box_that_turns() {
     assert!(
         near(
             (hole[0] + hole[2]) / 2.0,
-            f64::from(jack.at[0]) / 1000.0 - 33.0
+            f64::from(jack.at[0]) / 1000.0 - 32.75
         ),
         "{hole:?}"
     );
@@ -1327,7 +1343,8 @@ fn every_name_is_clear_of_every_hole_and_the_lamp_of_every_control() {
     }
     // Each control's name is under it.
     let rv2 = labels.iter().find(|label| label.what == "RV2").unwrap();
-    assert_eq!(rv2.at[0], 33_000);
+    // The board is 3.7 mm in from the side and RV2 in its middle.
+    assert_eq!(rv2.at[0], 32_700);
     assert!(rv2.about[1] > 33_000 + 8_500);
 
     // The lamp where it used to be, right under RV2: the check says the
@@ -1356,8 +1373,8 @@ fn every_name_is_clear_of_every_hole_and_the_lamp_of_every_control() {
         .into_iter()
         .find(|label| label.what == "RV2")
         .unwrap();
-    assert_eq!(with_size.text, "RV2 7.2");
-    assert!(sheet.svg.contains(">RV2 7.2</text>"), "{}", sheet.svg);
+    assert_eq!(with_size.text, "RV2 7.5");
+    assert!(sheet.svg.contains(">RV2 7.5</text>"), "{}", sheet.svg);
 
     // Hemmed in on every side, a name has no clear place, and that is
     // said.
@@ -1389,5 +1406,198 @@ fn every_name_is_clear_of_every_hole_and_the_lamp_of_every_control() {
             "the word \"TONE\" on the top is over the hole of RV2: it would be printed where the \
           panel is cut"
         ]
+    );
+}
+
+/// The overdrive's 125B is held to its maker's figures (Hammond's
+/// drawing of the 1590N1, read 2026-12-26: 121.20 by 65.50 outside, the
+/// opening 117.70 by 62.00, 104.10 by 49.00 between the corner bosses,
+/// four 6-32 screws on centres of 110.00 by 55.50).
+#[test]
+fn the_overdrives_box_is_checked_against_its_makers_figures() {
+    use daudio_core::enclosure::scene::{Seen, drawing};
+    let (circuit, catalogue, found) = overdrive_box();
+    let board = Board::from_json(
+        &fs::read_to_string(fixtures().join("boards/placed/overdrive-125B.json")).unwrap(),
+    )
+    .unwrap();
+    // As place all leaves it, with its board: nothing meets a boss or a
+    // wall, tapered as the walls are.
+    let check = found.check(&circuit, Some(&board), &catalogue);
+    assert_eq!(check.faults, Vec::<String>::new());
+
+    // The lid's four screws: in the drawing of the bottom, and a line
+    // of the bill.
+    let screws = found.lid_screws();
+    // (65.5 - 55.5) / 2 = 5 from a side, (121.2 - 110) / 2 = 5.6 from an end.
+    assert_eq!(
+        screws,
+        [
+            [5_000, 5_600],
+            [60_500, 5_600],
+            [5_000, 115_600],
+            [60_500, 115_600]
+        ]
+    );
+    let flat = drawing(&found, &circuit, &catalogue, Seen::default());
+    let bottom = flat.item("panel:bottom").unwrap();
+    assert_eq!(bottom.svg.matches("<circle class=\"screw\"").count(), 4);
+    assert!(
+        bottom.svg.contains("r=\"2\""),
+        "a hole of 4 mm: {}",
+        bottom.svg
+    );
+    assert_eq!(
+        flat.about["panel:bottom"].last().unwrap(),
+        &[
+            "held by".to_owned(),
+            "4 screws (6-32 x 1/2 in cover screw), on centres of 55.5 mm by 110 mm".to_owned()
+        ]
+    );
+    let line = found
+        .hardware()
+        .into_iter()
+        .find(|line| line.id == "lid-screw")
+        .unwrap();
+    assert_eq!(line.quantity, 4);
+    assert_eq!(
+        line.description,
+        "6-32 x 1/2 in cover screw for the lid, thread 6-32 UNC"
+    );
+    assert_eq!(line.note, "they come with the box");
+    assert!(
+        found.hardware()[0]
+            .description
+            .contains("Hammond Manufacturing 1590N1, with its lid and 4 screws")
+    );
+
+    // A boss stands in 6.5 mm across and 6.8 mm along from the opening's
+    // corner, which is 1.75 mm in from the outside: it takes the corner
+    // as far as 8.25 mm from a side and 8.55 mm from an end. A
+    // footswitch is 18 mm wide behind the panel.
+    let after = |at: [i32; 2]| -> Vec<String> {
+        made(
+            &circuit,
+            None,
+            &catalogue,
+            &found,
+            json!([{ "op": "place", "what": "footswitch", "panel": "top", "at": at }]),
+        )
+        .check(&circuit, None, &catalogue)
+        .faults
+    };
+    let footswitch = found
+        .items
+        .iter()
+        .find(|item| item.what == "footswitch")
+        .unwrap();
+    assert_eq!(footswitch.at, [32_750, 101_200]);
+    // Where place all puts it, it is 15.5 mm clear of a boss across:
+    // 5 mm towards one, straight or along the diagonal, meets nothing.
+    assert_eq!(after([37_750, 101_200]), Vec::<String>::new());
+    assert_eq!(after([36_250, 104_700]), Vec::<String>::new());
+    // In the corner it does: its body reaches 65.5 - 49 + 9 = 58 mm
+    // across, past 57.25, and 105 + 9 = 114 mm down, past 112.65.
+    assert_eq!(
+        after([49_000, 105_000]),
+        ["footswitch on the top meets a corner boss of the lid's screws behind the panel"]
+    );
+    // And 5 mm back from there, towards the middle, it is clear again.
+    assert_eq!(after([44_000, 105_000]), Vec::<String>::new());
+
+    // The board, pushed into a corner, meets the boss too, and the wall
+    // where the box is narrower than at its rim.
+    let cornered = made(
+        &circuit,
+        Some(&board),
+        &catalogue,
+        &found,
+        json!([{ "op": "board", "at": [3700, 2000] }]),
+    )
+    .check(&circuit, Some(&board), &catalogue)
+    .faults;
+    assert!(
+        cornered.contains(
+            &"the board meets a corner boss of the lid's screws: cut its corner away or move it"
+                .to_owned()
+        ),
+        "{cornered:?}"
+    );
+    // A board as wide as the old figure of 60 mm does not fit where it
+    // sits, 11 mm under the face: the box is 60.21 mm wide at its floor
+    // and 62 mm at its rim, 35.3 mm further down.
+    let record = found.record().unwrap();
+    let [_, wide] = record.inside_at(11_000);
+    assert_eq!(wide, 60_210 + (62_000 - 60_210) * 11_000 / 35_300);
+    assert!(wide - 60_000 < 2 * 1_000);
+    assert!(wide - 58_000 >= 2 * 1_000);
+}
+
+/// The tube amplifier's output transformer is bolted to its chassis on
+/// the slots of its maker's drawing. Hammond's sheet for the 1650KA,
+/// https://www.hammfg.com/files/parts/pdf/1650KA.pdf, read on
+/// 2026-12-26, prints 2.500 in by 2.688 in between the slots and slots
+/// 0.203 in wide: 63.5 by 68.28 mm and 5.16 mm, to a hundredth.
+#[test]
+fn a_transformer_is_bolted_on_its_drawings_mounting_centres() {
+    let (circuit, catalogue, found) = tube_chassis();
+    assert_eq!((2.500_f64 * 25.4 * 1000.0).round() as i32, 63_500);
+    assert_eq!((2.688_f64 * 25.4 * 100.0).round() as i32 * 10, 68_280);
+    assert_eq!((0.203_f64 * 25.4 * 100.0).round() as i32 * 10, 5_160);
+    let holes: Vec<([i32; 2], i32)> = found
+        .openings()
+        .into_iter()
+        .filter(|opening| opening.what == "T1")
+        .map(|opening| (opening.at, opening.drill))
+        .collect();
+    assert_eq!(
+        holes,
+        [
+            ([370_000 - 31_750, 140_000 - 34_140], 5_160),
+            ([370_000 + 31_750, 140_000 - 34_140], 5_160),
+            ([370_000 - 31_750, 140_000 + 34_140], 5_160),
+            ([370_000 + 31_750, 140_000 + 34_140], 5_160),
+        ]
+    );
+    let bolts = found
+        .hardware()
+        .into_iter()
+        .find(|line| line.id == "transformer-bolt")
+        .unwrap();
+    assert_eq!(bolts.quantity, 4);
+    assert!(
+        found
+            .text(&found.check(&circuit, None, &catalogue))
+            .contains(
+                "  T1 (transformer): 4 holes of 5.16 mm on centres of 63.5 mm by 68.28 mm, 370 mm \
+                 from the left, 140 mm from the top\n"
+            ),
+        "{}",
+        found.text(&found.check(&circuit, None, &catalogue))
+    );
+
+    // Where its bolts go is its drawing's to say: place all leaves it,
+    // and it is work left until it is placed with them.
+    let mut bare = found.clone();
+    bare.items.retain(|item| item.what != "T1");
+    assert_eq!(
+        bare.check(&circuit, None, &catalogue).left,
+        [
+            "the transformer T1 is not bolted to any panel: place it as a `transformer`, with \
+             the mounting centres of its maker's drawing as its size"
+        ]
+    );
+    let mut unsized_one = found.clone();
+    for item in &mut unsized_one.items {
+        if item.what == "T1" {
+            item.size = None;
+        }
+    }
+    assert!(
+        unsized_one.problems().iter().any(|problem| problem
+            == "T1 is a transformer and needs its `size`: its mounting centres, across and \
+                down, from its maker's drawing"),
+        "{:?}",
+        unsized_one.problems()
     );
 }

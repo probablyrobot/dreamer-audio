@@ -10,6 +10,7 @@
 //! Lengths are whole micrometres, X to the right and Y downwards, seen
 //! from the front of the board.
 
+pub mod boxes;
 mod check;
 mod enclosure;
 mod fab;

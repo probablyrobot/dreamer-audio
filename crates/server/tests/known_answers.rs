@@ -1645,13 +1645,13 @@ async fn the_overdrive_in_its_die_cast_box_gets_the_temperatures_of_a_hand_calcu
     )
     .expect("a box gives a result");
     let inside = found.enclosure.as_ref().expect("the box has an answer");
-    // All of it stays in the box: 66 by 121 by 39.5 mm of powder coated
-    // aluminium, 307.45 cm² that lose 5 W/m²K to the air and radiate
+    // All of it stays in the box: 65.5 by 121.2 by 39.8 mm of powder coated
+    // aluminium, 307.39 cm² that lose 5 W/m²K to the air and radiate
     // with an emissivity of 0.9; the air inside gives the walls 5 W/m²K
-    // and the heat crosses 2 mm at 100 W/mK.
-    let area = 2.0 * (0.066 * 0.121 + 0.066 * 0.0395 + 0.121 * 0.0395);
+    // and the heat crosses 1.75 mm at 100 W/mK.
+    let area = 2.0 * (0.0655 * 0.1212 + 0.0655 * 0.0398 + 0.1212 * 0.0398);
     let surface = 25.0 + heat.total / ((5.0 + radiated(0.9)) * area);
-    let air = surface + heat.total * (1.0 / (5.0 * area) + 0.002 / (100.0 * area));
+    let air = surface + heat.total * (1.0 / (5.0 * area) + 0.00175 / (100.0 * area));
     // The same arithmetic on the same watts: to rounding.
     assert!(
         (inside.surface - surface).abs() < 1e-6,

@@ -115,6 +115,7 @@ When the user wants to build it, give the circuit a box with `enclosure_edit`: a
 - The material is a part of the catalogue of kind `material` (`parts_search` with that kind). Use `try` in `enclosure_show` to compare: it changes the weight, the cost where the record states a price, and whether the box screens. Do not invent a price; add `cost_per_kg` and `cost_currency` to the record from what the user pays.
 - A box that does not conduct screens nothing: say what the check says, and do not call a wooden or acrylic box quiet without a lining joined to ground.
 - A supply over 60 V makes it a build fed from the mains. The check only reminds of the inlet, the fuse and the earth; it certifies nothing. Say that plainly, and never tell the user a mains build is safe.
+- `enclosure_boxes` says what is known of a standard die-cast box from its maker's drawing, and where from: read it before choosing a box. The inside is narrower at a pedal's face than at the lid, there is a boss in each corner for the lid's screws, and what the drawing does not state is listed, not guessed. A potentiometer gets a second, small hole for its tab. A transformer on a chassis is placed as a `transformer` with the mounting centres of its own maker's drawing as its size: find the drawing, do not guess them.
 - `enclosure_export` writes the templates, the legends and the flat pattern where the user says. The flat pattern's bends rest on an assumed radius and K factor, printed with it: the shop's own figures go before them.
 
 ## A circuit that exists as a netlist

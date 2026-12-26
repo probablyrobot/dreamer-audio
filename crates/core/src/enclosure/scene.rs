@@ -31,6 +31,7 @@ font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',mon
 stroke-width:0.3;stroke-linejoin:round}\
 .box.panel .name{fill:var(--faint,#8b97a5)}\
 .box.item .hole{fill:var(--paper,#11151a);stroke:currentColor;stroke-width:0.25}\
+.box.panel .screw{fill:none;stroke:currentColor;stroke-width:0.25}\
 .box.item .body{fill:none;stroke:var(--faint,#8b97a5);stroke-width:0.15;\
 stroke-dasharray:0.8 0.6}\
 .box.item .hit{fill:transparent;stroke:none}\
@@ -370,6 +371,26 @@ pub fn drawing(
             n(face.size[0]),
             n(face.size[1])
         );
+        // A cast box's lid is its bottom: the screws that hold it are
+        // where the maker's drawing has them.
+        let screws = if face.name == "bottom" {
+            enclosure.lid_screws()
+        } else {
+            Vec::new()
+        };
+        if !screws.is_empty() {
+            let _ = write!(svg, "<g transform=\"{}\">", face.place.matrix());
+            for at in &screws {
+                let _ = write!(
+                    svg,
+                    "<circle class=\"screw\" cx=\"{}\" cy=\"{}\" r=\"{}\"/>",
+                    n(mm(at[0])),
+                    n(mm(at[1])),
+                    n(mm(enclosure.lid_hole()) / 2.0)
+                );
+            }
+            svg.push_str("</g>");
+        }
         if !seen.solid {
             let _ = write!(
                 svg,
@@ -407,6 +428,18 @@ pub fn drawing(
             ));
         }
         rows.push(row("through it", through.to_string()));
+        if let (false, Some(record)) = (screws.is_empty(), enclosure.record()) {
+            rows.push(row(
+                "held by",
+                format!(
+                    "{} screws ({}), on centres of {} by {}",
+                    record.screws,
+                    record.screw,
+                    said(record.screw_centres[1]),
+                    said(record.screw_centres[0])
+                ),
+            ));
+        }
         about.insert(key.clone(), rows);
         all = Some(all.map_or(bounds, |all| join(all, bounds)));
         items.push(Item { key, svg, bounds });

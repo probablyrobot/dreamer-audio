@@ -190,7 +190,7 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
 
     assert_eq!(
         home.on(&["enclosure", "box", "125b"]).unwrap(),
-        "overdrive: the box is a 125B die-cast box, 66 by 121 by 39.5 mm"
+        "overdrive: the box is a 125B die-cast box, 65.5 by 121.2 by 39.8 mm"
     );
     assert_eq!(
         home.on(&["enclosure", "material", "al-diecast", "--finish", "powder"])
@@ -219,12 +219,12 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
 
     let said = home.on(&["enclosure"]).unwrap();
     for line in [
-        "a 125B die-cast box, 66 by 121 by 39.5 mm",
+        "a 125B die-cast box, 65.5 by 121.2 by 39.8 mm",
         "material: AL-DIECAST, powder",
         "screening: the box conducts, and screens what is in it",
-        "  RV1 (control): a hole of 7.2 mm, 53 mm from the left, 33 mm from the top",
-        "  footswitch (footswitch): a hole of 12 mm, 33 mm from the left, 101 mm from the top",
-        "  in (jack): a hole of 9.5 mm, 11 mm from the left, 19.75 mm from the top",
+        "  RV1 (control): a hole of 7.5 mm, 52.1 mm from the left, 33 mm from the top",
+        "  footswitch (footswitch): a hole of 12 mm, 32.75 mm from the left, 101.2 mm from the top",
+        "  in (jack): a hole of 9.5 mm, 16.5 mm from the left, 19.9 mm from the top",
         "legend on the top: OVERDRIVE",
         "nothing is left to do, and nothing is wrong",
     ] {
@@ -280,7 +280,10 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
     // that.
     let bill = home.on(&["bom", "show", "--no-run"]).unwrap();
     for line in [
-        "1 x enclosure: 125B die-cast enclosure (AL-DIECAST)",
+        "1 x enclosure: 125B die-cast enclosure (AL-DIECAST): Hammond Manufacturing 1590N1, with \
+         its lid and 4 screws",
+        "4 x lid-screw: 6-32 x 1/2 in cover screw for the lid, thread 6-32 UNC",
+        "    note: they come with the box",
         "3 x knob: knob for a 6 mm shaft",
         "2 x jack-socket: 6.35 mm jack socket for a panel",
         "1 x footswitch: footswitch",
@@ -303,13 +306,43 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stdout).contains(
         "RV3 is too near the edge of the top: it is 17 mm wide behind the panel, and the wall \
-         is 2 mm"
+         is 2.645 mm"
     ));
+    // What is known of the box, and where from: the maker's drawing.
+    let known = home.run(&["enclosure", "boxes", "125b"]).unwrap();
+    assert!(
+        known.starts_with("1590N1, Hammond Manufacturing (the size called 125B;")
+            && known.contains("  outside, with its lid: 121.2 by 65.5 by 39.8 mm\n")
+            && known.contains("  inside at the floor: 115.91 by 60.21 mm\n")
+            && known
+                .contains("  corner bosses: stand in 6.8 by 6.5 mm from the opening's corners\n")
+            && known.contains("  not known: the draft angle of the walls")
+            && known.ends_with(
+                "  read from: https://www.hammfg.com/files/parts/pdf/1590N1.pdf on 2026-12-26"
+            ),
+        "{known}"
+    );
+    let all = home.run(&["enclosure", "boxes"]).unwrap();
+    assert_eq!(
+        all.matches("  read from: https://www.hammfg.com/").count(),
+        6
+    );
+    assert_eq!(
+        home.run(&["enclosure", "boxes", "1590Z"]).unwrap_err(),
+        "daudio: there is no record of a box called `1590Z`; there are: 1590A, 1590B, 1590N1, \
+         1590BB, 1590XX, 1590DD"
+    );
+    assert_eq!(
+        home.tools(&[("enclosure_boxes", json!({ "name": "1590B" }))])[0]
+            .as_deref()
+            .map(|text| text.lines().next().unwrap_or_default().to_owned()),
+        Ok("1590B, Hammond Manufacturing".to_owned())
+    );
     // What cannot be is refused, and nothing is changed by it.
     let before = fs::read_to_string(&file).unwrap();
     assert_eq!(
         home.on(&["enclosure", "box", "1590Z"]).unwrap_err(),
-        "daudio: there is no box called `1590Z`; there are: 1590A, 1590B, 125B, 1590BB"
+        "daudio: there is no box called `1590Z`; there are: 1590A, 1590B, 125B, 1590BB, 1590XX, 1590DD"
     );
     assert_eq!(
         home.on(&["enclosure", "place", "RV1", "top", "here"])
@@ -331,6 +364,8 @@ fn the_tube_amplifier_gets_a_folded_chassis_through_the_tools() {
                   "thickness": 1500 },
                 { "op": "material", "id": "STEEL-SHEET", "finish": "powder" },
                 { "op": "place_all" },
+                { "op": "place", "what": "T1", "kind": "transformer", "panel": "top",
+                  "at": [370000, 140000], "size": [63500, 68280], "drill": 5160 },
             ] }),
         ),
         ("enclosure_show", json!({ "project": "tube-amp" })),
@@ -360,7 +395,8 @@ fn the_tube_amplifier_gets_a_folded_chassis_through_the_tools() {
         Ok(
             "tube-amp: the box is a tray folded from 1.5 mm sheet, 430 by 200 by 60 mm; the box \
              is of STEEL-SHEET, powder; placed in, RV1, RV2, RV3, RV4, RV5, RV6, lamp, mains, \
-             fuse, earth, spk, V1, V2, V3, V4, V5\n"
+             fuse, earth, spk, V1, V2, V3, V4, V5; T1 is on the top, 370 mm from its left and \
+             140 mm from its top\n"
         )
     );
     let steel = said[1].as_ref().unwrap();

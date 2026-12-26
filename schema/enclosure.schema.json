@@ -78,7 +78,9 @@
         "1590A",
         "1590B",
         "125B",
-        "1590BB"
+        "1590BB",
+        "1590XX",
+        "1590DD"
        ]
       }
      }
@@ -242,7 +244,8 @@
       "mount",
       "vent",
       "hole",
-      "cutout"
+      "cutout",
+      "transformer"
      ]
     },
     "panel": {

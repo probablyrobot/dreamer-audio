@@ -16,7 +16,7 @@
     },
     "enclosure": {
       "description": "The enclosure the board is made for, by its template's name: its controls come through that box's face.",
-      "enum": ["1590A", "1590B", "125B", "1590BB"]
+      "enum": ["1590A", "1590B", "125B", "1590BB", "1590XX", "1590DD"]
     },
     "keepouts": {
       "description": "Areas nothing is to be placed in: under a heatsink, about a tube, where a transformer stands.",

@@ -104,15 +104,16 @@ fn the_overdrive_in_its_die_cast_box_is_as_worked_out_by_hand() {
         &enclosure,
     );
     let inside = got.enclosure.as_ref().unwrap();
-    // A 125B is 66 by 121 by 39.5 mm: two of each pair of faces.
-    let area = 2.0 * (0.066 * 0.121 + 0.066 * 0.0395 + 0.121 * 0.0395);
-    assert!(near(area, 0.030_745, 1e-6));
+    // A 125B is 65.5 by 121.2 by 39.8 mm (the maker's drawing): two of
+    // each pair of faces.
+    let area = 2.0 * (0.0655 * 0.1212 + 0.0655 * 0.0398 + 0.1212 * 0.0398);
+    assert!(near(area, 0.030_738_52, 1e-8));
     // Powder coated: the record's emissivity with paint on it, 0.9.
     let outside = (FILM_OUTSIDE + radiated(0.9)) * area;
     let surface = 25.0 + 2.0 / outside;
-    // The air gives the walls 5 W/m²K, and the heat crosses 2 mm of an
+    // The air gives the walls 5 W/m²K, and the heat crosses 1.75 mm of an
     // aluminium that carries 100 W/mK.
-    let to_wall = 1.0 / (FILM_INSIDE * area) + 0.002 / (100.0 * area);
+    let to_wall = 1.0 / (FILM_INSIDE * area) + 0.00175 / (100.0 * area);
     let air = surface + 2.0 * to_wall;
     assert!(
         near(inside.surface, surface, 1e-6),
@@ -141,7 +142,7 @@ fn the_overdrive_in_its_die_cast_box_is_as_worked_out_by_hand() {
         "{text}"
     );
 
-    // Warming up: its walls are 163 g of aluminium at 900 J/kgK, and
+    // Warming up: its walls are 143 g of aluminium at 900 J/kgK, and
     // alone they would take 2.3 time constants of that on the film
     // outside to reach nine tenths. The air inside is too light to
     // matter.
@@ -157,7 +158,7 @@ fn the_overdrive_in_its_die_cast_box_is_as_worked_out_by_hand() {
         near(warm_after, minutes, 0.06 * minutes),
         "{warm_after} for {minutes}"
     );
-    assert!(near(minutes, 16.9, 0.5), "{minutes}");
+    assert!(near(minutes, 14.6, 0.5), "{minutes}");
     let last = inside.warming.last().unwrap();
     assert!(
         last[0] > 2.0 * warm_after && near(last[1], surface, 0.1),
@@ -186,9 +187,9 @@ fn changing_aluminium_for_plastic_raises_the_temperature_inside() {
         in_box(json!([{ "op": "material", "id": "PLASTIC-PRINTED", "finish": "painted" }]));
     let (metal, plastic) = (metal.enclosure.unwrap(), plastic.enclosure.unwrap());
     // Both radiate alike with paint on: the difference is the wall,
-    // 2 mm of a plastic that carries 0.2 W/mK in place of 100.
-    let area = 0.030_745;
-    let more = 2.0 * (0.002 / (0.2 * area) - 0.002 / (100.0 * area));
+    // 1.75 mm of a plastic that carries 0.2 W/mK in place of 100.
+    let area = 0.030_738_52;
+    let more = 2.0 * (0.00175 / (0.2 * area) - 0.00175 / (100.0 * area));
     assert!(plastic.air > metal.air);
     assert!(
         near(plastic.air - metal.air, more, 1e-3),
@@ -227,14 +228,14 @@ fn changing_aluminium_for_plastic_raises_the_temperature_inside() {
     let (on_metal, surface) = of("AL-DIECAST");
     let (on_plastic, _) = of("PLASTIC-PRINTED");
     // By hand, on the aluminium: the washer's 0.5 K/W, its own
-    // 0.625 K/W, and out through 2 mm of wall from a patch of 10 mm
+    // 0.625 K/W, and out through 1.75 mm of wall from a patch of 10 mm
     // radius to as far as the box's area reaches, ln(ro/ri) / (2 pi k t).
     let reach = (area / std::f64::consts::PI).sqrt();
-    let spread = (reach / 0.01).ln() / (2.0 * std::f64::consts::PI * 100.0 * 0.002);
+    let spread = (reach / 0.01).ln() / (2.0 * std::f64::consts::PI * 100.0 * 0.00175);
     let expected = surface + 5.0 * (0.625 + 0.5 + spread);
     assert!(near(on_metal, expected, 1e-6), "{on_metal} for {expected}");
-    // 39.8 °C on the surface, and 5 W through 1.125 + 1.824 K/W.
-    assert!(near(on_metal, 54.6, 0.1), "{on_metal}");
+    // 39.8 °C on the surface, and 5 W through 1.125 + 2.085 K/W.
+    assert!(near(on_metal, 55.9, 0.1), "{on_metal}");
     // On plastic the heat cannot spread: it is hundreds of kelvin, which
     // says only that it cannot be done.
     assert!(on_plastic > on_metal + 500.0, "{on_plastic}");
@@ -365,9 +366,9 @@ fn vents_and_a_heatsink_outside_cool_the_air_inside() {
     assert!(near(vented.vents(), open, 1e-12));
     // By hand: the air now has a second way out, half the vents carrying
     // 100 W/m²K, beside the way through the walls.
-    let area = 0.030_745;
+    let area = 0.030_738_52;
     let through = 1.0 / (FILM_INSIDE * area)
-        + 0.002 / (100.0 * area)
+        + 0.00175 / (100.0 * area)
         + 1.0 / ((FILM_OUTSIDE + radiated(0.9)) * area);
     let by_vent = 1.0 / (FILM_VENT * open / 2.0);
     let expected = 25.0 + 2.0 * (through * by_vent) / (through + by_vent);
@@ -660,7 +661,7 @@ fn what_is_not_known_is_said_and_not_guessed() {
     // No radiation is counted: the film alone.
     assert!(near(
         inside.surface,
-        25.0 + 2.0 / (FILM_OUTSIDE * 0.030_745),
+        25.0 + 2.0 / (FILM_OUTSIDE * 0.030_738_52),
         1e-3
     ));
     assert_eq!(inside.warm_after, None);

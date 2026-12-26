@@ -1074,7 +1074,8 @@ fn a_board_is_drawn_in_keyed_pieces_with_what_there_is_to_say_of_each() {
         ]
     );
     assert!(
-        with.about["edge"][2][1].starts_with("125B: 66 by 121 by 39.5 mm, a board of 60 by 62 mm")
+        with.about["edge"][2][1]
+            .starts_with("125B: 65.5 by 121.2 by 39.8 mm, a board of 58 by 62 mm")
     );
 
     // Seen from the back everything is mirrored, the back's copper lies
@@ -1277,7 +1278,7 @@ fn place_all_gives_the_overdrive_a_board_in_a_125b_with_nothing_in_anothers_way(
     assert_eq!(
         changes,
         [
-            "the board is for the 125B: 60 by 62 mm, its controls on the back, 3 across",
+            "the board is for the 125B: 58 by 62 mm, its controls on the back, 3 across",
             "the controls and lamps are on the back, where they come through the 125B's face: \
              RV1, RV2, RV3",
             "4 pads are for wires at the edges: inputs at the left, outputs at the right, \
@@ -1315,7 +1316,7 @@ fn place_all_gives_the_overdrive_a_board_in_a_125b_with_nothing_in_anothers_way(
     // The controls are on the back, their shafts at the template's holes.
     let template = enclosure_named("125B").unwrap();
     assert_eq!(board.enclosure.as_deref(), Some("125B"));
-    assert_eq!(board.extent(), Some([0, 0, 60_000, 62_000]));
+    assert_eq!(board.extent(), Some([0, 0, 58_000, 62_000]));
     let holes = template.controls(3);
     for (name, hole) in ["RV1", "RV2", "RV3"].iter().zip(&holes) {
         let placed = board
@@ -1339,7 +1340,7 @@ fn place_all_gives_the_overdrive_a_board_in_a_125b_with_nothing_in_anothers_way(
             .and_then(|placed| placed.at)
             .unwrap()
     };
-    assert!(at("in")[0] < 4_000 && at("out")[0] > 56_000);
+    assert!(at("in")[0] < 4_000 && at("out")[0] > 54_000);
     assert!(at("9V")[1] > 58_000 && at("gnd")[1] > 58_000);
     // The signal goes one way: the input stage's parts are left of the
     // output stage's.
@@ -1594,7 +1595,7 @@ fn things_are_placed_turned_moved_and_locked_one_at_a_time() {
     let (boxed, changes) = change(&bare, json!([{ "op": "enclosure", "name": "1590b" }])).unwrap();
     assert_eq!(
         changes,
-        ["the board is for the 1590B: 54 by 50 mm, its controls on the back, 2 across"]
+        ["the board is for the 1590B: 53 by 50 mm, its controls on the back, 2 across"]
     );
     assert_eq!(boxed.enclosure.as_deref(), Some("1590B"));
     let (unboxed, changes) = change(&boxed, json!([{ "op": "enclosure" }])).unwrap();
@@ -1680,7 +1681,7 @@ fn route_all_routes_the_booster_and_the_overdrive_and_they_pass_the_check() {
         .unwrap();
     assert_eq!(
         changes,
-        ["62 of 62 connections are routed, in 67 tracks and 5 vias"]
+        ["62 of 62 connections are routed, in 65 tracks and 3 vias"]
     );
     assert_eq!(routed.problems(), Vec::new());
     assert_eq!(routed.airwires(&overdrive, &catalogue), Vec::new());
