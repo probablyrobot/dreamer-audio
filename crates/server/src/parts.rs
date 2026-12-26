@@ -184,6 +184,41 @@ pub fn add(database: &mut Database, mut part: Part, today: &str) -> Result<Part,
     Ok(part)
 }
 
+/// Gives the catalogue what the seed of this build has and it has not:
+/// the records it lacks and, for a record it has, the parameters it
+/// lacks. Nothing that is there is changed. Only when somebody asks:
+/// never when a database is opened.
+pub fn take_seed(database: &mut Database) -> Result<Vec<daudio_core::parts::Gain>, PartError> {
+    let gain = daudio_core::parts::seed_gain(&all(database)?);
+    // The whole records first, so that one that names another as its
+    // alternate finds it there.
+    for one in &gain {
+        if let Some(part) = &one.record {
+            let mut alone = part.clone();
+            alone.alternates.clear();
+            database.put_part(&alone).map_err(|error| io(&error))?;
+        }
+    }
+    for one in &gain {
+        match &one.record {
+            Some(part) => {
+                let parts = all(database)?;
+                let mut part = part.clone();
+                part.alternates
+                    .retain(|other| parts.iter().any(|have| key(&have.id) == key(other)));
+                database.put_part(&part).map_err(|error| io(&error))?;
+            }
+            None => {
+                let parts = all(database)?;
+                let mut part = find(&parts, &one.id)?.clone();
+                part.params.extend(one.params.clone());
+                database.put_part(&part).map_err(|error| io(&error))?;
+            }
+        }
+    }
+    Ok(gain)
+}
+
 /// Changes a part, and says whether anything was different.
 pub fn edit(database: &mut Database, id: &str, change: &Change) -> Result<(Part, bool), PartError> {
     let parts = all(database)?;

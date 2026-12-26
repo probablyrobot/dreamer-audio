@@ -172,6 +172,7 @@ impl Enclosure {
             return Vec::new();
         };
         let openings = self.openings();
+        let labels = self.labels(true);
         let mut sheets = Vec::new();
         for panel in shape.panels() {
             let Some(size) = shape.panel(panel) else {
@@ -215,7 +216,6 @@ impl Enclosure {
                 n(y + size[1] / 2),
                 n(x + size[0])
             );
-            let mut named: Vec<&str> = Vec::new();
             for opening in &on {
                 let at = [x + opening.at[0], y + opening.at[1]];
                 outline(&mut svg, opening, at, INK);
@@ -233,22 +233,15 @@ impl Enclosure {
                     n(at[1] - reach),
                     n(at[1] + reach)
                 );
-                // A vent's holes are named once.
-                if named.contains(&opening.what.as_str()) {
-                    continue;
-                }
-                named.push(&opening.what);
-                let size = match opening.cut {
-                    Some([w, h]) => format!("{} x {}", n(w), n(h)),
-                    None => n(opening.drill),
-                };
+            }
+            // Each thing's name with its hole's size, where it is clear.
+            for label in labels.iter().filter(|label| label.panel == *panel) {
                 let _ = write!(
                     svg,
-                    "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-size=\"2.4\">{} {}</text>",
-                    n(at[0]),
-                    n(at[1] + reach + 2_600),
-                    esc(&opening.what),
-                    size
+                    "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-size=\"2.4\">{}</text>",
+                    n(x + label.at[0]),
+                    n(y + label.at[1]),
+                    esc(&label.text)
                 );
             }
             for legend in &words {

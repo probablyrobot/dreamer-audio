@@ -1074,6 +1074,21 @@ fn catalogue_tools() -> Value {
             },
         },
         {
+            "name": "parts_seed",
+            "description": "Say what the seed of parts of this build has that the catalogue \
+                has not: records added to the seed since the catalogue was made (materials, \
+                heatsinks), and parameters its records lack (thermal figures). With `add`, \
+                give them to it, which needs the backend; no value that is there is changed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "add": { "type": "boolean", "description":
+                        "Give them to the catalogue; without it, only say." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "parts_add",
             "description": format!("Add a part to the catalogue. Needs the backend. {}",
                 parts::about()),
@@ -2221,6 +2236,11 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             "parts_show" => {
                 let id = arguments["id"].as_str().ok_or("`id` is missing")?;
                 parts::shown(projects, id)?.text()
+            }
+            "parts_seed" => {
+                parts::seeded(projects, arguments["add"].as_bool().unwrap_or(false))
+                    .await?
+                    .1
             }
             "parts_add" => {
                 let part: daudio_core::parts::Part = serde_json::from_value(arguments.clone())

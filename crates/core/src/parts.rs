@@ -915,6 +915,65 @@ struct Seed {
     parts: Vec<Part>,
 }
 
+/// What the seed has that a catalogue has not, for one part.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gain {
+    pub id: String,
+    /// The whole record, where the catalogue has no part of this id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Part>,
+    /// The parameters the seed states and the catalogue's record lacks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, String>,
+}
+
+impl Gain {
+    /// In a line.
+    pub fn said(&self) -> String {
+        match &self.record {
+            Some(part) => format!("{}: a new record, {}", self.id, part.kind),
+            None => format!(
+                "{}: {}",
+                self.id,
+                self.params
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+}
+
+/// What the seed of this build has that `have` has not: the records of
+/// ids it lacks, and for a record it has, the parameters it lacks. A
+/// value that is there is never part of it, whatever the seed says: the
+/// catalogue is its owner's.
+pub fn seed_gain(have: &[Part]) -> Vec<Gain> {
+    seed()
+        .into_iter()
+        .filter_map(|part| {
+            let Some(had) = have.iter().find(|had| key(&had.id) == key(&part.id)) else {
+                return Some(Gain {
+                    id: part.id.clone(),
+                    record: Some(part),
+                    params: BTreeMap::new(),
+                });
+            };
+            let params: BTreeMap<String, String> = part
+                .params
+                .into_iter()
+                .filter(|(name, _)| !had.params.contains_key(name))
+                .collect();
+            (!params.is_empty()).then(|| Gain {
+                id: had.id.clone(),
+                record: None,
+                params,
+            })
+        })
+        .collect()
+}
+
 /// The parts that come with the app, by id: resistor and capacitor
 /// series, common small-signal transistors, JFETs, op-amps, diodes,
 /// tubes and potentiometers. Each says it is from the seed. A part that

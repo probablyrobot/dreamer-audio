@@ -58,6 +58,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/parts", get(parts_list))
         .route("/api/parts/search", post(parts_search))
         .route("/api/parts/add", post(parts_add))
+        .route("/api/parts/seed", post(parts_seed))
         .route("/api/parts/edit", post(parts_edit))
         .route("/api/parts/remove", post(parts_remove))
         .route("/api/refs", get(refs_linked))
@@ -1720,6 +1721,18 @@ async fn parts_add(
     };
     shared.emit(Event::PartsChanged);
     Ok(Json(json!({ "part": added })))
+}
+
+/// Gives the catalogue what the seed has gained since it was made.
+async fn parts_seed(State(shared): State<Arc<Shared>>) -> Result<Json<Value>, Response> {
+    let gained = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::parts::take_seed(&mut database).map_err(|error| part_error(&error))?
+    };
+    if !gained.is_empty() {
+        shared.emit(Event::PartsChanged);
+    }
+    Ok(Json(json!({ "gained": gained })))
 }
 
 #[derive(Deserialize)]
