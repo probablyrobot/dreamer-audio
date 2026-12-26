@@ -588,6 +588,25 @@ fn board_tools(project: &Value) -> Value {
             },
         },
         {
+            "name": "board_export",
+            "description": "Write what a maker needs of a project's board into a directory on \
+                this computer: Gerber for each layer of copper, the mask and the print of each \
+                side and the edge, the two drill files, where each part goes, the bill of \
+                materials with footprints, a KiCad board file, and, where the board is for an \
+                enclosure, its drilling template as a PDF at full size. Run board_faults first: \
+                the files are the board as it is, right or wrong.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "directory": { "type": "string", "description":
+                        "Where the files go, by its whole path; it is made if it is not there." },
+                },
+                "required": ["directory"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "board_rules",
             "description": "The rule sets a board can be held to, the default and the makers', \
                 with their figures and where those are from, and the optional rules. The \
@@ -1628,6 +1647,16 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             }
             "board_enclosures" => board::enclosures_text(),
             "board_rules" => board::rules_text(),
+            "board_export" => {
+                let project = project_of(arguments)?;
+                let directory = arguments["directory"].as_str().unwrap_or_default();
+                if directory.is_empty() {
+                    return Err("`directory` is where the files go; give its whole path".into());
+                }
+                let (project, wrote) =
+                    board::export(projects, project.as_ref(), Path::new(directory)).await?;
+                board::exported_text(&project, &wrote)
+            }
             "board_strips" => {
                 let project = project_of(arguments)?;
                 let (project, text) = board::strips_said(projects, project.as_ref()).await?;

@@ -131,6 +131,19 @@ pub fn pdf(picture: &Picture) -> Result<Vec<u8>, String> {
     .map_err(|error| format!("the picture cannot be written as PDF: {error}"))
 }
 
+/// A sheet drawn in millimetres as a one-page PDF at full size: a
+/// millimetre of the drawing is a millimetre of the page. The drawing's
+/// units are a 96th of an inch and a page's a 72nd.
+pub fn pdf_full_size(sheet: &Picture) -> Result<Vec<u8>, String> {
+    let tree = tree(&sheet.svg)?;
+    svg2pdf::to_pdf(
+        &tree,
+        svg2pdf::ConversionOptions::default(),
+        svg2pdf::PageOptions { dpi: 96.0 },
+    )
+    .map_err(|error| format!("the sheet cannot be written as PDF: {error}"))
+}
+
 /// The commit a project's circuit is at: its short name, and a note if
 /// the file has changed since. `None` where nothing is committed.
 pub fn revision(git: &Git, store: &Store, project: &ProjectPath) -> Option<String> {

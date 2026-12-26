@@ -1015,3 +1015,125 @@ fn a_stripboard_is_laid_out_and_built_from_by_commands_and_tools() {
     let said = home.board(&["strips", "wide"]).unwrap_err();
     assert!(said.contains("`wide` is not a size in holes"), "{said}");
 }
+
+#[test]
+fn what_a_maker_needs_is_written_by_a_command_and_a_tool() {
+    let home = Home::new();
+    home.board(&["new"]).unwrap();
+    home.board(&["enclosure", "1590B"]).unwrap();
+    home.board(&["place-all"]).unwrap();
+    home.board(&["route-all"]).unwrap();
+    let out = home.project().join("../made-for-a-test");
+    let said = home.board(&["export", out.to_str().unwrap()]).unwrap();
+    assert!(said.contains("booster: wrote 13 files"), "{said}");
+    assert!(
+        said.contains("hold it to its rules with `daudio board faults`"),
+        "{said}"
+    );
+    let mut names: Vec<String> = fs::read_dir(&out)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "booster-B_Cu.gbr",
+            "booster-B_Mask.gbr",
+            "booster-B_Silk.gbr",
+            "booster-Edge_Cuts.gbr",
+            "booster-F_Cu.gbr",
+            "booster-F_Mask.gbr",
+            "booster-F_Silk.gbr",
+            "booster-NPTH.drl",
+            "booster-PTH.drl",
+            "booster-bom.csv",
+            "booster-drilling.pdf",
+            "booster-place.csv",
+            "booster.kicad_pcb",
+        ]
+    );
+    let read = |name: &str| fs::read_to_string(out.join(name)).unwrap();
+    assert!(
+        read("booster-F_Cu.gbr").starts_with("%TF.GenerationSoftware,dreamer-audio,daudio*%\n")
+    );
+    assert!(read("booster-F_Cu.gbr").ends_with("M02*\n"));
+    assert!(read("booster-PTH.drl").starts_with("M48\n"));
+    assert!(read("booster.kicad_pcb").starts_with("(kicad_pcb (version 20211014)"));
+    // The bill says each part's footprint.
+    let bill = read("booster-bom.csv");
+    let rows: Vec<&str> = bill.split("\r\n").collect();
+    assert_eq!(
+        rows[0],
+        "Quantity,References,Kind,Value,Part,Description,Footprint,Fitted"
+    );
+    let q1 = rows.iter().find(|row| row.contains(",Q1,")).unwrap();
+    assert!(q1.contains(",TO-92,yes"), "{q1}");
+    // The template is a page of A4: 210 by 297 mm in points, so that a
+    // millimetre on it is a millimetre.
+    let template = fs::read(out.join("booster-drilling.pdf")).unwrap();
+    assert!(template.starts_with(b"%PDF-"));
+    // Kept where asked, to be looked at and measured by hand.
+    if let Some(shots) = std::env::var_os("DAUDIO_PAGE_SHOTS") {
+        fs::create_dir_all(&shots).unwrap();
+        fs::write(
+            PathBuf::from(&shots).join("booster-drilling.pdf"),
+            &template,
+        )
+        .unwrap();
+    }
+    let text = String::from_utf8_lossy(&template);
+    let at = text.find("/MediaBox").expect("a page with no size");
+    let numbers: Vec<f64> = text[at..]
+        .split(['[', ']'])
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .map(|number| number.parse().unwrap())
+        .collect();
+    assert!(
+        (numbers[2] - 210.0 / 25.4 * 72.0).abs() < 0.1,
+        "{numbers:?}"
+    );
+    assert!(
+        (numbers[3] - 297.0 / 25.4 * 72.0).abs() < 0.1,
+        "{numbers:?}"
+    );
+
+    // The same files again, byte for byte, and by the tool.
+    let before: Vec<Vec<u8>> = names
+        .iter()
+        .map(|name| fs::read(out.join(name)).unwrap())
+        .collect();
+    let other = home.project().join("../made-by-the-tool");
+    let answers = home.tools(&[(
+        "board_export",
+        json!({ "project": "booster", "directory": other.to_str().unwrap() }),
+    )]);
+    let answer = answers[0].as_ref().unwrap();
+    assert!(answer.contains("booster: wrote 13 files"), "{answer}");
+    for (name, bytes) in names.iter().zip(&before) {
+        if name.ends_with(".pdf") {
+            continue;
+        }
+        assert_eq!(&fs::read(other.join(name)).unwrap(), bytes, "{name}");
+    }
+    // Nothing was written into the project.
+    assert!(!home.project().join("booster-F_Cu.gbr").exists());
+
+    // Without a box there is no template, and a stripboard is not made
+    // from files.
+    home.board(&["enclosure", "none"]).unwrap();
+    let plain = home.project().join("../made-without-a-box");
+    let said = home.board(&["export", plain.to_str().unwrap()]).unwrap();
+    assert!(said.contains("wrote 12 files"), "{said}");
+    home.board(&["unroute", "--all"]).unwrap();
+    home.board(&["strip-all"]).unwrap();
+    let said = home
+        .board(&["export", plain.to_str().unwrap()])
+        .unwrap_err();
+    assert!(
+        said.contains("a stripboard is built by hand from its list"),
+        "{said}"
+    );
+}

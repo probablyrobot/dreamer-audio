@@ -1358,7 +1358,7 @@ impl Bom {
 /// A field of a CSV file. One that a spreadsheet would take for a
 /// formula is written as text: the list holds what was read from the
 /// web, and opening it must run nothing.
-fn csv_field(text: &str) -> String {
+pub(crate) fn csv_field(text: &str) -> String {
     let text: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -1475,6 +1475,46 @@ impl Bom {
             let fields: Vec<String> = row.iter().map(|field| csv_field(field)).collect();
             text.push_str(&fields.join(","));
             text.push_str("\r\n");
+        }
+        text
+    }
+
+    /// The list for whoever puts the board together: what to buy and
+    /// the footprint each thing has on the board. A line whose devices
+    /// have different footprints is a row for each.
+    pub fn csv_with_footprints(
+        &self,
+        footprints: &std::collections::BTreeMap<String, String>,
+    ) -> String {
+        let mut text =
+            String::from("Quantity,References,Kind,Value,Part,Description,Footprint,Fitted\r\n");
+        for line in &self.lines {
+            let mut by_footprint: Vec<(String, Vec<&str>)> = Vec::new();
+            for reference in &line.refs {
+                let footprint = footprints.get(reference).cloned().unwrap_or_default();
+                match by_footprint
+                    .iter_mut()
+                    .find(|(known, _)| *known == footprint)
+                {
+                    Some((_, refs)) => refs.push(reference),
+                    None => by_footprint.push((footprint, vec![reference])),
+                }
+            }
+            for (footprint, refs) in by_footprint {
+                let row = [
+                    refs.len().to_string(),
+                    refs.join(" "),
+                    line.kind.clone(),
+                    line.value.clone(),
+                    line.part.clone(),
+                    line.description.clone(),
+                    footprint,
+                    if line.fit { "yes" } else { "no" }.to_owned(),
+                ];
+                let fields: Vec<String> = row.iter().map(|field| csv_field(field)).collect();
+                text.push_str(&fields.join(","));
+                text.push_str("\r\n");
+            }
         }
         text
     }
