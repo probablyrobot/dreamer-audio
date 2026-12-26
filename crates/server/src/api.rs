@@ -266,6 +266,26 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
     else {
         return Value::Null;
     };
+    let mut items = scene::overlay(circuit, &found.point, &found.warnings);
+    // The heat of its parts, from the same run, where the catalogue and
+    // what the project keeps about heat can be read.
+    let catalogue = {
+        let database = shared.database.lock().expect("database lock");
+        crate::parts::all(&database).ok()
+    };
+    let heat = catalogue.and_then(|catalogue| {
+        let kept = crate::heat::kept(&shared.store.directory(project)).ok()?;
+        Some(daudio_core::heat::derive(
+            circuit,
+            &catalogue,
+            &kept,
+            &found.point,
+            found.under.as_ref(),
+        ))
+    });
+    if let Some(heat) = &heat {
+        items.extend(scene::heat(circuit, heat));
+    }
     json!({
         "name": found.name,
         "with": found.with,
@@ -274,7 +294,8 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
         "nets": found.point.nets,
         "components": found.point.components,
         "warnings": found.warnings,
-        "items": scene::overlay(circuit, &found.point, &found.warnings),
+        "heat": heat,
+        "items": items,
     })
 }
 
@@ -634,7 +655,8 @@ async fn sim_run(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
     if let (Some(point), Some(stamp)) = (report.at_rest(), stamp.clone()) {
-        let found = crate::sim::AtRest {
+        use crate::sim::AtRest;
+        let found = AtRest {
             name: report.name.clone(),
             with: analysis
                 .controls
@@ -645,12 +667,26 @@ async fn sim_run(
             stamp,
             point,
             warnings: report.warnings.clone(),
+            under: None,
         };
-        shared
+        let mut at_rest = shared.at_rest.lock().expect("results lock");
+        // What was found under signal stays while the circuit is the
+        // one it was found on.
+        let under = at_rest
+            .get(&project)
+            .filter(|had| had.stamp == found.stamp)
+            .and_then(|had| had.under.clone());
+        at_rest.insert(project.clone(), AtRest { under, ..found });
+    }
+    if let (Some(under), Some(stamp)) = (crate::heat::under(&report), stamp.as_ref())
+        && let Some(found) = shared
             .at_rest
             .lock()
             .expect("results lock")
-            .insert(project.clone(), found);
+            .get_mut(&project)
+            .filter(|found| &found.stamp == stamp)
+    {
+        found.under = Some(under);
     }
     {
         let mut reports = shared.reports.lock().expect("reports lock");

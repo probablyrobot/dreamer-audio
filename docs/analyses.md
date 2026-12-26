@@ -14,6 +14,7 @@ For one number (a gain, a corner, where it clips) without reading a report, and 
 | `dc` | `output` as the direct voltage of `source`, an input or a supply port, is swept. | `source` the first input; `start` and `stop` −1 V and 1 V for an input, 0 and its voltage for a supply; `points` 101 |
 | `transfer` | `output` against the input over one cycle of a sine: the slope where the input crosses nothing, and how far the output follows it in a straight line. It finds where a stage clips behind capacitors, which a `dc` sweep cannot. | `signal` a sine of 1 kHz and 1 V |
 | `noise` | The noise at `output` over a band, the same referred to the input, and its density. | `start` 20 Hz, `stop` 20 kHz, `points` 20 in a decade |
+| `dissipation` | What each part dissipates on average with a sine at the input, at each of `levels` shares of its amplitude: a table with the most of each part, the share it was at, and a column for each share. An output stage is warmest well under full power; this finds where. It is what [heat](heat.md) reads. There is no usual one: only the project can say what level is full power. | `signal` a sine of 1 kHz and 100 mV, `levels` 1, 0.8, 0.64, 0.5 and 0.35, `time` twenty cycles |
 | `render` | Sound through the circuit, written as sound: what `output` gives with a clip, or the signal generator, as the source's voltage, as a WAV at `rate`, beside the clip as it went in at the same rate. Levels of both, and an envelope (the largest of each hundredth of a second). See [Rendering sound](#rendering-sound). | `signal` must be a clip or a generator; `time` the clip's length, or the generator's (2 s at least); `rate` 48 kHz; `oversample` 4; `output_full_scale` the clip's |
 
 Every kind also takes:
@@ -188,6 +189,7 @@ An analysis says only what differs from its kind's usual settings. One of each k
 - **Output impedance** comes from a second run with the input silent and one ampere pushed into the output. The load is on in that run, and is taken out of the result by arithmetic, from the same numbers the netlist writes for it.
 - **Transient results are resampled** to even steps of `1/rate` by a cubic through the four nearest points; the simulator is held to steps no longer than that.
 - **Distortion** is measured over whole cycles in the second half of the run, so that what the start stirred up has settled. Lengthen `time` if the circuit settles slowly.
+- **Dissipation under signal** is a run for each level, with a part's power at each moment found as at rest (above), resampled to even steps, and its mean taken over the whole cycles of the second half of the run. What goes into a capacitor or an inductor comes out again, and is counted as nothing.
 - **A transfer curve** is the sixth cycle of the sine, a thousand points. If the output leads or lags the input the curve is a loop, and the answer says so instead of reading a slope from it.
 - **Noise** includes the source's own resistance, as it does on the bench.
 

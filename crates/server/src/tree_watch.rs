@@ -48,10 +48,14 @@ pub(crate) fn start(shared: Arc<Shared>) -> io::Result<Watcher> {
                 paths.extend(more);
             }
             shared.tree_changed_outside();
-            // The projects whose circuit file was among them.
+            // The projects whose circuit file was among them, or what
+            // they keep about heat, which is laid over the same drawing.
             let mut circuits: Vec<ProjectPath> = paths
                 .iter()
-                .filter(|path| path.file_name().is_some_and(|name| name == CIRCUIT_FILE))
+                .filter(|path| {
+                    path.file_name()
+                        .is_some_and(|name| name == CIRCUIT_FILE || name == daudio_core::heat::FILE)
+                })
                 .filter_map(|path| path.parent()?.strip_prefix(&directory).ok())
                 .filter_map(|inside| ProjectPath::parse(inside.to_str()?).ok())
                 .collect();

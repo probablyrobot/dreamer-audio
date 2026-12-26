@@ -15,7 +15,9 @@
     "value_min": "1",
     "value_max": "10M",
     "package": "axial",
-    "voltage": "250"
+    "voltage": "250",
+    "temp_max": "155",
+    "derate_above": "70"
    },
    "model": "",
    "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
@@ -51,7 +53,9 @@
     "value_min": "1",
     "value_max": "10M",
     "package": "axial",
-    "voltage": "350"
+    "voltage": "350",
+    "temp_max": "155",
+    "derate_above": "70"
    },
    "model": "",
    "notes": "A class of part, not one maker's number: check the ratings of the one you buy.",
@@ -376,7 +380,10 @@
     "gain_min": "100",
     "gain_max": "300",
     "package": "TO-92",
-    "pinout": "EBC"
+    "pinout": "EBC",
+    "tj_max": "150",
+    "rth_ja": "200",
+    "rth_jc": "83.3"
    },
    "model": "QN_GP",
    "notes": "",
@@ -396,7 +403,10 @@
     "gain_min": "100",
     "gain_max": "300",
     "package": "TO-92",
-    "pinout": "EBC"
+    "pinout": "EBC",
+    "tj_max": "150",
+    "rth_ja": "200",
+    "rth_jc": "83.3"
    },
    "model": "QP_GP",
    "notes": "",
@@ -1039,6 +1049,188 @@
    },
    "model": "RECT_GZ34",
    "notes": "Full-wave rectifier: 5AR4.",
+   "alternates": []
+  },
+  {
+   "id": "MJE15032",
+   "manufacturer": "onsemi",
+   "number": "MJE15032",
+   "kind": "npn",
+   "params": {
+    "voltage": "250",
+    "current": "8",
+    "power": "50",
+    "tj_max": "150",
+    "rth_jc": "2.5",
+    "rth_ja": "62.5",
+    "package": "TO-220",
+    "pinout": "BCE"
+   },
+   "model": "QN_DRIVER",
+   "notes": "Driver for a power amplifier. The power is with its case held at 25 °C: on no heatsink it may dissipate 2 W.",
+   "alternates": []
+  },
+  {
+   "id": "MJE15033",
+   "manufacturer": "onsemi",
+   "number": "MJE15033",
+   "kind": "pnp",
+   "params": {
+    "voltage": "250",
+    "current": "8",
+    "power": "50",
+    "tj_max": "150",
+    "rth_jc": "2.5",
+    "rth_ja": "62.5",
+    "package": "TO-220",
+    "pinout": "BCE"
+   },
+   "model": "QP_DRIVER",
+   "notes": "Driver for a power amplifier. The power is with its case held at 25 °C: on no heatsink it may dissipate 2 W.",
+   "alternates": []
+  },
+  {
+   "id": "MJL3281A",
+   "manufacturer": "onsemi",
+   "number": "MJL3281A",
+   "kind": "npn",
+   "params": {
+    "voltage": "260",
+    "current": "15",
+    "power": "200",
+    "tj_max": "150",
+    "rth_jc": "0.625",
+    "package": "TO-264",
+    "pinout": "BCE"
+   },
+   "model": "QN_POWER",
+   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature.",
+   "alternates": []
+  },
+  {
+   "id": "MJL1302A",
+   "manufacturer": "onsemi",
+   "number": "MJL1302A",
+   "kind": "pnp",
+   "params": {
+    "voltage": "260",
+    "current": "15",
+    "power": "200",
+    "tj_max": "150",
+    "rth_jc": "0.625",
+    "package": "TO-264",
+    "pinout": "BCE"
+   },
+   "model": "QP_POWER",
+   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature.",
+   "alternates": []
+  },
+  {
+   "id": "HS-20",
+   "manufacturer": "any",
+   "number": "heatsink, 20 K/W",
+   "kind": "heatsink",
+   "params": {
+    "rth_sa": "20"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
+   "alternates": []
+  },
+  {
+   "id": "HS-10",
+   "manufacturer": "any",
+   "number": "heatsink, 10 K/W",
+   "kind": "heatsink",
+   "params": {
+    "rth_sa": "10"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
+   "alternates": []
+  },
+  {
+   "id": "HS-5",
+   "manufacturer": "any",
+   "number": "heatsink, 5 K/W",
+   "kind": "heatsink",
+   "params": {
+    "rth_sa": "5"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
+   "alternates": []
+  },
+  {
+   "id": "HS-2.5",
+   "manufacturer": "any",
+   "number": "heatsink, 2.5 K/W",
+   "kind": "heatsink",
+   "params": {
+    "rth_sa": "2.5"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
+   "alternates": []
+  },
+  {
+   "id": "HS-1.5",
+   "manufacturer": "any",
+   "number": "heatsink, 1.5 K/W",
+   "kind": "heatsink",
+   "params": {
+    "rth_sa": "1.5"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
+   "alternates": []
+  },
+  {
+   "id": "HS-1",
+   "manufacturer": "any",
+   "number": "heatsink, 1 K/W",
+   "kind": "heatsink",
+   "params": {
+    "rth_sa": "1"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
+   "alternates": []
+  },
+  {
+   "id": "HS-0.6",
+   "manufacturer": "any",
+   "number": "heatsink, 0.6 K/W",
+   "kind": "heatsink",
+   "params": {
+    "rth_sa": "0.6"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
+   "alternates": []
+  },
+  {
+   "id": "HS-0.4",
+   "manufacturer": "any",
+   "number": "heatsink, 0.4 K/W",
+   "kind": "heatsink",
+   "params": {
+    "rth_sa": "0.4"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
+   "alternates": []
+  },
+  {
+   "id": "HS-0.25",
+   "manufacturer": "any",
+   "number": "heatsink, 0.25 K/W",
+   "kind": "heatsink",
+   "params": {
+    "rth_sa": "0.25"
+   },
+   "model": "",
+   "notes": "A class of part, not one maker's number: any heatsink of this thermal resistance or less, in still air with its fins upright.",
    "alternates": []
   }
  ]

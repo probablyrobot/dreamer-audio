@@ -29,6 +29,7 @@ const PHRASES = {
   dc: "DC sweep",
   transfer: "transfer curve",
   noise: "noise",
+  dissipation: "dissipation under signal",
 };
 
 // The table each view draws.

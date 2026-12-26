@@ -9,7 +9,7 @@ A part is not a model (`docs/models.md`). A model says how a device behaves in a
 | Field | What it is |
 | --- | --- |
 | `id` | What it is called here: the part number where that is enough. Letters, digits, `_`, `-`, `.` and `+`, at most 64. Ids that differ only by case are the same id. |
-| `kind` | The kind of component, as a circuit writes it: `resistor`, `capacitor_polarized`, `npn`, `opamp` (`daudio circuit kinds`). |
+| `kind` | The kind of component, as a circuit writes it: `resistor`, `capacitor_polarized`, `npn`, `opamp` (`daudio circuit kinds`). Or `heatsink`, which no circuit has: one is chosen for devices, in what a project keeps about [heat](heat.md). |
 | `manufacturer` | Who makes it; `any` for a class. |
 | `number` | The maker's number, as one orders it. |
 | `params` | What matters for its kind, by name; see below. |
@@ -44,6 +44,10 @@ A value is text, written as on a schematic: `400`, `625m`, `10M`, `1%`. These na
 | `supply_max` | volts | the most voltage between an op-amp's supply pins |
 | `gbw` | hertz | the gain-bandwidth product |
 | `slew` | number | the slew rate, in volts a microsecond |
+| `tj_max` | number | the hottest its junction may be, in degrees Celsius |
+| `rth_jc`, `rth_ja` | number | the thermal resistance from its junction to its case, and to the air with no heatsink, in kelvin a watt |
+| `rth_sa` | number | a heatsink's thermal resistance to still air, in kelvin a watt |
+| `temp_max`, `derate_above` | number | the air's temperature at which it may dissipate nothing, and the one above which it may dissipate less than its `power`, falling in a line between them, in degrees Celsius |
 | `mu` | number | a triode's amplification factor |
 
 A part may have others (`colour`, `lead_spacing`); they are words, or numbers if they read as plain ones. A parameter's name is small letters, digits and `_`. Where there is a `_min` and its `_max`, the first is not above the second.

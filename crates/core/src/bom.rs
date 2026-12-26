@@ -32,6 +32,9 @@ pub const VOLTAGE_MARGIN: f64 = 1.25;
 /// rest: ratings are for 25 °C in free air.
 pub const POWER_MARGIN: f64 = 2.0;
 
+/// The least dissipation that a part with no power rating on record is
+/// remarked on for, in watts.
+pub const UNRATED: f64 = 0.001;
 /// The power ratings resistors are sold in, in watts.
 const POWERS: [f64; 10] = [0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 25.0, 50.0, 100.0];
 /// The working voltages capacitors are sold in.
@@ -522,14 +525,17 @@ pub struct Need {
     pub wanted_text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating_text: Option<String>,
+    /// How many times what is seen the rating is, read out: `2.5 times`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_text: Option<String>,
 }
 
 /// Something to look at in a line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
     /// `not_chosen`, `unknown_part`, `wrong_kind`, `not_made`,
-    /// `parts_differ`, `under_rated`, `little_margin`, `reversed`,
-    /// `other_model` or `no_price`.
+    /// `parts_differ`, `under_rated`, `little_margin`, `no_rating`,
+    /// `reversed`, `other_model` or `no_price`.
     pub kind: String,
     /// A sentence.
     pub message: String,
@@ -740,6 +746,7 @@ fn needs_of(device: &mut Device<'_>, point: &OperatingPoint, ground: Option<&str
             seen_text: eng(seen, unit),
             wanted_text: eng(seen * margin, unit),
             rating_text: None,
+            margin_text: None,
         })
         .collect();
 }
@@ -1080,9 +1087,31 @@ pub fn derive(
                     let param = rating_param(&need.what);
                     need.rating = part.number(param);
                     let Some(rating) = need.rating else {
+                        // What a part dissipates is said to be unchecked
+                        // where its record gives nothing to check it by.
+                        if need.what == "power" && need.seen >= UNRATED {
+                            marks.push(mark(
+                                "no_rating",
+                                format!(
+                                    "{}'s record states no `power` it may dissipate: {} \
+                                     dissipates {} at rest, and that could not be checked",
+                                    part.id,
+                                    need.at,
+                                    eng(need.seen, &need.unit)
+                                ),
+                            ));
+                        }
                         continue;
                     };
                     need.rating_text = Some(eng(rating, &need.unit));
+                    if need.seen > 0.0 {
+                        let times = rating / need.seen;
+                        need.margin_text = Some(if times >= 100.0 {
+                            "over 100 times".to_owned()
+                        } else {
+                            format!("{} times", plain((times * 10.0).floor() / 10.0))
+                        });
+                    }
                     let written = &part.params[param];
                     let unit = need.unit.as_str();
                     if rating < need.seen * (1.0 - 1e-9) {
@@ -1247,7 +1276,13 @@ impl Line {
             .map(|need| {
                 let seen = format!("{} at {}", eng(need.seen, &need.unit), need.at);
                 match need.rating {
-                    Some(rating) => format!("{seen}, rated {}", eng(rating, &need.unit)),
+                    Some(rating) => format!(
+                        "{seen}, rated {}{}",
+                        eng(rating, &need.unit),
+                        need.margin_text
+                            .as_ref()
+                            .map_or_else(String::new, |times| format!(" ({times})"))
+                    ),
                     None => seen,
                 }
             })
@@ -1715,7 +1750,8 @@ mod tests {
              at rest: 5.00 V at C2\n    \
              in the catalogue: C-FILM-100V, C-FILM-400V, C-FILM-63V, C-PP-630V\n\
              1 x Q1: 2N5088 (onsemi)\n    \
-             at rest: 2.00 mW at Q1, rated 625 mW; 5.00 V at Q1, rated 30.0 V\n\
+             at rest: 2.00 mW at Q1, rated 625 mW (over 100 times); 5.00 V at Q1, rated 30.0 V \
+             (6 times)\n\
              1 x SW1: any SPST switch\n\
              7 lines, 8 to buy; 6 with no part chosen\n\
              7 lines have no price\n"
@@ -1820,6 +1856,39 @@ mod tests {
             line(&bom, "R2").marks[0].message,
             "R-MF-0.25W-1 is rated 0.25 W, and R2 sees 800 mW at rest"
         );
+        // With the rating comes how many times over it is: 0.25 W for
+        // the 1.6 mW the run at rest shows is 156 times, said as far as
+        // a hundred.
+        let bom = derive(&circuit, &catalogue, &Kept::default(), Some(&point));
+        assert_eq!(
+            line(&bom, "R2").needs[0].margin_text.as_deref(),
+            Some("over 100 times")
+        );
+        let mut warm = point.clone();
+        warm.components.get_mut("R2").unwrap().power = Some(0.1);
+        let bom = derive(&circuit, &catalogue, &Kept::default(), Some(&warm));
+        assert_eq!(
+            line(&bom, "R2").needs[0].margin_text.as_deref(),
+            Some("2.5 times")
+        );
+
+        // A part whose record states no power is not held to one, and
+        // that is said of what it dissipates, not passed over.
+        let mut bare = catalogue.clone();
+        bare.push(Part {
+            id: "R-BARE".to_owned(),
+            kind: "resistor".to_owned(),
+            ..Part::default()
+        });
+        let circuit = with_part(circuit, "R2", "R-BARE");
+        let bom = derive(&circuit, &bare, &Kept::default(), Some(&hot));
+        assert_eq!(kinds_of(line(&bom, "R2")), ["no_rating", "no_price"]);
+        assert_eq!(
+            line(&bom, "R2").marks[0].message,
+            "R-BARE's record states no `power` it may dissipate: R2 dissipates 800 mW at rest, \
+             and that could not be checked"
+        );
+        assert_eq!(line(&bom, "R2").needs[0].margin_text, None);
     }
 
     #[test]
@@ -2266,12 +2335,12 @@ mod tests {
         assert_eq!(
             rows[6],
             "1,C2,capacitor,100n,C-TEST-4V,C-TEST-4V,yes,\"5.00 V at C2, rated 4.00 \
-             V\",\"under rated, no price\",,,,,,,https://www.example.com/c.pdf"
+             V (0.8 times)\",\"under rated, no price\",,,,,,,https://www.example.com/c.pdf"
         );
         assert_eq!(
             rows[7],
-            "1,Q1,npn,,2N5088,2N5088 (onsemi),yes,\"2.00 mW at Q1, rated 625 mW; 5.00 V at Q1, \
-             rated 30.0 V\",,,0.35,EUR,0.35,a shop's page,2027-01-02,"
+            "1,Q1,npn,,2N5088,2N5088 (onsemi),yes,\"2.00 mW at Q1, rated 625 mW (over 100 times); \
+             5.00 V at Q1, rated 30.0 V (6 times)\",,,0.35,EUR,0.35,a shop's page,2027-01-02,"
         );
         assert_eq!(
             rows[9],
@@ -2293,7 +2362,7 @@ mod tests {
         );
         assert_eq!(
             lines[7],
-            "| 1 | C2 | C-TEST-4V | 5.00 V at C2, rated 4.00 V | C-TEST-4V is rated 4 V, and C2 \
+            "| 1 | C2 | C-TEST-4V | 5.00 V at C2, rated 4.00 V (0.8 times) | C-TEST-4V is rated 4 V, and C2 \
              sees 5.00 V at rest |  |"
         );
         assert_eq!(

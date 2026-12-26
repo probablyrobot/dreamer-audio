@@ -65,10 +65,13 @@ pub enum Kind {
     Noise,
     /// A clip of sound through the circuit, written as sound.
     Render,
+    /// What each part dissipates on average with a sine at the input, at
+    /// each of a few levels: an output stage is warmest under full power.
+    Dissipation,
 }
 
 impl Kind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Op,
         Self::Ac,
         Self::Tran,
@@ -76,6 +79,7 @@ impl Kind {
         Self::Transfer,
         Self::Noise,
         Self::Render,
+        Self::Dissipation,
     ];
 
     pub fn name(self) -> &'static str {
@@ -87,6 +91,7 @@ impl Kind {
             Self::Transfer => "transfer",
             Self::Noise => "noise",
             Self::Render => "render",
+            Self::Dissipation => "dissipation",
         }
     }
 
@@ -100,6 +105,7 @@ impl Kind {
             Self::Transfer => "transfer curve",
             Self::Noise => "noise",
             Self::Render => "rendered audio",
+            Self::Dissipation => "dissipation under signal",
         }
     }
 
@@ -127,6 +133,9 @@ impl Kind {
                 "input", "output", "signal", "time", "rate", "driver", "load", "volume",
             ],
             Self::Transfer => &["input", "output", "signal", "driver", "load", "volume"],
+            Self::Dissipation => &[
+                "input", "signal", "levels", "time", "rate", "driver", "load", "volume",
+            ],
             Self::Render => &[
                 "input",
                 "output",
@@ -301,6 +310,10 @@ pub struct Analysis {
     /// stands for; the clip's own full scale if not said.
     #[serde(default, skip_serializing_if = "none")]
     pub output_full_scale: Option<Amount>,
+    /// The shares of the signal's amplitude a `dissipation` is found at;
+    /// 1, 0.8, 0.64, 0.5 and 0.35 if not said.
+    #[serde(default, skip_serializing_if = "none")]
+    pub levels: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "none")]
     pub reltol: Option<f64>,
     /// How long a run may take before it is stopped; a minute if not said.
@@ -350,6 +363,7 @@ impl Analysis {
             oversample: None,
             cabinet: None,
             output_full_scale: None,
+            levels: None,
             reltol: None,
             limit: None,
             controls: BTreeMap::new(),
@@ -392,6 +406,7 @@ impl Analysis {
             ("oversample", self.oversample.is_some()),
             ("cabinet", self.cabinet.is_some()),
             ("output_full_scale", self.output_full_scale.is_some()),
+            ("levels", self.levels.is_some()),
         ];
         for (field, is_set) in set.into_iter().chain(more) {
             if is_set && !applies.contains(&field) {
@@ -539,6 +554,24 @@ impl Analysis {
         if self.kind == Kind::Transfer && !matches!(self.signal, None | Some(Signal::Sine { .. })) {
             found.push("a transfer curve is traced with a sine: give `signal` as one".to_owned());
         }
+        if self.kind == Kind::Dissipation
+            && !matches!(self.signal, None | Some(Signal::Sine { .. }))
+        {
+            found.push("dissipation is found under a sine: give `signal` as one".to_owned());
+        }
+        if self.levels.as_ref().is_some_and(|levels| {
+            levels.is_empty()
+                || levels.len() > 12
+                || levels
+                    .iter()
+                    .any(|level| !(level.is_finite() && *level > 0.0 && *level <= 1.0))
+        }) {
+            found.push(
+                "`levels` are shares of the signal's amplitude, each above 0 and at most 1, and \
+                 at most 12 of them"
+                    .to_owned(),
+            );
+        }
         if self.points == Some(0) {
             found.push("`points` must be at least 1".to_owned());
         }
@@ -668,11 +701,12 @@ impl Analyses {
 
     /// One of every kind with its usual settings, named after the kind.
     /// They are there without being written down. A render has none: it
-    /// plays a clip, and only the project can say which.
+    /// plays a clip, and only the project can say which. Nor has a
+    /// dissipation: only the project can say what level is full power.
     pub fn usual() -> Vec<Analysis> {
         Kind::ALL
             .iter()
-            .filter(|kind| **kind != Kind::Render)
+            .filter(|kind| !matches!(kind, Kind::Render | Kind::Dissipation))
             .map(|kind| Analysis::new(kind.name(), *kind))
             .collect()
     }
@@ -872,5 +906,28 @@ mod tests {
             square.problems(),
             ["a transfer curve is traced with a sine: give `signal` as one"]
         );
+        // A dissipation is found under a sine, at shares of its level;
+        // and there is no usual one.
+        let heat: Analysis = serde_json::from_str(
+            r#"{"name": "h", "kind": "dissipation", "output": "out", "levels": [0.5, 1.5],
+                "signal": {"kind": "step", "from": 0, "to": 1}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            heat.problems(),
+            [
+                "`output` means nothing to a dissipation analysis (dissipation under signal)",
+                "dissipation is found under a sine: give `signal` as one",
+                "`levels` are shares of the signal's amplitude, each above 0 and at most 1, and \
+                 at most 12 of them",
+            ]
+        );
+        let levels: Analysis =
+            serde_json::from_str(r#"{"name": "t", "kind": "tran", "levels": [1]}"#).unwrap();
+        assert_eq!(
+            levels.problems(),
+            ["`levels` means nothing to a tran analysis (transient)"]
+        );
+        assert!(Analyses::default().get("dissipation").is_none());
     }
 }

@@ -27,7 +27,9 @@ pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` an
     `signal` at the input for `time`, sampled at `rate`), `dc` (the direct voltage of `source`, \
     an input or supply port, swept from `start` to `stop` in `points`), `transfer` (the output \
     against the input over one cycle of a sine `signal`: where a stage clips), `noise` (at the \
-    output and referred to the input, from `start` to `stop`), `render` (a clip `signal` \
+    output and referred to the input, from `start` to `stop`), `dissipation` (what each part dissipates on average with a sine \
+    `signal` at the input, at each of `levels` shares of its amplitude, 1, 0.8, 0.64, 0.5 and \
+    0.35 if not said: where an output stage is warmest; there is no usual one), `render` (a clip `signal` \
     through the circuit, written as sound: simulated at `oversample` times `rate` (4 times \
     48 kHz), for `time` or the clip's length; `output_full_scale` is the voltage a full-scale \
     sample of what is written stands for, the clip's own if not said; `cabinet`, a WAV in the \

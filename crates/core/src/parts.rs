@@ -90,7 +90,7 @@ const fn param(name: &'static str, measure: Measure, what: &'static str) -> Para
 }
 
 /// The parameters with a meaning. A part may have others; they are words.
-pub const PARAMS: [Param; 22] = [
+pub const PARAMS: [Param; 28] = [
     param(
         "voltage",
         Measure::Of(Unit::Volt),
@@ -191,7 +191,42 @@ pub const PARAMS: [Param; 22] = [
         Measure::Number,
         "the slew rate, in volts a microsecond",
     ),
+    param(
+        "tj_max",
+        Measure::Number,
+        "the hottest its junction may be, in degrees Celsius",
+    ),
+    param(
+        "rth_jc",
+        Measure::Number,
+        "the thermal resistance from its junction to its case, in kelvin a watt",
+    ),
+    param(
+        "rth_ja",
+        Measure::Number,
+        "the thermal resistance from its junction to the air with no heatsink, in kelvin a watt",
+    ),
+    param(
+        "rth_sa",
+        Measure::Number,
+        "a heatsink's thermal resistance to still air, in kelvin a watt",
+    ),
+    param(
+        "temp_max",
+        Measure::Number,
+        "the hottest the air about it may be, where it may dissipate nothing, in degrees Celsius",
+    ),
+    param(
+        "derate_above",
+        Measure::Number,
+        "the air's temperature above which it may dissipate less than its `power`, falling in a \
+         line to nothing at `temp_max`, in degrees Celsius",
+    ),
 ];
+
+/// Kinds of part that the catalogue has and no circuit does: they are
+/// not components, and are chosen for something a circuit has.
+pub const CATALOGUE_ONLY: [&str; 1] = ["heatsink"];
 
 /// Further ones: `mu` is here and not above only to keep tubes together.
 const MORE: [Param; 1] = [param(
@@ -299,7 +334,7 @@ impl Part {
     pub fn problems(&self) -> Vec<String> {
         let mut found = Vec::new();
         found.extend(id_problem(&self.id));
-        if kind_named(&self.kind).is_none() {
+        if kind_named(&self.kind).is_none() && !CATALOGUE_ONLY.contains(&self.kind.as_str()) {
             found.push(match closest_kind(&self.kind) {
                 Some(close) => format!(
                     "`{}` is not a kind of component; did you mean `{close}`?",
@@ -700,6 +735,7 @@ impl Query {
         let mut found = Vec::new();
         if let Some(kind) = &self.kind
             && kind_named(kind).is_none()
+            && !CATALOGUE_ONLY.contains(&kind.as_str())
         {
             found.push(match closest_kind(kind) {
                 Some(close) => {
