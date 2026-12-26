@@ -362,6 +362,12 @@ pub fn add_to_library(
     let all = parts::all(database)?;
     let part = parts::find(&all, part)?.clone();
     let mut reference = record(new, today)?;
+    if daudio_core::reference::is_local(&reference.address) {
+        return Err(refused(
+            "a part's reference is an address on the web, for every project: a file with no \
+             address is one project's",
+        ));
+    }
     reference.part.clone_from(&part.id);
     let mut notes = Vec::new();
     let mut text = String::new();

@@ -146,14 +146,28 @@ fn one_line(what: &str, text: &str) -> Option<String> {
         .then(|| format!("{what} is at most {LONGEST_TEXT} characters"))
 }
 
+/// Whether this names a file that came from this computer and has no
+/// address on the web: `file:overdrive.cir`. It is never a link.
+pub fn is_local(address: &str) -> bool {
+    address.strip_prefix("file:").is_some_and(|name| {
+        !name.is_empty()
+            && name.len() <= 100
+            && !name.starts_with('.')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    })
+}
+
 impl Reference {
     /// Everything about the record that cannot be kept, in words.
     pub fn problems(&self) -> Vec<String> {
         let mut found = Vec::new();
-        if !is_address(&self.address) {
+        if !is_address(&self.address) && !is_local(&self.address) {
             found.push(
                 "a reference's address begins http:// or https:// and has no spaces: it is \
-                 where the thing was fetched from"
+                 where the thing was fetched from; a file that came from this computer and \
+                 has no address is file:NAME"
                     .to_owned(),
             );
         } else if self.id != id_of(&self.address) {
@@ -334,6 +348,33 @@ impl References {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_with_no_address_is_named_plainly_and_is_never_a_link() {
+        for address in ["file:overdrive.cir", "file:TS-808_v2.asc"] {
+            assert!(is_local(address), "{address}");
+            assert!(!is_address(address), "{address}");
+            let reference = Reference {
+                id: id_of(address),
+                address: address.to_owned(),
+                title: "A netlist".to_owned(),
+                fetched: "2026-12-26".to_owned(),
+                ..Reference::default()
+            };
+            assert_eq!(reference.problems(), Vec::<String>::new());
+        }
+        for address in [
+            "file:",
+            "file:../circuit.json",
+            "file:/etc/passwd",
+            "file:.hidden",
+            "file:a b.cir",
+            "file://host/x.cir",
+            "overdrive.cir",
+        ] {
+            assert!(!is_local(address), "{address}");
+        }
+    }
 
     fn datasheet() -> Reference {
         let address = "https://www.ti.com/lit/ds/symlink/tl072.pdf";

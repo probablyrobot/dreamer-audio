@@ -328,7 +328,8 @@ fn what_cannot_be_recorded_is_refused_and_nothing_is_written() {
         (
             with(|new| "file:///etc/passwd".clone_into(&mut new.address)),
             "a reference's address begins http:// or https:// and has no spaces: it is where \
-             the thing was fetched from"
+             the thing was fetched from; a file that came from this computer and has no \
+             address is file:NAME"
                 .to_owned(),
         ),
         (

@@ -6,7 +6,7 @@ A reference says where something came from: a part's ratings, a model, a circuit
 | --- | --- |
 | `id` | Ten hexadecimal digits made from the address: the same address is the same reference. |
 | `what` | `datasheet`, `model`, `schematic` or `article`. |
-| `address` | Where it was fetched from: `http://` or `https://`. |
+| `address` | Where it was fetched from: `http://` or `https://`. A file that came from this computer and has no address is `file:NAME`, which is never a link and only ever a project's: a netlist that was brought in ([import](import.md)). |
 | `title` | What the page or the file calls itself. |
 | `fetched` | The day it was fetched. |
 | `hash` | SHA-256 of what was fetched, as `shasum -a 256` prints it. Empty if no file was given. |

@@ -1,0 +1,40 @@
+A small amplifier, to try the reader
+* Ours: written for this repository, to hold one of each thing the
+* reader takes and a few it does not.
+.param gain=0.25 rload = 10k
+.include "models/vendor.lib"
+.model DX D(IS=2.5n N=1.8
++ RS=0.6)
+.model QX NPN(BF=300 IS=1e-14)
+.subckt divider top mid bottom ratio=0.5
+R1 top mid {10k*(1-ratio)}
+R2 mid bottom {10k*ratio}
+.ends divider
+.subckt squarer a b
+B1 b 0 V=V(a)*V(a)
+.ends
+VCC vcc 0 DC 12
+VEE 0 vee 12
+VSIG src 0 DC 0 AC 1 SIN(0 0.1 1k)
+RS src in 1k ; the source's own
+C1 in b 100n
+XD1 vcc b 0 divider ratio=0.2
+Q1 c b e 0 QX
+RC vcc c 4.7k
+RE e vee 1Meg
+RG e gx {gain*100k}
+CG gx 0 10uF
+D1 c clip DX
+D2 0 clip 1N4148
+XS c sq squarer
+E1 buf 0 c 0 1
+Q2 vcc c out BC999
+R9 out 0 {rload}
+L1 out tap 10m
+L2 tap2 0 10m
+K1 L1 L2 0.5
+I1 vcc e 1m
+.tran 1u 10m
+.op
+.end
+R99 never 0 1

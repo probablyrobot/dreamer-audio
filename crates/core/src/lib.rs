@@ -8,6 +8,7 @@ pub mod enclosure;
 mod event;
 pub mod generator;
 pub mod heat;
+pub mod import;
 pub mod layout;
 pub mod measure;
 pub mod models;

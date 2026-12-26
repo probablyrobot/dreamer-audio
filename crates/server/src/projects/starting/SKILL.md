@@ -116,6 +116,17 @@ When the user wants to build it, give the circuit a box with `enclosure_edit`: a
 - A supply over 60 V makes it a build fed from the mains. The check only reminds of the inlet, the fuse and the earth; it certifies nothing. Say that plainly, and never tell the user a mains build is safe.
 - `enclosure_export` writes the templates, the legends and the flat pattern where the user says. The flat pattern's bends rest on an assumed radius and K factor, printed with it: the shop's own figures go before them.
 
+## A circuit that exists as a netlist
+
+When the circuit the user wants is already a SPICE netlist, do not type it in: fetch the file, make a project, and `import_spice` it, with `source` the address it came from. Try it with `"dry_run": true` first and read the answer.
+
+- `left out` is what it could not take, by name and line. A subcircuit or a transistor whose model nothing identifies needs its kind said: `"kinds": {"TL072": "opamp", "2N5457": "jfet_n"}`. A behavioural or controlled source has no part here: say so to the user, and build what it stood for with `circuit_edit` if the circuit needs it.
+- `to find` is the models that are named and are nowhere. Find each, bring it in with `models_import`, or set the component's `model` to one the library has that is like it, and say which you did.
+- If it does not find the input or the output, say the nodes with `input` and `output`.
+- What it took its own way is under `taken`: a potentiometer made of two resistors, a transformer made of coupled inductors, the nets it took as rails. Read it; where a transformer's figures differ from the file's, it says both.
+- The stages are named after their devices (`About Q1`). Rename them for what they do (`rename_stage`), then look at each with `circuit_picture` and tidy as you would a circuit you built. The output's load is a placeholder of 1 GΩ: set what the circuit really drives.
+- It is somebody else's design: say so in the circuit's description, and that it came from a netlist.
+
 ## Where things came from
 
 Write this down as you go, in the project's `notes.md`, under a heading `Sources`:

@@ -27,11 +27,11 @@ const LOG_BASE: f64 = 81.0;
 /// A transformer whose value gives only its impedances: its primary
 /// inductance puts the low corner here, its windings lose this share of
 /// each impedance, and this much of the flux is shared.
-const TRANSFORMER_CORNER: f64 = 16.9;
-const PRIMARY_LOSS: f64 = 0.0265;
-const SECONDARY_LOSS: f64 = 0.05;
-const COUPLING: f64 = 0.9995;
-const HALVES_COUPLING: f64 = 0.9997;
+pub(crate) const TRANSFORMER_CORNER: f64 = 16.9;
+pub(crate) const PRIMARY_LOSS: f64 = 0.0265;
+pub(crate) const SECONDARY_LOSS: f64 = 0.05;
+pub(crate) const COUPLING: f64 = 0.9995;
+pub(crate) const HALVES_COUPLING: f64 = 0.9997;
 
 /// What a name in the netlist stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
