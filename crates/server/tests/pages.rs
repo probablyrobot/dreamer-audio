@@ -3500,6 +3500,9 @@ async fn the_canvas_shows_the_board_with_what_was_picked_on_the_schematic() {
         "document.querySelector(\"[data-key='component:U1a']\").classList.contains('selected')",
     )
     .await;
+    // Pinned, and not only pointed at, which marks it too.
+    page.wait_for("window.daudioCanvas.pinned()?.ref === 'U1a'")
+        .await;
     let pinned = event_where(
         &mut socket,
         |event| matches!(event, Event::Highlight { from, .. } if from == "circuit"),
@@ -3632,6 +3635,10 @@ async fn the_canvas_shows_the_board_with_what_was_picked_on_the_schematic() {
 
     // A thing picked on the board is told to the other panes.
     page.click("[data-key='part:Q1'] .hit").await;
+    // A click that went elsewhere is said here, with what the page
+    // shows, and not as an event that never came.
+    page.wait_for("window.daudioCanvas.pinned()?.ref === 'Q1'")
+        .await;
     let pinned = event_where(
         &mut socket,
         |event| matches!(event, Event::Highlight { devices, .. } if devices == &["Q1".to_owned()]),
