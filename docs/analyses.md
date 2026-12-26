@@ -8,11 +8,11 @@ What a designer asks of a circuit, as `daudio sim run NAME` and the tool `sim_ru
 | --- | --- | --- |
 | `op` | The operating point: the voltage of every net, the current each supply gives, the current through and the dissipation of every part. Warnings for what at rest is likely a mistake: a transistor saturated (under 0.2 V from collector to emitter with its base driven) or cut off (under 1 µA), an op-amp whose output is at a rail (its inputs more than 20 mV apart). | |
 | `ac` | Gain and phase from `reference` to `output` over frequency, the band within 3 dB of the largest gain, and the impedance the circuit shows its source and its load. | `start` 10 Hz, `stop` 100 kHz, `points` 20 in a decade, `reference` the input port's net |
-| `tran` | What `output` does over time with `signal` at the input. For a sine: the gain and the distortion, harmonic by harmonic. For two tones: what they make together. For a step: where it goes and how fast. For a burst: how long the circuit takes to come back. For a clip: levels. | `signal` a sine of 1 kHz and 100 mV, `time` 20 ms (three times a burst; the length of a clip), `rate` 96 kHz |
+| `tran` | What `output` does over time with `signal` at the input. For a sine: the gain and the distortion, harmonic by harmonic. For two tones: what they make together. For the signal generator: the measure that goes with its waveform. For a step: where it goes and how fast. For a burst: how long the circuit takes to come back. For a clip: levels. | `signal` a sine of 1 kHz and 100 mV, `time` 20 ms (three times a burst; the length of a clip), `rate` 96 kHz |
 | `dc` | `output` as the direct voltage of `source`, an input or a supply port, is swept. | `source` the first input; `start` and `stop` −1 V and 1 V for an input, 0 and its voltage for a supply; `points` 101 |
 | `transfer` | `output` against the input over one cycle of a sine: the slope where the input crosses nothing, and how far the output follows it in a straight line. It finds where a stage clips behind capacitors, which a `dc` sweep cannot. | `signal` a sine of 1 kHz and 1 V |
 | `noise` | The noise at `output` over a band, the same referred to the input, and its density. | `start` 20 Hz, `stop` 20 kHz, `points` 20 in a decade |
-| `render` | A clip of sound through the circuit, written as sound: what `output` gives with the clip as the source's voltage, as a WAV at `rate`, beside the clip as it went in at the same rate. Levels of both, and an envelope (the largest of each hundredth of a second). See [Rendering sound](#rendering-sound). | `signal` must be a clip; `time` the clip's length; `rate` 48 kHz; `oversample` 4; `output_full_scale` the clip's |
+| `render` | Sound through the circuit, written as sound: what `output` gives with a clip, or the signal generator, as the source's voltage, as a WAV at `rate`, beside the clip as it went in at the same rate. Levels of both, and an envelope (the largest of each hundredth of a second). See [Rendering sound](#rendering-sound). | `signal` must be a clip or a generator; `time` the clip's length, or the generator's (2 s at least); `rate` 48 kHz; `oversample` 4; `output_full_scale` the clip's |
 
 Every kind also takes:
 
@@ -42,6 +42,64 @@ A part over its rated voltage or power is not warned of yet: a part has no ratin
 | `step` | `from`, `to`; `at` (a tenth of the run), `rise` (1 µs) |
 | `burst` | `frequency`, `amplitude`, `cycles`; then silence |
 | `clip` | `file`, a WAV in the project's `audio/` (uncompressed; channels are mixed to one); `full_scale`, the voltage a full-scale sample stands for (1 V). At most 5 seconds in a `tran`; a `render` takes the whole clip. |
+
+| `generator` | The signal generator: a `wave` and its settings. See [The signal generator](#the-signal-generator). |
+
+## The signal generator
+
+One description of a signal, used the same way wherever a signal is wanted: as what the source does in a `tran`, as what a `render` plays, and as a clip made of it (`daudio audio make`). The same settings make the same samples every time: noise and a plucked string take a `seed`.
+
+```json
+{"name": "imd", "kind": "tran", "signal": {"kind": "generator", "wave": "smpte", "level": "-10dBV"}}
+```
+
+| `wave` | What it is | Its settings |
+| --- | --- | --- |
+| `sine` | A sine. | `frequency` (1 kHz) or `note`, `phase` |
+| `square` | High for `duty` of each cycle (a half). | `frequency` or `note`, `duty`, `phase` |
+| `triangle`, `sawtooth` | A triangle; a sawtooth, rising. | `frequency` or `note`, `phase` |
+| `pulse` | High for `width` seconds of each cycle. | `frequency` or `note`, `width`, `phase` |
+| `white`, `pink` | Noise: as much in every hertz, or in every octave. | `seed` |
+| `multitone` | Sines together. | `tones`, each a `frequency` and a `level` in decibels against the others; or a usual `set`, `octaves` (31.5 Hz to 16 kHz) or `thirds` (25 Hz to 20 kHz) |
+| `smpte` | 60 Hz and 7 kHz, four to one. | |
+| `ccif` | 19 kHz and 20 kHz, equal. | |
+| `sweep` | A sine rising from `start` (20 Hz) to `stop` (20 kHz) over the run: an equal time in each octave, or with `linear` in each hertz. | `start`, `stop`, `linear` |
+| `burst` | `cycles` (10) of a sine, then silence; it comes in and goes out over `edge` cycles (none). | `frequency` or `note`, `cycles`, `edge`, `phase` |
+| `impulse` | One sample of the level, at `at` (1 ms). | `at` |
+| `step` | From nothing to the level at `at` (1 ms), over `rise`. | `at`, `rise` |
+| `pluck` | A plucked string at a note (`E2` if none is given), heard by a pickup at `position` along it, from 0 at the bridge to 0.5 in the middle (0.15), falling to a thousandth in `decay` (2 s). | `frequency` or `note`, `position`, `decay`, `seed` |
+| `strum` | The strings of a guitar `chord` (`E`, `Em`, `A`, `Am`, `D`, `Dm`, `G`, `C`) plucked `apart` (30 ms) one after another. | `chord`, `apart`, `position`, `decay`, `seed` |
+
+Every one also takes `level`, `offset` (a steady voltage added to all of it), `fade_in`, `fade_out` and `full_scale`. A setting the waveform has not is a mistake, and is said to be one.
+
+- **Level.** `100mV` and `0.1` are a peak; `1Vrms`, `-10dBV` and `+4dBu` a root mean square (0 dBV is 1 V, 0 dBu 0.7746 V); `-6dBFS` a peak against `full_scale`, 1 V if not said. 100 mV peak if no level is given. A root mean square is turned into a peak by the waveform's own shape, so `-10dBV` reads 316 mV on a meter whatever the wave; a burst, an impulse, a step and a string have no steady level, and take a peak. Noise's level is its root mean square either way. Several tones are sized so that the most they can add up to is the peak: `smpte` at 100 mV is 80 mV of 60 Hz and 20 mV of 7 kHz. A string's peak is its largest sample.
+- **A note** stands for a frequency: a letter, `#` or `b` if it has one, and its octave. `A4` is 440 Hz, `E2` a guitar's lowest string.
+- **Nothing folds back.** A square, a triangle, a sawtooth and a pulse are made of their harmonics up to half the rate they are sampled at, and no further. Such a square overshoots its edges by a tenth: that is the waveform, not an error of level. It also holds a little less power than a square with all its harmonics (0.4 % less by a meter for 1 kHz at 96 kHz).
+- **How it reaches the simulator.** A plain sine is written as SPICE's own. Anything else is given as samples at the run's `rate`, the source moving in a straight line from one to the next and the simulator stopping at each. A signal that reaches higher than a quarter of the `rate` is refused, with the rate it needs: under four points to a cycle it is no longer the waveform. Near that limit the straight lines themselves take a little off the top (1.3 dB at 20 kHz at 96 kHz); what is reported is against the input as the simulator saw it, so a response is not bent by it.
+- **The source behind it** is the input's own: a `driver` of kind `pickup`, with its resistance, inductance and cable, makes the generator stand in for a guitar; a `line` gives it an output resistance. The generator's signal is the source's own voltage, before that.
+- **How long.** `time`, or what the waveform needs: 20 ms; 0.3 s for `smpte`; 0.5 s for noise and a multitone; 1 s for a sweep; 2 s for a string and 3 s for a strum. A `render` takes at least 2 s.
+
+What a `tran` measures goes with the waveform:
+
+| `wave` | What is reported |
+| --- | --- |
+| `sine` | The gain and the harmonics, as for a `sine` signal. |
+| `smpte` | The two tones as they came out, and the intermodulation as SMPTE measures it: what the low tone puts to either side of the high one, against the high one. The table `intermodulation` has every product up to the fourth order (`f2-f1`, `f2+2f1`, `2f2-f1`...), each in decibels against the high tone. |
+| `ccif` | The difference tone at 1 kHz against the two tones added, and the third-order products at 18 kHz and 21 kHz. The table is against the two tones added. |
+| `sweep` | The table `response` (gain and phase at each third of an octave) and the table `distortion` (THD, its even and odd parts, and the second and third harmonic against frequency), from the one run. A linear sweep gives the response only. |
+| `white`, `pink` | The response, each frequency read over a third of an octave, from 50 Hz up. Rougher than a sweep's: noise is never the same from one band to the next. |
+| `multitone` | The gain at each tone, in the table `tones`. |
+| the others | How large the output is against the input, by root mean square and by peak. |
+
+**Distortion from a sweep.** Because a logarithmic sweep spends the same time in each octave, what the circuit makes at twice the sweep's frequency is the sweep itself come early by a fixed time, at three times by another: dividing what came out by the sweep gives an answer for each harmonic, ahead of the circuit's own, and each is cut out and read (Farina's method). The harmonics are read against the sweep as it was made and the fundamental that came out, not against the voltage at the input, so a pickup's resonance is not taken for distortion. Two limits come with it, and the report says where they fall: a harmonic is read only up to a third of an octave under `stop` (the fifth harmonic of 4 kHz is at 20 kHz), and nothing under ten cycles in the time the sweep takes to rise by a factor of e (69 Hz for a second from 20 Hz to 20 kHz; a longer `time` reaches lower). On the overdrive a test holds it to a sine held at 250 Hz, 1 kHz and 4 kHz: to 0.1 dB in gain and 0.3 dB in the third harmonic. A circuit still settling (a capacitor charging) or one whose distortion depends on what came before reads differently from a held sine; a held sine is the reference.
+
+`daudio sim generator` lists all of this and the presets, and with a signal says what it makes:
+
+```sh
+daudio sim generator '{"kind": "generator", "wave": "sine", "level": "-10dBV"}'
+# sine -10dBV: peaks at 447 mV, 316 mV rms, over its first 3.00 ms
+daudio audio make e-chord '{"kind": "generator", "wave": "strum", "chord": "E", "level": "300mV"}'
+```
 
 ## Rendering sound
 
@@ -116,10 +174,12 @@ The analysis pane draws what the selected project's runs found. The backend keep
 | View | From | What it shows |
 | --- | --- | --- |
 | Scope | a `tran` | The input, the output and the probes over time; every setting of a sweep. |
-| Response | an `ac` | Gain, and under it the phase as one line. The −3 dB points, and at the cursor the gain, the phase and the group delay. |
+| Response | an `ac`, or a `tran` with the generator's sweep or noise | Gain, and under it the phase as one line. The −3 dB points, and at the cursor the gain, the phase and the group delay. |
 | Spectrum | a `tran` | The output's spectrum through the window chosen, in dBV or dBu. For a sine, its harmonics are marked, with THD, THD+N, and the even and odd parts. |
-| Distortion | a `tran` sweeping `amplitude` or `frequency` | THD and its even and odd parts against what was swept. |
+| Distortion | a `tran` sweeping `amplitude` or `frequency`, or one with the generator's sweep | THD and its even and odd parts against what was swept. |
 | Spectrogram | a `tran` | The output's level over time and frequency. |
+
+Above the views is the **generator**: a preset, the waveform, its level with the unit, the waveform's own settings, and how long to run for. Under them a small display shows what the settings make, with its peak and its root mean square; both come from the backend (`POST /api/sim/signal`), which makes them as a run would. Settings that make nothing say why in place of the display's reading. **Run** puts the signal through the circuit as a `tran` named `generator`, which is then drawn like any run. The panel is as it was left when the pane comes back. To keep a setting with the project, `daudio sim set` it: the panel writes nothing into a project.
 
 A pane tall enough shows them under one another; a shorter one has a tab for each. A run of another kind than the last takes the pane to its own view. **against** lays an earlier run of the same kind under the newest, dashed: run, change the circuit, run again, and both are there. A view of a run made before the circuit last changed says it is stale.
 

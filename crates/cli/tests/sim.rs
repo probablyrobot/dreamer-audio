@@ -757,3 +757,88 @@ fn a_clip_is_added_rendered_and_a_run_can_be_stopped() {
         "{again}"
     );
 }
+
+/// The generator from the command line and as tools: what it can make,
+/// what one setting makes, a clip made from it, and its settings kept
+/// in the project's analysis.json to run by name.
+#[test]
+fn the_generator_is_listed_looked_at_kept_and_made_into_a_clip() {
+    let home = Home::with("overdrive");
+    let sim =
+        |arguments: &[&str]| home.run(&[&["sim", "--project", "overdrive"], arguments].concat());
+    let said = sim(&["generator"]).unwrap();
+    for wave in daudio_core::generator::WAVES {
+        assert!(said.contains(&format!("\n  {}: ", wave.name)), "{said}");
+    }
+    assert!(said.contains("Presets:\n  1 kHz at -10 dBV"), "{said}");
+    // -10 dBV is 316 mV rms, and a sine of that peaks at 447 mV.
+    let signal = r#"{"kind": "generator", "wave": "sine", "frequency": "1kHz", "level": "-10dBV"}"#;
+    assert_eq!(
+        sim(&["generator", signal]).unwrap(),
+        "sine 1kHz -10dBV: peaks at 447 mV, 316 mV rms, over its first 3.00 ms"
+    );
+    let refused = sim(&["generator", r#"{"kind": "generator", "wave": "wobble"}"#]).unwrap_err();
+    assert!(refused.contains("`signal.wave` is `wobble`"), "{refused}");
+    let refused = sim(&[
+        "generator",
+        r#"{"kind": "sine", "frequency": "1k", "amplitude": "1"}"#,
+    ])
+    .unwrap_err();
+    assert!(refused.contains("not of kind `generator`"), "{refused}");
+
+    // Kept as an analysis, it is written in the project and listed.
+    let kept = format!(
+        r#"{{"name": "imd", "kind": "tran", "signal": {}}}"#,
+        r#"{"kind": "generator", "wave": "smpte", "level": "100mV"}"#
+    );
+    sim(&["set", &kept]).unwrap();
+    let file = fs::read_to_string(home.project("overdrive").join("analysis.json")).unwrap();
+    assert!(file.contains(r#""wave": "smpte""#), "{file}");
+    let said = sim(&["list"]).unwrap();
+    assert!(said.contains("smpte 100mV"), "{said}");
+    let refused = sim(&[
+        "set",
+        r#"{"name": "bad", "kind": "tran", "signal": {"kind": "generator", "wave": "sine", "duty": 0.2}}"#,
+    ])
+    .unwrap_err();
+    assert!(
+        refused.contains("`signal.duty` is not a setting of a `sine`"),
+        "{refused}"
+    );
+
+    // A chord to listen to, kept as a clip.
+    let audio =
+        |arguments: &[&str]| home.run(&[&["audio", "--project", "overdrive"], arguments].concat());
+    let strum = r#"{"kind": "generator", "wave": "strum", "chord": "E", "level": "300mV"}"#;
+    assert_eq!(
+        audio(&["make", "e-chord", strum, "--time", "1s"]).unwrap(),
+        "overdrive: audio/e-chord.wav"
+    );
+    let said = audio(&["list"]).unwrap();
+    assert!(
+        said.contains("e-chord.wav: 1.00 s, 48000 Hz, 1 channel"),
+        "{said}"
+    );
+    let refused = audio(&["make", "e chord", strum]).unwrap_err();
+    assert!(refused.contains("cannot name a clip"), "{refused}");
+
+    // The tools do the same.
+    let said = home.tools(&[
+        ("sim_generator", json!({})),
+        (
+            "sim_generator",
+            json!({ "signal": { "kind": "generator", "wave": "pink", "level": "100mVrms" } }),
+        ),
+        (
+            "audio_make",
+            json!({ "project": "overdrive", "name": "hiss", "time": "500ms",
+                    "signal": { "kind": "generator", "wave": "pink", "level": "100mVrms" } }),
+        ),
+    ]);
+    let listed = said[0].as_ref().unwrap();
+    assert!(listed.contains("\n  strum: "), "{listed}");
+    let looked = said[1].as_ref().unwrap();
+    assert!(looked.starts_with("pink 100mVrms: peaks at "), "{looked}");
+    assert_eq!(both(&said[2]), Ok("overdrive: audio/hiss.wav\n"));
+    assert!(home.project("overdrive").join("audio/hiss.wav").is_file());
+}

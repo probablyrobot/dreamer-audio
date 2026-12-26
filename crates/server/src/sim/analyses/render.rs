@@ -95,12 +95,18 @@ impl Bench<'_> {
 
     pub(super) async fn render(&self, circuit: &Circuit) -> Result<Part, RunError> {
         let analysis = self.analysis;
-        let Some(Signal::Clip { file, full_scale }) = &analysis.signal else {
-            return Err(settings(
-                "a render plays a clip through the circuit: give `signal` as a clip".to_owned(),
-            ));
+        let full_scale = match &analysis.signal {
+            Some(Signal::Clip { full_scale, .. }) => full_scale.as_ref(),
+            Some(Signal::Generator(generated)) => generated.full_scale.as_ref(),
+            _ => {
+                return Err(settings(
+                    "a render plays a sound through the circuit: give `signal` as a clip or \
+                     as a generator"
+                        .to_owned(),
+                ));
+            }
         };
-        let scale = self.quantity("signal.full_scale", full_scale.as_ref(), Unit::Volt, 1.0)?;
+        let scale = self.quantity("signal.full_scale", full_scale, Unit::Volt, 1.0)?;
         let out_scale = self.quantity(
             "output_full_scale",
             analysis.output_full_scale.as_ref(),
@@ -118,45 +124,74 @@ impl Bench<'_> {
         }
         let times = f64::from(analysis.oversample.unwrap_or(4));
         let fast = rate * times;
-        let (clip, _) = self.sound(file, "clip")?;
-        // From its first sample to its last.
-        let frames = clip.channels.first().map_or(0, Vec::len);
-        let whole = frames.saturating_sub(1) as f64 / f64::from(clip.rate.max(1));
-        let length = match &analysis.time {
-            Some(time) => self.quantity("time", Some(time), Unit::Second, whole)?,
-            None => whole,
-        }
-        .min(whole);
-        if length * fast > MOST_POINTS {
-            return Err(settings(format!(
-                "{} of sound at {}, simulated at {}, is {:.1} million points, and a run gives \
-                 at most {:.0}: that is {} of it. Give a shorter `time`, or a lower \
-                 `oversample` or `rate`",
-                eng(length, "s"),
-                eng(rate, "Hz"),
-                eng(fast, "Hz"),
-                length * fast / 1e6,
-                MOST_POINTS / 1e6,
-                eng(MOST_POINTS / fast, "s"),
-            )));
-        }
-        let own = f64::from(clip.rate);
-        let taken = ((length * own).ceil() as usize + 1).min(frames);
-        let source: Vec<f64> = clip.mono()[..taken]
-            .iter()
-            .map(|sample| f64::from(*sample) * scale)
-            .collect();
-        if source.len() < 2 {
-            return Err(settings(format!(
-                "the clip `audio/{file}` has no sound in it"
-            )));
-        }
+        let asked = match &analysis.time {
+            Some(time) => Some(self.quantity("time", Some(time), Unit::Second, 0.0)?),
+            None => None,
+        };
+        let too_long = |length: f64| -> Result<(), RunError> {
+            if length * fast > MOST_POINTS {
+                return Err(settings(format!(
+                    "{} of sound at {}, simulated at {}, is {:.1} million points, and a run \
+                     gives at most {:.0}: that is {} of it. Give a shorter `time`, or a lower \
+                     `oversample` or `rate`",
+                    eng(length, "s"),
+                    eng(rate, "Hz"),
+                    eng(fast, "Hz"),
+                    length * fast / 1e6,
+                    MOST_POINTS / 1e6,
+                    eng(MOST_POINTS / fast, "s"),
+                )));
+            }
+            Ok(())
+        };
+        // The source's voltage, the rate it is given at, and how long.
+        let (source, own, length, played): (Vec<f64>, f64, f64, String) = match &analysis.signal {
+            Some(Signal::Generator(generated)) => {
+                let made = crate::generator::generator(generated).map_err(RunError::Settings)?;
+                // Long enough to hear, if the settings do not say.
+                let length = asked.unwrap_or_else(|| generated.seconds().max(2.0));
+                too_long(length)?;
+                // Made at the simulation's own rate: nothing is between
+                // the generator and the circuit.
+                let volts =
+                    crate::generator::volts(&made, fast, length).map_err(RunError::Settings)?;
+                (volts, fast, length, generated.said())
+            }
+            Some(Signal::Clip { file, .. }) => {
+                let (clip, _) = self.sound(file, "clip")?;
+                // From its first sample to its last.
+                let frames = clip.channels.first().map_or(0, Vec::len);
+                let whole = frames.saturating_sub(1) as f64 / f64::from(clip.rate.max(1));
+                let length = asked.unwrap_or(whole).min(whole);
+                too_long(length)?;
+                let own = f64::from(clip.rate);
+                let taken = ((length * own).ceil() as usize + 1).min(frames);
+                let source: Vec<f64> = clip.mono()[..taken]
+                    .iter()
+                    .map(|sample| f64::from(*sample) * scale)
+                    .collect();
+                if source.len() < 2 {
+                    return Err(settings(format!(
+                        "the clip `audio/{file}` has no sound in it"
+                    )));
+                }
+                (source, own, length, format!("`{file}`"))
+            }
+            _ => return Err(settings("a render needs its `signal`".to_owned())),
+        };
 
         // The source's voltage at the rate of the simulation, point by
         // point: between two of them the source moves in a straight line.
         let points = (length * fast + 1e-6).floor() as usize + 1;
         let driven = Driven::Samples {
-            volts: Arc::new(exactly(resample::to_rate(&source, own, fast), points)),
+            volts: Arc::new(exactly(
+                if own == fast {
+                    source.clone()
+                } else {
+                    resample::to_rate(&source, own, fast)
+                },
+                points,
+            )),
             rate: fast,
         };
         let waves = self.waves(circuit, &driven, length, fast).await?;
@@ -234,7 +269,7 @@ impl Bench<'_> {
             eng(scale, "V")
         ));
         part.summary.push(format!(
-            "{} of `{file}` at {}, simulated at {}",
+            "{} of {played} at {}, simulated at {}",
             eng(length, "s"),
             eng(rate, "Hz"),
             eng(fast, "Hz")
@@ -249,7 +284,7 @@ impl Bench<'_> {
                 .push(format!("without the cabinet: {}", written("out")));
         }
         part.summary
-            .push(format!("the clip as it went in: {}", written("in")));
+            .push(format!("the sound as it went in: {}", written("in")));
         if peak > out_scale {
             part.note(format!(
                 "the output passes full scale by {}: the file holds it, being floating point, \
@@ -259,10 +294,20 @@ impl Bench<'_> {
                 eng(peak, "V")
             ));
         }
-        if peak_of(&source) >= scale * 0.999 {
+        let from_file = matches!(analysis.signal, Some(Signal::Clip { .. }));
+        if from_file && peak_of(&source) >= scale * 0.999 {
             part.note(format!(
-                "the clip `{file}` reaches its own full scale: it may have been clipped when \
+                "the clip {played} reaches its own full scale: it may have been clipped when \
                  it was recorded"
+            ));
+        }
+        if !from_file && peak_of(&source) > scale {
+            part.note(format!(
+                "the generator's signal peaks at {}, past its full scale of {}: the file of \
+                 what went in holds it, being floating point, but it clips when played as \
+                 it is. Say `signal.full_scale` to write it lower",
+                eng(peak_of(&source), "V"),
+                eng(scale, "V")
             ));
         }
         let rest = level(&dry).mean;
@@ -299,7 +344,7 @@ impl Bench<'_> {
         });
         part.audio = Some(Rendered {
             at: None,
-            clip: file.clone(),
+            clip: played.trim_matches('`').to_owned(),
             input: written("in"),
             output: written(if heard.is_some() { "cabinet" } else { "out" }),
             dry: heard.is_some().then(|| written("out")),

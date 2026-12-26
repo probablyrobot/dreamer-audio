@@ -340,6 +340,81 @@ pub fn add(directory: &Path, from: &str) -> Result<String, String> {
             (name, bytes)
         }
     };
+    put(directory, file, &bytes)
+}
+
+/// What the signal generator makes, kept as a clip of a project:
+/// `name`.wav in its `audio/`, 32-bit floating point, a full-scale
+/// sample standing for the generator's `full_scale` (1 V if not said),
+/// so that played with the same `full_scale` it is the same voltage.
+/// `seconds` is two, or longer if the waveform needs longer, if not
+/// said; `rate` 48 kHz.
+pub fn make(
+    directory: &Path,
+    name: &str,
+    settings: &daudio_core::generator::Generated,
+    seconds: Option<f64>,
+    rate: Option<f64>,
+) -> Result<String, String> {
+    use daudio_core::results::eng;
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if name.is_empty() || name.len() > 64 || !name.chars().all(plain) {
+        return Err(format!(
+            "`{name}` cannot name a clip: use letters, digits, `-` and `_`, 64 at most"
+        ));
+    }
+    let made = crate::generator::generator(settings).map_err(|problems| problems.join("\n"))?;
+    let rate = rate.unwrap_or(RATE).round();
+    if !(8e3..=192e3).contains(&rate) {
+        return Err(format!(
+            "a clip is written at 8 kHz to 192 kHz, not {}",
+            eng(rate, "Hz")
+        ));
+    }
+    let seconds = seconds.unwrap_or_else(|| settings.seconds().max(2.0));
+    if !(seconds > 0.0 && seconds <= 60.0) {
+        return Err("a made clip is up to 60 s long".to_owned());
+    }
+    if let Some(top) = made.top().filter(|top| *top >= rate / 2.0) {
+        return Err(format!(
+            "the signal reaches {}, and a clip at {} holds only what is under {}",
+            eng(top, "Hz"),
+            eng(rate, "Hz"),
+            eng(rate / 2.0, "Hz")
+        ));
+    }
+    let scale = settings
+        .full_scale
+        .as_ref()
+        .and_then(|written| {
+            daudio_core::circuit::parse_quantity(&written.0, daudio_core::circuit::Unit::Volt)
+        })
+        .unwrap_or(1.0);
+    let volts = made.samples(rate, (seconds * rate).round() as usize);
+    let most = volts.iter().fold(0.0f64, |most, v| most.max(v.abs()));
+    if most > scale {
+        return Err(format!(
+            "the signal peaks at {}, above the full scale of {}: give a `full_scale` that \
+             holds it, and the same one when the clip is played",
+            eng(most, "V"),
+            eng(scale, "V")
+        ));
+    }
+    let sound = Wav {
+        rate: rate as u32,
+        channels: vec![volts.iter().map(|v| (v / scale) as f32).collect()],
+    };
+    put(
+        directory,
+        format!("{name}.wav"),
+        &wav::write(&sound, Format::Float32),
+    )
+}
+
+/// Writes a clip into a project's `audio/`, in one step. One of that
+/// name that is there already is left if it is the same, and refused if
+/// it is not.
+fn put(directory: &Path, file: String, bytes: &[u8]) -> Result<String, String> {
     let audio = directory.join("audio");
     let to = audio.join(&file);
     match std::fs::read(&to) {
@@ -354,7 +429,7 @@ pub fn add(directory: &Path, from: &str) -> Result<String, String> {
     let io = |error: std::io::Error| format!("{}: {error}", to.display());
     std::fs::create_dir_all(&audio).map_err(io)?;
     let beside = audio.join(format!(".{file}.{}.part", std::process::id()));
-    std::fs::write(&beside, &bytes).map_err(io)?;
+    std::fs::write(&beside, bytes).map_err(io)?;
     std::fs::rename(&beside, &to).map_err(io)?;
     Ok(file)
 }
@@ -363,6 +438,51 @@ pub fn add(directory: &Path, from: &str) -> Result<String, String> {
 mod tests {
     use super::*;
     use daudio_dsp::fft::{Window, spectrum};
+
+    /// A made clip is the generator's signal at its level: a sine of
+    /// -10 dBV is 447.2 mV peak, written against a full scale of 1 V.
+    /// Made again it is the same file; another signal under the same
+    /// name is refused, and so is one its full scale cannot hold.
+    #[test]
+    fn the_generator_makes_a_clip_at_its_level() {
+        let directory = tempfile::tempdir().unwrap();
+        let of = |written: &str| -> daudio_core::generator::Generated {
+            serde_json::from_str(written).unwrap()
+        };
+        let sine = of(r#"{"wave": "sine", "frequency": "1kHz", "level": "-10dBV"}"#);
+        let file = make(directory.path(), "tone", &sine, Some(0.5), None).unwrap();
+        assert_eq!(file, "tone.wav");
+        let bytes = std::fs::read(directory.path().join("audio/tone.wav")).unwrap();
+        let sound = wav::read(&bytes).unwrap();
+        assert_eq!((sound.rate, sound.channels[0].len()), (48_000, 24_000));
+        let most = sound.channels[0].iter().fold(0f32, |m, s| m.max(s.abs()));
+        assert!((f64::from(most) - 0.447_214).abs() < 1e-6, "{most}");
+        assert_eq!(
+            make(directory.path(), "tone", &sine, Some(0.5), None).unwrap(),
+            file
+        );
+        let other = of(r#"{"wave": "square"}"#);
+        assert!(
+            make(directory.path(), "tone", &other, Some(0.5), None)
+                .unwrap_err()
+                .contains("is there already and is something else")
+        );
+        let loud = of(r#"{"wave": "sine", "level": "2V"}"#);
+        assert_eq!(
+            make(directory.path(), "loud", &loud, None, None).unwrap_err(),
+            "the signal peaks at 2.00 V, above the full scale of 1.00 V: give a `full_scale` \
+             that holds it, and the same one when the clip is played"
+        );
+        let held = of(r#"{"wave": "sine", "level": "2V", "full_scale": "4V"}"#);
+        make(directory.path(), "loud", &held, Some(0.1), Some(96e3)).unwrap();
+        let high = of(r#"{"wave": "sine", "frequency": "30kHz"}"#);
+        assert!(
+            make(directory.path(), "high", &high, None, None)
+                .unwrap_err()
+                .contains("holds only what is under 24.0 kHz")
+        );
+        assert!(make(directory.path(), "../out", &sine, None, None).is_err());
+    }
 
     #[test]
     fn the_clips_that_come_with_the_app_are_the_same_every_time_and_at_their_levels() {

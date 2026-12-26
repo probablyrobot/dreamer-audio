@@ -174,7 +174,8 @@ pub struct Rendered {
     /// The setting of a sweep it is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
-    /// The clip that was played, in the project's `audio/`.
+    /// The clip that was played, in the project's `audio/`, or what the
+    /// generator was set to, in words.
     pub clip: String,
     /// The clip as it went in: the source's own voltage, at the same rate
     /// and length as what came out.

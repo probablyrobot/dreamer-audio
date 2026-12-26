@@ -31,6 +31,9 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | keep an analysis to run by name again, or take one out | `sim_set`, `sim_remove` | `daudio sim set JSON`, `daudio sim remove NAME` |
 | stop a run that is going: a long render, a sweep | `sim_cancel` | `daudio sim cancel` |
 | see the clips there are to play through the circuit, or add one | `audio_list`, `audio_add` | `daudio audio`, `daudio audio add guitar` (or `bass`, `music`, or a WAV file's path) |
+| see what the signal generator can make (waveforms, levels, presets), or what one setting makes | `sim_generator` | `daudio sim generator [SIGNAL]` |
+| measure with the generator: intermodulation, or the response and the distortion against frequency from one sweep | `sim_run` with a `tran` whose `signal` is of kind `generator` | `daudio sim run --settings '{"name": "imd", "kind": "tran", "signal": {"kind": "generator", "wave": "smpte", "level": "100mV"}}'` |
+| keep what the generator makes as a clip: a string, a chord, a tone | `audio_make` | `daudio audio make e-chord '{"kind": "generator", "wave": "strum", "chord": "E"}'` |
 | play a clip through the circuit and have it as sound | `sim_run` with a `render` | `daudio sim run --settings '{"name": "riff", "kind": "render", "signal": {"kind": "clip", "file": "guitar.wav"}}'` |
 | see the device models a component can name, or one of them | `models_list`, `models_show` | `daudio models list [--for KIND]`, `daudio models show NAME` |
 | bring in a part's own model, or make one of a measured JFET | `models_import`, `models_jfet` | `daudio models import FILE --trust ...`, `daudio models jfet NAME --vp V --idss I` |

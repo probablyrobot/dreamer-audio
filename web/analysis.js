@@ -10,6 +10,7 @@
 // backend runs. Re-windowing, zooming and the cursors need no new run.
 import { events, hasToken, request } from "./lib/bench.js";
 import { Picture, Plot, between, traceColour } from "./lib/plot.js";
+import { generator } from "./generator.js";
 
 const root = document.getElementById("page");
 const projectName = root.querySelector("[data-project]");
@@ -685,6 +686,14 @@ async function start() {
     state.textContent = unbuilt;
   }
   if (dsp) readouts();
+  // The generator needs none of that: its picture is the backend's.
+  let panel = null;
+  generator(root.querySelector("[data-generator]"), () => project)
+    .then((made) => {
+      panel = made;
+      window.daudioAnalysis.generator = made;
+    })
+    .catch((error) => console.error(error));
   for (const view of Object.keys(NEEDS)) {
     for (const select of section(view).querySelectorAll("select")) {
       select.addEventListener("change", () => draw());
@@ -707,6 +716,7 @@ async function start() {
         const next = event.data.project ?? null;
         if (next !== project) chosen = null;
         project = next;
+        panel?.projectChanged();
         load();
       } else if (
         (event.type === "results.changed" || event.type === "circuit.changed") &&

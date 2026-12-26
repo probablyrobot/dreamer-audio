@@ -10,6 +10,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::circuit::{LOAD_KINDS, SOURCE_KINDS, Setting, Termination, Unit, parse_quantity};
+use crate::generator::Generated;
 
 /// The version of the file this build reads and writes.
 pub const FORMAT: u32 = 1;
@@ -186,6 +187,8 @@ pub enum Signal {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         full_scale: Option<Amount>,
     },
+    /// What the signal generator is set to (`crate::generator`).
+    Generator(Box<Generated>),
 }
 
 /// A guitar's volume control: a potentiometer across the pickup, its
@@ -487,6 +490,7 @@ impl Analysis {
                     ));
                 }
             }
+            Some(Signal::Generator(generated)) => found.append(&mut generated.problems()),
             None => {}
         }
         found.append(&mut later);
@@ -495,10 +499,16 @@ impl Analysis {
                 "`cabinet` is `{cabinet}`; name a WAV file in the project's `audio/`"
             ));
         }
-        if self.kind == Kind::Render && !matches!(self.signal, Some(Signal::Clip { .. })) {
+        if self.kind == Kind::Render
+            && !matches!(
+                self.signal,
+                Some(Signal::Clip { .. } | Signal::Generator(_))
+            )
+        {
             found.push(
-                "a render plays a clip through the circuit: give `signal` as \
-                 {\"kind\": \"clip\", \"file\": a WAV in the project's `audio/`}"
+                "a render plays a sound through the circuit: give `signal` as \
+                 {\"kind\": \"clip\", \"file\": a WAV in the project's `audio/`} or as a \
+                 {\"kind\": \"generator\", ...}"
                     .to_owned(),
             );
         }
@@ -566,6 +576,7 @@ impl Analysis {
                 cycles,
             }) => said.push(format!("burst of {cycles} cycles {frequency} {amplitude}")),
             Some(Signal::Clip { file, .. }) => said.push(format!("clip {file}")),
+            Some(Signal::Generator(generated)) => said.push(generated.said()),
             None => {}
         }
         if let Some(time) = &self.time {

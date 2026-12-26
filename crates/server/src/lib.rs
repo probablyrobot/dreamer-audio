@@ -11,6 +11,7 @@ pub mod bom;
 pub mod circuits;
 pub mod client;
 pub mod db;
+pub mod generator;
 pub mod git;
 mod guard;
 pub mod models;

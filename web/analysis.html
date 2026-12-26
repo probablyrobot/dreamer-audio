@@ -14,6 +14,26 @@
         <span class="run lamp" data-run></span>
       </div>
       <p class="state" data-state role="status"></p>
+      <section class="generator" data-generator aria-label="Signal generator" hidden>
+        <div class="view-top">
+          <h2>Generator</h2>
+          <span class="from lamp" data-signal-state></span>
+          <label><select data-preset aria-label="Preset"></select></label>
+        </div>
+        <div class="settings">
+          <label>wave <select data-wave></select></label>
+          <label>
+            level
+            <input data-level size="6" spellcheck="false" inputmode="decimal" />
+            <select data-level-unit aria-label="Unit of the level"></select>
+          </label>
+          <span class="fields" data-fields></span>
+          <label>for <input data-time size="6" spellcheck="false" placeholder="usual" /></label>
+          <button type="button" data-run-signal disabled>Run</button>
+        </div>
+        <canvas data-picture aria-label="The generator's signal"></canvas>
+        <p class="readout" data-signal-says></p>
+      </section>
       <nav class="tabs" data-tabs aria-label="Views"></nav>
 
       <section class="view" data-view="scope" hidden>

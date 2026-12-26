@@ -40,6 +40,8 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/circuit/summary", get(circuit_summary))
         .route("/api/sim/run", post(sim_run))
         .route("/api/sim/cancel", post(sim_cancel))
+        .route("/api/sim/generator", get(sim_generator))
+        .route("/api/sim/signal", post(sim_signal))
         .route("/api/sim/runs", get(sim_runs))
         .route("/api/sim/report", get(sim_report))
         .route("/api/models", get(models_list))
@@ -645,6 +647,26 @@ fn sine_of(analysis: &daudio_core::analysis::Analysis) -> Option<(f64, f64)> {
 /// The reports kept of a project's runs, newest first, without their
 /// tables: which analysis, when, and whether the circuit has changed
 /// since.
+/// What the signal generator can be set to.
+async fn sim_generator() -> Json<Value> {
+    Json(crate::generator::listing())
+}
+
+/// What the signal generator makes at some settings: a stretch of it to
+/// draw, with its levels. Nothing is run and nothing kept.
+async fn sim_signal(
+    Json(settings): Json<daudio_core::generator::Generated>,
+) -> Result<Json<Value>, Response> {
+    let picture = crate::generator::picture(&settings).map_err(|problems| {
+        refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            &problems.join("\n"),
+        )
+    })?;
+    Ok(Json(json!(picture)))
+}
+
 /// Stops a project's runs that are going or waiting.
 async fn sim_cancel(
     State(shared): State<Arc<Shared>>,
