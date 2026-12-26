@@ -84,6 +84,8 @@ What a circuit brings: each potentiometer is a `control`, each switch a `switch`
 
 **Place all** (`place_all`) places everything of the circuit that is not placed yet, the same every time for the same box and circuit, and moves nothing.
 
+**Refit** (`refit`, `daudio enclosure refit`) is for an enclosure whose places were made for other figures of its box, as one made before the standard boxes were their makers': it puts the board and everything place all places back where place all puts them now, says which it moved, and leaves what is the enclosure's own (a vent, a hole, a legend) where it is. A board that is small enough for the box and only in the wrong place is said to be so, with the wall it is too near, where it would fit, and this operation.
+
 - In a standard box: the controls through the top where the project's board has them, if it is laid out for that box, and where its template would have them if not; a lamp under them and a footswitch near the front, as a pedal has them; the jacks and the supply through the back, the input on the right seen from above (in a box under 60 mm wide, through the sides). The board is taken to sit where the box's template has it.
 - In a box of one's own size: across the front the input, the controls and the lamp; across the back, seen from behind, the mains inlet, its fuse and the earth stud where it is fed from the mains, the supply, and the outputs; the tubes in a row on the top, a third of the way from the back.
 
@@ -232,6 +234,7 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `board` | where the board sits under the top; without `at`, not said |
 | `place` | puts a thing through a panel, or moves it; what is not given stays as it was |
 | `place_all` | places what of the circuit is not placed |
+| `refit` | puts the board and everything place all places back where place all puts them for the box as it is now, and leaves the rest |
 | `remove` | takes a thing off its panel |
 | `legend`, `unlegend` | words on a panel |
 | `art` | a mark of the artwork on a panel, new or in place of the one of that `id` |

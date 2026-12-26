@@ -471,6 +471,18 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
             .map(|text| text.lines().next().unwrap_or_default().to_owned()),
         Ok("1590B, Hammond Manufacturing".to_owned())
     );
+    // An enclosure whose board was put for other figures of the box is
+    // brought to these in one step, and a second changes nothing.
+    home.on(&["enclosure", "board", "2.75,22"]).unwrap();
+    assert_eq!(
+        home.on(&["enclosure", "refit"]).unwrap(),
+        // RV3 too, which this test moved a little way above.
+        "overdrive: put RV3, the board where place all puts them now"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "refit"]).unwrap(),
+        "overdrive: everything is where place all puts it already"
+    );
     // What cannot be is refused, and nothing is changed by it.
     let before = fs::read_to_string(&file).unwrap();
     assert_eq!(

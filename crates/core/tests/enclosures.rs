@@ -353,7 +353,8 @@ fn a_boards_controls_come_through_where_the_board_has_them() {
             .faults
             .iter()
             .any(|fault| fault.starts_with("the board, ")
-                && fault.contains("does not fit inside the walls with 1 mm to spare")),
+                && fault.contains("fits the box but not where it is put")
+                && fault.contains("2.366 mm too near the left wall")),
         "{:?}",
         check.faults
     );
@@ -962,6 +963,7 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "place", "what": "vent", "kind": "vent", "panel": "top", "at": [60000, 30000],
           "drill": 3000, "size": [40000, 20000], "pitch": 8000, "body": 0, "behind": 0 },
         { "op": "place_all" },
+        { "op": "refit" },
         { "op": "remove", "what": "RV1" },
         { "op": "legend", "panel": "top", "at": [33000, 30000], "text": "GAIN", "height": 3000 },
         { "op": "art", "id": "a", "panel": "top", "colour": "#ffffff", "mark":
@@ -2061,4 +2063,65 @@ fn the_artwork_lies_on_the_solid_and_is_seen_from_its_side_only() {
     assert!(from_above > 3000, "{from_above}");
     assert_eq!(reds("bottom", std::slice::from_ref(&red)), 0);
     assert_eq!(reds("top", &[]), 0);
+}
+
+/// An enclosure made for other figures of its box (issue 138): the board
+/// is where a 60 mm one was, and the jacks 11 mm from the sides. The
+/// board is small enough and only in the wrong place, and that is what is
+/// said; one operation puts it and what place all placed where they go.
+#[test]
+fn a_board_in_the_wrong_place_is_said_to_be_so_and_refit_puts_it_right() {
+    let circuit = circuit("overdrive.json");
+    let catalogue = parts::seed();
+    let board = Board::from_json(
+        &fs::read_to_string(fixtures().join("boards/placed/overdrive-125B.json")).unwrap(),
+    )
+    .unwrap();
+    let (_, _, now) = overdrive_box();
+    let good = now.board.unwrap();
+    let old = made(
+        &circuit,
+        Some(&board),
+        &catalogue,
+        &now,
+        json!([
+            { "op": "board", "at": [2750, good.at[1]] },
+            { "op": "place", "what": "in", "panel": "back", "at": [11000, 19750] },
+            { "op": "place", "what": "vent", "kind": "vent", "panel": "left", "at": [60000, 20000],
+              "size": [20000, 8000] },
+        ]),
+    );
+    let faults = old.check(&circuit, Some(&board), &catalogue).faults;
+    // Where the board's near face is, 2.9 mm of floor and 11 mm down, the
+    // maker's box is 60.21 + (62 - 60.21) * 11 / 35.3 = 60.767 mm wide:
+    // its left wall is (65.5 - 60.767) / 2 = 2.366 mm in, and the board
+    // is to be 1 mm from it, so 2.75 mm is 0.616 mm too near.
+    assert!(
+        faults.contains(
+            &"the board, 58 mm by 62 mm, fits the box but not where it is put, 2.75 mm from the \
+              left and 22 mm from the back: it is 0.616 mm too near the left wall, with 1 mm to \
+              spare. It fits at 3.366 mm and 22 mm; `refit` puts it and what place all placed \
+              where they go in this box"
+                .to_owned()
+        ),
+        "{faults:#?}"
+    );
+    assert!(!faults.iter().any(|fault| fault.contains("does not fit")));
+    let (after, said) = old
+        .changed_by(&circuit, Some(&board), &catalogue, &EnclosureOp::Refit)
+        .unwrap();
+    assert_eq!(said, "put in, the board where place all puts them now");
+    assert_eq!(after.board, now.board);
+    assert_eq!(
+        after.check(&circuit, Some(&board), &catalogue).faults,
+        Vec::<String>::new()
+    );
+    // What is the enclosure's own stays.
+    assert!(after.items.iter().any(|item| item.what == "vent"));
+    // Again, it changes nothing.
+    let (again, said) = after
+        .changed_by(&circuit, Some(&board), &catalogue, &EnclosureOp::Refit)
+        .unwrap();
+    assert_eq!(said, "everything is where place all puts it already");
+    assert_eq!(again, after);
 }

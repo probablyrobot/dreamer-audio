@@ -153,6 +153,9 @@ pub enum EnclosureCommand {
     },
     /// Place everything of the circuit that is not placed yet.
     PlaceAll,
+    /// Put the board and everything place-all places back where place-all puts them for the
+    /// box as it is now, leaving the rest: for an enclosure made for other figures of its box.
+    Refit,
     /// Take something off its panel.
     Remove { what: String },
     /// Write words on a panel: the middle of their baseline.
@@ -1259,6 +1262,7 @@ pub async fn run(
             behind: length(behind),
         },
         EnclosureCommand::PlaceAll => EnclosureOp::PlaceAll,
+        EnclosureCommand::Refit => EnclosureOp::Refit,
         EnclosureCommand::Remove { what } => EnclosureOp::Remove { what },
         EnclosureCommand::Legend {
             panel,

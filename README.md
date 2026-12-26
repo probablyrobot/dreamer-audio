@@ -286,6 +286,7 @@ daudio enclosure boxes 125B                  # what is known of a standard box, 
 daudio enclosure box 125B                    # or: shape folded 430x200x60 --thickness 1.5
 daudio enclosure material AL-DIECAST --finish powder
 daudio enclosure place-all                   # the circuit's controls, jacks, tubes; a pedal's footswitch and lamp
+daudio enclosure refit                       # an older enclosure: the board and those, where they go in the box now
 daudio enclosure                             # the panels, the weight, what is left to do and wrong
 daudio enclosure art first --title OVERDRIVE # artwork: a scale round each control, its name, a title
 daudio enclosure render --shaded --orbit top --png face.png   # the box as a shaded solid, wearing it

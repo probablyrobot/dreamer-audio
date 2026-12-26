@@ -231,6 +231,19 @@
    }
   },
   {
+   "description": "Put the board and everything place all places back where place all puts them for the box as it is now, leaving the rest.",
+   "type": "object",
+   "required": [
+    "op"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "refit"
+    }
+   }
+  },
+  {
    "description": "Take something off its panel.",
    "type": "object",
    "required": [
