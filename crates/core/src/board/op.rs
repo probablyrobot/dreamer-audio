@@ -95,7 +95,12 @@ pub enum BoardOp {
     Place {
         #[serde(flatten)]
         what: What,
-        at: Point,
+        /// Where its middle is; or, on a stripboard, `hole`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Point>,
+        /// The hole its first lead goes in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hole: Option<[u16; 2]>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         side: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,9 +219,36 @@ pub enum BoardOp {
     /// Routes every connection that is not made, on the front and the
     /// back.
     RouteAll {},
+    /// Makes the board a stripboard of so many holes across and down,
+    /// its strips running `across` or `down`; with no size, a printed
+    /// board again.
+    Strips {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        across: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        down: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<String>,
+    },
+    /// Cuts the strip at a hole; or, with `mend`, takes the cut away.
+    Cut {
+        at: [u16; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mend: Option<bool>,
+    },
+    /// A wire from one hole to another; or, with `remove`, takes it
+    /// away.
+    Link {
+        from: [u16; 2],
+        to: [u16; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remove: Option<bool>,
+    },
+    /// Lays the whole circuit out on stripboard.
+    StripAll {},
 }
 
-pub const OP_NAMES: [&str; 27] = [
+pub const OP_NAMES: [&str; 31] = [
     "fill",
     "footprint",
     "outline",
@@ -244,6 +276,10 @@ pub const OP_NAMES: [&str; 27] = [
     "width",
     "rules",
     "route_all",
+    "strips",
+    "cut",
+    "link",
+    "strip_all",
 ];
 
 impl BoardOp {
@@ -276,6 +312,10 @@ impl BoardOp {
             Self::Width { .. } => "width",
             Self::Rules { .. } => "rules",
             Self::RouteAll {} => "route_all",
+            Self::Strips { .. } => "strips",
+            Self::Cut { .. } => "cut",
+            Self::Link { .. } => "link",
+            Self::StripAll {} => "strip_all",
         }
     }
 }
@@ -637,11 +677,54 @@ impl Board {
             BoardOp::Place {
                 what,
                 at,
+                hole,
                 side,
                 rot,
             } => {
                 let key = what.key()?;
                 let index = self.index_of(key)?;
+                let at = match (at, hole) {
+                    (Some(at), None) => *at,
+                    (None, Some(hole)) => {
+                        let Some(strips) = &self.strips else {
+                            return Err(
+                                "only a stripboard has holes to place by: say `at`".to_owned()
+                            );
+                        };
+                        if !(1..=strips.across).contains(&hole[0])
+                            || !(1..=strips.down).contains(&hole[1])
+                        {
+                            return Err(format!(
+                                "the board has no hole {}: it is {} across and {} down",
+                                super::hole_said(*hole),
+                                strips.across,
+                                strips.down
+                            ));
+                        }
+                        // As it will lie, with its first lead in the hole.
+                        let mut lying = self.parts[index].clone();
+                        lying.at = Some([0, 0]);
+                        if let Some(side) = side {
+                            lying.side.clone_from(side);
+                        }
+                        if let Some(rot) = rot.filter(|rot| *rot < 360) {
+                            lying.rot = rot;
+                        }
+                        let first = self
+                            .footprint(&lying.footprint)
+                            .and_then(|footprint| footprint.pads.first())
+                            .and_then(|pad| lying.point(pad.at))
+                            .ok_or_else(|| format!("{key} has no footprint with a lead"))?;
+                        let middle = super::Strips::at(*hole);
+                        [middle[0] - first[0], middle[1] - first[1]]
+                    }
+                    _ => {
+                        return Err(
+                            "a place is `at` a point or in a `hole`, one of the two".to_owned()
+                        );
+                    }
+                };
+                let at = &at;
                 if at.iter().any(|value| value.abs() > 2_000_000) {
                     return Err("a place is within two metres of the origin".to_owned());
                 }
@@ -796,6 +879,11 @@ impl Board {
                 }
             }
             BoardOp::PlaceAll {} => {
+                if self.strips.is_some() {
+                    return Err(
+                        "a stripboard's parts go in holes: `strip_all` lays it out".to_owned()
+                    );
+                }
                 let before = self.parts.clone();
                 let said = self.place_all(circuit);
                 if self.parts != before {
@@ -811,6 +899,13 @@ impl Board {
                     }
                 }
                 Some(name) => {
+                    if self.strips.is_some() {
+                        return Err(
+                            "a stripboard is cut to its circuit, not to a box: it takes no \
+                             enclosure"
+                                .to_owned(),
+                        );
+                    }
                     let known = enclosure_named(name).ok_or_else(|| {
                         format!(
                             "there is no enclosure `{name}`: `daudio board enclosures` lists them"
@@ -887,6 +982,14 @@ impl Board {
                         }
                     }
                 }
+            }
+            BoardOp::Route { .. } | BoardOp::Via { .. } | BoardOp::Zone { .. }
+                if self.strips.is_some() =>
+            {
+                return Err(
+                    "a stripboard has no tracks, vias or pours: cuts and links connect it"
+                        .to_owned(),
+                );
             }
             BoardOp::Route {
                 from,
@@ -1170,7 +1273,129 @@ impl Board {
                 }
             }
             BoardOp::RouteAll {} => {
+                if self.strips.is_some() {
+                    return Err(
+                        "a stripboard has no tracks to route: `strip_all` lays it out, and cuts \
+                         and links connect it"
+                            .to_owned(),
+                    );
+                }
                 changes.extend(self.route_all(circuit, catalogue)?);
+            }
+            BoardOp::Strips { across, down, run } => match (across, down) {
+                (None, None) => {
+                    if run.is_some() {
+                        return Err("say how many holes across and down".to_owned());
+                    }
+                    if self.strips.take().is_some() {
+                        changes.push(
+                            "the board is a printed board again; its cuts and links are gone"
+                                .to_owned(),
+                        );
+                    }
+                }
+                (Some(across), Some(down)) => {
+                    if !self.tracks.is_empty() || !self.vias.is_empty() || !self.zones.is_empty() {
+                        return Err(
+                            "the board has tracks, vias or pours, which a stripboard has not: \
+                             unroute it first"
+                                .to_owned(),
+                        );
+                    }
+                    let mut wanted = self
+                        .strips
+                        .clone()
+                        .unwrap_or_else(|| super::Strips::new(*across, *down));
+                    wanted.across = *across;
+                    wanted.down = *down;
+                    if let Some(run) = run {
+                        wanted.run.clone_from(run);
+                    }
+                    let mut tried = Self::empty();
+                    tried.outline = wanted.outline();
+                    tried.strips = Some(wanted.clone());
+                    if let Some(problem) = tried.problems().into_iter().next() {
+                        return Err(problem.message);
+                    }
+                    if self.strips.as_ref() != Some(&wanted) {
+                        changes.push(format!(
+                            "the board is a stripboard of {across} holes across and {down} down, \
+                             its strips running {}",
+                            wanted.run
+                        ));
+                        self.outline = wanted.outline();
+                        self.strips = Some(wanted);
+                        self.enclosure = None;
+                    }
+                }
+                _ => return Err("a stripboard's size is holes across and down, both".to_owned()),
+            },
+            BoardOp::Cut { at, mend } => {
+                let Some(strips) = &mut self.strips else {
+                    return Err(
+                        "only a stripboard has strips to cut: `strips` makes it one".to_owned()
+                    );
+                };
+                let said = super::hole_said(*at);
+                if !(1..=strips.across).contains(&at[0]) || !(1..=strips.down).contains(&at[1]) {
+                    return Err(format!(
+                        "the board has no hole {said}: it is {} across and {} down",
+                        strips.across, strips.down
+                    ));
+                }
+                let known = strips.cuts.iter().position(|cut| cut == at);
+                match (mend.unwrap_or(false), known) {
+                    (false, None) => {
+                        strips.cuts.push(*at);
+                        changes.push(format!("the strip is cut at hole {said}"));
+                    }
+                    (true, Some(known)) => {
+                        strips.cuts.remove(known);
+                        changes.push(format!("the strip is whole again at hole {said}"));
+                    }
+                    (true, None) => return Err(format!("there is no cut at hole {said}")),
+                    (false, Some(_)) => {}
+                }
+            }
+            BoardOp::Link { from, to, remove } => {
+                let Some(strips) = &mut self.strips else {
+                    return Err("only a stripboard has links: `strips` makes it one".to_owned());
+                };
+                for end in [from, to] {
+                    if !(1..=strips.across).contains(&end[0])
+                        || !(1..=strips.down).contains(&end[1])
+                    {
+                        return Err(format!(
+                            "the board has no hole {}: it is {} across and {} down",
+                            super::hole_said(*end),
+                            strips.across,
+                            strips.down
+                        ));
+                    }
+                }
+                if from == to {
+                    return Err("a link goes from one hole to another".to_owned());
+                }
+                let said = format!("{} to {}", super::hole_said(*from), super::hole_said(*to));
+                let known = strips
+                    .links
+                    .iter()
+                    .position(|link| *link == [*from, *to] || *link == [*to, *from]);
+                match (remove.unwrap_or(false), known) {
+                    (false, None) => {
+                        strips.links.push([*from.min(to), *from.max(to)]);
+                        changes.push(format!("a link from hole {said}"));
+                    }
+                    (true, Some(known)) => {
+                        strips.links.remove(known);
+                        changes.push(format!("the link from hole {said} is gone"));
+                    }
+                    (true, None) => return Err(format!("there is no link from hole {said}")),
+                    (false, Some(_)) => {}
+                }
+            }
+            BoardOp::StripAll {} => {
+                changes.extend(self.strip_all(circuit, catalogue)?);
             }
         }
         Ok(())

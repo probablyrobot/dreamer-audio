@@ -574,6 +574,20 @@ fn board_tools(project: &Value) -> Value {
             },
         },
         {
+            "name": "board_strips",
+            "description": "The list a stripboard is built from: its size and which way its \
+                strips run, each cut and each link by its holes, and the hole of every lead. \
+                Holes are counted from 1, across from the left and down from the top, seen \
+                from the parts' side. The `strip_all` operation of board_edit lays a circuit \
+                out on stripboard; `strips`, `cut`, `link` and `place` with a `hole` do it by \
+                hand; board_faults says whether it is the circuit.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "board_rules",
             "description": "The rule sets a board can be held to, the default and the makers', \
                 with their figures and where those are from, and the optional rules. The \
@@ -1614,6 +1628,11 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             }
             "board_enclosures" => board::enclosures_text(),
             "board_rules" => board::rules_text(),
+            "board_strips" => {
+                let project = project_of(arguments)?;
+                let (project, text) = board::strips_said(projects, project.as_ref()).await?;
+                format!("{project}:\n{text}")
+            }
             "board_faults" => {
                 let project = project_of(arguments)?;
                 let run = arguments["run"].as_bool().unwrap_or(true);

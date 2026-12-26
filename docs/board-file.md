@@ -106,7 +106,7 @@ A change is a `BoardOp` (`crates/core/src/board/op.rs`, `schema/board-op.schema.
 | `prune` | `daudio board prune` | Takes off everything the circuit no longer has, and the copper on nets that are gone. |
 | `import` | `daudio board import FILE --source … --licence …` | A footprint of the board's own, from a KiCad file. |
 | `unimport` | `daudio board unimport NAME` | Takes one away, if nothing uses it. |
-| `place` | `daudio board place R1 12.7,9 [--side back] [--rot 90]` | Where its footprint's middle is. |
+| `place` | `daudio board place R1 12.7,9 [--side back] [--rot 90]`, `place R1 --hole 3,1` | Where its footprint's middle is; or, on a stripboard, the hole its first lead goes in. |
 | `turn` | `daudio board turn R1 90` | Degrees, counter-clockwise seen from its side. |
 | `flip` | `daudio board flip R1` | To the other side, where it is. |
 | `move` | `daudio board move 2.54,0 R1 R2 port:in` | Several things together. |
@@ -124,6 +124,10 @@ A change is a `BoardOp` (`crates/core/src/board/op.rs`, `schema/board-op.schema.
 | `width` | `daudio board width 9V 0.8`, `width class:supply 0.8` | The width a net's tracks, or a class's, are to have from now on. |
 | `rules` | `daudio board rules jlcpcb --also separation` | The rule set, and the optional rules asked for. |
 | `route_all` | `daudio board route-all` | Routes everything that is not connected. |
+| `strips` | `daudio board strips 24x12 [--run down]`, `strips none` | Makes the board a stripboard of so many holes, or a printed board again. |
+| `cut` | `daudio board cut 5,3`, `uncut 5,3` | Cuts the strip at a hole, or mends it. |
+| `link` | `daudio board link 2,3 2,7`, `unlink 2,3 2,7` | A wire on the parts' side between two holes, or takes it away. |
+| `strip_all` | `daudio board strip-all` | Lays the whole circuit out on stripboard. |
 
 An operation refuses only what cannot be carried out (a footprint there is none of, a net the circuit has not). What is merely unfinished, such as a footprint whose pads do not fit the part's pins, is taken and said in what is left.
 
@@ -199,6 +203,29 @@ The current and the voltages are the run's at rest (`op`), as the bill of materi
 | `pcbway` | 0.10 | 0.10 | 0.15 | 0.15 | 0.25 | pcbway.com/capabilities.html, standard boards (the edge distance from its advanced table), read 2026-12-26. |
 
 All in millimetres. A maker changes its figures: hold a board against the maker's page before it is ordered. A new set changes `rule_sets` in `crates/core/src/board/rules.rs`, the `enum` in `schema/board.schema.json` and this table, with the page and the day it was read.
+
+## Stripboard
+
+A board with `strips` is a stripboard: copper strips on the back with a hole every tenth of an inch (2.54 mm), parts on the front, their leads soldered to the strips.
+
+```json
+"strips": {"across": 12, "down": 8, "run": "down", "cuts": [[4, 3]], "links": [[[6, 3], [6, 7]]]}
+```
+
+| Field | |
+| --- | --- |
+| `across`, `down` | How many holes, 2 to 200 each. |
+| `run` | Which way the strips run: `across` (the usual, and then not written) or `down`. |
+| `cuts` | Holes where the strip is cut through. |
+| `links` | Wires on the parts' side, each from one hole to another, joining their strips. |
+
+A hole is written across then down, counted from 1 at the top left, seen from the parts' side. Hole 1,1 is half a pitch in from the corner, so the outline is the holes' and nothing else's: a file whose outline is another is refused, as is one with tracks, vias or pours, which a stripboard has none of. The enclosure is not kept: a stripboard is cut to its circuit, not to a box.
+
+What is connected is read from the strips: the holes of a strip between two cuts are one conductor, and a link makes two of them one. `Board::left` and the rule check (`daudio board faults`) hold that to the circuit the same way they hold tracks: a net in more than one conductor is `unrouted`, a conductor with two nets on it is a `short`, each said with its place. The check also says a lead that is in no hole, in a hole that is cut, or in a hole with another lead or a link's end (`strip`), and two parts in each other's room (`courtyard`). On a stripboard parts may stand a little closer than on a printed board, as they are bent to fit by hand. Clearances, widths and a maker's rules are not asked: nobody makes it but the builder.
+
+`strip_all` lays out a small circuit by itself. A control, and anything whose leads fit no holes, goes off the board on wires (a `WIRE-n` footprint in its place, which is said). The parts are then put down one at a time, the one sharing most nets with what is down next, each where it costs least in cuts, links and board; a link is upright, crosses no part and ends under none. Several starts are tried and the best kept, and the board is cut down to the holes used. It is the same every time for the same circuit; it refuses a board with locked parts or copper, and says so when it finds no layout. It is a start: by hand, `strips`, `place` with a `hole`, `cut` and `link` do the same things one at a time, and take any place, right or wrong.
+
+`daudio board strips` with nothing (the tool `board_strips`) prints the list to build from: the size, the cuts, the links, and the hole of every lead. The drawing shows the strips, the holes and the cuts with the back's copper and the links with the parts; seen from the back it is the side that is cut and soldered. `fixtures/boards/placed/booster-stripboard.json` is what `strip_all` gives for the booster, with its picture from each side.
 
 ## Looking at it
 

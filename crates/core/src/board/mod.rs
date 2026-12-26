@@ -21,6 +21,7 @@ mod room;
 mod route;
 mod rules;
 pub mod scene;
+mod strips;
 mod summary;
 mod write;
 
@@ -42,6 +43,7 @@ pub use rules::{
     Fault, OPTIONAL_RULES, RuleSet, Rules, SEPARATION, WidthOf, faults_text, rule_set_named,
     rule_sets, spacing_for_voltage, width_for_current,
 };
+pub use strips::{Hole as StripHole, PITCH, Strips, hole_said};
 pub use summary::left_text;
 
 /// The name of a project's board file.
@@ -84,6 +86,10 @@ pub struct Board {
     /// Areas nothing is to be placed in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keepouts: Vec<Keepout>,
+    /// On a stripboard: its holes, its cuts and its links. A board with
+    /// strips has no tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strips: Option<Strips>,
     /// The rules it is held to, where they are not the usual.
     #[serde(default, skip_serializing_if = "Rules::is_usual")]
     pub rules: Rules,
@@ -295,6 +301,7 @@ impl Board {
             enclosure: None,
             keepouts: Vec::new(),
             rules: Rules::default(),
+            strips: None,
             footprints: Vec::new(),
             parts: Vec::new(),
             tracks: Vec::new(),

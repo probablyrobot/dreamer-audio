@@ -9,6 +9,10 @@
 
 use super::{Board, Footprint, Key, Placed, Point};
 
+/// How much nearer than its courtyard a part may stand on a stripboard,
+/// on each side.
+const CLOSER: i32 = 400;
+
 /// A thing with a place, as the room it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Room {
@@ -118,8 +122,22 @@ impl Board {
     pub fn rooms(&self) -> Vec<Room> {
         self.parts
             .iter()
-            .filter_map(|placed| Room::of(placed, self.footprint(&placed.footprint)?))
+            .filter_map(|placed| self.room_in(placed))
             .collect()
+    }
+
+    /// The room a thing takes on this board. On a stripboard parts stand
+    /// shoulder to shoulder, a hole apart, so each is given a little
+    /// less than its courtyard.
+    pub(crate) fn room_in(&self, placed: &Placed) -> Option<Room> {
+        let mut room = Room::of(placed, self.footprint(&placed.footprint)?)?;
+        if self.strips.is_some() {
+            let [l, t, r, b] = room.yard;
+            let by = |low: i32, high: i32| ((high - low) / 2 - 100).clamp(0, CLOSER);
+            let (dx, dy) = (by(l, r), by(t, b));
+            room.yard = [l + dx, t + dy, r - dx, b - dy];
+        }
+        Some(room)
     }
 
     /// Whether a box is on the board: all four corners inside its
@@ -136,8 +154,7 @@ impl Board {
 
     /// The room `key` would take.
     pub fn room_of(&self, key: Key<'_>) -> Option<Room> {
-        let placed = self.placed(key)?;
-        Room::of(placed, self.footprint(&placed.footprint)?)
+        self.room_in(self.placed(key)?)
     }
 }
 

@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "layers": 2,
+  "outline": [[0, 0], [30480, 0], [30480, 20320], [0, 20320]],
+  "strips": {"across":12,"down":8,"cuts":[[4,3],[8,3],[8,5],[8,7]],"links":[[[6,3],[6,7]],[[10,2],[10,3]],[[12,7],[12,8]]]},
+  "footprints": [],
+  "parts": [
+    {"ref": "C1", "footprint": "BOX-5", "at": [11430, 11430], "rot": 90},
+    {"ref": "C2", "footprint": "BOX-5", "at": [11430, 3810], "rot": 90},
+    {"ref": "C3", "footprint": "DISC-2.5", "at": [3810, 5080], "rot": 270},
+    {"ref": "Q1", "footprint": "TO-92", "at": [16510, 8890], "rot": 90},
+    {"ref": "R1", "footprint": "AXIAL-10.16", "at": [3810, 13970], "rot": 90},
+    {"ref": "R2", "footprint": "AXIAL-10.16", "at": [21590, 16510], "rot": 180},
+    {"ref": "RV1", "footprint": "WIRE-3", "at": [6350, 6350], "rot": 90},
+    {"ref": "SW1", "footprint": "WIRE-3", "at": [21590, 6350], "rot": 270},
+    {"port": "9V", "footprint": "WIRE-1", "at": [6350, 19050]},
+    {"port": "in", "footprint": "WIRE-1", "at": [6350, 13970]},
+    {"port": "out", "footprint": "WIRE-1", "at": [1270, 6350]},
+    {"pad": "gnd", "net": "gnd", "footprint": "WIRE-1", "at": [1270, 11430]}
+  ],
+  "tracks": [],
+  "vias": [],
+  "zones": [],
+  "holes": [],
+  "texts": []
+}

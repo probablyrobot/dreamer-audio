@@ -134,12 +134,17 @@ pub enum BoardCommand {
     /// Take one of the board's own footprints away, if nothing uses it.
     Unimport { name: String },
     /// Put something at a place, in millimetres: `place R1 12.7,9`. The
-    /// place is where its footprint's middle is.
+    /// place is where its footprint's middle is. On a stripboard,
+    /// `place R1 --hole 3,1` puts its first lead in that hole.
     Place {
         /// A part (R1), `port:NAME` or `pad:NAME`.
         what: String,
         #[arg(value_name = "X,Y", allow_hyphen_values = true)]
-        at: String,
+        at: Option<String>,
+        /// On a stripboard: the hole its first lead goes in, across and
+        /// down from 1
+        #[arg(long, value_name = "ACROSS,DOWN")]
+        hole: Option<String>,
         /// front or back [default: where it is]
         #[arg(long)]
         side: Option<String>,
@@ -260,6 +265,35 @@ pub enum BoardCommand {
     /// Route every connection that is not made, on the front and the
     /// back. What is on the board stays; what has no way is said.
     RouteAll,
+    /// A stripboard. `strips 24x12` makes the board one of 24 holes
+    /// across and 12 down; `strips none` a printed board again. With
+    /// nothing, the list to build from: the cuts, the links, and the
+    /// hole of every lead.
+    Strips {
+        #[arg(value_name = "ACROSSxDOWN")]
+        size: Option<String>,
+        /// Which way the strips run: across or down [default: across]
+        #[arg(long)]
+        run: Option<String>,
+    },
+    /// Cut the strip at a hole: `cut 5,3`, across and down from 1.
+    Cut {
+        #[arg(value_name = "ACROSS,DOWN")]
+        at: String,
+    },
+    /// Take a cut away.
+    Uncut {
+        #[arg(value_name = "ACROSS,DOWN")]
+        at: String,
+    },
+    /// A wire on the parts' side from one hole to another: `link 2,3 2,7`.
+    Link { from: String, to: String },
+    /// Take a link away.
+    Unlink { from: String, to: String },
+    /// Lay the whole circuit out on stripboard, with the cuts and
+    /// links that make it the circuit, on as small a board as is found.
+    /// It replaces every place, cut and link.
+    StripAll,
     /// Hold the board to its rules: unrouted and shorted against the
     /// circuit, clearance, widths, holes, the edge, courtyards. Each
     /// thing is said with its place. Ends with a failure if there is
@@ -467,6 +501,38 @@ pub(crate) async fn faults(
         )
     });
     Ok((project, found, note))
+}
+
+/// A hole as the command gives it: across and down, from 1.
+fn hole_of(text: &str) -> Result<[u16; 2], Failure> {
+    text.split_once(',')
+        .and_then(|(across, down)| Some([across.trim().parse().ok()?, down.trim().parse().ok()?]))
+        .ok_or_else(|| {
+            format!("`{text}` is not a hole: across and down, counted from 1, as 5,3").into()
+        })
+}
+
+/// The list a stripboard is built from: its cuts, its links and the
+/// hole of every lead.
+pub(crate) async fn strips_said(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+) -> Result<(ProjectPath, String), Failure> {
+    let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let Some((_, board)) = boards::read(&store.directory(&project))? else {
+        return Err(
+            "the project has no board yet: `daudio board new` starts one from its circuit".into(),
+        );
+    };
+    match board.strips_text(&circuit, &catalogue) {
+        Some(text) => Ok((project, text)),
+        None => Err(
+            "the board is not a stripboard: `daudio board strips 24x12` makes it one, \
+             and `daudio board strip-all` lays the circuit out on one"
+                .into(),
+        ),
+    }
 }
 
 /// Faults as a command and a tool say them.
@@ -763,11 +829,13 @@ pub async fn run(
         BoardCommand::Place {
             what,
             at,
+            hole,
             side,
             rot,
         } => BoardOp::Place {
             what: What::parse(&what),
-            at: point(&at)?,
+            at: at.as_deref().map(point).transpose()?,
+            hole: hole.as_deref().map(hole_of).transpose()?,
             side,
             rot,
         },
@@ -915,6 +983,61 @@ pub async fn run(
             }
         }
         BoardCommand::RouteAll => BoardOp::RouteAll {},
+        BoardCommand::Strips {
+            size: None,
+            run: None,
+        } => {
+            let (project, text) = strips_said(&projects, chosen).await?;
+            if target.json {
+                println!("{:#}", json!({ "project": project, "list": text }));
+            } else {
+                print!("{project}:\n{text}");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BoardCommand::Strips { size, run } => match size.as_deref() {
+            Some("none") if run.is_none() => BoardOp::Strips {
+                across: None,
+                down: None,
+                run: None,
+            },
+            Some(size) => {
+                let holes = size
+                    .split_once(['x', 'X'])
+                    .and_then(|(across, down)| Some((across.parse().ok()?, down.parse().ok()?)));
+                let Some((across, down)) = holes else {
+                    return Err(format!(
+                        "`{size}` is not a size in holes: across and down, 24x12, or `none`"
+                    )
+                    .into());
+                };
+                BoardOp::Strips {
+                    across: Some(across),
+                    down: Some(down),
+                    run,
+                }
+            }
+            None => return Err("say the size with the way the strips run: 24x12".into()),
+        },
+        BoardCommand::Cut { at } => BoardOp::Cut {
+            at: hole_of(&at)?,
+            mend: None,
+        },
+        BoardCommand::Uncut { at } => BoardOp::Cut {
+            at: hole_of(&at)?,
+            mend: Some(true),
+        },
+        BoardCommand::Link { from, to } => BoardOp::Link {
+            from: hole_of(&from)?,
+            to: hole_of(&to)?,
+            remove: None,
+        },
+        BoardCommand::Unlink { from, to } => BoardOp::Link {
+            from: hole_of(&from)?,
+            to: hole_of(&to)?,
+            remove: Some(true),
+        },
+        BoardCommand::StripAll => BoardOp::StripAll {},
         BoardCommand::Faults { no_run } => {
             let (project, found, note) = faults(&projects, chosen, !no_run).await?;
             if target.json {

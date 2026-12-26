@@ -69,6 +69,63 @@ impl Board {
                 format!("there is no enclosure `{name}`: `daudio board enclosures` lists them"),
             );
         }
+        if let Some(strips) = &self.strips {
+            let on = |hole: &[u16; 2]| {
+                (1..=strips.across).contains(&hole[0]) && (1..=strips.down).contains(&hole[1])
+            };
+            if !(2..=200).contains(&strips.across) || !(2..=200).contains(&strips.down) {
+                report(
+                    "strips".to_owned(),
+                    "a stripboard is from 2 to 200 holes across and down".to_owned(),
+                );
+            }
+            if !["across", "down"].contains(&strips.run.as_str()) {
+                report(
+                    "strips.run".to_owned(),
+                    format!("strips run across or down, not `{}`", strips.run),
+                );
+            }
+            for cut in &strips.cuts {
+                if !on(cut) {
+                    report(
+                        "strips.cuts".to_owned(),
+                        format!("the board has no hole {}", super::hole_said(*cut)),
+                    );
+                }
+            }
+            for link in &strips.links {
+                if link.iter().any(|end| !on(end)) {
+                    report(
+                        "strips.links".to_owned(),
+                        format!(
+                            "the board has no hole for the link from {} to {}",
+                            super::hole_said(link[0]),
+                            super::hole_said(link[1])
+                        ),
+                    );
+                } else if link[0] == link[1] {
+                    report(
+                        "strips.links".to_owned(),
+                        format!(
+                            "the link at {} goes from a hole to itself",
+                            super::hole_said(link[0])
+                        ),
+                    );
+                }
+            }
+            if !self.tracks.is_empty() || !self.vias.is_empty() || !self.zones.is_empty() {
+                report(
+                    "strips".to_owned(),
+                    "a stripboard has no tracks, vias or pours".to_owned(),
+                );
+            }
+            if self.outline != strips.outline() {
+                report(
+                    "outline".to_owned(),
+                    "a stripboard's edge is its holes': half a pitch about them".to_owned(),
+                );
+            }
+        }
         if let Some(name) = &self.rules.set
             && super::rule_set_named(name).is_none_or(|known| known.name != name)
         {
