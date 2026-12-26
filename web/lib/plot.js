@@ -71,6 +71,8 @@ export class Plot {
     this.cursor = null;
     // Where the marker was set: differences are read from it.
     this.marker = null;
+    // A stretch of x picked out: [low, high], or null.
+    this.region = null;
     // The names of the traces put out at the legend.
     this.out = new Set();
     // An element the legend is kept in, if the page gives one.
@@ -93,6 +95,13 @@ export class Plot {
     this.whole = null;
     this.marks = marks;
     this.key();
+    this.draw();
+  }
+
+  // Picks out a stretch of x, drawn as a band behind the traces; null
+  // takes it away.
+  setRegion(region) {
+    this.region = region;
     this.draw();
   }
 
@@ -404,6 +413,31 @@ export class Plot {
       g.fillText(mark.label, x, box.top);
     }
 
+    if (this.region) {
+      // The stretch picked out: a band between two lines.
+      const low = Math.max(this.region[0], range.x[0]);
+      const high = Math.min(this.region[1], range.x[1]);
+      if (high > low) {
+        const [x0, x1] = [Math.round(px(low)) + 0.5, Math.round(px(high)) + 0.5];
+        g.fillStyle = g.strokeStyle = css("--mark", "#5cc8ff");
+        g.globalAlpha = 0.1;
+        g.fillRect(x0, box.top, x1 - x0, box.height);
+        g.globalAlpha = 0.8;
+        g.lineWidth = 1;
+        g.beginPath();
+        if (this.region[0] >= range.x[0]) {
+          g.moveTo(x0, box.top);
+          g.lineTo(x0, box.top + box.height);
+        }
+        if (this.region[1] <= range.x[1]) {
+          g.moveTo(x1, box.top);
+          g.lineTo(x1, box.top + box.height);
+        }
+        g.stroke();
+        g.globalAlpha = 1;
+      }
+    }
+
     // The traces. One with more points than pixels is drawn as the
     // lowest and highest of each pixel, so that nothing narrow is lost.
     for (const trace of this.shown()) {
@@ -527,11 +561,41 @@ export class Picture {
     this.data = null;
     this.cursor = null;
     this.onCursor = () => {};
+    // A stretch of time picked out: [from, to], or null. Dragging across
+    // the picture picks one and tells `onRegion`; a press that does not
+    // travel tells it null.
+    this.region = null;
+    this.onRegion = () => {};
     this.margin = { left: 52, right: 10, top: 8, bottom: 22 };
     new ResizeObserver(() => this.draw()).observe(canvas);
-    canvas.addEventListener("pointermove", (event) => {
+    const under = (event) => {
       const box = canvas.getBoundingClientRect();
-      this.setCursor(this.at(event.clientX - box.left, event.clientY - box.top));
+      return this.at(event.clientX - box.left, event.clientY - box.top);
+    };
+    canvas.addEventListener("pointermove", (event) => {
+      const at = under(event);
+      if (this.pressed && at) {
+        const [from, to] = [Math.min(this.pressed.time, at.time), Math.max(this.pressed.time, at.time)];
+        if (Math.abs(event.clientX - this.pressed.x) > 3) this.dragged = [from, to];
+        if (this.dragged) this.region = this.dragged = [from, to];
+      }
+      this.setCursor(at);
+    });
+    canvas.addEventListener("pointerdown", (event) => {
+      const at = under(event);
+      if (!at) return;
+      this.pressed = { x: event.clientX, time: at.time, was: this.region };
+      this.dragged = null;
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener("pointerup", () => {
+      if (!this.pressed) return;
+      const dragged = this.dragged;
+      this.pressed = this.dragged = null;
+      if (dragged) {
+        const span = this.span().time;
+        this.onRegion([Math.max(dragged[0], span[0], 0), Math.min(dragged[1], span[1])]);
+      } else this.onRegion(null);
     });
     canvas.addEventListener("pointerleave", () => this.setCursor(null));
   }
@@ -573,6 +637,11 @@ export class Picture {
     this.cursor = cursor;
     this.draw();
     this.onCursor(cursor);
+  }
+
+  setRegion(region) {
+    this.region = region;
+    this.draw();
   }
 
   draw() {
@@ -633,6 +702,22 @@ export class Picture {
     g.fillText("s", box.left + box.width, box.top + box.height + 5 - 16);
     g.strokeStyle = line;
     g.strokeRect(box.left + 0.5, box.top + 0.5, box.width, box.height);
+    if (this.region) {
+      const where = (time) =>
+        Math.round(box.left + ((time - span.time[0]) / (span.time[1] - span.time[0])) * box.width) + 0.5;
+      const [x0, x1] = [Math.max(where(this.region[0]), box.left), Math.min(where(this.region[1]), box.left + box.width)];
+      g.strokeStyle = g.fillStyle = css("--mark", "#5cc8ff");
+      g.globalAlpha = 0.12;
+      g.fillRect(x0, box.top, x1 - x0, box.height);
+      g.globalAlpha = 0.9;
+      g.beginPath();
+      g.moveTo(x0, box.top);
+      g.lineTo(x0, box.top + box.height);
+      g.moveTo(x1, box.top);
+      g.lineTo(x1, box.top + box.height);
+      g.stroke();
+      g.globalAlpha = 1;
+    }
     if (this.cursor) {
       const x = box.left + ((this.cursor.time - span.time[0]) / (span.time[1] - span.time[0])) * box.width;
       const y = box.top + (1 - this.cursor.frequency / d.top) * box.height;

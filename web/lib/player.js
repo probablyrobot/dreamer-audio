@@ -1,0 +1,221 @@
+// What plays sound in a page: one or two sounds in time with each
+// other, one of them heard, round a stretch, until stopped.
+//
+// A `Player` is given samples and told what to do with them; how they
+// reach the loudspeaker is an engine's business. There are two. The
+// first runs on the audio thread, a block at a time (an AudioWorklet).
+// The second hands the browser whole buffers, where the first cannot be
+// had. Both answer to the same few calls, which is all the pane knows.
+//
+// A page may not make sound until someone has clicked or typed in it.
+// Until then a player is `waiting`, and starts by itself at the first
+// click or key.
+
+const SWITCH = 0.005; // seconds a switch between two sounds takes
+
+// Blocks on the audio thread: lib/player-worklet.js.
+class WorkletEngine {
+  static async make(context) {
+    await context.audioWorklet.addModule(new URL("./player-worklet.js", import.meta.url));
+    return new WorkletEngine(context);
+  }
+
+  constructor(context) {
+    this.name = "worklet";
+    this.context = context;
+    this.node = new AudioWorkletNode(context, "daudio-sounds", { outputChannelCount: [2] });
+    this.node.connect(context.destination);
+    this.at = 0;
+    this.node.port.onmessage = (event) => {
+      this.at = event.data.position;
+    };
+  }
+
+  load(sounds) {
+    this.node.port.postMessage({ sounds });
+  }
+
+  set(asked) {
+    this.node.port.postMessage(asked);
+  }
+
+  position() {
+    return this.at;
+  }
+
+  close() {
+    this.node.disconnect();
+  }
+}
+
+// Whole buffers, looped by the browser.
+class BufferEngine {
+  constructor(context) {
+    this.name = "buffer";
+    this.context = context;
+    this.buffers = [];
+    this.sources = [];
+    this.levels = [];
+    this.region = null;
+    this.side = 0;
+    this.gains = [1, 1];
+    this.began = null;
+  }
+
+  load(sounds) {
+    this.halt();
+    this.buffers = sounds.map((samples) => {
+      const buffer = this.context.createBuffer(1, samples.length, this.context.sampleRate);
+      buffer.copyToChannel(samples, 0);
+      return buffer;
+    });
+  }
+
+  span() {
+    const length = Math.min(...this.buffers.map((buffer) => buffer.duration));
+    return this.region ?? [0, length];
+  }
+
+  halt() {
+    for (const source of this.sources) {
+      source.stop();
+      source.disconnect();
+    }
+    this.sources = [];
+    this.levels = [];
+    this.began = null;
+  }
+
+  begin() {
+    this.halt();
+    const [from, to] = this.span();
+    const when = this.context.currentTime + 0.02;
+    this.buffers.forEach((buffer, n) => {
+      const source = this.context.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.loopStart = from;
+      source.loopEnd = to;
+      const level = this.context.createGain();
+      level.gain.value = n === this.side ? this.gains[n] : 0;
+      source.connect(level).connect(this.context.destination);
+      source.start(when, from);
+      this.sources.push(source);
+      this.levels.push(level);
+    });
+    this.began = when;
+  }
+
+  set(asked) {
+    if (asked.side !== undefined) this.side = asked.side;
+    if (asked.gains) this.gains = asked.gains;
+    const moved = asked.region !== undefined && String(asked.region) !== String(this.region);
+    if (asked.region !== undefined) this.region = asked.region;
+    if (asked.playing === false) return this.halt();
+    if (asked.playing && (asked.restart || moved || this.began === null)) return this.begin();
+    this.levels.forEach((level, n) => {
+      level.gain.setTargetAtTime(n === this.side ? this.gains[n] : 0, this.context.currentTime, SWITCH / 3);
+    });
+  }
+
+  position() {
+    if (this.began === null) return this.span()[0];
+    const [from, to] = this.span();
+    return from + (Math.max(0, this.context.currentTime - this.began) % (to - from));
+  }
+
+  close() {
+    this.halt();
+  }
+}
+
+export class Player {
+  // `prefer`: "worklet" or "buffer". `onState(state)` is told `playing`,
+  // `waiting`, `stopped` or `failed` whenever that changes.
+  constructor({ prefer = "worklet", onState = () => {} } = {}) {
+    this.prefer = prefer;
+    this.onState = onState;
+    this.context = null;
+    this.engine = null;
+    this.state = "stopped";
+    this.said = null;
+    this.wanted = { playing: false, side: 0, gains: [1, 1], region: null };
+    this.unlock = () => {
+      if (this.context && this.context.state !== "running") {
+        this.context.resume().then(() => this.settle());
+      }
+    };
+    // The first click or key in the page lets it make sound.
+    for (const kind of ["pointerdown", "keydown"]) {
+      document.addEventListener(kind, this.unlock, { capture: true });
+    }
+  }
+
+  tell(state, said = null) {
+    if (state === this.state && said === this.said) return;
+    this.state = state;
+    this.said = said;
+    this.onState(state);
+  }
+
+  // Takes the sounds: Float32Arrays at one `rate`. What was playing
+  // stops.
+  async load(sounds, rate) {
+    try {
+      if (!this.context || this.context.sampleRate !== rate) {
+        this.engine?.close();
+        await this.context?.close();
+        // At the sounds' own rate, so that nothing here resamples them.
+        this.context = new AudioContext({ sampleRate: rate, latencyHint: "interactive" });
+        this.engine = null;
+      }
+      if (!this.engine) {
+        this.engine =
+          this.prefer === "worklet" && this.context.audioWorklet
+            ? await WorkletEngine.make(this.context).catch(() => new BufferEngine(this.context))
+            : new BufferEngine(this.context);
+      }
+      this.engine.load(sounds);
+      this.wanted.playing = false;
+    } catch (error) {
+      this.tell("failed", error.message);
+      throw error;
+    }
+  }
+
+  // Plays, stops, switches, or goes round another stretch: any of
+  // `{ playing, side, gains, region, restart }`.
+  set(asked) {
+    Object.assign(this.wanted, asked, { restart: undefined });
+    if (!this.engine) return;
+    this.engine.set(asked);
+    this.settle();
+  }
+
+  // Says what is so: playing only once the browser lets sound out.
+  settle() {
+    if (!this.context || !this.engine) return;
+    if (!this.wanted.playing) return this.tell("stopped");
+    if (this.context.state === "running") return this.tell("playing");
+    this.tell("waiting");
+    this.context.resume().then(
+      () => {
+        if (this.wanted.playing && this.context.state === "running") {
+          // What waited starts from where it was asked to.
+          this.engine.set({ ...this.wanted, restart: true });
+          this.tell("playing");
+        }
+      },
+      () => {},
+    );
+  }
+
+  // Seconds into the sound.
+  position() {
+    return this.engine ? this.engine.position() : 0;
+  }
+
+  get engineName() {
+    return this.engine?.name ?? "";
+  }
+}

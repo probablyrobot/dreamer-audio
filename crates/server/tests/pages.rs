@@ -2404,3 +2404,268 @@ async fn the_bill_of_materials_pane_draws_a_circuits_list_and_picks_out_its_line
         serde_json::Value::Null
     );
 }
+
+/// The sound panel plays what a render gave. Started from outside, as an
+/// agent starts it, it waits for a click and says so; after one it plays,
+/// and what the backend holds is what is heard: the other sound of two,
+/// matched in level, round a stretch the scope shows. A render's sound is
+/// drawn by the scope from the files the render wrote.
+#[tokio::test]
+async fn the_sound_panel_plays_a_render_and_switches_between_two_sounds() {
+    use daudio_core::playback::{Playback, Sound, matched_gains};
+
+    if !ngspice() || !dsp_for_pages() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("overdrive.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    // A steady tone, so that how loud each sound is can be read at any
+    // moment of it.
+    let report = client::post_within(
+        &info,
+        "/api/sim/run",
+        &json!({ "settings": {
+            "name": "heard", "kind": "render", "time": "1s",
+            "signal": { "kind": "generator", "wave": "sine", "frequency": "220Hz", "level": "100mV" },
+        }}),
+        std::time::Duration::from_secs(300),
+    )
+    .await
+    .unwrap();
+    let rendered = &report["audio"][0];
+    let state = || async {
+        let answer = client::get(&info, "/api/play").await.unwrap();
+        let sounds: Vec<Sound> = serde_json::from_value(answer["sounds"].clone()).unwrap();
+        let playback: Option<Playback> =
+            serde_json::from_value(answer["playback"].clone()).unwrap();
+        (sounds, playback)
+    };
+    let (sounds, playback) = state().await;
+    assert_eq!(
+        sounds
+            .iter()
+            .map(|sound| sound.id.as_str())
+            .collect::<Vec<_>>(),
+        ["1:out", "1:in"]
+    );
+    assert!(playback.is_none());
+    let (out, went_in) = (&sounds[0], &sounds[1]);
+    // The two are not equally loud as they were written, or matching
+    // them would show nothing.
+    assert!(out.rms > went_in.rms * 1.5, "{} {}", out.rms, went_in.rms);
+
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 900, 900).await;
+    page.wait_for("window.daudioAnalysis?.sound?.state().sounds.length === 2 && window.daudioAnalysis.drawn.scope !== undefined")
+        .await;
+    shares_the_tokens(&mut page).await;
+    let lamp = "document.querySelector('[data-play-state]').dataset.state";
+    assert_eq!(page.eval(lamp).await, json!("stopped"));
+    assert_eq!(
+        page.eval(
+            "[...document.querySelector('[data-sound-a]').options].map((option) => option.value)"
+        )
+        .await,
+        json!(["1:out", "1:in"])
+    );
+
+    // The scope draws the render's sound from its files: the samples it
+    // holds are the file's, as volts.
+    let file =
+        daudio_dsp::wav::read(&fs::read(rendered["output"].as_str().unwrap()).unwrap()).unwrap();
+    let samples = file.mono();
+    let scale = rendered["output_full_scale"].as_f64().unwrap();
+    assert_eq!(
+        page.eval("(({ traces }) => [traces.length, traces[1].y.length, traces[1].y[4800], traces[1].x[4800]])(window.daudioAnalysis.drawn.scope)")
+            .await,
+        json!([2, samples.len(), f64::from(samples[4800]) * scale, 0.1])
+    );
+
+    // Started from outside, before anyone has clicked in the page: the
+    // pane says it waits, and the backend says so to whoever asks.
+    client::post(&info, "/api/play", &json!({ "op": "start" }))
+        .await
+        .unwrap();
+    page.wait_for(&format!("{lamp} === 'waiting'")).await;
+    let mut waited = None;
+    for _ in 0..50 {
+        let (_, playback) = state().await;
+        waited = playback.and_then(|playback| {
+            let state = playback.heard.as_ref()?.state.clone();
+            Some((state, playback.said()))
+        });
+        if waited.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let (heard, said) = waited.expect("the pane says what it does");
+    assert_eq!(heard, "waiting");
+    assert!(
+        said.iter().any(|line| line.contains("waiting for a click")),
+        "{said:?}"
+    );
+    page.shot("sound-waiting").await;
+
+    // A click on Play lets it out. What comes out of the engine is
+    // listened to with an analyser: nothing is heard, the browser being
+    // muted, but the samples go by.
+    page.click("[data-play]").await;
+    page.wait_for(&format!("{lamp} === 'playing'")).await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-play-state]').textContent")
+            .await,
+        json!("playing, worklet")
+    );
+    page.eval(
+        "window.tap = (() => {
+            const engine = window.daudioAnalysis.sound.engine.engine;
+            const analyser = engine.context.createAnalyser();
+            analyser.fftSize = 8192;
+            engine.node.connect(analyser);
+            return () => {
+                const held = new Float32Array(analyser.fftSize);
+                analyser.getFloatTimeDomainData(held);
+                return Math.sqrt(held.reduce((sum, value) => sum + value * value, 0) / held.length);
+            };
+        })(), true",
+    )
+    .await;
+    let position = "window.daudioAnalysis.sound.engine.position()";
+    page.wait_for(&format!("{position} > 0.25")).await;
+    // A steady tone read over 8192 samples that are not whole cycles of
+    // it: within 2 % of its root mean square.
+    let near = |found: f64, wanted: f64| (found / wanted - 1.0).abs() < 0.02;
+    page.wait_for("window.tap() > 0").await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let level = page.eval("window.tap()").await.as_f64().unwrap();
+    assert!(near(level, out.rms), "{level} against {}", out.rms);
+
+    // The input beside it, and over to it: the same place in time, the
+    // other sound.
+    page.eval("(() => { const b = document.querySelector('[data-sound-b]'); b.value = '1:in'; b.dispatchEvent(new Event('change')); return true; })()")
+        .await;
+    page.wait_for("window.daudioAnalysis.sound.state().playback?.b?.id === '1:in' && !document.querySelector('[data-hear=\"b\"]').disabled")
+        .await;
+    page.click("[data-hear=\"b\"]").await;
+    page.wait_for("window.daudioAnalysis.sound.state().playback.hear === 'b'")
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let level = page.eval("window.tap()").await.as_f64().unwrap();
+    assert!(near(level, went_in.rms), "{level} against {}", went_in.rms);
+
+    // Matched, the louder comes down to the quieter: A is now as loud
+    // as B, by the gain the backend gave.
+    page.click("[data-matched]").await;
+    page.wait_for("window.daudioAnalysis.sound.state().playback.matched")
+        .await;
+    let (_, playback) = state().await;
+    let playback = playback.unwrap();
+    assert_eq!(playback.gains, matched_gains(out.rms, went_in.rms));
+    assert!(playback.gains.0 < 0.7 && playback.gains.1 == 1.0);
+    page.click("[data-hear=\"a\"]").await;
+    page.wait_for("window.daudioAnalysis.sound.state().playback.hear === 'a'")
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let level = page.eval("window.tap()").await.as_f64().unwrap();
+    assert!(near(level, went_in.rms), "{level} against {}", went_in.rms);
+    page.shot("sound-matched").await;
+
+    // A stretch the scope shows is gone round: the playing stays in it,
+    // and it is marked on the scope.
+    let loop_shown = "document.querySelector('[data-loop-shown]')";
+    assert_eq!(
+        page.eval(&format!("{loop_shown}.disabled")).await,
+        json!(true)
+    );
+    page.eval("window.daudioAnalysis.plots.scope.zoomTo([0.5, 0.75]), true")
+        .await;
+    assert_eq!(
+        page.eval(&format!("{loop_shown}.disabled")).await,
+        json!(false)
+    );
+    page.click("[data-loop-shown]").await;
+    page.wait_for("window.daudioAnalysis.sound.state().playback.loop !== undefined")
+        .await;
+    let (_, playback) = state().await;
+    assert_eq!(playback.unwrap().region, Some((0.5, 0.75)));
+    assert_eq!(
+        page.eval("[window.daudioAnalysis.plots.scope.region, window.daudioAnalysis.plots.spectrogram.region]")
+            .await,
+        json!([[0.5, 0.75], [0.5, 0.75]])
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    for _ in 0..4 {
+        let at = page.eval(position).await.as_f64().unwrap();
+        assert!((0.5..=0.75).contains(&at), "at {at}");
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    }
+    page.shot("sound-loop").await;
+    // The backend knows where the pane is.
+    let (_, playback) = state().await;
+    let heard = playback.unwrap().heard.expect("the pane says what it does");
+    assert_eq!(
+        (heard.state.as_str(), heard.engine.as_str()),
+        ("playing", "worklet")
+    );
+    assert!((0.5..=0.75).contains(&heard.position), "{}", heard.position);
+
+    // Stopped from outside, it stops here, and nothing comes out.
+    client::post(&info, "/api/play", &json!({ "op": "stop" }))
+        .await
+        .unwrap();
+    page.wait_for(&format!(
+        "{lamp} === 'stopped' && document.querySelector('[data-stop]').disabled"
+    ))
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert_eq!(page.eval("window.tap()").await.as_f64(), Some(0.0));
+
+    // The other engine, where the first cannot be had: asked for in the
+    // address, it plays the same asking.
+    let url = format!(
+        "http://127.0.0.1:{}/analysis?engine=buffer#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 900, 900).await;
+    page.wait_for("window.daudioAnalysis?.sound?.state().sounds.length === 2")
+        .await;
+    page.click("[data-play]").await;
+    page.wait_for(&format!("{lamp} === 'playing'")).await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-play-state]').textContent")
+            .await,
+        json!("playing, buffer")
+    );
+    let first = page.eval(position).await.as_f64().unwrap();
+    page.wait_for(&format!(
+        "{position} > {first} + 0.1 || {position} < {first}"
+    ))
+    .await;
+    page.shot("sound-buffer").await;
+    drop(page);
+    server.shutdown().await.unwrap();
+}

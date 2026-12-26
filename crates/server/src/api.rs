@@ -43,6 +43,9 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/sim/generator", get(sim_generator))
         .route("/api/sim/signal", post(sim_signal))
         .route("/api/sim/runs", get(sim_runs))
+        .route("/api/play", get(play_state).post(play_change))
+        .route("/api/play/heard", post(play_heard))
+        .route("/api/play/sound", get(play_sound))
         .route("/api/sim/report", get(sim_report))
         .route("/api/models", get(models_list))
         .route("/api/models/import", post(models_import))
@@ -699,10 +702,137 @@ async fn sim_runs(
                 "stale": kept.stamp.is_none() || kept.stamp != now,
                 "says": kept.report.summary.first(),
                 "tables": kept.report.tables.iter().map(|table| &table.name).collect::<Vec<_>>(),
+                "audio": kept.report.audio.len(),
             })
         })
         .collect();
     Ok(Json(json!({ "project": project, "runs": runs })))
+}
+
+/// The sounds of a project's kept renders, with where each file is.
+fn sounds_of(
+    shared: &Shared,
+    project: Option<ProjectPath>,
+) -> Result<(ProjectPath, Vec<crate::playback::Listed>), Response> {
+    let (project, circuit) = read_circuit(shared, project)?;
+    let now = circuit.ok().and_then(|circuit| stamp(shared, &circuit));
+    // The files are read without the lock held.
+    let kept = shared
+        .reports
+        .lock()
+        .expect("reports lock")
+        .get(&project)
+        .map(|kept| {
+            kept.iter()
+                .filter(|kept| !kept.report.audio.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let listed = crate::playback::sounds(&kept, now.as_deref());
+    Ok((project, listed))
+}
+
+/// What is played, with what there is to say of what was asked in words
+/// (`says`), so that a pane says it as the command does. What the pane
+/// is doing, the pane knows.
+fn said(playback: &daudio_core::playback::Playback) -> Value {
+    let mut value = json!(playback);
+    value["says"] = json!(playback.asked_said());
+    value
+}
+
+/// What there is to hear in a project and what is asked to be played.
+async fn play_state(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, listed) = sounds_of(&shared, of.project)?;
+    let playback = shared
+        .playback
+        .lock()
+        .expect("playback lock")
+        .clone()
+        .filter(|playback| playback.project == project);
+    let sounds: Vec<_> = listed.iter().map(|one| &one.sound).collect();
+    Ok(Json(json!({
+        "project": project,
+        "sounds": sounds,
+        "playback": playback.as_ref().map(said),
+    })))
+}
+
+#[derive(Deserialize)]
+struct PlayChange {
+    project: Option<ProjectPath>,
+    #[serde(flatten)]
+    op: daudio_core::playback::PlayOp,
+}
+
+/// Starts, stops or changes what is played. The analysis pane plays it.
+async fn play_change(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<PlayChange>,
+) -> Result<Json<Value>, Response> {
+    let (project, listed) = sounds_of(&shared, body.project)?;
+    let next = {
+        let mut playback = shared.playback.lock().expect("playback lock");
+        let next = crate::playback::changed(&project, playback.as_ref(), &listed, &body.op)
+            .map_err(|problem| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", &problem))?;
+        *playback = Some(next.clone());
+        next
+    };
+    shared.emit(Event::PlaybackChanged { project });
+    Ok(Json(said(&next)))
+}
+
+/// What a pane says of what it plays. Kept, and told to nobody: a pane
+/// says this several times a second.
+async fn play_heard(
+    State(shared): State<Arc<Shared>>,
+    Json(said): Json<daudio_core::playback::Heard>,
+) -> Json<Value> {
+    let mut playback = shared.playback.lock().expect("playback lock");
+    let kept = crate::playback::heard(&mut playback, said);
+    Json(json!({ "kept": kept }))
+}
+
+#[derive(Deserialize)]
+struct OfSound {
+    project: Option<ProjectPath>,
+    id: String,
+}
+
+/// One sound's file, as the render wrote it.
+async fn play_sound(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfSound>,
+) -> Result<Response, Response> {
+    let (_, listed) = sounds_of(&shared, of.project)?;
+    let wanted = of
+        .id
+        .parse::<daudio_core::playback::SoundId>()
+        .map_err(|problem| refuse(StatusCode::BAD_REQUEST, "refused", &problem))?
+        .to_string();
+    let Some(one) = listed.iter().find(|one| one.sound.id == wanted) else {
+        return Err(refuse(
+            StatusCode::NOT_FOUND,
+            "no_sound",
+            &format!("there is no sound `{wanted}`"),
+        ));
+    };
+    let bytes = std::fs::read(&one.file).map_err(|error| {
+        refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "unreadable",
+            &error.to_string(),
+        )
+    })?;
+    Ok(Response::builder()
+        .header("Content-Type", "audio/wav")
+        .header("Cache-Control", "no-store")
+        .body(bytes.into())
+        .expect("a response"))
 }
 
 #[derive(Deserialize)]

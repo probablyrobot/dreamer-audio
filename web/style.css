@@ -688,17 +688,20 @@ body.pane {
 
 /* The signal generator: its settings in a row, as on an instrument's
    front, and a small display of what they make. */
-.analysis-pane .generator {
+.analysis-pane .generator,
+.analysis-pane .player {
   margin-top: 0.5rem;
   padding-bottom: 0.4rem;
   border-bottom: 1px solid var(--line);
 }
 
-.analysis-pane .generator[hidden] {
+.analysis-pane .generator[hidden],
+.analysis-pane .player[hidden] {
   display: none;
 }
 
-.analysis-pane .generator .settings {
+.analysis-pane .generator .settings,
+.analysis-pane .player .settings {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -731,6 +734,19 @@ body.pane {
   height: 7.5rem;
   min-height: 0;
   cursor: default;
+}
+
+/* The sound panel: which of two sounds is heard is a pair of keys, the
+   one that is down lit as a tab is. */
+.analysis-pane .player .sides {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+}
+
+.analysis-pane .player .sides button[aria-pressed="true"] {
+  border-color: var(--mark);
+  color: var(--ink);
 }
 
 .analysis-pane .generator .readout.bad {

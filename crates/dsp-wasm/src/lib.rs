@@ -11,7 +11,7 @@
 //! builder does for an app's page.
 
 use daudio_dsp::fft::Window;
-use daudio_dsp::{fft, level, response, spectrogram as grams, tone};
+use daudio_dsp::{fft, level, response, spectrogram as grams, tone, wav};
 use wasm_bindgen::prelude::*;
 
 /// A window by its name: `none`, `hann`, `hamming`, `blackman-harris` or
@@ -186,6 +186,47 @@ pub fn level_of(samples: &[f64]) -> Vec<f64> {
         found.peak(),
         found.crest(),
     ]
+}
+
+/// Sound read from a WAV file: its channels as one.
+#[wasm_bindgen]
+pub struct Sound {
+    rate: u32,
+    samples: Vec<f32>,
+}
+
+#[wasm_bindgen]
+impl Sound {
+    /// Samples a second.
+    #[wasm_bindgen(getter)]
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// The samples as the file has them, full scale at 1: what is played.
+    #[wasm_bindgen(getter)]
+    pub fn samples(&self) -> Vec<f32> {
+        self.samples.clone()
+    }
+
+    /// The samples as the voltages they stand for, when a full-scale
+    /// sample stands for `full_scale` volts: what is drawn and measured.
+    pub fn volts(&self, full_scale: f64) -> Vec<f64> {
+        self.samples
+            .iter()
+            .map(|&sample| f64::from(sample) * full_scale)
+            .collect()
+    }
+}
+
+/// A WAV file's bytes as sound; what is wrong with them otherwise.
+#[wasm_bindgen]
+pub fn sound(bytes: &[u8]) -> Result<Sound, String> {
+    let read = wav::read(bytes)?;
+    Ok(Sound {
+        rate: read.rate,
+        samples: read.mono(),
+    })
 }
 
 /// The band within `drop` decibels of the largest gain: the peak, where

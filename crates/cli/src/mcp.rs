@@ -20,6 +20,7 @@ use crate::bom;
 use crate::circuit;
 use crate::models;
 use crate::parts;
+use crate::play;
 use crate::projects::{Backend, backend, without_status};
 use crate::refs;
 use crate::search;
@@ -218,6 +219,67 @@ pub fn tools() -> Value {
                     "signal": { "type": "object", "description":
                         "{\"kind\": \"generator\", \"wave\": \"sine\", \"level\": \"-10dBV\"}" },
                 },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "play_list",
+            "description": "The sounds there are to play in a project: what each render made \
+                since the window started gave, named like `7:out` (what came out), `7:in` \
+                (what went in), `7:dry` (before the cabinet) and `7.2:out` (the second setting \
+                of a sweep), each with its length and its level. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "play_start",
+            "description": "Play a rendered sound to the user in the analysis pane, round and \
+                round until stopped; or two in time with each other, to switch between: the \
+                input against the output, two settings, before and after a change. You cannot \
+                hear it: judge the sound from the measurements, and use this to let the user \
+                listen. Asked again with the same sounds it goes on from where it is, so this \
+                is also how to switch (`hear`), to match levels and to set the loop. The \
+                answer says what the pane says: a page may not make sound until the user has \
+                clicked in it, and then it is waiting. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "sound": { "type": "string", "description":
+                        "The sound to play (A), as `play_list` names it; the newest render's output if not given." },
+                    "against": { "type": "string", "description":
+                        "A second sound (B), played in time with the first." },
+                    "hear": { "type": "string", "enum": ["a", "b"], "description":
+                        "Which of the two is heard; `a` if not given." },
+                    "match": { "type": "boolean", "description":
+                        "Bring the louder of the two down to the quieter's root mean square." },
+                    "loop": { "type": "string", "description":
+                        "A stretch to go round, in seconds: `0.5..1.2`. The whole sound if not given." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "play_stop",
+            "description": "Stop what is playing in the analysis pane. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "play_status",
+            "description": "What is asked to be played (which sound, which of two is heard, \
+                whether they are matched, the stretch it goes round) and what the analysis \
+                pane says it is doing: playing and where, waiting for a click, or not there. \
+                Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
                 "additionalProperties": false,
             },
         },
@@ -938,6 +1000,40 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 }
                 _ => daudio_core::generator::about(),
             },
+            "play_list" => {
+                let project = project_of(arguments)?;
+                let (project, sounds, _) = play::state(projects, project.as_ref()).await?;
+                format!("{project}:\n{}", play::listed(&sounds))
+            }
+            "play_start" => {
+                let project = project_of(arguments)?;
+                let text = |key: &str| match &arguments[key] {
+                    Value::Null => Ok(None),
+                    Value::String(text) => Ok(Some(text.as_str())),
+                    _ => Err(format!("`{key}` is text")),
+                };
+                let asked = play::asked(
+                    text("sound")?,
+                    text("against")?,
+                    text("hear")?.unwrap_or("a").parse()?,
+                    arguments["match"].as_bool().unwrap_or(false),
+                    text("loop")?,
+                )?;
+                let op = daudio_core::playback::PlayOp::Start(asked);
+                let playback = play::change(projects, project.as_ref(), &op).await?;
+                format!("{}: {}", playback.project, play::said(Some(&playback)))
+            }
+            "play_stop" => {
+                let project = project_of(arguments)?;
+                let op = daudio_core::playback::PlayOp::Stop;
+                let playback = play::change(projects, project.as_ref(), &op).await?;
+                format!("{}: {}", playback.project, play::said(Some(&playback)))
+            }
+            "play_status" => {
+                let project = project_of(arguments)?;
+                let (project, _, playback) = play::state(projects, project.as_ref()).await?;
+                format!("{project}: {}", play::said(playback.as_ref()))
+            }
             "sim_set" => {
                 let project = project_of(arguments)?;
                 let analysis = sim::parsed(&arguments["settings"].to_string())?;

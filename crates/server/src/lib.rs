@@ -16,6 +16,7 @@ pub mod git;
 mod guard;
 pub mod models;
 pub mod parts;
+pub mod playback;
 pub mod projects;
 pub mod refs;
 pub mod render;
@@ -131,6 +132,9 @@ pub(crate) struct Shared {
     /// How many reports have been kept, for numbering them.
     pub reported: std::sync::atomic::AtomicU64,
     pub at_rest: Mutex<BTreeMap<ProjectPath, sim::AtRest>>,
+    /// What is asked to be played, and what the pane that plays it last
+    /// said. In memory only.
+    pub playback: Mutex<Option<daudio_core::playback::Playback>>,
     pub stop: watch::Sender<bool>,
     /// How many WebSocket connections are open.
     pub connections: AtomicUsize,
@@ -289,6 +293,7 @@ impl Server {
             reports: Mutex::new(BTreeMap::new()),
             reported: std::sync::atomic::AtomicU64::new(0),
             at_rest: Mutex::new(BTreeMap::new()),
+            playback: Mutex::new(None),
             stop,
             connections: AtomicUsize::new(0),
         });

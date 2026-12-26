@@ -34,6 +34,27 @@
         <canvas data-picture aria-label="The generator's signal"></canvas>
         <p class="readout" data-signal-says></p>
       </section>
+      <section class="player" data-player aria-label="Sound" hidden>
+        <div class="view-top">
+          <h2>Sound</h2>
+          <span class="from lamp" data-play-state></span>
+        </div>
+        <div class="settings">
+          <label>A <select data-sound-a></select></label>
+          <label>B <select data-sound-b></select></label>
+          <button type="button" data-play>Play</button>
+          <button type="button" data-stop disabled>Stop</button>
+          <span class="sides" role="group" aria-label="Which is heard">
+            hear
+            <button type="button" data-hear="a" aria-pressed="true">A</button>
+            <button type="button" data-hear="b" aria-pressed="false">B</button>
+          </span>
+          <label><input type="checkbox" data-matched /> match levels</label>
+          <button type="button" data-loop-shown disabled>Loop what the scope shows</button>
+          <button type="button" data-loop-all disabled>Loop all</button>
+        </div>
+        <p class="readout" data-play-says></p>
+      </section>
       <nav class="tabs" data-tabs aria-label="Views"></nav>
 
       <section class="view" data-view="scope" hidden>

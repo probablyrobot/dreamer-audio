@@ -33,6 +33,11 @@ pub enum Event {
     /// with it.
     #[serde(rename = "results.changed")]
     ResultsChanged { project: ProjectPath },
+    /// What is asked to be played changed: it started, stopped, switched
+    /// to its other sound, or goes round another stretch. Ask what is
+    /// played again; the analysis pane does what it says.
+    #[serde(rename = "playback.changed")]
+    PlaybackChanged { project: ProjectPath },
     /// The parts catalogue changed: a part was added, edited or removed.
     /// Ask for the parts again.
     #[serde(rename = "parts.changed")]

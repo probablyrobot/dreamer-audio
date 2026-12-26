@@ -842,3 +842,104 @@ fn the_generator_is_listed_looked_at_kept_and_made_into_a_clip() {
     assert_eq!(both(&said[2]), Ok("overdrive: audio/hiss.wav\n"));
     assert!(home.project("overdrive").join("audio/hiss.wav").is_file());
 }
+
+/// What a render gave is listed, and is started, switched and stopped
+/// from the command and from the tools. Nothing plays it here, and the
+/// answer says so: no pane is open.
+#[test]
+fn rendered_sound_is_listed_started_switched_and_stopped() {
+    if !ngspice() {
+        return;
+    }
+    let home = Home::with("overdrive");
+    let play =
+        |arguments: &[&str]| home.run(&[&["play", "--project", "overdrive"], arguments].concat());
+    // The analysis pane plays, so there is nothing to ask without the
+    // window.
+    let refused = play(&[]).unwrap_err();
+    assert!(refused.contains("playing needs the window"), "{refused}");
+
+    home.with_backend(|| {
+        assert_eq!(
+            play(&[]).unwrap(),
+            "overdrive:\nno sound yet: run an analysis of kind `render`, with the window running"
+        );
+        let refused = play(&["start"]).unwrap_err();
+        assert!(refused.contains("there is nothing to play yet"), "{refused}");
+        home.run(&[
+            "sim", "--project", "overdrive", "run", "--settings",
+            r#"{"name": "heard", "kind": "render", "time": "0.5s", "signal": {"kind": "generator", "wave": "sine", "frequency": "220Hz", "level": "100mV"}}"#,
+        ])
+        .unwrap();
+
+        // What came out, then what went in: 100 mV peak against a full
+        // scale of 1 V is -23.0 dBFS by root mean square.
+        let listed = play(&["list"]).unwrap();
+        let lines: Vec<&str> = listed.lines().collect();
+        assert_eq!(lines[0], "overdrive:");
+        assert!(lines[1].starts_with("1:out  heard, out: 0.50 s of sine 220Hz 100mV, "), "{listed}");
+        assert_eq!(
+            lines[2],
+            "1:in  heard, in: 0.50 s of sine 220Hz 100mV, -23.0 dBFS rms, peak -20.0"
+        );
+
+        let said = play(&["start"]).unwrap();
+        assert!(
+            said.starts_with(
+                "overdrive: playing: 1:out (heard, out)\ngoing round the whole 0.50 s\n\
+                 no pane has said it is playing this"
+            ),
+            "{said}"
+        );
+        let said = play(&[
+            "start", "1:out", "--against", "1:in", "--match", "--loop", "0.1..0.4", "--hear", "b",
+        ])
+        .unwrap();
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines[0], "overdrive: playing: B, 1:in (heard, in)");
+        assert_eq!(lines[1], "A is 1:out (heard, out), B is 1:in (heard, in)");
+        assert!(lines[2].starts_with("matched in level: A at -"), "{said}");
+        assert!(lines[2].ends_with(" dB, B at +0.0 dB"), "{said}");
+        assert_eq!(lines[3], "going round 0.100 s to 0.400 s");
+        let said = play(&["hear", "a"]).unwrap();
+        assert!(said.starts_with("overdrive: playing: A, 1:out (heard, out)"), "{said}");
+        assert_eq!(play(&["status"]).unwrap(), said);
+
+        for (arguments, problem) in [
+            (&["start", "9:out"][..], "there is no sound `9:out`"),
+            (&["start", "1:out", "--against", "1:out"], "give two sounds"),
+            (&["start", "--loop", "0.2..0.9"], "the sound is 0.500 s long"),
+            (&["start", "--loop", "soon"], "write one like `0.5..1.2`"),
+        ] {
+            let refused = play(arguments).unwrap_err();
+            assert!(refused.contains(problem), "{arguments:?}: {refused}");
+        }
+        // A refusal left what was playing as it was.
+        assert_eq!(play(&["status"]).unwrap(), said);
+
+        // The tools are the commands.
+        let answers = home.tools(&[
+            ("play_list", json!({ "project": "overdrive" })),
+            ("play_status", json!({ "project": "overdrive" })),
+            (
+                "play_start",
+                json!({ "project": "overdrive", "sound": "1:in", "against": "1:out", "loop": "0.1..0.3" }),
+            ),
+            ("play_start", json!({ "project": "overdrive", "sound": "2:out" })),
+            ("play_stop", json!({ "project": "overdrive" })),
+        ]);
+        assert_eq!(answers[0].as_ref().unwrap().trim_end(), listed);
+        assert_eq!(answers[1].as_ref().unwrap().trim_end(), said);
+        let started = answers[2].as_ref().unwrap();
+        assert!(
+            started.starts_with("overdrive: playing: A, 1:in (heard, in)\nA is 1:in (heard, in), B is 1:out (heard, out)\nnot matched in level: B is +"),
+            "{started}"
+        );
+        assert!(started.contains("going round 0.100 s to 0.300 s"), "{started}");
+        assert!(answers[3].as_ref().unwrap_err().contains("there is no sound `2:out`"));
+        let stopped = answers[4].as_ref().unwrap();
+        assert!(stopped.starts_with("overdrive: stopped: A, 1:in (heard, in)"), "{stopped}");
+        assert!(!stopped.contains("pane"), "{stopped}");
+        assert!(play(&["status"]).unwrap().starts_with("overdrive: stopped"));
+    });
+}

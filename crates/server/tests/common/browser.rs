@@ -90,6 +90,10 @@ impl Browser {
                 "--disable-component-update",
                 "--disable-sync",
                 "--disable-gpu",
+                // A page that plays sound is never heard, and may play only
+                // after a click, as in a pane.
+                "--mute-audio",
+                "--autoplay-policy=document-user-activation-required",
                 // Nothing of the user's is asked for: no keychain, no store.
                 "--use-mock-keychain",
                 "--password-store=basic",
