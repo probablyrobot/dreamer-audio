@@ -574,3 +574,168 @@ fn a_board_is_rendered_to_files_and_shown_to_the_agent() {
             .contains("no layer `inner3`")
     );
 }
+
+#[test]
+fn a_board_is_placed_by_commands_and_by_the_tools() {
+    let home = Home::new();
+    let file = home.project().join("board.json");
+    home.board(&["new"]).unwrap();
+
+    // The enclosures there are, to the command and to the agent alike.
+    let listed = home.board(&["enclosures"]).unwrap();
+    assert!(
+        listed.contains("125B: 66 by 121 by 39.5 mm, a board of 60 by 62 mm"),
+        "{listed}"
+    );
+    let answers = home.tools(&[("board_enclosures", json!({}))]);
+    assert_eq!(answers[0].as_ref().unwrap().trim_end(), listed.trim_end());
+
+    // A box, then everything at once.
+    let boxed = home.board(&["enclosure", "1590b"]).unwrap();
+    assert!(
+        boxed.contains("the board is for the 1590B: 54 by 50 mm"),
+        "{boxed}"
+    );
+    let placed = home.board(&["place-all"]).unwrap();
+    assert!(
+        placed.contains("on the front in columns from the left"),
+        "{placed}"
+    );
+    let board: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(board["enclosure"], "1590B");
+    assert!(
+        board["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|part| part["at"].is_array()),
+        "{board}"
+    );
+    // Work is left (the routing), so the command ends as a check does.
+    let (_, left, _) = home.ran(&["board", "--project", "booster", "left"]);
+    assert!(left.contains("not routed"), "{left}");
+    for word in ["no place", "same room", "over the board's edge"] {
+        assert!(!left.contains(word), "{left}");
+    }
+    // Again changes nothing, and the file is not written.
+    let before = fs::read_to_string(&file).unwrap();
+    home.board(&["place-all"]).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+    // One thing at a time, in millimetres.
+    let said = home
+        .board(&["place", "R1", "20,12.7", "--side", "back", "--rot", "90"])
+        .unwrap();
+    assert!(
+        said.contains("R1 is at 20, 12.7 mm on the back, turned 90°"),
+        "{said}"
+    );
+    let said = home.board(&["turn", "R1", "180"]).unwrap();
+    assert!(said.contains("R1 is turned to 180°"), "{said}");
+    let said = home.board(&["flip", "R1"]).unwrap();
+    assert!(said.contains("R1 is on the front"), "{said}");
+    let said = home.board(&["move", "-2.54,1.27", "R1", "R2"]).unwrap();
+    assert!(
+        said.contains("2 things are moved by -2.54, 1.27 mm"),
+        "{said}"
+    );
+    let said = home
+        .board(&["align", "row", "R1", "R2", "--at", "14"])
+        .unwrap();
+    assert!(
+        said.contains("2 things are in one row, at y 14 mm"),
+        "{said}"
+    );
+    let said = home.board(&["lock", "R1"]).unwrap();
+    assert!(said.contains("R1 stays where it is"), "{said}");
+    let said = home.board(&["unlock", "R1"]).unwrap();
+    assert!(said.contains("R1 can be placed again"), "{said}");
+    let said = home.board(&["unplace", "R2"]).unwrap();
+    assert!(said.contains("R2 has no place"), "{said}");
+    let board: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let part = |name: &str| {
+        board["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| part["ref"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        part("R1"),
+        json!({ "ref": "R1", "footprint": "AXIAL-10.16", "at": [17460, 14000], "rot": 180 })
+    );
+    assert!(part("R2")["at"].is_null());
+
+    // An area kept free, by its corners; what is in it is said.
+    let said = home
+        .board(&[
+            "keepout",
+            "heatsink",
+            "10,10",
+            "30,20",
+            "--why",
+            "the heatsink",
+        ])
+        .unwrap();
+    assert!(
+        said.contains(
+            "nothing is to be placed in heatsink: 20 by 10 mm at 10, 10 mm (the heatsink)"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("R1 is in heatsink, where nothing is to be placed (the heatsink)"),
+        "{said}"
+    );
+    let said = home.board(&["keepout", "heatsink"]).unwrap();
+    assert!(said.contains("the keep-out heatsink is gone"), "{said}");
+
+    // What cannot be carried out changes nothing.
+    let before = fs::read_to_string(&file).unwrap();
+    for (arguments, wanted) in [
+        (vec!["place", "R1", "twelve"], "`twelve` is not a place"),
+        (vec!["place", "R99", "1,1"], "R99 is not on the board"),
+        (vec!["enclosure", "1590Z"], "there is no enclosure `1590Z`"),
+        (
+            vec!["keepout", "tube", "1,1"],
+            "an area is two opposite corners",
+        ),
+        (vec!["align", "slant", "R1"], "a row or a column"),
+    ] {
+        let refused = home.board(&arguments).unwrap_err();
+        assert!(refused.contains(wanted), "{refused}");
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+    // The agent does the same with operations, in micrometres.
+    let answers = home.tools(&[
+        (
+            "board_edit",
+            json!({ "project": "booster", "ops": [
+                { "op": "enclosure" },
+                { "op": "outline", "points": [[0, 0], [50000, 0], [50000, 40000], [0, 40000]] },
+                { "op": "keepout", "name": "tube", "area": [2000, 24000, 20000, 34000] },
+                { "op": "place_all" },
+                { "op": "lock", "things": ["Q1"] },
+            ] }),
+        ),
+        ("board_left", json!({ "project": "booster" })),
+    ]);
+    let edited = answers[0].as_ref().unwrap();
+    assert!(
+        edited.contains("the board is for no enclosure (it was for the 1590B)"),
+        "{edited}"
+    );
+    assert!(edited.contains("Q1 stays where it is"), "{edited}");
+    let left = answers[1].as_ref().unwrap();
+    for word in [
+        "no place",
+        "same room",
+        "over the board's edge",
+        "is in tube",
+    ] {
+        assert!(!left.contains(word), "{left}");
+    }
+}

@@ -53,6 +53,10 @@ stroke-width:0.1;stroke-linejoin:round}\
 .pcb.behind .silk,.pcb.behind text{opacity:0.4}\
 .pcb.unplaced .silk,.pcb.unplaced text{stroke-dasharray:0.5 0.3;color:var(--faint,#8b97a5)}\
 .pcb.tray text{font-size:1.4px;fill:var(--faint,#8b97a5)}\
+.pcb.keepout{color:var(--faint,#8b97a5)}\
+.pcb.keepout rect{fill:currentColor;fill-opacity:0.12;stroke:currentColor;stroke-width:0.12;\
+stroke-dasharray:0.3 0.5}\
+.pcb.keepout text{font-size:1.1px}\
 .pcb.tray rect{fill:none;stroke:var(--line,#303843);stroke-width:0.12;stroke-dasharray:0.8 0.6}";
 
 /// How a board is looked at.
@@ -528,6 +532,9 @@ pub fn drawing(board: &Board, circuit: &Circuit, catalogue: &[Part], seen: Seen<
             rows.push(row("board", format!("{} by {}", said(r - l), said(b - t))));
         }
         rows.push(row("copper", format!("{} layers", board.layers)));
+        if let Some(known) = board.enclosure.as_deref().and_then(super::enclosure_named) {
+            rows.push(row("for", known.line()));
+        }
         about.insert("edge".to_owned(), rows);
         items.push(Item {
             key: "edge".to_owned(),
@@ -536,6 +543,48 @@ pub fn drawing(board: &Board, circuit: &Circuit, catalogue: &[Part], seen: Seen<
                 points(&corners)
             ),
             bounds: held.bounds([0.0, 0.0]),
+        });
+    }
+
+    // What is kept free.
+    for keepout in &board.keepouts {
+        let [l, t, r, b] = keepout.area;
+        let (a, c) = (pen.at([l, t]), pen.at([r, b]));
+        let (left, right) = (a[0].min(c[0]), a[0].max(c[0]));
+        let key = format!("keepout:{}", keepout.name);
+        let mut rows = vec![
+            row(
+                keepout.name.clone(),
+                if keepout.why.is_empty() {
+                    "kept free".to_owned()
+                } else {
+                    format!("kept free: {}", keepout.why)
+                },
+            ),
+            row("area", format!("{} by {}", said(r - l), said(b - t))),
+        ];
+        rows.push(row("at", format!("{}, {} mm", n(mm(l)), n(mm(t)))));
+        about.insert(key.clone(), rows);
+        items.push(Item {
+            svg: format!(
+                "<g class=\"pcb keepout\" data-key=\"{}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" \
+                 height=\"{}\"/>{}</g>",
+                attr(&key),
+                n(left),
+                n(a[1]),
+                n(right - left),
+                n(c[1] - a[1]),
+                words(
+                    "name",
+                    [(left + right) / 2.0, a[1] + 1.0],
+                    None,
+                    0.0,
+                    false,
+                    &keepout.name
+                )
+            ),
+            bounds: [left, a[1], right, c[1]],
+            key,
         });
     }
 

@@ -1,0 +1,1 @@
+enclosure: there is no enclosure `1590Z`: `daudio board enclosures` lists them

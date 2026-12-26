@@ -61,6 +61,47 @@ impl Board {
             report("outline".to_owned(), problem.to_owned());
         }
 
+        if let Some(name) = &self.enclosure
+            && super::enclosure_named(name).is_none_or(|known| known.name != name)
+        {
+            report(
+                "enclosure".to_owned(),
+                format!("there is no enclosure `{name}`: `daudio board enclosures` lists them"),
+            );
+        }
+        let mut kept = BTreeSet::new();
+        for keepout in &self.keepouts {
+            let at = format!("keepouts.{}", keepout.name);
+            if !is_name(&keepout.name) {
+                report(at.clone(), format!("`{}` is not a name", keepout.name));
+            }
+            if !kept.insert(keepout.name.as_str()) {
+                report(
+                    at.clone(),
+                    "there are two keep-outs of this name".to_owned(),
+                );
+            }
+            let [l, t, r, b] = keepout.area;
+            if l >= r || t >= b {
+                report(
+                    at.clone(),
+                    "an area is left, top, right, bottom, with room between them".to_owned(),
+                );
+            }
+            if !near([l, t]) || !near([r, b]) {
+                report(
+                    at.clone(),
+                    "a corner is more than two metres from the origin".to_owned(),
+                );
+            }
+            if keepout.why.len() > 200 || keepout.why.chars().any(char::is_control) {
+                report(
+                    at,
+                    "what it is for is one line of at most 200 characters".to_owned(),
+                );
+            }
+        }
+
         let mut names = BTreeSet::new();
         for footprint in &self.footprints {
             let at = format!("footprints.{}", footprint.name);

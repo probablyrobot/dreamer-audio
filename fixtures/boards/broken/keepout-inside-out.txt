@@ -1,0 +1,3 @@
+keepouts.heatsink: an area is left, top, right, bottom, with room between them
+keepouts.heatsink: there are two keep-outs of this name
+keepouts.two words: `two words` is not a name

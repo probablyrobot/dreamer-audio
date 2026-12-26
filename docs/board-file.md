@@ -23,6 +23,8 @@ Lengths are whole micrometres: 2.54 mm is `2540`. X grows to the right and Y dow
   "format": 1,
   "layers": 2,
   "outline": [[0, 0], [60000, 0], [60000, 40000], [0, 40000]],
+  "enclosure": "125B",
+  "keepouts": [{"name": "heatsink", "area": [20000, 2000, 38000, 9000], "why": "the heatsink"}],
   "footprints": [],
   "parts": [
     {"ref": "C1", "footprint": "BOX-5", "at": [12000, 9000]},
@@ -78,7 +80,9 @@ Two different things, kept apart.
 | `footprint` | A part or a port of the circuit is not on the board. |
 | `gone` | Something on the board is no longer in the circuit, or a wire's pad is on a net that is gone. |
 | `pins` | Nothing settles which pad a pin is on, or two pins of different nets are on one pad ([footprints.md](footprints.md)). |
-| `place` | It has a footprint and no place, or a place off the board. |
+| `place` | It has a footprint and no place, a place off the board, or it reaches over the edge. |
+| `keepout` | It is in an area that is kept free. |
+| `overlap` | Two things take the same room: their courtyards overlap on one side, or a drilled pad of one comes through into the other on the opposite side. |
 | `unrouted` | A net's pads are in more than one piece: the connections still to make, each named by its two nearest pads. |
 | `stray` | Tracks, vias or zones on a net the circuit no longer has. |
 
@@ -101,10 +105,49 @@ A change is a `BoardOp` (`crates/core/src/board/op.rs`, `schema/board-op.schema.
 | `prune` | `daudio board prune` | Takes off everything the circuit no longer has, and the copper on nets that are gone. |
 | `import` | `daudio board import FILE --source … --licence …` | A footprint of the board's own, from a KiCad file. |
 | `unimport` | `daudio board unimport NAME` | Takes one away, if nothing uses it. |
+| `place` | `daudio board place R1 12.7,9 [--side back] [--rot 90]` | Where its footprint's middle is. |
+| `turn` | `daudio board turn R1 90` | Degrees, counter-clockwise seen from its side. |
+| `flip` | `daudio board flip R1` | To the other side, where it is. |
+| `move` | `daudio board move 2.54,0 R1 R2 port:in` | Several things together. |
+| `align` | `daudio board align row R1 R2 R3 [--at 12]` | One row or one column: the first's, or the one said. |
+| `lock` | `daudio board lock R1`, `unlock R1` | What is locked stays when everything is placed. |
+| `unplace` | `daudio board unplace R1` | Takes a place away. |
+| `place_all` | `daudio board place-all` | Places everything that is not locked. |
+| `enclosure` | `daudio board enclosure 125B`, `enclosure none` | The box the board is for, which gives it its outline. |
+| `keepout` | `daudio board keepout heatsink 20,2 38,9 --why "the heatsink"` | An area kept free; with no corners, takes it away. |
 
 An operation refuses only what cannot be carried out (a footprint there is none of, a net the circuit has not). What is merely unfinished, such as a footprint whose pads do not fit the part's pins, is taken and said in what is left.
 
-`daudio board new` starts a board: `fill`, a pad for each ground net, and a rectangle for the edge if `--size` is given. Placing, routing and the rule check are their own steps and come after.
+`daudio board new` starts a board: `fill`, a pad for each ground net, and a rectangle for the edge if `--size` is given. Routing and the rule check are their own steps and come after.
+
+## Placing
+
+A place is where a footprint's middle is. The operations take any place: two things in the same room, one over the edge or in a keep-out are not refused but said in what is left, since a board on the way to being placed is often like that.
+
+**Place all** (`daudio board place-all`) sets out everything that is not locked:
+
+- Controls and lamps, the footprints with a `panel` point ([footprints.md](footprints.md)), go on the **back**, which is the side that faces the box's lid, with their shafts where the enclosure's face is drilled.
+- Pads for wires go to the edges: inputs at the left, outputs at the right, supplies and grounds along the bottom.
+- Everything else goes on the front in columns from the left, in the order of the circuit's stages and, inside a stage, as the schematic has it from left to right, so the signal goes one way. A capacitor from a supply to ground comes straight after the device of its stage that is on that supply.
+
+Nothing is put over a locked thing or in a keep-out, half a millimetre is left between courtyards and one to the edge, and places are on a grid of 0.635 mm. What does not fit keeps no place and is said. A board with no outline yet is set out in an area large enough, from the corner. The same board and circuit give the same places every time. It is a start to work from: it does not look for the shortest wiring, and moving, turning and locking by hand come after it.
+
+### Enclosures
+
+`daudio board enclosures` lists the boxes there are templates for, each with its outer size and the board that fits it:
+
+| | Box | Board |
+| --- | --- | --- |
+| `1590A` | 38.5 by 92.6 by 31 mm | 32 by 46 mm |
+| `1590B` | 60.5 by 112.4 by 31 mm | 54 by 50 mm |
+| `125B` | 66 by 121 by 39.5 mm | 60 by 62 mm |
+| `1590BB` | 94 by 119.5 by 34 mm | 86 by 62 mm |
+
+`enclosure` gives the board that outline and remembers the box. The board hangs from its controls: rows of holes 19 mm apart, the first row 11 mm from the board's top and the next 21 mm under it, as many across as the width holds, and a lamp 13.5 mm under the rows. A free rectangle is `outline` with no enclosure, and controls are set out across it the same way. The jacks, the supply socket and the footswitch are on the box and wired to the board's pads. These sizes are the usual ones for these boxes, written down from their common dimensions and not from a maker's drawing: hold your box against them before drilling.
+
+### Keep-outs
+
+A keep-out is a named rectangle nothing is to be placed in, with what it is for: under a heatsink, about a tube, where a transformer stands. Place all leaves it free, and a thing put there by hand is said in what is left. A control is the exception: it goes where the face is drilled, and if that is in a keep-out, what is left says so.
 
 ## Looking at it
 
@@ -118,6 +161,7 @@ The circuit pane draws the board as it draws the schematic: **Board** at its top
 | Outlines and names | What is printed. On the side that is not looked at they are dim, and words read backwards, as through the board. |
 | Thin lines | The connections still to make. |
 | A dashed box under the board | What has no place yet, set out in rows. Nothing there is connected yet. |
+| A dashed, shaded area with a name | A keep-out. |
 
 `X`, or **From the back**, turns the board over: everything is mirrored left to right. Each copper layer, the print and the unrouted lines can be hidden. Pointing at a thing says what it is and what it measures: a part's footprint, place and the room it takes, with each pad's pins and net; a net's tracks, their length and widths; a connection's length; the board's size. The status line gives where the pointer is in millimetres. The pane remembers, for each project, which view it was in and how the board was seen.
 

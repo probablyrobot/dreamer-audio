@@ -22,6 +22,8 @@ They are made in `crates/core/src/board/footprint.rs` from the usual dimensions 
 | `CHOKE-8` | A small inductor standing up. |
 | `WIRE-1` … `WIRE-6` | Pads for wires that leave the board: a port, a transformer, a choke on the chassis. |
 
+A control or a lamp that is mounted on the board and comes through a panel says where: `panel` is the x and y of its shaft or lens from the footprint's middle, and the diameter of the hole it needs (`POT-16`, `POT-9`, `TOGGLE-3`, the LEDs). Placing everything puts those on the back of the board with that point at a hole of the enclosure's face ([board-file.md](board-file.md)).
+
 They are drawn from the packages' standard dimensions and not from any one maker's drawing. Before a board is ordered, hold the footprints of the parts that matter against their datasheets.
 
 ## Which footprint a part gets

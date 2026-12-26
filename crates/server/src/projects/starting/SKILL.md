@@ -82,7 +82,9 @@ The board holds only what the circuit does not. Never copy a net or a part into 
 
 `board_picture` shows you the board as the user's pane draws it: copper coloured by layer, thin lines for the connections still to make, and what has no place yet in a dashed box under the board. The user sees the same in the circuit pane, under Board.
 
-Placing the parts, routing and the files a maker needs are not built yet: say so if asked, and do not write places or tracks into `board.json` by hand.
+To place it: say the enclosure if there is one (`{"op": "enclosure", "name": "125B"}`; `board_enclosures` lists them), which gives the outline; keep free what must stay free (`{"op": "keepout", "name": "heatsink", "area": [20000, 2000, 38000, 9000], "why": "the heatsink"}`); then `{"op": "place_all"}`. It puts controls and lamps on the back where they come through the box's face, pads for wires at the edges and the rest on the front by stage, and says what did not fit. Then look at `board_picture` and mend by hand what you see: `place`, `turn`, `flip`, `move`, `align`, and `lock` what must stay before placing all again. Lengths in operations are whole micrometres. Read what is left after each change: `overlap`, `keepout` and `place` lines say what is in another's way, in an area kept free, or over the edge. The boxes' sizes are the usual ones, not a maker's drawing: tell the user to hold their box against the drilling before it is drilled.
+
+Routing and the files a maker needs are not built yet: say so if asked, and do not write tracks into `board.json` by hand.
 
 ## Where things came from
 

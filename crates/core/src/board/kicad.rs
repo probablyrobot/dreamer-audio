@@ -332,6 +332,7 @@ pub fn from_kicad(text: &str) -> Result<Footprint, String> {
         circles,
         holes,
         source: String::new(),
+        panel: None,
         licence: String::new(),
     };
     match footprint.problems().into_iter().next() {

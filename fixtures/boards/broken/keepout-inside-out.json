@@ -1,0 +1,1 @@
+{"format": 1, "keepouts": [{"name": "heatsink", "area": [20000, 0, 0, 10000]}, {"name": "heatsink", "area": [0, 0, 10, 10]}, {"name": "two words", "area": [0, 0, 10, 10]}]}

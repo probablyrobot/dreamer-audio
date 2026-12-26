@@ -11,7 +11,10 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::left::{devices, nets};
-use super::{Board, Footprint, Key, Placed, Point, name_problem, said, shipped_named};
+use super::{
+    Board, Footprint, Keepout, Key, Placed, Point, SIDES, enclosure_named, name_problem, said,
+    shipped_named,
+};
 use crate::circuit::{Circuit, is_name};
 use crate::parts::Part;
 
@@ -88,9 +91,67 @@ pub enum BoardOp {
     Import { footprint: Footprint },
     /// Takes one of the board's own footprints away, if nothing uses it.
     Unimport { name: String },
+    /// Puts something at a place: where its footprint's middle is.
+    Place {
+        #[serde(flatten)]
+        what: What,
+        at: Point,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        side: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rot: Option<u16>,
+    },
+    /// Turns something to so many degrees, counter-clockwise seen from
+    /// its side.
+    Turn {
+        #[serde(flatten)]
+        what: What,
+        rot: u16,
+    },
+    /// Puts something on the other side of the board, where it is.
+    Flip {
+        #[serde(flatten)]
+        what: What,
+    },
+    /// Moves things together, by so much across and down.
+    Move { things: Vec<String>, by: Point },
+    /// Puts things in one `row` (the same height) or one `column`: the
+    /// first's, or the one said.
+    Align {
+        things: Vec<String>,
+        along: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<i32>,
+    },
+    /// Keeps things where they are when everything is placed; or, with
+    /// `locked` false, lets them go.
+    Lock {
+        things: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locked: Option<bool>,
+    },
+    /// Takes things' places away.
+    Unplace { things: Vec<String> },
+    /// Places everything that is not locked.
+    PlaceAll {},
+    /// The enclosure the board is for, which gives it its outline; or
+    /// none.
+    Enclosure {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// An area nothing is to be placed in; with no area, takes the one of
+    /// that name away.
+    Keepout {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        area: Option<[i32; 4]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
 }
 
-pub const OP_NAMES: [&str; 9] = [
+pub const OP_NAMES: [&str; 19] = [
     "fill",
     "footprint",
     "outline",
@@ -100,6 +161,16 @@ pub const OP_NAMES: [&str; 9] = [
     "prune",
     "import",
     "unimport",
+    "place",
+    "turn",
+    "flip",
+    "move",
+    "align",
+    "lock",
+    "unplace",
+    "place_all",
+    "enclosure",
+    "keepout",
 ];
 
 impl BoardOp {
@@ -114,6 +185,16 @@ impl BoardOp {
             Self::Prune {} => "prune",
             Self::Import { .. } => "import",
             Self::Unimport { .. } => "unimport",
+            Self::Place { .. } => "place",
+            Self::Turn { .. } => "turn",
+            Self::Flip { .. } => "flip",
+            Self::Move { .. } => "move",
+            Self::Align { .. } => "align",
+            Self::Lock { .. } => "lock",
+            Self::Unplace { .. } => "unplace",
+            Self::PlaceAll {} => "place_all",
+            Self::Enclosure { .. } => "enclosure",
+            Self::Keepout { .. } => "keepout",
         }
     }
 }
@@ -134,6 +215,33 @@ impl fmt::Display for OpError {
 }
 
 impl std::error::Error for OpError {}
+
+/// Where a thing is, in words: `at 12, 9 mm on the back, turned 90°`.
+fn where_said(placed: &Placed) -> String {
+    let Some(at) = placed.at else {
+        return "not placed".to_owned();
+    };
+    let mut text = format!(
+        "at {}, {}",
+        said(at[0]).trim_end_matches(" mm"),
+        said(at[1])
+    );
+    if placed.side != "front" {
+        text.push_str(&format!(" on the {}", placed.side));
+    }
+    if placed.rot != 0 {
+        text.push_str(&format!(", turned {}°", placed.rot));
+    }
+    text
+}
+
+fn count_said(count: usize) -> String {
+    if count == 1 {
+        "1 thing is".to_owned()
+    } else {
+        format!("{count} things are")
+    }
+}
 
 fn new(key: Key<'_>, net: Option<&str>, footprint: &str) -> Placed {
     let name = |wanted: bool, name: &str| wanted.then(|| name.to_owned());
@@ -167,6 +275,30 @@ impl Board {
             .ok_or_else(|| {
                 format!("there is no footprint `{name}`: `daudio board footprints` lists them")
             })
+    }
+
+    /// Where in `parts` the thing a command names is, or why not.
+    fn index_of(&self, key: Key<'_>) -> Result<usize, String> {
+        self.parts
+            .iter()
+            .position(|placed| placed.key() == Some(key))
+            .ok_or_else(|| format!("{key} is not on the board"))
+    }
+
+    /// Where in `parts` each of the things named is, each once.
+    fn indexes_of(&self, things: &[String]) -> Result<Vec<usize>, String> {
+        if things.is_empty() {
+            return Err("say which things: R1, port:in, pad:gnd".to_owned());
+        }
+        let mut indexes = Vec::new();
+        for thing in things {
+            let what = What::parse(thing.trim());
+            let index = self.index_of(what.key()?)?;
+            if !indexes.contains(&index) {
+                indexes.push(index);
+            }
+        }
+        Ok(indexes)
     }
 
     fn apply(
@@ -420,6 +552,260 @@ impl Board {
                 }
                 self.footprints.remove(known);
                 changes.push(format!("the footprint {name} is gone"));
+            }
+            BoardOp::Place {
+                what,
+                at,
+                side,
+                rot,
+            } => {
+                let key = what.key()?;
+                let index = self.index_of(key)?;
+                if at.iter().any(|value| value.abs() > 2_000_000) {
+                    return Err("a place is within two metres of the origin".to_owned());
+                }
+                if let Some(side) = side
+                    && !SIDES.contains(&side.as_str())
+                {
+                    return Err(format!("a side is front or back, not `{side}`"));
+                }
+                if rot.is_some_and(|rot| rot >= 360) {
+                    return Err("a turn is from 0 to 359 degrees".to_owned());
+                }
+                let placed = &mut self.parts[index];
+                let before = placed.clone();
+                placed.at = Some(*at);
+                if let Some(side) = side {
+                    placed.side.clone_from(side);
+                }
+                if let Some(rot) = rot {
+                    placed.rot = *rot;
+                }
+                if *placed != before {
+                    changes.push(format!("{key} is {}", where_said(placed)));
+                }
+            }
+            BoardOp::Turn { what, rot } => {
+                let key = what.key()?;
+                let index = self.index_of(key)?;
+                if *rot >= 360 {
+                    return Err("a turn is from 0 to 359 degrees".to_owned());
+                }
+                if self.parts[index].rot != *rot {
+                    self.parts[index].rot = *rot;
+                    changes.push(format!("{key} is turned to {rot}°"));
+                }
+            }
+            BoardOp::Flip { what } => {
+                let key = what.key()?;
+                let index = self.index_of(key)?;
+                let placed = &mut self.parts[index];
+                placed.side = if placed.side == "back" {
+                    "front"
+                } else {
+                    "back"
+                }
+                .to_owned();
+                changes.push(format!("{key} is on the {}", placed.side));
+            }
+            BoardOp::Move { things, by } => {
+                let indexes = self.indexes_of(things)?;
+                if by.iter().any(|value| value.abs() > 2_000_000) {
+                    return Err("that is farther than any board goes".to_owned());
+                }
+                for index in &indexes {
+                    if self.parts[*index].at.is_none() {
+                        return Err(format!(
+                            "{} has no place to move from",
+                            self.parts[*index].key().expect("found by its key")
+                        ));
+                    }
+                }
+                if *by != [0, 0] {
+                    for index in &indexes {
+                        let placed = &mut self.parts[*index];
+                        placed.at = placed.at.map(|at| [at[0] + by[0], at[1] + by[1]]);
+                    }
+                    changes.push(format!(
+                        "{} moved by {}, {}",
+                        count_said(indexes.len()),
+                        said(by[0]).trim_end_matches(" mm"),
+                        said(by[1])
+                    ));
+                }
+            }
+            BoardOp::Align { things, along, at } => {
+                let indexes = self.indexes_of(things)?;
+                let axis = match along.as_str() {
+                    "row" => 1,
+                    "column" => 0,
+                    other => {
+                        return Err(format!(
+                            "things are put in a row or a column, not `{other}`"
+                        ));
+                    }
+                };
+                for index in &indexes {
+                    if self.parts[*index].at.is_none() {
+                        return Err(format!(
+                            "{} has no place yet",
+                            self.parts[*index].key().expect("found by its key")
+                        ));
+                    }
+                }
+                let line = at.unwrap_or_else(|| self.parts[indexes[0]].at.expect("checked")[axis]);
+                let mut moved = 0;
+                for index in &indexes {
+                    let placed = &mut self.parts[*index];
+                    let mut place = placed.at.expect("checked");
+                    if place[axis] != line {
+                        place[axis] = line;
+                        placed.at = Some(place);
+                        moved += 1;
+                    }
+                }
+                if moved > 0 {
+                    changes.push(format!(
+                        "{} in one {along}, at {} {}",
+                        count_said(indexes.len()),
+                        if axis == 1 { "y" } else { "x" },
+                        said(line)
+                    ));
+                }
+            }
+            BoardOp::Lock { things, locked } => {
+                let indexes = self.indexes_of(things)?;
+                let locked = locked.unwrap_or(true);
+                let mut changed = Vec::new();
+                for index in indexes {
+                    let placed = &mut self.parts[index];
+                    if placed.locked != locked {
+                        placed.locked = locked;
+                        changed.push(placed.key().expect("found by its key").to_string());
+                    }
+                }
+                if !changed.is_empty() {
+                    changes.push(format!(
+                        "{} {}",
+                        changed.join(", "),
+                        match (locked, changed.len()) {
+                            (true, 1) => "stays where it is",
+                            (true, _) => "stay where they are",
+                            (false, 1) => "can be placed again",
+                            (false, _) => "can be placed again",
+                        }
+                    ));
+                }
+            }
+            BoardOp::Unplace { things } => {
+                let indexes = self.indexes_of(things)?;
+                let mut changed = Vec::new();
+                for index in indexes {
+                    let placed = &mut self.parts[index];
+                    if placed.at.take().is_some() {
+                        changed.push(placed.key().expect("found by its key").to_string());
+                    }
+                }
+                if !changed.is_empty() {
+                    changes.push(format!(
+                        "{} {} no place",
+                        changed.join(", "),
+                        if changed.len() == 1 { "has" } else { "have" }
+                    ));
+                }
+            }
+            BoardOp::PlaceAll {} => {
+                let before = self.parts.clone();
+                let said = self.place_all(circuit);
+                if self.parts != before {
+                    changes.extend(said);
+                }
+            }
+            BoardOp::Enclosure { name } => match name {
+                None => {
+                    if let Some(had) = self.enclosure.take() {
+                        changes.push(format!(
+                            "the board is for no enclosure (it was for the {had})"
+                        ));
+                    }
+                }
+                Some(name) => {
+                    let known = enclosure_named(name).ok_or_else(|| {
+                        format!(
+                            "there is no enclosure `{name}`: `daudio board enclosures` lists them"
+                        )
+                    })?;
+                    let [wide, tall] = known.board;
+                    let outline = vec![[0, 0], [wide, 0], [wide, tall], [0, tall]];
+                    if self.enclosure.as_deref() != Some(known.name) || self.outline != outline {
+                        self.enclosure = Some(known.name.to_owned());
+                        self.outline = outline;
+                        changes.push(format!(
+                            "the board is for the {}: {} by {}, its controls on the back, {} across",
+                            known.name,
+                            said(wide).trim_end_matches(" mm"),
+                            said(tall),
+                            known
+                                .controls(8)
+                                .iter()
+                                .filter(|hole| hole[1] == known.controls(8)[0][1])
+                                .count()
+                        ));
+                    }
+                }
+            },
+            BoardOp::Keepout { name, area, why } => {
+                if !is_name(name) {
+                    return Err(format!("`{name}` is not a name for a keep-out"));
+                }
+                let known = self
+                    .keepouts
+                    .iter()
+                    .position(|keepout| &keepout.name == name);
+                match (area, known) {
+                    (None, None) => {
+                        return Err(format!("there is no keep-out `{name}`"));
+                    }
+                    (None, Some(known)) => {
+                        self.keepouts.remove(known);
+                        changes.push(format!("the keep-out {name} is gone"));
+                    }
+                    (Some(area), known) => {
+                        let [l, t, r, b] = *area;
+                        let wanted = Keepout {
+                            name: name.clone(),
+                            area: [l.min(r), t.min(b), l.max(r), t.max(b)],
+                            why: why.clone().unwrap_or_else(|| {
+                                known
+                                    .map_or(String::new(), |known| self.keepouts[known].why.clone())
+                            }),
+                        };
+                        let mut tried = Self::empty();
+                        tried.keepouts.push(wanted.clone());
+                        if let Some(problem) = tried.problems().into_iter().next() {
+                            return Err(problem.message);
+                        }
+                        if known.is_none_or(|known| self.keepouts[known] != wanted) {
+                            let [l, t, r, b] = wanted.area;
+                            changes.push(format!(
+                                "nothing is to be placed in {name}: {} by {} at {}, {}{}",
+                                said(r - l).trim_end_matches(" mm"),
+                                said(b - t),
+                                said(l).trim_end_matches(" mm"),
+                                said(t),
+                                if wanted.why.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" ({})", wanted.why)
+                                }
+                            ));
+                            match known {
+                                Some(known) => self.keepouts[known] = wanted,
+                                None => self.keepouts.push(wanted),
+                            }
+                        }
+                    }
+                }
             }
         }
         Ok(())
