@@ -23,6 +23,16 @@
       "type": "array",
       "items": { "$ref": "#/$defs/keepout" }
     },
+    "rules": {
+      "description": "The rules the board is held to, where they are not the usual: a rule set, the optional rules asked for, the widths its nets are to have.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "set": { "description": "A maker's rule set; the default when none is said.", "enum": ["default", "jlcpcb", "oshpark", "pcbway"] },
+        "also": { "type": "array", "items": { "enum": ["star_ground", "separation"] } },
+        "widths": { "type": "array", "items": { "$ref": "#/$defs/width" } }
+      }
+    },
     "footprints": {
       "description": "Footprints of the board's own, beside the ones that come with the app.",
       "type": "array",
@@ -99,6 +109,17 @@
         "net": { "type": "string" },
         "layer": { "type": "string" },
         "outline": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 3 }
+      }
+    },
+    "width": {
+      "description": "The width the tracks of a net, or of every net of a class, are to have.",
+      "type": "object",
+      "required": ["width"],
+      "additionalProperties": false,
+      "properties": {
+        "net": { "type": "string" },
+        "class": { "enum": ["signal", "supply", "ground"] },
+        "width": { "type": "integer", "minimum": 50, "maximum": 20000 }
       }
     },
     "keepout": {

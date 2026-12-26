@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use super::left::{devices, nets};
 use super::{
-    Board, Footprint, Keepout, Key, Placed, Point, SIDES, enclosure_named, name_problem, said,
-    shipped_named,
+    Board, Footprint, Keepout, Key, OPTIONAL_RULES, Placed, Point, SIDES, Track, Via, WidthOf,
+    Zone, enclosure_named, name_problem, rule_set_named, said, shipped_named,
 };
 use crate::circuit::{Circuit, is_name};
 use crate::parts::Part;
@@ -149,9 +149,74 @@ pub enum BoardOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
     },
+    /// Copper between pads of one net: from one pad to another, by a
+    /// way that is looked for; or along the points said, on a layer.
+    Route {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        points: Option<Vec<Point>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<i32>,
+    },
+    /// Takes the tracks and vias of a net away, or of every net.
+    Unroute {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<String>,
+    },
+    /// A plated hole that joins every layer, on a net.
+    Via {
+        net: String,
+        at: Point,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drill: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<i32>,
+    },
+    /// A layer poured with a net's copper: inside the corners said, or
+    /// over the whole board.
+    Zone {
+        net: String,
+        layer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<Vec<Point>>,
+    },
+    /// Takes a net's pour away, on a layer or on all.
+    Unzone {
+        net: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<String>,
+    },
+    /// The width the tracks of a net, or of every net of a class, are to
+    /// have; with no width, the usual again.
+    Width {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<i32>,
+    },
+    /// The rule set the board is held to, and the optional rules it asks
+    /// for.
+    Rules {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        also: Option<Vec<String>>,
+    },
+    /// Routes every connection that is not made, on the front and the
+    /// back.
+    RouteAll {},
 }
 
-pub const OP_NAMES: [&str; 19] = [
+pub const OP_NAMES: [&str; 27] = [
     "fill",
     "footprint",
     "outline",
@@ -171,6 +236,14 @@ pub const OP_NAMES: [&str; 19] = [
     "place_all",
     "enclosure",
     "keepout",
+    "route",
+    "unroute",
+    "via",
+    "zone",
+    "unzone",
+    "width",
+    "rules",
+    "route_all",
 ];
 
 impl BoardOp {
@@ -195,6 +268,14 @@ impl BoardOp {
             Self::PlaceAll {} => "place_all",
             Self::Enclosure { .. } => "enclosure",
             Self::Keepout { .. } => "keepout",
+            Self::Route { .. } => "route",
+            Self::Unroute { .. } => "unroute",
+            Self::Via { .. } => "via",
+            Self::Zone { .. } => "zone",
+            Self::Unzone { .. } => "unzone",
+            Self::Width { .. } => "width",
+            Self::Rules { .. } => "rules",
+            Self::RouteAll {} => "route_all",
         }
     }
 }
@@ -806,6 +887,290 @@ impl Board {
                         }
                     }
                 }
+            }
+            BoardOp::Route {
+                from,
+                to,
+                net,
+                layer,
+                points,
+                width,
+            } => {
+                if let Some(width) = width
+                    && !(50..=20_000).contains(width)
+                {
+                    return Err("a track is from 0.05 to 20 mm wide".to_owned());
+                }
+                match (from, to, points) {
+                    (Some(from), Some(to), None) => {
+                        if net.is_some() || layer.is_some() {
+                            return Err(
+                                "from one pad to another the way is looked for: say no net and \
+                                 no layer"
+                                    .to_owned(),
+                            );
+                        }
+                        changes.push(self.route_between(circuit, catalogue, from, to, *width)?);
+                    }
+                    (None, None, Some(points)) => {
+                        let (Some(net), Some(layer)) = (net, layer) else {
+                            return Err(
+                                "a track along points says its net and its layer".to_owned()
+                            );
+                        };
+                        if !nets(circuit).contains(net.as_str()) {
+                            return Err(format!("the circuit has no net `{net}`"));
+                        }
+                        let track = Track {
+                            net: net.clone(),
+                            layer: layer.clone(),
+                            width: width.unwrap_or_else(|| self.width_of(circuit, net)),
+                            points: points.clone(),
+                        };
+                        let mut tried = Self::empty();
+                        tried.layers = self.layers;
+                        tried.tracks.push(track.clone());
+                        if let Some(problem) = tried.problems().into_iter().next() {
+                            return Err(problem.message);
+                        }
+                        if !self.tracks.contains(&track) {
+                            changes.push(format!(
+                                "a track of {net} on the {layer}, {} wide, through {} points",
+                                said(track.width),
+                                track.points.len()
+                            ));
+                            self.tracks.push(track);
+                        }
+                    }
+                    _ => {
+                        return Err(
+                            "a route is from one pad to another (`from`, `to`), or along `points` \
+                             on a `layer` for a `net`"
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
+            BoardOp::Unroute { net } => {
+                if let Some(net) = net
+                    && !self.tracks.iter().any(|track| &track.net == net)
+                    && !self.vias.iter().any(|via| &via.net == net)
+                {
+                    return Err(format!(
+                        "there are no tracks or vias of `{net}` to take away"
+                    ));
+                }
+                let of = |known: &str| net.as_deref().is_none_or(|net| net == known);
+                let (tracks, vias) = (
+                    self.tracks.iter().filter(|track| of(&track.net)).count(),
+                    self.vias.iter().filter(|via| of(&via.net)).count(),
+                );
+                self.tracks.retain(|track| !of(&track.net));
+                self.vias.retain(|via| !of(&via.net));
+                if tracks + vias > 0 {
+                    changes.push(format!(
+                        "{tracks} track{} and {vias} via{} of {} are gone",
+                        if tracks == 1 { "" } else { "s" },
+                        if vias == 1 { "" } else { "s" },
+                        net.as_deref().unwrap_or("every net")
+                    ));
+                }
+            }
+            BoardOp::Via {
+                net,
+                at,
+                drill,
+                size,
+            } => {
+                if !nets(circuit).contains(net.as_str()) {
+                    return Err(format!("the circuit has no net `{net}`"));
+                }
+                let usual = self.rules.set().via;
+                let via = Via {
+                    net: net.clone(),
+                    at: *at,
+                    drill: drill.unwrap_or(usual[0]),
+                    size: size.unwrap_or(usual[1]),
+                };
+                let mut tried = Self::empty();
+                tried.vias.push(via.clone());
+                if let Some(problem) = tried.problems().into_iter().next() {
+                    return Err(problem.message);
+                }
+                if !self.vias.contains(&via) {
+                    changes.push(format!(
+                        "a via of {net} at {}, {} with a hole of {}",
+                        super::rules::place(via.at),
+                        said(via.size),
+                        said(via.drill)
+                    ));
+                    self.vias.push(via);
+                }
+            }
+            BoardOp::Zone {
+                net,
+                layer,
+                outline,
+            } => {
+                if !nets(circuit).contains(net.as_str()) {
+                    return Err(format!("the circuit has no net `{net}`"));
+                }
+                let outline = match outline {
+                    Some(outline) => outline.clone(),
+                    None if self.outline.len() >= 3 => self.outline.clone(),
+                    None => {
+                        return Err(
+                            "the board has no edge to pour up to: say the corners, or give it \
+                             an outline first"
+                                .to_owned(),
+                        );
+                    }
+                };
+                let zone = Zone {
+                    net: net.clone(),
+                    layer: layer.clone(),
+                    outline,
+                };
+                let mut tried = Self::empty();
+                tried.layers = self.layers;
+                tried.zones.push(zone.clone());
+                if let Some(problem) = tried.problems().into_iter().next() {
+                    return Err(problem.message);
+                }
+                if let Some(other) = self
+                    .zones
+                    .iter()
+                    .find(|known| known.layer == zone.layer && known.net != zone.net)
+                    .filter(|known| known.outline == zone.outline)
+                {
+                    return Err(format!(
+                        "the {layer} is poured with {} there already",
+                        other.net
+                    ));
+                }
+                if !self.zones.contains(&zone) {
+                    self.zones
+                        .retain(|known| !(known.net == zone.net && known.layer == zone.layer));
+                    changes.push(format!(
+                        "the {layer} is poured with {net}, inside {} corners",
+                        zone.outline.len()
+                    ));
+                    self.zones.push(zone);
+                }
+            }
+            BoardOp::Unzone { net, layer } => {
+                let of = |zone: &Zone| {
+                    &zone.net == net && layer.as_ref().is_none_or(|layer| &zone.layer == layer)
+                };
+                let count = self.zones.iter().filter(|zone| of(zone)).count();
+                if count == 0 {
+                    return Err(format!("there is no pour of `{net}` to take away"));
+                }
+                self.zones.retain(|zone| !of(zone));
+                changes.push(format!(
+                    "{count} pour{} of {net} {} gone",
+                    if count == 1 { "" } else { "s" },
+                    if count == 1 { "is" } else { "are" }
+                ));
+            }
+            BoardOp::Width { net, class, width } => {
+                let of = match (net, class) {
+                    (Some(net), None) => {
+                        if !nets(circuit).contains(net.as_str()) {
+                            return Err(format!("the circuit has no net `{net}`"));
+                        }
+                        format!("net {net}")
+                    }
+                    (None, Some(class)) => {
+                        if !["signal", "supply", "ground"].contains(&class.as_str()) {
+                            return Err(format!(
+                                "a class is signal, supply or ground, not `{class}`"
+                            ));
+                        }
+                        format!("every {class} net")
+                    }
+                    _ => {
+                        return Err(
+                            "a width is for a net or for a class, one of the two".to_owned()
+                        );
+                    }
+                };
+                if let Some(width) = width
+                    && !(50..=20_000).contains(width)
+                {
+                    return Err("a track is from 0.05 to 20 mm wide".to_owned());
+                }
+                let known = self
+                    .rules
+                    .widths
+                    .iter()
+                    .position(|known| &known.net == net && &known.class == class);
+                match (width, known) {
+                    (None, None) => {}
+                    (None, Some(known)) => {
+                        self.rules.widths.remove(known);
+                        changes.push(format!("the tracks of {of} have their usual width again"));
+                    }
+                    (Some(width), known) => {
+                        if known.is_none_or(|known| self.rules.widths[known].width != *width) {
+                            changes.push(format!(
+                                "the tracks of {of} are to be {} wide; the ones there are stay \
+                                 as they are",
+                                said(*width)
+                            ));
+                        }
+                        let wanted = WidthOf {
+                            net: net.clone(),
+                            class: class.clone(),
+                            width: *width,
+                        };
+                        match known {
+                            Some(known) => self.rules.widths[known] = wanted,
+                            None => self.rules.widths.push(wanted),
+                        }
+                    }
+                }
+            }
+            BoardOp::Rules { set, also } => {
+                if set.is_none() && also.is_none() {
+                    return Err("say the rule `set`, or the rules asked for `also`".to_owned());
+                }
+                if let Some(name) = set {
+                    let known = rule_set_named(name).ok_or_else(|| {
+                        format!("there is no rule set `{name}`: `daudio board rules` lists them")
+                    })?;
+                    let wanted = (known.name != "default").then(|| known.name.to_owned());
+                    if self.rules.set != wanted {
+                        self.rules.set = wanted;
+                        changes.push(format!("the board is held to {}", known.line()));
+                    }
+                }
+                if let Some(also) = also {
+                    let mut wanted = Vec::new();
+                    for rule in also {
+                        if !OPTIONAL_RULES.contains(&rule.as_str()) {
+                            return Err(format!(
+                                "`{rule}` is not a rule that can be asked for: there are {}",
+                                OPTIONAL_RULES.join(" and ")
+                            ));
+                        }
+                        if !wanted.contains(rule) {
+                            wanted.push(rule.clone());
+                        }
+                    }
+                    wanted.sort();
+                    if self.rules.also != wanted {
+                        changes.push(if wanted.is_empty() {
+                            "no optional rule is asked for".to_owned()
+                        } else {
+                            format!("also asked for: {}", wanted.join(", "))
+                        });
+                        self.rules.also = wanted;
+                    }
+                }
+            }
+            BoardOp::RouteAll {} => {
+                changes.extend(self.route_all(circuit, catalogue)?);
             }
         }
         Ok(())

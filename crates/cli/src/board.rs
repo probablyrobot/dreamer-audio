@@ -19,6 +19,7 @@ use daudio_server::{parts, render};
 use serde_json::json;
 
 use crate::circuit;
+use crate::sim::{self, Which};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -43,7 +44,11 @@ pub(crate) const ABOUT: &str = "A project's board (board.json) holds only what i
     back, where they come through the face of the board's enclosure, pads for wires at the \
     edges, the rest on the front in columns in the order of the stages; it leaves keep-outs \
     free. Things in each other's way, in a keep-out or over the edge are not refused but said \
-    in what is left.";
+    in what is left. `route_all` routes what is not connected on the front and the back, by \
+    a way that keeps the rule set's clearance, and leaves unrouted what has no way; `route` \
+    does one connection, or lays a track along points as said. Tracks get their net's width: \
+    the rule set's usual for a signal or a supply, or what `width` says. `faults` holds the \
+    board to its rules and says each thing with its place.";
 
 #[derive(Args)]
 pub struct Target {
@@ -189,6 +194,82 @@ pub enum BoardCommand {
     Enclosure { name: String },
     /// The enclosures there are templates for.
     Enclosures,
+    /// Copper between two pads of one net, by a way that is looked for:
+    /// `route R1.1 Q1.b`. Or a track along points said, in millimetres:
+    /// `route --net in --layer front 2,3 10,3 10,8`.
+    Route {
+        /// Two pads (R1.1, "port in", "pad gnd"), or points as X,Y.
+        #[arg(required = true, value_name = "PAD | X,Y")]
+        way: Vec<String>,
+        /// The net of a track along points.
+        #[arg(long)]
+        net: Option<String>,
+        /// The layer of a track along points: front, back.
+        #[arg(long)]
+        layer: Option<String>,
+        /// The track's width in millimetres [default: the net's]
+        #[arg(long, value_name = "MM")]
+        width: Option<String>,
+    },
+    /// Take a net's tracks and vias away: `unroute in`. `unroute --all`
+    /// for every net's.
+    Unroute {
+        net: Option<String>,
+        #[arg(long, conflicts_with = "net")]
+        all: bool,
+    },
+    /// A plated hole that joins every layer, on a net: `via gnd 12,9`.
+    Via {
+        net: String,
+        #[arg(value_name = "X,Y")]
+        at: String,
+        /// The hole's diameter in millimetres [default: the rules']
+        #[arg(long, value_name = "MM")]
+        drill: Option<String>,
+        /// The copper's diameter in millimetres [default: the rules']
+        #[arg(long, value_name = "MM")]
+        size: Option<String>,
+    },
+    /// Pour a layer with a net's copper: `zone gnd back` over the whole
+    /// board, or inside corners said, `zone gnd back 0,0 30,0 30,20`.
+    Zone {
+        net: String,
+        layer: String,
+        #[arg(value_name = "X,Y")]
+        corners: Vec<String>,
+    },
+    /// Take a net's pour away, on one layer or on all.
+    Unzone { net: String, layer: Option<String> },
+    /// The width a net's tracks are to have, in millimetres: `width 9V
+    /// 0.8`, `width class:supply 0.8`. With no width, the usual again.
+    Width {
+        /// A net, or `class:signal`, `class:supply`, `class:ground`.
+        of: String,
+        #[arg(value_name = "MM")]
+        width: Option<String>,
+    },
+    /// The rules the board is held to. With nothing, the rule sets there
+    /// are. `rules jlcpcb` holds it to a maker's; `--also star_ground
+    /// --also separation` asks for the optional rules, `--also none`
+    /// for none.
+    Rules {
+        set: Option<String>,
+        #[arg(long, value_name = "RULE")]
+        also: Vec<String>,
+    },
+    /// Route every connection that is not made, on the front and the
+    /// back. What is on the board stays; what has no way is said.
+    RouteAll,
+    /// Hold the board to its rules: unrouted and shorted against the
+    /// circuit, clearance, widths, holes, the edge, courtyards. Each
+    /// thing is said with its place. Ends with a failure if there is
+    /// any.
+    Faults {
+        /// Do not run the circuit at rest: widths are then not held to
+        /// their currents, nor spacing to the voltage.
+        #[arg(long)]
+        no_run: bool,
+    },
     /// An area nothing is to be placed in, by two opposite corners in
     /// millimetres: `keepout heatsink 20,2 38,9 --why "the heatsink"`.
     /// With no corners, take the keep-out of that name away.
@@ -333,6 +414,71 @@ pub(crate) fn enclosures_text() -> String {
          face. Sizes are the usual ones of these boxes; hold yours against them before \
          drilling.\n",
     );
+    text
+}
+
+/// The rule sets there are, a line each, and the optional rules.
+pub(crate) fn rules_text() -> String {
+    let mut text = String::new();
+    for set in board::rule_sets() {
+        text.push_str(&set.line());
+        text.push('\n');
+    }
+    text.push_str(
+        "Optional rules: star_ground (each stage's ground has its own way back to the pad of \
+         the ground's wire, and the ground is not poured), separation (a supply's track keeps \
+         1 mm from a signal's). The makers' figures are their pages' on the day said: hold a \
+         board against the maker's page before ordering.\n",
+    );
+    text
+}
+
+/// What breaks the board's rules, and why the run at rest was not used
+/// if it was not.
+pub(crate) async fn faults(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    run: bool,
+) -> Result<(ProjectPath, Vec<board::Fault>, Option<String>), Failure> {
+    let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let Some((_, board)) = boards::read(&store.directory(&project))? else {
+        return Err(
+            "the project has no board yet: `daudio board new` starts one from its \
+                    circuit"
+                .into(),
+        );
+    };
+    let point = if run {
+        match sim::analysed(projects, Some(&project), Which::Named("op".to_owned())).await {
+            Ok(report) => report
+                .at_rest()
+                .ok_or_else(|| "the analysis `op` did not give the circuit at rest".to_owned()),
+            Err(error) => Err(error.to_string()),
+        }
+    } else {
+        Err("it was asked not to be".to_owned())
+    };
+    let found = board.faults(&circuit, &catalogue, point.as_ref().ok());
+    let note = point.err().map(|why| {
+        format!(
+            "the circuit was not run at rest ({why}): widths are not held to their currents, \
+             nor spacing to the voltage between nets"
+        )
+    });
+    Ok((project, found, note))
+}
+
+/// Faults as a command and a tool say them.
+pub(crate) fn faults_said(
+    project: &ProjectPath,
+    found: &[board::Fault],
+    note: Option<&str>,
+) -> String {
+    let mut text = format!("{project}:\n{}", board::faults_text(found));
+    if let Some(note) = note {
+        text.push_str(&format!("note: {note}\n"));
+    }
     text
 }
 
@@ -661,6 +807,129 @@ pub async fn run(
                 print!("{}", enclosures_text());
             }
             return Ok(ExitCode::SUCCESS);
+        }
+        BoardCommand::Route {
+            way,
+            net,
+            layer,
+            width,
+        } => {
+            let width = width.as_deref().map(length).transpose()?;
+            if net.is_some() || layer.is_some() || way.iter().all(|word| point(word).is_ok()) {
+                BoardOp::Route {
+                    from: None,
+                    to: None,
+                    net,
+                    layer,
+                    points: Some(
+                        way.iter()
+                            .map(|word| point(word))
+                            .collect::<Result<_, _>>()?,
+                    ),
+                    width,
+                }
+            } else {
+                let [from, to] = way.as_slice() else {
+                    return Err("a route is from one pad to another: `route R1.1 Q1.b`".into());
+                };
+                BoardOp::Route {
+                    from: Some(from.clone()),
+                    to: Some(to.clone()),
+                    net: None,
+                    layer: None,
+                    points: None,
+                    width,
+                }
+            }
+        }
+        BoardCommand::Unroute { net, all } => {
+            if net.is_none() && !all {
+                return Err("say the net, or --all for every net's tracks and vias".into());
+            }
+            BoardOp::Unroute { net }
+        }
+        BoardCommand::Via {
+            net,
+            at,
+            drill,
+            size,
+        } => BoardOp::Via {
+            net,
+            at: point(&at)?,
+            drill: drill.as_deref().map(length).transpose()?,
+            size: size.as_deref().map(length).transpose()?,
+        },
+        BoardCommand::Zone {
+            net,
+            layer,
+            corners,
+        } => BoardOp::Zone {
+            net,
+            layer,
+            outline: if corners.is_empty() {
+                None
+            } else {
+                Some(
+                    corners
+                        .iter()
+                        .map(|corner| point(corner))
+                        .collect::<Result<_, _>>()?,
+                )
+            },
+        },
+        BoardCommand::Unzone { net, layer } => BoardOp::Unzone { net, layer },
+        BoardCommand::Width { of, width } => {
+            let width = width.as_deref().map(length).transpose()?;
+            match of.strip_prefix("class:") {
+                Some(class) => BoardOp::Width {
+                    net: None,
+                    class: Some(class.to_owned()),
+                    width,
+                },
+                None => BoardOp::Width {
+                    net: Some(of),
+                    class: None,
+                    width,
+                },
+            }
+        }
+        BoardCommand::Rules { set, also } => {
+            if set.is_none() && also.is_empty() {
+                if target.json {
+                    println!(
+                        "{:#}",
+                        json!({ "sets": board::rule_sets(), "optional": board::OPTIONAL_RULES })
+                    );
+                } else {
+                    print!("{}", rules_text());
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            BoardOp::Rules {
+                set,
+                also: match also.as_slice() {
+                    [] => None,
+                    [none] if none == "none" => Some(Vec::new()),
+                    _ => Some(also),
+                },
+            }
+        }
+        BoardCommand::RouteAll => BoardOp::RouteAll {},
+        BoardCommand::Faults { no_run } => {
+            let (project, found, note) = faults(&projects, chosen, !no_run).await?;
+            if target.json {
+                println!(
+                    "{:#}",
+                    json!({ "project": project, "faults": found, "note": note })
+                );
+            } else {
+                print!("{}", faults_said(&project, &found, note.as_deref()));
+            }
+            return Ok(if found.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
         }
         BoardCommand::Keepout { name, corners, why } => BoardOp::Keepout {
             name,

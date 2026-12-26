@@ -84,7 +84,11 @@ The board holds only what the circuit does not. Never copy a net or a part into 
 
 To place it: say the enclosure if there is one (`{"op": "enclosure", "name": "125B"}`; `board_enclosures` lists them), which gives the outline; keep free what must stay free (`{"op": "keepout", "name": "heatsink", "area": [20000, 2000, 38000, 9000], "why": "the heatsink"}`); then `{"op": "place_all"}`. It puts controls and lamps on the back where they come through the box's face, pads for wires at the edges and the rest on the front by stage, and says what did not fit. Then look at `board_picture` and mend by hand what you see: `place`, `turn`, `flip`, `move`, `align`, and `lock` what must stay before placing all again. Lengths in operations are whole micrometres. Read what is left after each change: `overlap`, `keepout` and `place` lines say what is in another's way, in an area kept free, or over the edge. The boxes' sizes are the usual ones, not a maker's drawing: tell the user to hold their box against the drilling before it is drilled.
 
-Routing and the files a maker needs are not built yet: say so if asked, and do not write tracks into `board.json` by hand.
+To route it: `{"op": "route_all"}` makes every connection it finds a way for, on the front and the back, and says what it could not. It moves nothing, so when connections are left, move or turn a part that is in the way (`unroute` the nets about it first), or make the hard one yourself with `{"op": "route", "from": "R1.1", "to": "Q1.b"}` before routing all again. Give a net that carries real current its width before routing (`{"op": "width", "net": "out", "width": 1200}`): the usual is 0.3 mm for a signal and 0.6 mm for a supply, and the check knows only the current at rest. A ground plane is `{"op": "zone", "net": "gnd", "layer": "back"}`.
+
+Then `board_faults`, every time before you say a board is done: it measures the copper and says each short, each thing too near, each track too thin, each hole too small, with its place. `board_rules` lists the makers' rule sets; `{"op": "rules", "set": "jlcpcb"}` holds the board to one, and `"also": ["star_ground", "separation"]` asks for the optional rules. In a tube circuit run it with the circuit runnable, so that spacing is held to the voltages; it is a rule of thumb for making a board, not a statement that a high-voltage design is safe, and say that to the user.
+
+The files a maker needs are not built yet: say so if asked, and do not write tracks into `board.json` by hand.
 
 ## Where things came from
 

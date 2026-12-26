@@ -555,6 +555,32 @@ fn board_tools(project: &Value) -> Value {
             },
         },
         {
+            "name": "board_faults",
+            "description": "Hold a project's board to its rules and say each thing against \
+                them with its place: connections not routed, copper of two nets touching or \
+                too near, a track thinner than the rules, its net or its current at rest ask, \
+                holes and the copper about them, copper too near the edge, things in each \
+                other's room, spacing for the voltage between nets, and the optional rules \
+                the board asks for. Run it after routing and before anything is made.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "run": { "type": "boolean", "description":
+                        "False to leave the circuit unrun: widths are then not held to their \
+                         currents, nor spacing to the voltage." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "board_rules",
+            "description": "The rule sets a board can be held to, the default and the makers', \
+                with their figures and where those are from, and the optional rules. The \
+                `rules` operation of board_edit chooses.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        },
+        {
             "name": "board_enclosures",
             "description": "The enclosures there are templates for, with the size of each box \
                 and of the board that fits it. The `enclosure` operation of board_edit gives a \
@@ -1587,6 +1613,13 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 board::edited_text(&project, &made)
             }
             "board_enclosures" => board::enclosures_text(),
+            "board_rules" => board::rules_text(),
+            "board_faults" => {
+                let project = project_of(arguments)?;
+                let run = arguments["run"].as_bool().unwrap_or(true);
+                let (project, found, note) = board::faults(projects, project.as_ref(), run).await?;
+                board::faults_said(&project, &found, note.as_deref())
+            }
             "board_footprints" => {
                 let project = project_of(arguments)?;
                 let own = match board::shown(projects, project.as_ref()).await {

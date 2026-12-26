@@ -417,7 +417,7 @@ impl Board {
 
     /// The pads of each net, and which of them the copper joins: for
     /// each net, its pads' places in `pads` by piece.
-    fn pieces(&self, pads: &[PadAt]) -> BTreeMap<String, Vec<Vec<usize>>> {
+    pub(super) fn pieces(&self, pads: &[PadAt]) -> BTreeMap<String, Vec<Vec<usize>>> {
         let mut nets: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for (index, pad) in pads.iter().enumerate() {
             if let Some(net) = &pad.net {

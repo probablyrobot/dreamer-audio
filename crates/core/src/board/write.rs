@@ -150,6 +150,12 @@ impl Board {
             .sort_by(|a, b| natural_order(&a.name, &b.name));
         self.keepouts
             .sort_by(|a, b| natural_order(&a.name, &b.name));
+        self.rules.also.sort();
+        self.rules.also.dedup();
+        // A net's own width before a class's, each by name.
+        self.rules.widths.sort_by(|a, b| {
+            (a.net.is_none(), &a.net, &a.class).cmp(&(b.net.is_none(), &b.net, &b.class))
+        });
         self.parts.sort_by(order);
         self.tracks.sort_by(|a, b| {
             natural_order(&a.net, &b.net)
@@ -200,6 +206,12 @@ impl Board {
                 "keepouts",
                 ordered.keepouts.iter().map(keepout).collect(),
                 false,
+            ));
+        }
+        if !ordered.rules.is_usual() {
+            out.push_str(&format!(
+                "  \"rules\": {},\n",
+                serde_json::to_string(&ordered.rules).expect("rules are plain data")
             ));
         }
         out.push_str(&section(

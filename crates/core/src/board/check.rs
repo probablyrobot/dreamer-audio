@@ -69,6 +69,60 @@ impl Board {
                 format!("there is no enclosure `{name}`: `daudio board enclosures` lists them"),
             );
         }
+        if let Some(name) = &self.rules.set
+            && super::rule_set_named(name).is_none_or(|known| known.name != name)
+        {
+            report(
+                "rules.set".to_owned(),
+                format!("there is no rule set `{name}`: `daudio board rules` lists them"),
+            );
+        }
+        for rule in &self.rules.also {
+            if !super::OPTIONAL_RULES.contains(&rule.as_str()) {
+                report(
+                    "rules.also".to_owned(),
+                    format!(
+                        "`{rule}` is not a rule that can be asked for: there are {}",
+                        super::OPTIONAL_RULES.join(" and ")
+                    ),
+                );
+            }
+        }
+        let mut widths = BTreeSet::new();
+        for width in &self.rules.widths {
+            let of = match (&width.net, &width.class) {
+                (Some(net), None) => format!("net {net}"),
+                (None, Some(class)) if ["signal", "supply", "ground"].contains(&class.as_str()) => {
+                    format!("class {class}")
+                }
+                (None, Some(class)) => {
+                    report(
+                        "rules.widths".to_owned(),
+                        format!("a class is signal, supply or ground, not `{class}`"),
+                    );
+                    continue;
+                }
+                _ => {
+                    report(
+                        "rules.widths".to_owned(),
+                        "a width is for a net or for a class, one of the two".to_owned(),
+                    );
+                    continue;
+                }
+            };
+            if !(50..=20_000).contains(&width.width) {
+                report(
+                    "rules.widths".to_owned(),
+                    format!("the width for {of} is from 0.05 to 20 mm"),
+                );
+            }
+            if !widths.insert(of.clone()) {
+                report(
+                    "rules.widths".to_owned(),
+                    format!("there are two widths for {of}"),
+                );
+            }
+        }
         let mut kept = BTreeSet::new();
         for keepout in &self.keepouts {
             let at = format!("keepouts.{}", keepout.name);
