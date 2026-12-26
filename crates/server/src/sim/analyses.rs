@@ -24,6 +24,7 @@ use super::{Analysis as Deck, Follow, Outcome, Plot, Request, Runner, Tran};
 use crate::circuits;
 use crate::projects::CIRCUIT_FILE;
 
+mod generated;
 mod render;
 
 /// The file in a project that holds its analyses.
@@ -608,6 +609,101 @@ impl Waves {
             columns,
         }
     }
+}
+
+/// What a sine came out as: its gain and its harmonics, over the second
+/// half of the run.
+fn sine_report(part: &mut Part, waves: &Waves, frequency: f64) {
+    let rate = waves.rate;
+    let input = waves.input();
+    let (_, unit, out) = waves.output();
+    let count = out.len();
+    // The second half of the run, in whole cycles, so that
+    // what the start stirred up has had time to settle.
+    let window = tone::whole_cycles(rate, frequency, count / 2);
+    if window == 0 {
+        part.note(format!(
+            "the run is shorter than two cycles of {}, so no distortion was measured",
+            eng(frequency, "Hz")
+        ));
+    } else {
+        let of_out = tone::harmonics(&out[count - window..], rate, frequency, 9);
+        let of_in = tone::harmonics(&input[count - window..], rate, frequency, 1);
+        let gain = decibels(of_out.fundamental / of_in.fundamental);
+        part.summary.push(format!(
+            "at {}: {} peak, {} from {} peak at {}",
+            eng(frequency, "Hz"),
+            eng(of_out.fundamental, unit),
+            db(gain),
+            eng(of_in.fundamental, "V"),
+            waves.traces[0].0
+        ));
+        let levels: Vec<f64> = of_out
+            .harmonics
+            .iter()
+            .map(|h| decibels(h / of_out.fundamental))
+            .collect();
+        let said: Vec<String> = levels
+            .iter()
+            .take(4)
+            .enumerate()
+            .map(|(n, level)| format!("{} {}", ordinal(n + 2), db(*level)))
+            .collect();
+        part.summary.push(format!(
+            "distortion: THD {} ({}); {}",
+            percent(of_out.thd()),
+            db(decibels(of_out.thd())),
+            said.join(", ")
+        ));
+        part.summary.push(format!(
+            "measured over the last {} ({:.0} cycles)",
+            eng(window as f64 / rate, "s"),
+            window as f64 / rate * frequency
+        ));
+        part.headline = format!("THD {}, {}", percent(of_out.thd()), db(gain));
+        let mut amplitudes = vec![of_out.fundamental];
+        amplitudes.extend(&of_out.harmonics);
+        let mut relative = vec![0.0];
+        relative.extend(levels);
+        part.tables.push(Table {
+            name: "harmonics".to_owned(),
+            rows: (1..=amplitudes.len()).map(|n| n.to_string()).collect(),
+            columns: vec![
+                Column::new("amplitude", unit, amplitudes),
+                Column::new("level", "dB", relative),
+            ],
+        });
+    }
+}
+
+/// How large what came out is against what went in, for a signal that
+/// has no one frequency to measure at.
+fn levels_report(part: &mut Part, waves: &Waves) {
+    let input = waves.input();
+    let (name, _, out) = waves.output();
+    let (of_in, of_out) = (level(input), level(out));
+    if of_in.ac_rms > 0.0 {
+        part.summary.push(format!(
+            "{name} is {} against {} by rms, {} by peak",
+            db(decibels(of_out.ac_rms / of_in.ac_rms)),
+            waves.traces[0].0,
+            db(decibels(of_out.peak() / of_in.peak()))
+        ));
+    }
+}
+
+/// Refuses a transient run of more points than one gives.
+fn too_many(time: f64, rate: f64) -> Result<(), RunError> {
+    if time * rate > 4e6 {
+        return Err(RunError::Settings(vec![format!(
+            "{} at {} is {:.0} points, and a run gives at most 4 million; shorten `time` \
+             or lower `rate`",
+            eng(time, "s"),
+            eng(rate, "Hz"),
+            time * rate
+        )]));
+    }
+    Ok(())
 }
 
 /// `+1.50 V / -1.48 V about 4.50 V, 1.05 V rms`.
@@ -1400,6 +1496,11 @@ impl Bench<'_> {
         Ok(part)
     }
 
+    /// How many samples a second a transient run gives.
+    fn rate(&self) -> Result<f64, RunError> {
+        self.quantity("rate", self.analysis.rate.as_ref(), Unit::Hertz, 96e3)
+    }
+
     /// What the source does for a signal, as SPICE writes it, and how
     /// long the run is if the settings do not say.
     fn stimulus(&self, signal: &Signal, time: Option<f64>) -> Result<(Driven, f64), RunError> {
@@ -1479,6 +1580,28 @@ impl Bench<'_> {
                     },
                     length,
                 ));
+            }
+            Signal::Generator(generated) => {
+                let made = crate::generator::generator(generated).map_err(RunError::Settings)?;
+                let length = time.unwrap_or_else(|| generated.seconds());
+                match crate::generator::written(&made) {
+                    Some(written) => (written, length),
+                    None => {
+                        // What SPICE has no word for is given as samples
+                        // at the run's own rate.
+                        let rate = self.rate()?;
+                        too_many(length, rate)?;
+                        let volts = crate::generator::volts(&made, rate, length)
+                            .map_err(RunError::Settings)?;
+                        return Ok((
+                            Driven::Samples {
+                                volts: Arc::new(volts),
+                                rate,
+                            },
+                            length,
+                        ));
+                    }
+                }
             }
         };
         Ok((Driven::Written(written), time))
@@ -1597,16 +1720,8 @@ impl Bench<'_> {
             None => None,
         };
         let (stimulus, time) = self.stimulus(signal, asked)?;
-        let rate = self.quantity("rate", analysis.rate.as_ref(), Unit::Hertz, 96e3)?;
-        if time * rate > 4e6 {
-            return Err(RunError::Settings(vec![format!(
-                "{} at {} is {:.0} points, and a run gives at most 4 million; shorten `time` \
-                 or lower `rate`",
-                eng(time, "s"),
-                eng(rate, "Hz"),
-                time * rate
-            )]));
-        }
+        let rate = self.rate()?;
+        too_many(time, rate)?;
         let waves = self.waves(circuit, &stimulus, time, rate).await?;
         let mut part = Part::new();
         part.ran(&waves.outcome);
@@ -1620,62 +1735,7 @@ impl Bench<'_> {
         match signal {
             Signal::Sine { frequency, .. } => {
                 let frequency = self.quantity("f", Some(frequency), Unit::Hertz, 0.0)?;
-                // The second half of the run, in whole cycles, so that
-                // what the start stirred up has had time to settle.
-                let window = tone::whole_cycles(rate, frequency, count / 2);
-                if window == 0 {
-                    part.note(format!(
-                        "the run is shorter than two cycles of {}, so no distortion was measured",
-                        eng(frequency, "Hz")
-                    ));
-                } else {
-                    let of_out = tone::harmonics(&out[count - window..], rate, frequency, 9);
-                    let of_in = tone::harmonics(&input[count - window..], rate, frequency, 1);
-                    let gain = decibels(of_out.fundamental / of_in.fundamental);
-                    part.summary.push(format!(
-                        "at {}: {} peak, {} from {} peak at {}",
-                        eng(frequency, "Hz"),
-                        eng(of_out.fundamental, unit),
-                        db(gain),
-                        eng(of_in.fundamental, "V"),
-                        waves.traces[0].0
-                    ));
-                    let levels: Vec<f64> = of_out
-                        .harmonics
-                        .iter()
-                        .map(|h| decibels(h / of_out.fundamental))
-                        .collect();
-                    let said: Vec<String> = levels
-                        .iter()
-                        .take(4)
-                        .enumerate()
-                        .map(|(n, level)| format!("{} {}", ordinal(n + 2), db(*level)))
-                        .collect();
-                    part.summary.push(format!(
-                        "distortion: THD {} ({}); {}",
-                        percent(of_out.thd()),
-                        db(decibels(of_out.thd())),
-                        said.join(", ")
-                    ));
-                    part.summary.push(format!(
-                        "measured over the last {} ({:.0} cycles)",
-                        eng(window as f64 / rate, "s"),
-                        window as f64 / rate * frequency
-                    ));
-                    part.headline = format!("THD {}, {}", percent(of_out.thd()), db(gain));
-                    let mut amplitudes = vec![of_out.fundamental];
-                    amplitudes.extend(&of_out.harmonics);
-                    let mut relative = vec![0.0];
-                    relative.extend(levels);
-                    part.tables.push(Table {
-                        name: "harmonics".to_owned(),
-                        rows: (1..=amplitudes.len()).map(|n| n.to_string()).collect(),
-                        columns: vec![
-                            Column::new("amplitude", unit, amplitudes),
-                            Column::new("level", "dB", relative),
-                        ],
-                    });
-                }
+                sine_report(&mut part, &waves, frequency);
             }
             Signal::TwoTone { frequencies, .. } => {
                 let first = self.quantity("f", Some(&frequencies[0]), Unit::Hertz, 0.0)?;
@@ -1822,17 +1882,8 @@ impl Bench<'_> {
                     ),
                 });
             }
-            Signal::Clip { .. } => {
-                let (of_in, of_out) = (level(input), level(out));
-                if of_in.ac_rms > 0.0 {
-                    part.summary.push(format!(
-                        "{name} is {} against {} by rms, {} by peak",
-                        db(decibels(of_out.ac_rms / of_in.ac_rms)),
-                        waves.traces[0].0,
-                        db(decibels(of_out.peak() / of_in.peak()))
-                    ));
-                }
-            }
+            Signal::Clip { .. } => levels_report(&mut part, &waves),
+            Signal::Generator(generated) => self.generated(&mut part, &waves, generated)?,
         }
         part.tables.insert(0, waves.table("waveforms", 0));
         Ok(part)

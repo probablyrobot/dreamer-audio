@@ -90,6 +90,7 @@ export class Plot {
   // `traces`: [{ name, x, y, colour, dashed }], x ascending.
   set(traces, marks = []) {
     this.traces = traces.filter((trace) => trace.x.length > 0);
+    this.whole = null;
     this.marks = marks;
     this.key();
     this.draw();
@@ -135,8 +136,14 @@ export class Plot {
     this.onCursor(this.cursor, this.marker);
   }
 
-  // The range of everything drawn, with room above and below.
+  // The range of everything drawn, with room above and below. Found
+  // once for the traces set, not each time a point is placed.
   full() {
+    this.whole ??= this.found();
+    return this.whole;
+  }
+
+  found() {
     let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
     for (const trace of this.traces) {
       for (let n = 0; n < trace.x.length; n += 1) {
@@ -317,6 +324,12 @@ export class Plot {
     g.clearRect(0, 0, width, height);
     const box = this.box();
     const range = this.range();
+    // Where a value is, from the box and the range as they are now: a
+    // long trace places every one of its points.
+    const logX = this.axes.x.log;
+    const [xLow, xSpan] = logX ? [range.x[0], Math.log(range.x[1] / range.x[0])] : [range.x[0], range.x[1] - range.x[0]];
+    const px = (x) => box.left + ((logX ? Math.log(x / xLow) : x - xLow) / xSpan) * box.width;
+    const py = (y) => box.top + (1 - (y - range.y[0]) / (range.y[1] - range.y[0])) * box.height;
     const [ink, faint, line] = [css("--ink", "#dde3e9"), css("--faint", "#8b97a5"), css("--line", "#303843")];
     g.font = figures();
     g.lineWidth = 1;
@@ -333,7 +346,7 @@ export class Plot {
     g.textBaseline = "top";
     g.textAlign = "center";
     for (const tick of xTicks) {
-      const x = Math.round(this.px(tick.value)) + 0.5;
+      const x = Math.round(px(tick.value)) + 0.5;
       g.strokeStyle = line;
       g.globalAlpha = tick.major ? 1 : 0.45;
       g.beginPath();
@@ -351,7 +364,7 @@ export class Plot {
     g.textBaseline = "middle";
     g.textAlign = "right";
     for (const tick of yTicks) {
-      const y = Math.round(this.py(tick.value)) + 0.5;
+      const y = Math.round(py(tick.value)) + 0.5;
       g.strokeStyle = line;
       g.beginPath();
       g.moveTo(box.left, y);
@@ -377,7 +390,7 @@ export class Plot {
     g.textBaseline = "top";
     for (const mark of this.marks) {
       if (mark.x < range.x[0] || mark.x > range.x[1]) continue;
-      const x = Math.round(this.px(mark.x)) + 0.5;
+      const x = Math.round(px(mark.x)) + 0.5;
       g.strokeStyle = faint;
       g.globalAlpha = 0.5;
       g.setLineDash([2, 3]);
@@ -419,8 +432,8 @@ export class Plot {
         for (let n = 0; n < count; n += 1) {
           const [vx, vy] = [trace.x[n], trace.y[n]];
           if (vx < range.x[0] || vx > range.x[1] || !Number.isFinite(vy)) continue;
-          const x = Math.round(this.px(vx));
-          const y = this.py(vy);
+          const x = Math.round(px(vx));
+          const y = py(vy);
           if (x !== column) {
             flush();
             [column, low, high, first] = [x, y, y, y];
@@ -437,7 +450,7 @@ export class Plot {
             started = false;
             continue;
           }
-          to(this.px(vx), this.py(vy));
+          to(px(vx), py(vy));
         }
         if (count <= 40) {
           g.stroke();
@@ -446,7 +459,7 @@ export class Plot {
           for (let n = 0; n < count; n += 1) {
             if (!Number.isFinite(trace.y[n])) continue;
             g.beginPath();
-            g.arc(this.px(trace.x[n]), this.py(trace.y[n]), 2.5, 0, Math.PI * 2);
+            g.arc(px(trace.x[n]), py(trace.y[n]), 2.5, 0, Math.PI * 2);
             g.fill();
           }
           g.beginPath();
@@ -459,7 +472,7 @@ export class Plot {
     if (this.marker && this.marker.x >= range.x[0] && this.marker.x <= range.x[1]) {
       // The marker: a line with a flag at its head, in the colour of
       // what is picked.
-      const x = Math.round(this.px(this.marker.x)) + 0.5;
+      const x = Math.round(px(this.marker.x)) + 0.5;
       g.strokeStyle = g.fillStyle = css("--mark", "#5cc8ff");
       g.lineWidth = 1;
       g.setLineDash([4, 3]);
@@ -475,7 +488,7 @@ export class Plot {
       g.fill();
     }
     if (this.cursor) {
-      const x = Math.round(this.px(this.cursor.x)) + 0.5;
+      const x = Math.round(px(this.cursor.x)) + 0.5;
       g.strokeStyle = ink;
       g.globalAlpha = 0.7;
       g.lineWidth = 1;

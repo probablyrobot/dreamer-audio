@@ -1736,6 +1736,225 @@ async fn the_analysis_pane_draws_each_view_and_reads_out_what_the_dsp_crate_find
     server.shutdown().await.unwrap();
 }
 
+/// The generator's panel shows what the backend makes of its settings,
+/// says what is wrong with settings that make nothing, runs the signal
+/// through the circuit, and is as it was left when the pane comes back.
+#[tokio::test]
+async fn the_generator_panel_shows_its_signal_and_runs_it_through_the_circuit() {
+    use daudio_core::generator::Generated;
+    use daudio_server::generator::picture;
+
+    if !ngspice() || !dsp_for_pages() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("overdrive.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 900, 760).await;
+    page.wait_for("window.daudioAnalysis?.generator !== undefined && document.querySelector('[data-signal-state]').textContent === 'ready'")
+        .await;
+    shares_the_tokens(&mut page).await;
+    let says = "document.querySelector('[data-signal-says]').textContent";
+    let value = |name: &str| format!("document.querySelector('[data-{name}]').value");
+
+    // It starts at a guitar's level: a sine of 100 mV peak. What the
+    // pane says of it and what it draws are what the backend's own
+    // function gives for those settings.
+    let guitar: Generated =
+        serde_json::from_str(r#"{"wave": "sine", "frequency": "1kHz", "level": "100mV"}"#).unwrap();
+    let wanted = picture(&guitar).unwrap();
+    assert_eq!(page.eval(says).await, json!(wanted.text));
+    assert_eq!(
+        wanted.text,
+        "sine 1kHz 100mV: peaks at 100 mV, 70.7 mV rms, over its first 3.00 ms"
+    );
+    assert_eq!(
+        page.eval(
+            "(({ x, y }) => [y.length, y[24], x[24]])(window.daudioAnalysis.generator.plot.traces[0])"
+        )
+        .await,
+        json!([wanted.volts.len(), wanted.volts[24], 24.0 / wanted.rate])
+    );
+    assert_eq!(
+        page.eval(&format!(
+            "[{}, {}, {}]",
+            value("wave"),
+            value("level"),
+            value("level-unit")
+        ))
+        .await,
+        json!(["sine", "100", "mV"])
+    );
+    let fields = "[...document.querySelectorAll('[data-fields] [data-setting]')].map((input) => input.dataset.setting)";
+    assert_eq!(
+        page.eval(fields).await,
+        json!([
+            "frequency",
+            "note",
+            "phase",
+            "offset",
+            "fade_in",
+            "fade_out",
+            "full_scale"
+        ])
+    );
+    page.shot("generator").await;
+
+    // The level in another unit: -10 dBV is 316 mV rms.
+    page.eval(
+        "(() => { const level = document.querySelector('[data-level]'); level.value = '-10'; \
+         const unit = document.querySelector('[data-level-unit]'); unit.value = 'dBV'; \
+         unit.dispatchEvent(new Event('input', { bubbles: true })); })()",
+    )
+    .await;
+    page.wait_for(&format!(
+        "{says}.startsWith('sine 1kHz -10dBV: peaks at 447 mV, 316 mV rms')"
+    ))
+    .await;
+
+    page.shot("generator-dbv").await;
+    // Settings that make nothing say why, and cannot be run.
+    page.eval(
+        "(() => { const level = document.querySelector('[data-level]'); level.value = 'loud'; \
+         level.dispatchEvent(new Event('input', { bubbles: true })); })()",
+    )
+    .await;
+    page.wait_for("document.querySelector('[data-signal-state]').textContent === 'not a signal'")
+        .await;
+    let said = page.eval(says).await;
+    assert!(
+        said.as_str()
+            .unwrap()
+            .contains("`signal.level` is `louddBV`"),
+        "{said}"
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-run-signal]').disabled")
+            .await,
+        true
+    );
+
+    page.shot("generator-refused").await;
+    // A preset sets the waveform and its settings: the pair for
+    // intermodulation has no frequency to set.
+    page.eval(
+        "(() => { const preset = document.querySelector('[data-preset]'); \
+         preset.value = 'SMPTE intermodulation'; \
+         preset.dispatchEvent(new Event('change', { bubbles: true })); })()",
+    )
+    .await;
+    page.wait_for(&format!("{says}.startsWith('smpte 100mV: ')"))
+        .await;
+    assert_eq!(page.eval(&value("wave")).await, json!("smpte"));
+    assert_eq!(
+        page.eval(fields).await,
+        json!(["offset", "fade_in", "fade_out", "full_scale"])
+    );
+
+    page.shot("generator-smpte").await;
+    // Run: the signal goes through the circuit, and the pane shows what
+    // came of it as it does any run.
+    page.click("[data-run-signal]").await;
+    page.wait_for("window.daudioAnalysis.drawn.scope !== undefined")
+        .await;
+    page.wait_for("document.querySelector('[data-signal-state]').textContent === 'ran'")
+        .await;
+    let report = page
+        .eval("document.querySelector('[data-report]').textContent")
+        .await;
+    assert!(
+        report
+            .as_str()
+            .unwrap()
+            .contains("intermodulation (SMPTE): "),
+        "{report}"
+    );
+    page.shot("generator-ran").await;
+    // Three tenths of a second at 96 kHz is 28 801 points a trace, far
+    // more than the run of 20 ms the pane was first made for: drawing
+    // them places each point once. Under a quarter of a second, where
+    // finding the range again for every point took a minute.
+    let took = page
+        .eval(
+            "(() => { const from = performance.now(); window.daudioAnalysis.plots.scope.draw(); \
+             return performance.now() - from; })()",
+        )
+        .await;
+    assert!(
+        took.as_f64().unwrap() < 250.0,
+        "{took} ms to draw the scope"
+    );
+
+    // A sweep gives the response and the distortion against frequency,
+    // each in the view a sweep of settings is drawn in.
+    page.eval(
+        "(() => { const preset = document.querySelector('[data-preset]'); \
+         preset.value = 'sweep 20 Hz to 20 kHz'; \
+         preset.dispatchEvent(new Event('change', { bubbles: true })); })()",
+    )
+    .await;
+    page.wait_for(&format!("{says}.startsWith('sweep 20Hz to 20kHz 100mV: ')"))
+        .await;
+    page.click("[data-run-signal]").await;
+    page.wait_for("window.daudioAnalysis.drawn.distortion !== undefined")
+        .await;
+    assert_eq!(
+        page.eval("window.daudioAnalysis.drawn.distortion.swept")
+            .await,
+        json!("frequency")
+    );
+    // At the cursor it reads as a sweep of settings does: the overdrive
+    // at 1 kHz and this level makes some tenth of its output harmonics,
+    // nearly all of them odd.
+    page.eval("window.daudioAnalysis.plots.distortion.setCursor(1000)")
+        .await;
+    let readout = page
+        .eval("document.querySelector('[data-view=\"distortion\"] [data-readout]').textContent")
+        .await;
+    let readout = readout.as_str().unwrap();
+    assert!(readout.starts_with("1.00 kHz in: "), "{readout}");
+    assert!(
+        readout.contains(" out · THD 9.9") || readout.contains(" out · THD 10."),
+        "{readout}"
+    );
+    page.shot("generator-sweep").await;
+    page.click("[data-tab='response']").await;
+    page.wait_for("window.daudioAnalysis.drawn.response !== undefined")
+        .await;
+    page.shot("generator-sweep-response").await;
+
+    // Opened again, it is as it was left.
+    let mut page = browser.open(&url, 900, 760).await;
+    page.wait_for("window.daudioAnalysis?.generator !== undefined && document.querySelector('[data-signal-state]').textContent === 'ready'")
+        .await;
+    assert_eq!(page.eval(&value("wave")).await, json!("sweep"));
+    assert_eq!(page.eval(&value("level")).await, json!("100"));
+    server.shutdown().await.unwrap();
+}
+
 /// What the pane calls a mark, as `web/bom.js` has it.
 fn mark_name(kind: &str) -> &'static str {
     match kind {

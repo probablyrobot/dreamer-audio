@@ -686,6 +686,58 @@ body.pane {
   display: none;
 }
 
+/* The signal generator: its settings in a row, as on an instrument's
+   front, and a small display of what they make. */
+.analysis-pane .generator {
+  margin-top: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.analysis-pane .generator[hidden] {
+  display: none;
+}
+
+.analysis-pane .generator .settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.8rem;
+  margin-top: 0.3rem;
+  color: var(--faint);
+}
+
+.analysis-pane .generator .fields {
+  display: contents;
+}
+
+.analysis-pane .generator input:not([type="checkbox"]) {
+  padding: 0.05rem 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--well);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+.analysis-pane .generator input:focus-visible {
+  border-color: var(--mark);
+  outline: none;
+}
+
+.analysis-pane .generator canvas {
+  flex: none;
+  height: 7.5rem;
+  min-height: 0;
+  cursor: default;
+}
+
+.analysis-pane .generator .readout.bad {
+  color: var(--bad);
+  white-space: pre-line;
+}
+
 .analysis-pane .view-top {
   display: flex;
   flex-wrap: wrap;

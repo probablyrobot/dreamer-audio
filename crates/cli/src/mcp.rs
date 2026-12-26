@@ -185,6 +185,43 @@ pub fn tools() -> Value {
             },
         },
         {
+            "name": "audio_make",
+            "description": "Keep what the signal generator makes as a clip, NAME.wav in a \
+                project's `audio/`: a string or a chord to listen to, a tone, noise. A \
+                full-scale sample stands for the signal's `full_scale`, 1 V if not said. \
+                Answers with the file's name there. `sim_generator` lists the settings.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "name": { "type": "string", "description":
+                        "What to call the clip: letters, digits, `-` and `_`." },
+                    "signal": { "type": "object", "description":
+                        "{\"kind\": \"generator\", \"wave\": \"strum\", \"chord\": \"E\", ...}" },
+                    "time": { "type": "string", "description":
+                        "How long, like `3s`; two seconds or what the waveform needs if not said." },
+                    "rate": { "type": "string", "description": "Samples a second; `48k` if not said." },
+                },
+                "required": ["name", "signal"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "sim_generator",
+            "description": "The signal generator: with no `signal`, every waveform with its \
+                settings, how a level and a note are written, and the presets; with one, what \
+                it makes (its peak and root mean square). Nothing is run: give the signal to \
+                `sim_run` or `sim_set` as the `signal` of a `tran` or a `render` to use it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "signal": { "type": "object", "description":
+                        "{\"kind\": \"generator\", \"wave\": \"sine\", \"level\": \"-10dBV\"}" },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "sim_set",
             "description": format!("Keep an analysis in the project, replacing the one of its \
                 name, so that it can be run by name again after each change. {}", sim::SETTINGS),
@@ -881,6 +918,26 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let (project, file) = audio::added(projects, project.as_ref(), from).await?;
                 format!("{project}: audio/{file}\n")
             }
+            "audio_make" => {
+                let project = project_of(arguments)?;
+                let name = arguments["name"].as_str().ok_or("give `name`")?;
+                let (project, file) = audio::made(
+                    projects,
+                    project.as_ref(),
+                    name,
+                    &arguments["signal"].to_string(),
+                    arguments["time"].as_str(),
+                    arguments["rate"].as_str(),
+                )
+                .await?;
+                format!("{project}: audio/{file}\n")
+            }
+            "sim_generator" => match arguments.get("signal") {
+                Some(signal) if !signal.is_null() => {
+                    format!("{}\n", sim::generated(&signal.to_string())?.text)
+                }
+                _ => daudio_core::generator::about(),
+            },
             "sim_set" => {
                 let project = project_of(arguments)?;
                 let analysis = sim::parsed(&arguments["settings"].to_string())?;

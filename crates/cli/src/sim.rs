@@ -46,7 +46,14 @@ pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` an
     resistance under the wiper). Signals: {\"kind\": \"sine\", \"frequency\", \
     \"amplitude\"}, {\"kind\": \"two_tone\", \"frequencies\": [f1, f2], \"amplitude\"}, \
     {\"kind\": \"step\", \"from\", \"to\"}, {\"kind\": \"burst\", \"frequency\", \"amplitude\", \
-    \"cycles\"}, {\"kind\": \"clip\", \"file\" (a WAV in the project's audio/), \"full_scale\"}. \
+    \"cycles\"}, {\"kind\": \"clip\", \"file\" (a WAV in the project's audio/), \"full_scale\"}, \
+    and the signal generator, {\"kind\": \"generator\", \"wave\", \"level\", ...}, for a `tran` \
+    or a `render`: waves sine, square, triangle, sawtooth, pulse, white, pink, multitone, \
+    smpte and ccif (intermodulation), sweep (the response and the distortion against \
+    frequency from one run), burst, impulse, step, pluck and strum (a string and a chord, to \
+    listen without a clip); its `level` is a peak (\"100mV\"), a root mean square \
+    (\"1Vrms\", \"-10dBV\", \"+4dBu\") or against full scale (\"-6dBFS\"). `daudio sim \
+    generator` lists every wave with its settings, and the presets. \
     Quantities are written as on a schematic: \"1kHz\", \"100mV\", \"20ms\"; amplitudes are peak.";
 
 #[derive(Subcommand)]
@@ -62,8 +69,8 @@ pub enum SimCommand {
     },
     /// List the project's analyses: those in its analysis.json, and the
     /// usual one of each kind (op, ac, tran, dc, transfer, noise), which
-    /// are there without being written down; a `render` needs a clip, so
-    /// there is none until one is kept. Also the controls an
+    /// are there without being written down; a `render` needs a sound to
+    /// play, so there is none until one is kept. Also the controls an
     /// analysis can hold or sweep.
     List,
     /// Keep an analysis in the project's analysis.json, replacing the one
@@ -97,6 +104,14 @@ pub enum SimCommand {
         #[arg(long, value_name = "DIR")]
         csv: Option<PathBuf>,
     },
+    /// What the signal generator can make: every waveform with its
+    /// settings, how a level and a note are written, and the presets.
+    /// With a signal, what that one makes: its peak and its root mean
+    /// square over a stretch of it. Nothing is run.
+    Generator {
+        /// A signal as JSON: '{"kind": "generator", "wave": "sine", "level": "-10dBV"}'
+        signal: Option<String>,
+    },
     /// Stop the project's runs that are going or waiting in the backend:
     /// a long render, a sweep. Says how many it stopped. Needs the
     /// backend running; a run made without one is stopped with Ctrl-C.
@@ -114,6 +129,13 @@ pub(crate) async fn netlist_of(
     let made = netlist(&circuit, &library, Options::default())
         .map_err(|problems| problems.iter().map(ToString::to_string).collect());
     Ok((project, made))
+}
+
+/// What the generator makes at a signal's settings, or what is wrong
+/// with them.
+pub(crate) fn generated(signal: &str) -> Result<daudio_server::generator::Picture, Failure> {
+    let settings = crate::audio::generator_of(signal)?;
+    daudio_server::generator::picture(&settings).map_err(|problems| problems.join("\n").into())
 }
 
 /// An analysis from the JSON someone wrote, or what is wrong with it.
@@ -360,6 +382,23 @@ pub async fn run(
             let (project, said) = set(&projects, target.project(), parsed(&settings)?).await?;
             answer(&target, &project, &said);
         }
+        SimCommand::Generator { signal } => match signal {
+            None => {
+                if target.json() {
+                    println!("{:#}", daudio_server::generator::listing());
+                } else {
+                    print!("{}", daudio_core::generator::about());
+                }
+            }
+            Some(signal) => {
+                let picture = generated(&signal)?;
+                if target.json() {
+                    println!("{:#}", json!(picture));
+                } else {
+                    println!("{}", picture.text);
+                }
+            }
+        },
         SimCommand::Cancel => {
             let (project, count) = cancelled(&projects, target.project()).await?;
             if target.json() {

@@ -1168,7 +1168,7 @@ async fn a_render_takes_a_source_a_volume_a_load_and_a_cabinet() {
             )
             .await,
     );
-    assert!(said.contains("a render plays a clip"), "{said}");
+    assert!(said.contains("a render plays a sound"), "{said}");
     // Six seconds at eight times 96 kHz is more than a run gives.
     let said = settings_error(
         bench
@@ -1224,4 +1224,306 @@ async fn a_volume_control_divides_what_the_pickup_gives() {
     assert!((at_input(&low) - expected).abs() < 0.2, "{}", low.text());
     // Without the control the pickup is hardly loaded at all.
     assert!(at_input(&full).abs() < 0.5, "{}", full.text());
+}
+
+/// What two tones made together, from a report's table: the rows named
+/// are added as powers.
+fn products(report: &Report, rows: &[&str]) -> f64 {
+    let table = report.table("intermodulation").unwrap();
+    rows.iter()
+        .map(|row| 10f64.powf(table.value(row, "level").unwrap() / 10.0))
+        .sum::<f64>()
+        .sqrt()
+}
+
+const SIDEBANDS: [&str; 6] = ["f2-f1", "f2+f1", "f2-2f1", "f2+2f1", "f2-3f1", "f2+3f1"];
+
+#[tokio::test]
+async fn the_smpte_pair_through_the_overdrive_gives_its_intermodulation() {
+    use daudio_dsp::tone;
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::of("overdrive");
+    // At a guitar's level the overdrive clips, and the 60 Hz tone turns
+    // the 7 kHz one up and down with it.
+    let report = bench
+        .run(
+            r#"{"name": "imd", "kind": "tran",
+                "signal": {"kind": "generator", "wave": "smpte", "level": "100mV"}}"#,
+        )
+        .await
+        .unwrap();
+    let text = report.text();
+    assert!(text.contains("intermodulation (SMPTE): "), "{text}");
+    assert!(text.contains("at 60.0 Hz and 7.00 kHz: "), "{text}");
+    let figure = products(&report, &SIDEBANDS);
+    assert!(
+        text.contains(&format!("intermodulation (SMPTE): {:.2} %", figure * 100.0)),
+        "{figure}: {text}"
+    );
+    // A circuit that clips a tenth of a sine into harmonics does as much
+    // to two tones: some percent, and neither nothing nor everything.
+    assert!((0.02..0.2).contains(&figure), "{figure}");
+    // It is the figure the measure gives for the output as it was
+    // written down: the last 150 ms of 300 ms, three cycles of the
+    // 20 Hz the two tones repeat at, at 96 kHz. The table holds
+    // decibels to full precision, so they agree to rounding.
+    let waves = report.table("waveforms").unwrap();
+    let out = waves.column("out").unwrap();
+    assert_eq!(out.len(), 28_801);
+    let found = tone::two_tone(&out[out.len() - 14_400..], 96_000.0, 60.0, 7000.0, 4);
+    assert!((found.smpte() / figure - 1.0).abs() < 1e-6, "{figure}");
+
+    // A hundredth of that level is well under where the diodes come in:
+    // the tones pass and make next to nothing together. What is left,
+    // under a hundredth of a percent, is the simulator's own tolerance.
+    let report = bench
+        .run(
+            r#"{"name": "imd", "kind": "tran",
+                "signal": {"kind": "generator", "wave": "smpte", "level": "1mV"}}"#,
+        )
+        .await
+        .unwrap();
+    let small = products(&report, &SIDEBANDS);
+    assert!(small < 2e-4, "{small}");
+
+    // The other pair, 19 kHz and 20 kHz, by the tone at their
+    // difference.
+    let report = bench
+        .run(
+            r#"{"name": "imd", "kind": "tran",
+                "signal": {"kind": "generator", "wave": "ccif", "level": "100mV"}}"#,
+        )
+        .await
+        .unwrap();
+    let text = report.text();
+    assert!(text.contains("intermodulation (CCIF): "), "{text}");
+    assert!(
+        text.contains("the difference tone at 1.00 kHz, against the two tones added"),
+        "{text}"
+    );
+    let table = report.table("intermodulation").unwrap();
+    assert_eq!(table.value("f2-f1", "frequency"), Some(1000.0));
+    assert_eq!(table.value("2f2-f1", "frequency"), Some(21_000.0));
+    // At a rate that cannot follow 20 kHz it is refused, not run.
+    let error = settings_error(
+        bench
+            .run(
+                r#"{"name": "imd", "kind": "tran", "rate": "48k",
+                    "signal": {"kind": "generator", "wave": "ccif"}}"#,
+            )
+            .await,
+    );
+    assert!(
+        error.contains("give a `rate` of 80.0 kHz or more"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn the_same_generator_setting_gives_the_same_from_a_transient_run_and_a_render() {
+    use daudio_dsp::tone;
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::of("overdrive");
+    let signal = r#"{"kind": "generator", "wave": "smpte", "level": "100mV"}"#;
+    // The render simulates at four times its 48 kHz; the transient run
+    // is asked for the same 192 kHz, so both give the source the same
+    // samples.
+    let analysed = bench
+        .run(&format!(
+            r#"{{"name": "tran", "kind": "tran", "time": "300ms", "rate": "192k",
+                "signal": {signal}}}"#
+        ))
+        .await
+        .unwrap();
+    let figure = products(&analysed, &SIDEBANDS);
+    let report = bench
+        .run(&format!(
+            r#"{{"name": "sound", "kind": "render", "time": "300ms", "signal": {signal}}}"#
+        ))
+        .await
+        .unwrap();
+    let sound = &report.audio[0];
+    assert_eq!(sound.clip, "smpte 100mV");
+    assert_eq!((sound.rate, sound.full_scale), (48_000, 1.0));
+    let (_, out) = rendered(&sound.output, sound.output_full_scale);
+    assert_eq!(out.len(), 14_401);
+    // 150 ms of both, three cycles of 20 Hz, ending 5 ms before the
+    // end: the filter that brings the sound down to 48 kHz reaches 64
+    // samples to either side, and past the end it finds nothing, so the
+    // last millisecond of a file is not the circuit's.
+    let heard = tone::two_tone(
+        &out[out.len() - 7440..out.len() - 240],
+        48_000.0,
+        60.0,
+        7000.0,
+        4,
+    );
+    let waves = analysed.table("waveforms").unwrap();
+    let traced = waves.column("out").unwrap();
+    let seen = tone::two_tone(
+        &traced[traced.len() - 29_760..traced.len() - 960],
+        192_000.0,
+        60.0,
+        7000.0,
+        4,
+    );
+    // Which is the figure the report gives over its own last 150 ms,
+    // the circuit having settled: to a part in a thousand.
+    assert!((seen.smpte() / figure - 1.0).abs() < 1e-3, "{figure}");
+    // The two tones to two parts in a thousand, and what they made
+    // together to a part in a hundred of itself: the simulation is the
+    // same one, and between them is only the filter that brings 192 kHz
+    // down to 48 kHz. It leaves everything under 21 kHz as it was to a
+    // hundredth of a decibel, which is a part in 870: the 7 kHz tone
+    // differs by 1.2 in a thousand, the 60 Hz one by less.
+    for (heard, seen) in [(heard.low.0, seen.low.0), (heard.high.0, seen.high.0)] {
+        assert!((heard / seen - 1.0).abs() < 2e-3, "{heard} and {seen}");
+    }
+    assert!(
+        (heard.smpte() / seen.smpte() - 1.0).abs() < 0.01,
+        "{} and {}",
+        heard.smpte(),
+        seen.smpte()
+    );
+    // What went in is written as the generator made it: 80 mV of 60 Hz
+    // and 20 mV of 7 kHz, which add up to the 100 mV asked for.
+    let (_, went_in) = rendered(&sound.input, sound.full_scale);
+    let source = tone::two_tone(&went_in[went_in.len() - 7200..], 48_000.0, 60.0, 7000.0, 2);
+    assert!((source.low.0 - 0.08).abs() < 1e-5 && (source.high.0 - 0.02).abs() < 1e-5);
+
+    // A string for listening needs no clip: half a second of a plucked
+    // low E.
+    let report = bench
+        .run(
+            r#"{"name": "sound", "kind": "render", "time": "500ms",
+                "signal": {"kind": "generator", "wave": "pluck", "note": "E2",
+                           "level": "200mV"}}"#,
+        )
+        .await
+        .unwrap();
+    let sound = &report.audio[0];
+    assert_eq!(sound.clip, "pluck E2 200mV");
+    let (_, went_in) = rendered(&sound.input, sound.full_scale);
+    assert_eq!(went_in.len(), 24_001);
+    let most = went_in.iter().fold(0.0f64, |most, s| most.max(s.abs()));
+    // The file's rate is a quarter of the one the string was made at,
+    // and the pick's first burst reaches above what 48 kHz holds: its
+    // largest sample is under the 200 mV, by a quarter as found.
+    assert!((0.12..0.2).contains(&most), "{most}");
+}
+
+#[tokio::test]
+async fn one_sweep_gives_the_response_and_the_distortion_steady_sines_give() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::of("overdrive");
+    let report = bench
+        .run(
+            r#"{"name": "sweep", "kind": "tran",
+                "signal": {"kind": "generator", "wave": "sweep", "level": "100mV"}}"#,
+        )
+        .await
+        .unwrap();
+    let text = report.text();
+    assert!(
+        text.contains("distortion from 78.7 Hz to 5.04 kHz"),
+        "{text}"
+    );
+    // Against a sine held at each of three frequencies, at the same
+    // level: the gain to 0.1 dB and the third harmonic, the overdrive's
+    // largest, to 0.3 dB. The sweep is at each frequency only in
+    // passing (a second for three decades), and a harmonic is cut out
+    // of an answer that the next one runs into. At 1 kHz and 4 kHz the
+    // third harmonics were found 0.01 dB and 0.02 dB apart.
+    for frequency in ["250", "1k", "4k"] {
+        let steady = bench
+            .run(&format!(
+                r#"{{"name": "sine", "kind": "tran", "time": "200ms", "rate": "384k",
+                    "signal": {{"kind": "generator", "wave": "sine",
+                                "frequency": "{frequency}", "level": "100mV"}}}}"#
+            ))
+            .await
+            .unwrap();
+        let hertz =
+            daudio_core::circuit::parse_quantity(frequency, daudio_core::circuit::Unit::Hertz)
+                .unwrap();
+        let harmonics = steady.table("harmonics").unwrap();
+        let third = harmonics.value("3", "level").unwrap();
+        let found = near(&report, "distortion", "frequency", hertz, "third");
+        assert!(
+            (found - third).abs() < 0.3,
+            "{frequency}: {found} and {third}"
+        );
+        let waves = steady.table("waveforms").unwrap();
+        let (input, out) = (waves.column("in").unwrap(), waves.column("out").unwrap());
+        let half = input.len() / 2;
+        let size = |samples: &[f64]| {
+            daudio_dsp::tone::component(&samples[half..half + 38_400], 384_000.0, hertz).0
+        };
+        let gain = daudio_dsp::decibels(size(out) / size(input));
+        let found = near(&report, "response", "frequency", hertz, "gain");
+        assert!(
+            (found - gain).abs() < 0.1,
+            "{frequency}: {found} and {gain}"
+        );
+        // And the fundamental that came out, in volts, to a hundredth.
+        let found = near(&report, "distortion", "frequency", hertz, "output");
+        assert!(
+            (found / size(out) - 1.0).abs() < 0.01,
+            "{frequency}: {found}"
+        );
+    }
+
+    // Noise and a set of tones give the response too, more roughly; and
+    // a waveform with nothing to measure at says how large it came out.
+    let report = bench
+        .run(
+            r#"{"name": "noise", "kind": "tran",
+                "signal": {"kind": "generator", "wave": "pink", "level": "1mVrms"}}"#,
+        )
+        .await
+        .unwrap();
+    // The overdrive at a level where it does not clip: +27.2 dB at
+    // 1 kHz by a sine. Half a second of noise read over a third of an
+    // octave holds some hundred independent parts of it there: within
+    // 0.5 dB.
+    let found = near(&report, "response", "frequency", 1000.0, "gain");
+    assert!((found - 27.2).abs() < 0.5, "{found}");
+    let report = bench
+        .run(
+            r#"{"name": "tones", "kind": "tran", "time": "100ms",
+                "signal": {"kind": "generator", "wave": "multitone", "level": "1mV",
+                           "tones": [{"frequency": "100"}, {"frequency": "1k"},
+                                     {"frequency": "5k", "level": -6}]}}"#,
+        )
+        .await
+        .unwrap();
+    let found = near(&report, "tones", "frequency", 1000.0, "gain");
+    assert!((found - 27.2).abs() < 0.1, "{found}");
+    let report = bench
+        .run(
+            r#"{"name": "square", "kind": "tran",
+                "signal": {"kind": "generator", "wave": "square", "frequency": "1k",
+                           "level": "10mV", "duty": 0.25}}"#,
+        )
+        .await
+        .unwrap();
+    assert!(report.text().contains("out is +"), "{}", report.text());
+    let error = settings_error(
+        bench
+            .run(
+                r#"{"name": "bad", "kind": "tran",
+                    "signal": {"kind": "generator", "wave": "square", "chord": "E"}}"#,
+            )
+            .await,
+    );
+    assert!(
+        error.contains("`signal.chord` is not a setting of a `square`"),
+        "{error}"
+    );
 }

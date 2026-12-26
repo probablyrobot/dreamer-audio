@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod bom;
 pub mod circuit;
 mod event;
+pub mod generator;
 pub mod layout;
 pub mod models;
 pub mod netlist;
