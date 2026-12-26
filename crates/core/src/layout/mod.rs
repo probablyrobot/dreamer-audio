@@ -10,9 +10,9 @@ mod place;
 mod route;
 mod tidy;
 
-pub use lint::{Finding, lint};
+pub use lint::{Finding, crossings_allowed, lint};
 pub(crate) use place::place_beside;
-pub(crate) use tidy::{draw, tidy};
+pub(crate) use tidy::{draw, tidy, tidy_single};
 
 pub(crate) type Box4 = [f64; 4];
 

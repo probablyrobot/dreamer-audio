@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand, ValueEnum};
 use daudio_core::ProjectPath;
-use daudio_core::circuit::{Circuit, CircuitOp, Field, KINDS, Setting, Termination};
+use daudio_core::circuit::{Arrangement, Circuit, CircuitOp, Field, KINDS, Setting, Termination};
 use daudio_core::scene::{self, Picture, Sheet};
 use daudio_core::trial::TrialOp;
 use daudio_server::circuits;
@@ -38,9 +38,19 @@ pub struct Target {
     /// Print the answer as JSON.
     #[arg(long, global = true)]
     json: bool,
+    /// The arrangement of the drawing a command is about: `staged`, by
+    /// stage, which none given is, or `single`, the whole circuit on one
+    /// sheet. For a change to the drawing, `lint` and `render`.
+    #[arg(long, global = true, value_name = "NAME")]
+    sheet: Option<String>,
 }
 
 impl Target {
+    /// The arrangement asked for.
+    pub(crate) fn arrangement(&self) -> Result<Arrangement, String> {
+        Arrangement::named(self.sheet.as_deref())
+    }
+
     pub(crate) fn project(&self) -> Option<&ProjectPath> {
         self.project.as_ref()
     }
@@ -675,16 +685,42 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
         CircuitCommand::RenameStage { id, name } => vec![CircuitOp::RenameStage { id, name }],
         CircuitCommand::OrderStages { ids } => vec![CircuitOp::OrderStages { ids }],
         CircuitCommand::RemoveStage { id } => vec![CircuitOp::RemoveStage { id }],
-        CircuitCommand::Move { item, at } => vec![CircuitOp::Move { item, at }],
-        CircuitCommand::Rotate { item, rot } => vec![CircuitOp::Rotate { item, rot }],
+        CircuitCommand::Move { item, at } => vec![CircuitOp::Move {
+            item,
+            at,
+            sheet: None,
+        }],
+        CircuitCommand::Rotate { item, rot } => vec![CircuitOp::Rotate {
+            item,
+            rot,
+            sheet: None,
+        }],
         CircuitCommand::Mirror { reference, off } => vec![CircuitOp::Mirror {
             reference,
             mirror: !off,
+            sheet: None,
         }],
-        CircuitCommand::Wire { net, wires } => vec![CircuitOp::Wire { net, wires }],
-        CircuitCommand::Unwire { net, wires } => vec![CircuitOp::Unwire { net, wires }],
-        CircuitCommand::Flag { net, at, rot } => vec![CircuitOp::Flag { net, at, rot }],
-        CircuitCommand::Unflag { net, at } => vec![CircuitOp::Unflag { net, at }],
+        CircuitCommand::Wire { net, wires } => vec![CircuitOp::Wire {
+            net,
+            wires,
+            sheet: None,
+        }],
+        CircuitCommand::Unwire { net, wires } => vec![CircuitOp::Unwire {
+            net,
+            wires,
+            sheet: None,
+        }],
+        CircuitCommand::Flag { net, at, rot } => vec![CircuitOp::Flag {
+            net,
+            at,
+            rot,
+            sheet: None,
+        }],
+        CircuitCommand::Unflag { net, at } => vec![CircuitOp::Unflag {
+            net,
+            at,
+            sheet: None,
+        }],
         CircuitCommand::Describe { name, description } => {
             vec![CircuitOp::Describe { name, description }]
         }
@@ -702,9 +738,10 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
             gap,
             pin,
             faces,
+            sheet: None,
         }],
-        CircuitCommand::Tidy { stage } => vec![CircuitOp::Tidy { stage }],
-        CircuitCommand::Route => vec![CircuitOp::Route {}],
+        CircuitCommand::Tidy { stage } => vec![CircuitOp::Tidy { stage, sheet: None }],
+        CircuitCommand::Route => vec![CircuitOp::Route { sheet: None }],
         CircuitCommand::Origin {
             source,
             transcribed,
@@ -924,15 +961,19 @@ pub(crate) async fn problems(
 pub(crate) async fn findings(
     projects: &Path,
     chosen: Option<&ProjectPath>,
+    arrangement: Arrangement,
 ) -> Result<(String, Vec<String>), Failure> {
     match backend(projects).await? {
         Backend::Running(info) => {
             let query = chosen.map_or_else(String::new, |project| {
-                format!("?project={}", url_encoded(&project.to_string()))
+                format!("&project={}", url_encoded(&project.to_string()))
             });
-            let answer = client::get(&info, &format!("/api/circuit{query}"))
-                .await
-                .map_err(without_status)?;
+            let answer = client::get(
+                &info,
+                &format!("/api/circuit?sheet={}{query}", arrangement.name()),
+            )
+            .await
+            .map_err(without_status)?;
             if let Some(error) = answer["error"].as_str() {
                 return Err(format!("the circuit cannot be read: {error}").into());
             }
@@ -953,7 +994,7 @@ pub(crate) async fn findings(
         Backend::None(store) => {
             let (project, file) = file_on_disk(&store, chosen)?;
             let (_, circuit) = circuits::read(&file)?;
-            let found = daudio_core::layout::lint(&circuit);
+            let found = daudio_core::layout::lint(&circuit.arranged(arrangement));
             Ok((
                 project.to_string(),
                 found.iter().map(ToString::to_string).collect(),
@@ -965,6 +1006,8 @@ pub(crate) async fn findings(
 /// How a picture is wanted.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Wanted<'a> {
+    /// Which arrangement of the drawing.
+    pub arrangement: Arrangement,
     pub stage: Option<&'a str>,
     pub dark: bool,
     pub title: bool,
@@ -981,6 +1024,10 @@ pub(crate) async fn pictured(
     wanted: Wanted<'_>,
 ) -> Result<(ProjectPath, Picture), Failure> {
     let (store, project, circuit) = on_disk(projects, chosen).await?;
+    if wanted.arrangement == Arrangement::Single && wanted.stage.is_some() {
+        return Err("the single sheet has no stage to show alone: leave the stage out".into());
+    }
+    let circuit = circuit.arranged(wanted.arrangement);
     let mut items = Vec::new();
     if wanted.overlays.needs_a_run() {
         let ran = crate::heat::ran(projects, Some(&project), false, &[]).await?;
@@ -1157,6 +1204,31 @@ pub async fn run(
     if of_files {
         return Ok(run_files(command));
     }
+    if target.sheet.is_some() {
+        target.arrangement()?;
+        let of_drawing = matches!(
+            command,
+            CircuitCommand::Lint
+                | CircuitCommand::Render { .. }
+                | CircuitCommand::Move { .. }
+                | CircuitCommand::Rotate { .. }
+                | CircuitCommand::Mirror { .. }
+                | CircuitCommand::Wire { .. }
+                | CircuitCommand::Unwire { .. }
+                | CircuitCommand::Flag { .. }
+                | CircuitCommand::Unflag { .. }
+                | CircuitCommand::Place { .. }
+                | CircuitCommand::Tidy { .. }
+                | CircuitCommand::Route
+        );
+        if !of_drawing {
+            return Err(
+                "--sheet goes with a change to the drawing (move, rotate, mirror, wire, unwire, \
+                 flag, unflag, place, tidy, route), with `lint` and with `render`"
+                    .into(),
+            );
+        }
+    }
     if matches!(command, CircuitCommand::Kinds) {
         print!("{}", kinds_text());
         return Ok(ExitCode::SUCCESS);
@@ -1193,6 +1265,7 @@ pub async fn run(
                 return Err("--scale is pixels to a grid step, from 1 to 200".into());
             }
             let wanted = Wanted {
+                arrangement: target.arrangement()?,
                 stage: stage.as_deref(),
                 dark,
                 title: !no_title,
@@ -1226,7 +1299,7 @@ pub async fn run(
             }
         }
         CircuitCommand::Lint => {
-            let (project, found) = findings(&projects, chosen).await?;
+            let (project, found) = findings(&projects, chosen, target.arrangement()?).await?;
             if target.json {
                 println!("{:#}", json!({ "project": project, "findings": found }));
             } else if found.is_empty() {
@@ -1281,7 +1354,14 @@ pub async fn run(
             said_controls(&answer, target.json);
         }
         command => {
-            let ops = operations(command)?;
+            let mut ops = operations(command)?;
+            if let Some(sheet) = &target.sheet {
+                target.arrangement()?;
+                ops = ops
+                    .into_iter()
+                    .map(|op| op.on_sheet(Some(sheet.clone())))
+                    .collect::<Result<_, _>>()?;
+            }
             let answer = change(&projects, chosen, &ops, target.strict).await?;
             report(&answer, target.json);
         }

@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-use super::{Circuit, Component, Net, Port, Probe, Termination, kind_named, natural_order};
+use super::{Circuit, Component, Net, Places, Port, Probe, Termination, kind_named, natural_order};
 
 /// A JSON string.
 fn quoted(text: &str) -> String {
@@ -121,6 +121,76 @@ fn probe(probe: &Probe) -> String {
     ])
 }
 
+/// The single sheet's places: its lists one item per line like the
+/// circuit's own, a step further in, in the same orders.
+fn single(places: &Places) -> String {
+    let mut components: Vec<_> = places.components.iter().collect();
+    components.sort_by(|a, b| natural_order(&a.reference, &b.reference));
+    let components: Vec<String> = components
+        .into_iter()
+        .map(|placed| {
+            line(vec![
+                text("ref", &placed.reference),
+                Some(("at", point(placed.at))),
+                rotation(placed.rot),
+                placed.mirror.then(|| ("mirror", "true".to_owned())),
+            ])
+        })
+        .collect();
+    let mut nets: Vec<_> = places.nets.iter().collect();
+    nets.sort_by(|a, b| natural_order(&a.name, &b.name));
+    let nets: Vec<String> = nets
+        .into_iter()
+        .map(|drawn| {
+            let wires: Vec<String> = drawn
+                .wires
+                .iter()
+                .map(|[x1, y1, x2, y2]| format!("[{x1}, {y1}, {x2}, {y2}]"))
+                .collect();
+            let flags: Vec<String> = drawn
+                .flags
+                .iter()
+                .map(|flag| line(vec![Some(("at", point(flag.at))), rotation(flag.rot)]))
+                .collect();
+            line(vec![
+                text("name", &drawn.name),
+                (!wires.is_empty()).then(|| ("wires", format!("[{}]", wires.join(", ")))),
+                (!flags.is_empty()).then(|| ("flags", format!("[{}]", flags.join(", ")))),
+            ])
+        })
+        .collect();
+    let put = |put: &super::Put| {
+        line(vec![
+            text("name", &put.name),
+            Some(("at", point(put.at))),
+            rotation(put.rot),
+        ])
+    };
+    let lists = [
+        ("components", components),
+        ("nets", nets),
+        ("ports", places.ports.iter().map(put).collect()),
+        ("probes", places.probes.iter().map(put).collect()),
+    ];
+    let mut out = String::from("{\n");
+    for (index, (key, items)) in lists.iter().enumerate() {
+        let end = if index + 1 == lists.len() {
+            "\n"
+        } else {
+            ",\n"
+        };
+        if items.is_empty() {
+            out.push_str(&format!("    {}: []{end}", quoted(key)));
+        } else {
+            out.push_str(&format!("    {}: [\n      ", quoted(key)));
+            out.push_str(&items.join(",\n      "));
+            out.push_str(&format!("\n    ]{end}"));
+        }
+    }
+    out.push_str("  }");
+    out
+}
+
 /// A list with one item per line, or `[]`.
 fn list(out: &mut String, key: &str, items: Vec<String>, last: bool) {
     let end = if last { "\n" } else { ",\n" };
@@ -205,8 +275,12 @@ impl Circuit {
             &mut out,
             "probes",
             self.probes.iter().map(probe).collect(),
-            true,
+            self.single.is_none(),
         );
+        if let Some(places) = &self.single {
+            debug_assert!(!places.shown, "a copy made to look at is never written");
+            out.push_str(&format!("  \"single\": {}\n", single(places)));
+        }
         out.push_str("}\n");
         out
     }

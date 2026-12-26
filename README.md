@@ -131,9 +131,14 @@ daudio circuit route           # only draw the wires of the nets that have none,
 daudio circuit lint            # what still reads badly, and what to do about it
 daudio circuit place R4 right-of R3
 daudio circuit place Q2 below Q1 --pin c --faces up
+daudio circuit tidy --sheet single     # the circuit's other drawing: all of it on one sheet
+daudio circuit lint --sheet single
+daudio circuit render --sheet single --pdf booster.pdf
 ```
 
 `tidy` puts the stages in order, the signal left to right inside each, what hangs from a supply above the signal and what stands on ground below it. It draws a net as wires when the net stays inside one stage, joins few pins, and can be drawn horizontally and vertically around every symbol and label without crossing another wire. Every other net, and supplies and ground, are named at their pins. It replaces the places and wires that were there.
+
+A circuit has a second drawing beside the staged one: the single sheet, with the stages side by side and joined by wires, the ground along the bottom and a supply along the top (`docs/circuit-file.md`). Every circuit has it; its places are kept in `circuit.json` under `single` once it is laid out or changed, and a change to the drawing with `--sheet single` changes it alone. A net keeps its name there only when it joins more than 8 pins, runs more than half the sheet, has no way through nothing, or crosses the most; `tidy --sheet single` says which.
 
 `lint` finds parts with no place, symbols or text over each other, wires through symbols or text, diagonal wires, wires that run along or touch another net's, wire ends on nothing, more crossings than two plus one for every ten components, ground symbols pointing up, and a stage more than three times as wide as tall and twice as wide as its neighbours. Text is not measured: a letter is taken to be six tenths as wide as it is tall.
 
@@ -405,7 +410,7 @@ The circuit pane draws the selected project's circuit and redraws when its file 
 - Point at a component to see its value, model, stage and nets; click to keep that open, `Esc` to let go. A line picked in the bill of materials pane is outlined here.
 - After `daudio sim run` of an `op` analysis, what it found lies over the drawing: point at a net for its voltage, or press **Voltages** (`V`) for all of them; a component's panel says what it carries and dissipates; a sign marks a transistor that is saturated or cut off and an op-amp output at a rail. The top line says which run it is from, and calls it stale once the circuit is no longer the one measured.
 - `daudio show Q3` brings a component into view from anywhere; a stage (`daudio show "tone stack"`), a net, a port or a probe works the same way.
-- **Schematic**, **Board** and **Enclosure** (`S`, `B`, `E`) change what the project is looked at as (`docs/views.md`); `daudio show --view board` does it from anywhere. What is picked stays picked from view to view. **Voltages**, **Heat** and **Classes** (`V`, `H`, `C`) lay what a run found, and the nets' classes, over whichever view has them. The enclosure opens as a shaded solid (**3D**, `3`) that the pointer turns, with its artwork on it: drag to turn, shift-drag to move, the wheel to come nearer, `L` for the lid off, `G` to see through the walls, `K` to cut it open, `R` to put the eye back. Without it, it is its panels side by side or, with **As a box** (`O`), the box drawn, turned with `[` and `]`. The pane remembers how each project was last looked at.
+- **Schematic**, **Board** and **Enclosure** (`S`, `B`, `E`) change what the project is looked at as (`docs/views.md`); `daudio show --view board` does it from anywhere. What is picked stays picked from view to view. **One sheet** (`1`) changes the schematic between its stages and a single sheet (`daudio show --sheet single`); `daudio url sheet` gives the address of that sheet alone, to open beside the circuit. **Voltages**, **Heat** and **Classes** (`V`, `H`, `C`) lay what a run found, and the nets' classes, over whichever view has them. The enclosure opens as a shaded solid (**3D**, `3`) that the pointer turns, with its artwork on it: drag to turn, shift-drag to move, the wheel to come nearer, `L` for the lid off, `G` to see through the walls, `K` to cut it open, `R` to put the eye back. Without it, it is its panels side by side or, with **As a box** (`O`), the box drawn, turned with `[` and `]`. The pane remembers how each project was last looked at.
 
 A component with no position in the file is still drawn, in a plain grid by stage, and each of its pins names its net. Wires, dots where they meet, ground and supply symbols come from the file ([docs/circuit-file.md](docs/circuit-file.md)).
 

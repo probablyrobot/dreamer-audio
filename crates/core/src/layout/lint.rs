@@ -8,7 +8,7 @@ use std::fmt;
 use serde::Serialize;
 
 use super::{Box4, grown, named, overlap};
-use crate::circuit::Circuit;
+use crate::circuit::{Arrangement, Circuit};
 use crate::scene::{Geometry, Scene, Shape, ShapeKind};
 
 /// One thing wrong with the drawing.
@@ -28,9 +28,15 @@ impl fmt::Display for Finding {
 }
 
 /// How many crossings of wires a circuit of this many components may
-/// have before it is a finding: two, and one more for every ten.
-pub fn crossings_allowed(components: usize) -> usize {
-    2 + components / 10
+/// have before it is a finding: two, and one more for every ten. On
+/// the single sheet, where the nets between the stages are wires too,
+/// twice as many.
+pub fn crossings_allowed(components: usize, arrangement: Arrangement) -> usize {
+    let staged = 2 + components / 10;
+    match arrangement {
+        Arrangement::Staged => staged,
+        Arrangement::Single => 2 * staged,
+    }
 }
 
 fn wire_box(wire: Box4) -> Box4 {
@@ -259,7 +265,7 @@ pub fn lint(circuit: &Circuit) -> Vec<Finding> {
             }
         }
     }
-    let allowed = crossings_allowed(circuit.components.len());
+    let allowed = crossings_allowed(circuit.components.len(), circuit.shows());
     if crossings > allowed {
         find(
             "crossings",

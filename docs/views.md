@@ -10,6 +10,18 @@ One project, looked at several ways: its schematic, its board, its enclosure. Th
 
 Each is keyed pieces of SVG the backend makes, with what there is to say of a piece; the pane shows the pieces and the rows and works out neither. A project with no board, or no box of a known size, says so in that view and how to get one.
 
+## The schematic's two arrangements
+
+The schematic is drawn by stage, the stages framed and joined by the nets' names, or on a single sheet, all of it one drawing with the stages joined by wires ([the circuit file](circuit-file.md#the-single-sheet) says how that sheet is laid out and which nets keep their names). The One sheet button, or `1`, changes between them; `daudio show --sheet single` and `circuit_show` with `sheet` do it from outside, going to the schematic if the pane shows something else. It is the same pieces in other places, without the frames: what is picked stays picked, and the overlays lie over either. Which one a project was last looked at as is kept with the rest of how it was looked at.
+
+`daudio circuit render --sheet single` draws that sheet to a file, `daudio circuit lint --sheet single` judges it, and a change to the drawing with `--sheet single` (or `"sheet": "single"` in an operation) changes it and leaves the staged drawing alone.
+
+![The overdrive on a single sheet](look/single-overdrive.png)
+
+The other reference circuits drawn so are `look/single-booster.png`, `look/single-tube-amp.png` and `look/single-power-amp.png`, each made with `daudio circuit render --sheet single --dark --no-title`.
+
+The page `/sheet` (`daudio url sheet` prints its address) is the single sheet alone, with no other view, to open in another pane or a browser tab beside the staged drawing. It follows the same project, shows what the other panes pick and tells them its own picks, and changes nothing about how the circuit's pane was left.
+
 ## What is picked
 
 What is picked is kept as the thing it is (a component, a net, a port) and not as a piece of a drawing, so it stays picked from one view to the next: `RV1` on the schematic is the potentiometer's footprint on the board and the hole it comes through in the enclosure. A view that has no piece of it (a resistor in the enclosure, a control on a panel that faces away) leaves it picked, and it shows again in the next view that has. The other panes hear of a pick as before.
@@ -30,7 +42,7 @@ The pieces of an overlay and its style are made by the backend for the view that
 
 ## What is kept
 
-The pane keeps, for each project, the view it was last looked at as, the overlays that were on, the side and the layers of the board, and the enclosure's look and turn. It is the pane's own state (`/api/ui/circuit-pane`), in the backend's state directory and never in a project.
+The pane keeps, for each project, the view it was last looked at as, the schematic's arrangement, the overlays that were on, the side and the layers of the board, and the enclosure's look and turn. It is the pane's own state (`/api/ui/circuit-pane`), in the backend's state directory and never in a project.
 
 ## The enclosure as a solid
 

@@ -58,10 +58,14 @@ impl WebSource {
 }
 
 /// The file a request path names: `/` is `index.html`, `/circuit` is
-/// `circuit.html`, and anything with an extension is itself. `None` for a
-/// path that tries to leave the directory.
+/// `circuit.html`, and anything with an extension is itself. `/sheet`
+/// is the circuit's page too, which shows only the single sheet there.
+/// `None` for a path that tries to leave the directory.
 fn file_for(request_path: &str) -> Option<PathBuf> {
     let trimmed = request_path.trim_start_matches('/');
+    if trimmed == "sheet" {
+        return Some(PathBuf::from("circuit.html"));
+    }
     let mut path = PathBuf::new();
     for component in Path::new(trimmed).components() {
         match component {
@@ -102,6 +106,7 @@ mod tests {
     fn request_paths_map_to_files() {
         assert_eq!(file_for("/"), Some("index.html".into()));
         assert_eq!(file_for("/circuit"), Some("circuit.html".into()));
+        assert_eq!(file_for("/sheet"), Some("circuit.html".into()));
         assert_eq!(file_for("/lib/events.js"), Some("lib/events.js".into()));
     }
 

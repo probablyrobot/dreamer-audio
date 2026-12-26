@@ -128,6 +128,42 @@ Named points to measure: the voltage of a `net`, against the net `minus` if give
 
 Named groups of components, in order from the input on the left to the output on the right.
 
+### The single sheet
+
+A circuit has two drawings: by stage, the stages framed and joined by the nets' names, and on a single sheet, the whole circuit as one drawing with the stages joined by wires. They are two arrangements of one circuit, not two circuits. The places in the lines above (`at`, `rot`, `mirror`, a net's `wires` and `flags`) are the staged one's; the single sheet's are kept beside them under `single`, after the probes:
+
+```json
+  "single": {
+    "components": [
+      {"ref": "C1", "at": [3, 0]},
+      {"ref": "R1", "at": [3, -7], "rot": 270}
+    ],
+    "nets": [
+      {"name": "b", "wires": [[5, 0, 9, 0], [3, -5, 3, -2]]},
+      {"name": "gnd", "wires": [[9, 24, 37, 24]], "flags": [{"at": [9, 24]}]}
+    ],
+    "ports": [
+      {"name": "in", "at": [-10, 0]}
+    ],
+    "probes": []
+  }
+```
+
+Only what has a place is listed, in the same orders as above. `single` is absent until that sheet is laid out or changed: until then the sheet is what laying it out gives, made each time it is looked at and kept nowhere, so every circuit has that drawing. A change to the drawing (`move`, `rotate`, `mirror`, `wire`, `unwire`, `flag`, `unflag`, `place`, `tidy`, `route`) says which arrangement it is to with `sheet`: `staged`, which none given is, or `single`. The first change to a single sheet that is not kept keeps what laying it out gave, and changes that. Nothing else of the circuit differs between the two: a component removed is gone from both, and a net renamed is drawn under its new name in both.
+
+`tidy` with `sheet` `single` lays the whole sheet out (it takes no stage): the stages side by side in their order, each laid out as `tidy` lays it out by stage, on one line the signal runs along; inputs at the left and outputs at the right, each beside the pin of its net nearest that side; the ground along the bottom and one supply along the top as rails, with a straight piece to the rail from each pin that faces it with nothing in between (a pin with something in between keeps its symbol; the supply is the one the most pins can hang from, and its port stands on the rail's end). A signal net is drawn as wires, across another net's wire where the way round is much longer, unless one of these holds, the same every time:
+
+| A net keeps its name when | Why |
+| --- | --- |
+| it joins more than 8 pins | it is a rail in all but name, and says nothing of which part follows which |
+| its pins are more than half the sheet's width apart (and the sheet is wider than 80 steps) | a wire that long is harder to follow than a name at each end: a feedback path, a reference to many places |
+| there is no way for it that goes through no symbol and no text | it is not forced |
+| the wires cross more than the linter allows, and it is in the most crossings | the nets in the most crossings give up their wires, one after another, and the rest are drawn again around their names, until the crossings are few enough |
+
+The answer of `tidy` names each net that kept its name, with which of these it was.
+
+The linter judges the arrangement it is asked about (`daudio circuit lint --sheet single`). The single sheet has no frames, so no stage is too wide; it may have twice the crossings the staged drawing may (4 and one more for every 5 components), since the nets between its stages are wires too.
+
 ## How it is written
 
 `Circuit::to_json` always gives the same bytes for the same circuit:
@@ -135,7 +171,7 @@ Named groups of components, in order from the input on the left to the output on
 - keys in a fixed order;
 - one component, net, control, port, probe and stage per line, so a change to one is a change to one line of a diff;
 - components by reference and nets by name, ordered as a person would (`R2` before `R10`); controls by reference; stages, ports and probes in the order given;
-- what says nothing is left out: no `part`, no `at`, a rotation of 0, `mirror` false;
+- what says nothing is left out: no `part`, no `at`, a rotation of 0, `mirror` false, no `single` while that sheet is not kept;
 - pins in the order of the kind's table above.
 
 Reading is strict. A field the format does not have is an error, with the line and column, so a misspelt key is not silently dropped. A `format` higher than this build's is refused as from a newer version.

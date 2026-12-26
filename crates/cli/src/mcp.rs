@@ -55,6 +55,12 @@ pub fn tools() -> Value {
         "properties": { "project": project },
         "additionalProperties": false,
     });
+    let sheet = json!({
+        "enum": daudio_core::circuit::ARRANGEMENTS,
+        "description": "Which arrangement of the drawing: `staged`, by stage, which none \
+            given is, or `single`, the whole circuit on one sheet with the stages joined by \
+            wires. Not with `stage`.",
+    });
     let mut tools = json!([
         {
             "name": "projects_list",
@@ -122,8 +128,13 @@ pub fn tools() -> Value {
             "description": "Say what makes a circuit's drawing hard to read: parts with no \
                 place, symbols or text over each other, wires through symbols, too many \
                 crossings. Each finding says what to do. The circuit can be right and still \
-                drawn badly; circuit_check is about the circuit itself.",
-            "inputSchema": only_project,
+                drawn badly; circuit_check is about the circuit itself. With `sheet` it \
+                judges that arrangement of the drawing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project, "sheet": sheet },
+                "additionalProperties": false,
+            },
         },
         {
             "name": "circuit_picture",
@@ -139,6 +150,7 @@ pub fn tools() -> Value {
                         "type": "string",
                         "description": "A stage's id or name. Without one, the whole circuit.",
                     },
+                    "sheet": sheet,
                     "overlays": overlays_schema("schematic",
                         "What to lay over it: `voltages` (every net's at rest), `heat` (what \
                          each part dissipates and how warm it gets), `classes` (signal nets \
@@ -419,8 +431,9 @@ pub fn tools() -> Value {
             "name": "circuit_show",
             "description": "Bring a component, stage, net, port or probe of the selected \
                 project into view on the user's canvas, lit for a moment; or change what the \
-                canvas shows the project as (its schematic, its board, its enclosure); or \
-                both. Needs the running window.",
+                canvas shows the project as (its schematic, its board, its enclosure), or \
+                which arrangement of the schematic (`sheet`); or several. Needs the running \
+                window.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -428,6 +441,9 @@ pub fn tools() -> Value {
                         "A reference (Q3), a stage's id or name, or the name of a net, port or probe." },
                     "view": { "enum": daudio_core::view::VIEWS, "description":
                         "The view to change to." },
+                    "sheet": { "enum": daudio_core::circuit::ARRANGEMENTS, "description":
+                        "The arrangement of the schematic to change to: `staged`, by stage, \
+                         or `single`, the whole circuit on one sheet." },
                 },
                 "additionalProperties": false,
             },
@@ -1855,6 +1871,15 @@ async fn enclosure_picture(projects: &Path, arguments: &Value) -> Result<Value, 
     ]))
 }
 
+/// The arrangement of the drawing a tool was asked about.
+fn arrangement_of(arguments: &Value) -> Result<daudio_core::circuit::Arrangement, Failure> {
+    match &arguments["sheet"] {
+        Value::Null => Ok(daudio_core::circuit::Arrangement::Staged),
+        Value::String(sheet) => Ok(daudio_core::circuit::Arrangement::named(Some(sheet))?),
+        _ => Err("`sheet` is an arrangement's name, as text".into()),
+    }
+}
+
 /// A picture of a circuit as what a tool answers: the image, then what
 /// it is.
 async fn picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
@@ -1865,6 +1890,7 @@ async fn picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
         _ => return Err("`stage` is a stage's id or name, as text".into()),
     };
     let wanted = circuit::Wanted {
+        arrangement: arrangement_of(arguments)?,
         stage,
         dark: false,
         title: false,
@@ -2065,7 +2091,9 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             }
             "circuit_lint" => {
                 let project = project_of(arguments)?;
-                let (project, found) = circuit::findings(projects, project.as_ref()).await?;
+                let (project, found) =
+                    circuit::findings(projects, project.as_ref(), arrangement_of(arguments)?)
+                        .await?;
                 if found.is_empty() {
                     format!("{project}: reads well\n")
                 } else {
@@ -2748,8 +2776,16 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     Value::String(view) => Some(view.as_str()),
                     _ => return Err("`view` is a view's name, as text".into()),
                 };
-                if target.is_none() && view.is_none() {
-                    return Err("say what to show: a `target`, a `view`, or both".into());
+                let sheet = match &arguments["sheet"] {
+                    Value::Null => None,
+                    Value::String(sheet) => Some(sheet.as_str()),
+                    _ => return Err("`sheet` is an arrangement's name, as text".into()),
+                };
+                daudio_core::circuit::Arrangement::named(sheet)?;
+                if target.is_none() && view.is_none() && sheet.is_none() {
+                    return Err(
+                        "say what to show: a `target`, a `view`, a `sheet`, or several".into(),
+                    );
                 }
                 if let Some(problem) = view.and_then(daudio_core::view::view_problem) {
                     return Err(problem.into());
@@ -2758,7 +2794,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let shown = client::post(
                     &info,
                     "/api/circuit/show",
-                    &json!({ "target": target, "view": view }),
+                    &json!({ "target": target, "view": view, "sheet": sheet }),
                 )
                 .await
                 .map_err(without_status)?;

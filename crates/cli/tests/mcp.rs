@@ -288,7 +288,28 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
             mcp.call("circuit_show", json!({ "view": "3d" })).unwrap_err(),
             "there is no view `3d`; the views are schematic, board, enclosure"
         );
-        assert_eq!(mcp.call("circuit_show", json!({})).unwrap_err(), "say what to show: a `target`, a `view`, or both");
+        assert_eq!(
+            mcp.call("circuit_show", json!({})).unwrap_err(),
+            "say what to show: a `target`, a `view`, a `sheet`, or several"
+        );
+        // The schematic's arrangement is asked for the same way.
+        assert_eq!(
+            mcp.call("circuit_show", json!({ "sheet": "single" })).unwrap(),
+            "pedals/buffer: showing the schematic, on a single sheet\n"
+        );
+        assert_eq!(
+            mcp.call("circuit_show", json!({ "target": "Q1", "sheet": "staged" })).unwrap(),
+            "pedals/buffer: showing component Q1, by stage\n"
+        );
+        assert_eq!(
+            mcp.call("circuit_show", json!({ "sheet": "folded" })).unwrap_err(),
+            "\"folded\" is not an arrangement; use staged or single"
+        );
+        assert_eq!(home.run(&["show", "--sheet", "single"]).unwrap(), "showing the schematic, on a single sheet");
+        assert_eq!(
+            home.run(&["show", "--sheet", "folded"]).unwrap_err(),
+            "daudio: \"folded\" is not an arrangement; use staged or single"
+        );
         assert_eq!(home.run(&["show", "--view", "schematic"]).unwrap(), "showing the schematic");
         assert_eq!(home.run(&["show", "Q1", "--view", "board"]).unwrap(), "showing component Q1 in the board");
         assert_eq!(
@@ -303,6 +324,31 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         let tidied = mcp.call("circuit_edit", json!({ "ops": [{ "op": "tidy" }] })).unwrap();
         assert!(tidied.starts_with("pedals/buffer:\nlaid out 9 components in 2 stages; drew "), "{tidied}");
         assert_eq!(mcp.call("circuit_lint", json!({})).unwrap(), "pedals/buffer: reads well\n");
+        // The same circuit on a single sheet: every circuit has that
+        // drawing, and an operation that says `sheet` changes it alone.
+        assert_eq!(
+            mcp.call("circuit_lint", json!({ "sheet": "single" })).unwrap(),
+            "pedals/buffer: reads well\n"
+        );
+        let single = mcp
+            .call("circuit_edit", json!({ "ops": [{ "op": "tidy", "sheet": "single" }] }))
+            .unwrap();
+        assert!(
+            single.starts_with("pedals/buffer:\nlaid out 9 components on one sheet, ")
+                && single.contains(", on the single sheet\n"),
+            "{single}"
+        );
+        // Nothing of the staged drawing moved.
+        assert_eq!(mcp.call("circuit_lint", json!({})).unwrap(), "pedals/buffer: reads well\n");
+        assert_eq!(
+            mcp.call("circuit_edit", json!({ "ops": [{ "op": "tidy", "sheet": "single", "stage": "in" }] }))
+                .unwrap_err(),
+            "the single sheet is laid out whole: leave the stage out; nothing was changed"
+        );
+        assert_eq!(
+            mcp.call("circuit_lint", json!({ "sheet": "single" })).unwrap(),
+            "pedals/buffer: reads well\n"
+        );
         // A part put beside another by relation, not by coordinates.
         let placed = mcp
             .call("circuit_edit", json!({ "ops": [{ "op": "place", "ref": "R3", "relation": "below", "of": "C2", "pin": "2", "faces": "down" }] }))
@@ -314,6 +360,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         let text = fs::read_to_string(file).unwrap();
         let circuit = daudio_core::circuit::Circuit::from_json(&text).unwrap();
         assert_eq!(circuit.to_json(), text);
+        assert!(circuit.single.is_some(), "the single sheet is kept in the file");
         assert_eq!(circuit.components.len(), 9);
         assert!(circuit.problems().is_empty());
 
@@ -398,6 +445,27 @@ fn without_the_window_the_tools_work_on_a_named_project() {
         )
         .unwrap_err(),
         "there is no overlay `currents`; the overlays are voltages, heat, classes"
+    );
+    // The single sheet's picture: another drawing of the same circuit.
+    let single = mcp.request(
+        "tools/call",
+        json!({ "name": "circuit_picture", "arguments": { "project": "buffer", "sheet": "single" } }),
+    );
+    assert_eq!(single["result"]["isError"], false, "{single}");
+    assert_eq!(single["result"]["content"][0]["type"], "image");
+    assert!(
+        single["result"]["content"][1]["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("buffer: the whole circuit, ")),
+        "{single}"
+    );
+    assert_eq!(
+        mcp.call(
+            "circuit_picture",
+            json!({ "project": "buffer", "sheet": "single", "stage": "tone" })
+        )
+        .unwrap_err(),
+        "the single sheet has no stage to show alone: leave the stage out"
     );
     // The enclosure's picture, once the project has a box.
     assert_eq!(

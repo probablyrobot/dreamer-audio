@@ -651,6 +651,13 @@
           "minItems": 2,
           "maxItems": 2,
           "description": "[x, y] in grid steps; y grows downward."
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [
@@ -678,6 +685,13 @@
             270
           ],
           "description": "Counter-clockwise, in degrees."
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [
@@ -700,6 +714,13 @@
         },
         "mirror": {
           "type": "boolean"
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [
@@ -731,6 +752,13 @@
             "maxItems": 4,
             "description": "[x1, y1, x2, y2] in grid steps."
           }
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [
@@ -762,6 +790,13 @@
             "maxItems": 4,
             "description": "[x1, y1, x2, y2] in grid steps."
           }
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [
@@ -800,6 +835,13 @@
             270
           ],
           "description": "Counter-clockwise, in degrees."
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [
@@ -828,6 +870,13 @@
           "minItems": 2,
           "maxItems": 2,
           "description": "[x, y] in grid steps; y grows downward."
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [
@@ -874,6 +923,13 @@
             "left",
             "right"
           ]
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [
@@ -886,7 +942,7 @@
     },
     {
       "type": "object",
-      "description": "Lay out the whole circuit, or one stage where it is: the stages in order, the signal left to right, supplies above and ground below, and wires where they can be drawn well. Replaces the places, turns, wires and flags there were.",
+      "description": "Lay out the whole circuit, or one stage where it is: the stages in order, the signal left to right, supplies above and ground below, and wires where they can be drawn well. Replaces the places, turns, wires and flags there were. With `sheet` `single`, the whole circuit as one drawing (not one stage): the stages side by side on one line, the nets between them as wires, a supply along the top and the ground along the bottom. There a signal net keeps its name only if it joins more than 8 pins, its pins are more than half the sheet apart, there is no way for it through nothing, or it crosses the most once the wires cross more than the linter allows; the answer says which and why.",
       "properties": {
         "op": {
           "const": "tidy"
@@ -894,6 +950,13 @@
         "stage": {
           "type": "string",
           "description": "A stage's id. Without one, the whole circuit."
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [
@@ -907,6 +970,13 @@
       "properties": {
         "op": {
           "const": "route"
+        },
+        "sheet": {
+          "enum": [
+            "staged",
+            "single"
+          ],
+          "description": "The arrangement this changes: `staged`, by stage, which none given is, or `single`, the whole circuit on one sheet. Each has its own places and wires."
         }
       },
       "required": [

@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::place::{Foot, feet};
-use super::route::route;
+use super::route::{route, route_across};
 use super::{Box4, NOTHING, join};
 use crate::circuit::{Circuit, Component, natural_order};
 use crate::symbol::symbol_for;
@@ -557,4 +557,425 @@ pub(crate) fn tidy(circuit: &mut Circuit, stage: Option<&str>) -> Result<String,
         ));
     }
     Ok(said)
+}
+
+/// A net keeps its name on the single sheet when its pins are further
+/// apart than this part of the sheet's width: a wire that long is
+/// harder to follow than a name at each end.
+const FAR: f64 = 0.5;
+/// A sheet narrower than this has no wire that is too long.
+const NARROW: f64 = 80.0;
+/// How far outside everything a rail runs.
+const RAIL: f64 = 3.0;
+
+/// Why a net is named at its pins on the single sheet and not drawn.
+fn kept_because(why: &str, nets: &[String]) -> Option<String> {
+    (!nets.is_empty()).then(|| format!("{} {why}", nets.join(", ")))
+}
+
+/// Lays the whole circuit out as one drawing: the stages side by side
+/// in their order on one line the signal runs along, the nets between
+/// them as wires, a supply along the top and the ground along the
+/// bottom. Works on the circuit's own places, which are the single
+/// sheet's in a copy made for it.
+///
+/// A signal net is drawn as wires unless it joins more than `FEW`
+/// pins, its pins are more than `FAR` of the sheet apart, there is no
+/// way for it that goes through nothing, or it is among those that
+/// cross the most once the wires cross more than the linter allows.
+/// Those keep their names, and the answer says which and why.
+pub(crate) fn tidy_single(circuit: &mut Circuit) -> Result<String, String> {
+    let was = circuit.clone();
+    let was = &was;
+    let poses: BTreeMap<String, (u16, bool, u8)> = was
+        .components
+        .iter()
+        .map(|component| (component.reference.clone(), turned(was, component)))
+        .collect();
+    let turns = poses
+        .iter()
+        .map(|(name, pose)| (name.clone(), (pose.0, pose.1)))
+        .collect();
+    let feet = feet(was, &turns);
+    let known = |component: &Component| {
+        was.stages
+            .iter()
+            .any(|known| Some(&known.id) == component.stage.as_ref())
+    };
+    let mut groups: Vec<Vec<&Component>> = was
+        .stages
+        .iter()
+        .map(|known| {
+            was.components
+                .iter()
+                .filter(|component| component.stage.as_deref() == Some(&known.id))
+                .collect()
+        })
+        .collect();
+    groups.push(was.components.iter().filter(|c| !known(c)).collect());
+    groups.retain(|members| !members.is_empty());
+    let laid: Vec<Laid> = groups
+        .iter()
+        .map(|members| lay(was, members, &feet, &poses))
+        .collect();
+
+    // Side by side, each with the line its signal runs along on the
+    // sheet's one line.
+    let mut x = 0.0;
+    let (mut top, mut bottom) = (0.0_f64, 0.0_f64);
+    for (group, members) in laid.iter().zip(&groups) {
+        let origin = [(x - group.bounds[0]).round() as i32, 0];
+        for (reference, at, rot, mirror) in &group.placed {
+            let component = circuit
+                .components
+                .iter_mut()
+                .find(|component| component.reference == *reference)
+                .expect("a component that was laid out");
+            component.at = Some([at[0] + origin[0], at[1] + origin[1]]);
+            component.rot = *rot;
+            component.mirror = *mirror;
+        }
+        let _ = members;
+        x += group.bounds[2] - group.bounds[0] + BETWEEN;
+        top = top.min(group.bounds[1]);
+        bottom = bottom.max(group.bounds[3]);
+    }
+    let width = (x - BETWEEN).max(0.0);
+    for net in &mut circuit.nets {
+        net.wires.clear();
+        net.flags.clear();
+    }
+    let mut unplaced = 0;
+    for probe in &mut circuit.probes {
+        if probe.at.take().is_some() {
+            unplaced += 1;
+        }
+    }
+    for port in &mut circuit.ports {
+        port.at = None;
+        port.rot = 0;
+    }
+
+    // A port goes beside the pin of its net that is nearest its side:
+    // inputs left of everything, outputs right, supplies above.
+    let (_, geometry) = crate::scene::Scene::with_geometry(circuit);
+    let mut waiting = [Vec::<i32>::new(), Vec::new()];
+    let mut supplies = 0;
+    let mut ports: Vec<(String, [i32; 2])> = Vec::new();
+    for port in &was.ports {
+        let room = BETWEEN + port.net.chars().count() as f64 * 0.6;
+        let pins = geometry
+            .pins
+            .iter()
+            .filter(|pin| pin.net == port.net && pin.owner.starts_with("component:"));
+        let at = match port.kind.as_str() {
+            "supply" => {
+                supplies += 1;
+                [6.0 + f64::from(supplies - 1) * 14.0, top - 8.0]
+            }
+            kind => {
+                let out = kind == "output";
+                let near = pins
+                    .min_by(|a, b| {
+                        let key =
+                            |pin: &crate::scene::PinAt| if out { -pin.at[0] } else { pin.at[0] };
+                        key(a).total_cmp(&key(b)).then(a.at[1].total_cmp(&b.at[1]))
+                    })
+                    .map_or(0.0, |pin| pin.at[1]);
+                // No two on one side nearer than a jack is tall.
+                let side = &mut waiting[usize::from(out)];
+                let mut y = near.round() as i32;
+                while side.iter().any(|taken| (taken - y).abs() < 8) {
+                    y += 8;
+                }
+                side.push(y);
+                let x = if out { width + room + 2.0 } else { -room - 2.0 };
+                [x, f64::from(y)]
+            }
+        };
+        ports.push((
+            port.name.clone(),
+            [at[0].round() as i32, at[1].round() as i32],
+        ));
+    }
+    for (name, at) in ports {
+        if let Some(port) = circuit.ports.iter_mut().find(|port| port.name == name) {
+            port.at = Some(at);
+        }
+    }
+
+    // The signal nets, as wires.
+    let (_, geometry) = crate::scene::Scene::with_geometry(circuit);
+    let far = (width * FAR).max(NARROW * FAR);
+    let (mut wanted, mut many, mut long) = (Vec::new(), Vec::new(), Vec::new());
+    for net in circuit.used_nets() {
+        if class_of(circuit, &net) != "signal" {
+            continue;
+        }
+        let xs: Vec<f64> = geometry
+            .pins
+            .iter()
+            .filter(|pin| pin.net == net)
+            .map(|pin| pin.at[0])
+            .collect();
+        if xs.len() < 2 {
+            continue;
+        }
+        let span = xs.iter().copied().fold(f64::MIN, f64::max)
+            - xs.iter().copied().fold(f64::MAX, f64::min);
+        if xs.len() > FEW {
+            many.push(net);
+        } else if span > far {
+            long.push(net);
+        } else {
+            wanted.push(net);
+        }
+    }
+    // More crossings than read well: the nets in the most of them give
+    // up their wires, and the rest are drawn again around their names,
+    // until the crossings are few enough.
+    let allowed = super::lint::crossings_allowed(
+        circuit.components.len(),
+        crate::circuit::Arrangement::Single,
+    );
+    let mut crossed: Vec<String> = Vec::new();
+    let (drawn, crossings) = loop {
+        for net in &mut circuit.nets {
+            net.wires.clear();
+        }
+        let (drawn, mut crossings) = route_across(circuit, &wanted, true);
+        if crossings.len() <= allowed {
+            break (drawn, crossings);
+        }
+        while crossings.len() > allowed {
+            let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+            for (a, b) in &crossings {
+                *count.entry(a).or_default() += 1;
+                *count.entry(b).or_default() += 1;
+            }
+            let most = count
+                .iter()
+                .max_by(|a, b| a.1.cmp(b.1).then_with(|| natural_order(b.0, a.0)))
+                .map(|(net, _)| (*net).to_owned())
+                .expect("a crossing has two nets");
+            crossings.retain(|(a, b)| *a != most && *b != most);
+            wanted.retain(|net| *net != most);
+            crossed.push(most);
+        }
+    };
+    let mut none: Vec<String> = wanted
+        .iter()
+        .filter(|net| !drawn.contains(net))
+        .cloned()
+        .collect();
+    let wires = drawn.len();
+    none.sort_by(|a, b| natural_order(a, b));
+    crossed.sort_by(|a, b| natural_order(a, b));
+
+    let rails = rails(circuit);
+
+    let mut said = format!(
+        "laid out {} on one sheet, {:.0} by {:.0}; drew {} as wires with {}",
+        count(circuit.components.len(), "component"),
+        width,
+        bottom - top,
+        count(wires, "net"),
+        count(crossings.len(), "crossing"),
+    );
+    if !rails.is_empty() {
+        said.push_str(&format!("; {} along a rail", rails.join(" and ")));
+    }
+    let kept: Vec<String> = [
+        kept_because(&format!("join more than {FEW} pins"), &many),
+        kept_because("would run more than half the sheet", &long),
+        kept_because("have no way through nothing", &none),
+        kept_because("crossed the most", &crossed),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !kept.is_empty() {
+        said.push_str(&format!("; named at their pins: {}", kept.join("; ")));
+    }
+    if unplaced > 0 {
+        said.push_str(&format!(
+            "; {} lost {} place",
+            count(unplaced, "probe"),
+            if unplaced == 1 { "its" } else { "their" }
+        ));
+    }
+    Ok(said)
+}
+
+/// A rail: its net, its wires, its end, and whether it is along the top.
+type Rail = (String, Vec<[i32; 4]>, Option<[i32; 2]>, bool);
+
+/// Draws the ground along the bottom, and the supply most pins hang
+/// from along the top: a line outside everything, and a straight piece
+/// to it from each pin that faces it with nothing in between. A pin
+/// with something in between keeps its symbol. Returns the nets drawn
+/// so.
+fn rails(circuit: &mut Circuit) -> Vec<String> {
+    use crate::scene::{Scene, ShapeKind};
+    let (_, geometry) = Scene::with_geometry(circuit);
+    // Outside everything but the supplies' ports, which are put by the
+    // rail afterwards.
+    let supply_port = |owner: &str| {
+        owner.strip_prefix("port:").is_some_and(|name| {
+            circuit
+                .ports
+                .iter()
+                .any(|port| port.name == name && port.kind == "supply")
+        })
+    };
+    let all = geometry
+        .shapes
+        .iter()
+        .filter(|shape| !supply_port(&shape.owner))
+        .fold(NOTHING, |all, shape| join(all, shape.bounds));
+    if all == NOTHING {
+        return Vec::new();
+    }
+    // Whether the straight piece from a pin to the rail is clear: of
+    // every symbol and text but the pin's own mark, and of every wire.
+    let clear = |pin: &crate::scene::PinAt, to: f64| {
+        let x = pin.at[0];
+        let (from, to) = (pin.at[1].min(to), pin.at[1].max(to));
+        geometry.shapes.iter().all(|shape| {
+            if shape.kind == ShapeKind::Frame
+                || (shape.mark && shape.owner == pin.owner && shape.note == pin.net)
+            {
+                return true;
+            }
+            if supply_port(&shape.owner) {
+                return true;
+            }
+            let [l, t, r, b] = match shape.kind {
+                ShapeKind::Wire => {
+                    let [x1, y1, x2, y2] = shape.bounds;
+                    [
+                        x1.min(x2) - 0.5,
+                        y1.min(y2) - 0.5,
+                        x1.max(x2) + 0.5,
+                        y1.max(y2) + 0.5,
+                    ]
+                }
+                ShapeKind::Symbol => super::grown(shape.bounds, 0.5),
+                _ => super::grown(shape.bounds, 0.3),
+            };
+            // The pin's own symbol ends at the pin.
+            if shape.owner == pin.owner && !shape.mark && shape.kind == ShapeKind::Symbol {
+                return true;
+            }
+            !(x > l && x < r && to > t && from < b)
+        })
+    };
+    let mut drawn = Vec::new();
+    let lay = |net: &str, up: bool| {
+        let level = if up { all[1] - RAIL } else { all[3] + RAIL }.round();
+        let facing = if up { -1.0 } else { 1.0 };
+        let mut at: Vec<[i32; 2]> = geometry
+            .pins
+            .iter()
+            .filter(|pin| {
+                pin.net == net
+                    && pin.owner.starts_with("component:")
+                    && pin.facing == [0.0, facing]
+                    && clear(pin, level)
+            })
+            .map(|pin| [pin.at[0] as i32, pin.at[1] as i32])
+            .collect();
+        at.sort_unstable();
+        at.dedup_by_key(|at| at[0]);
+        if at.len() < 2 {
+            return None;
+        }
+        let level = level as i32;
+        let (first, last) = (at[0][0], at[at.len() - 1][0]);
+        let mut wires = vec![[first, level, last, level]];
+        wires.extend(at.iter().map(|[x, y]| [*x, *y, *x, level]));
+        Some((wires, [first, level]))
+    };
+    let ground = circuit
+        .nets
+        .iter()
+        .find(|net| net.class == "ground")
+        .map(|net| net.name.clone());
+    let mut laid: Vec<Rail> = Vec::new();
+    if let Some(ground) = ground
+        && let Some((wires, end)) = lay(&ground, false)
+    {
+        laid.push((ground, wires, Some(end), false));
+    }
+    // The supply with the most pins to hang from the rail; of two with
+    // as many, the first by name.
+    let mut best: Option<(String, Vec<[i32; 4]>, [i32; 2])> = None;
+    let mut supplies: Vec<&str> = circuit
+        .nets
+        .iter()
+        .filter(|net| net.class == "supply")
+        .map(|net| net.name.as_str())
+        .collect();
+    supplies.sort_by(|a, b| natural_order(a, b));
+    for supply in supplies {
+        if let Some((wires, end)) = lay(supply, true)
+            && best
+                .as_ref()
+                .is_none_or(|(_, most, _)| wires.len() > most.len())
+        {
+            best = Some((supply.to_owned(), wires, end));
+        }
+    }
+    if let Some((supply, wires, end)) = best {
+        laid.push((supply, wires, Some(end), true));
+    }
+    // The supplies' ports stand above the top: on the rail's end the
+    // one whose net it is, the others side by side above that.
+    let above = laid
+        .iter()
+        .find(|(.., up)| *up)
+        .and_then(|(_, _, end, _)| *end)
+        .map_or(all[1].round() as i32 - 5, |end| end[1] - 7);
+    let rail_net = laid
+        .iter()
+        .find(|(.., up)| *up)
+        .map(|(name, ..)| name.clone());
+    let mut beside = 0;
+    for port in circuit
+        .ports
+        .iter_mut()
+        .filter(|port| port.kind == "supply")
+    {
+        if Some(&port.net) != rail_net.as_ref() {
+            port.at = Some([all[0].round() as i32 + 6 + beside * 14, above]);
+            port.rot = 0;
+            beside += 1;
+        }
+    }
+    for (name, wires, end, up) in laid {
+        let Some(net) = circuit.nets.iter_mut().find(|net| net.name == name) else {
+            continue;
+        };
+        net.wires = wires;
+        if let Some(end) = end {
+            if up {
+                // Its port stands on the rail's end, if it has one.
+                match circuit
+                    .ports
+                    .iter_mut()
+                    .find(|port| port.kind == "supply" && port.net == name)
+                {
+                    Some(port) => {
+                        port.at = Some(end);
+                        port.rot = 0;
+                    }
+                    None => net.flags.push(crate::circuit::Flag { at: end, rot: 0 }),
+                }
+            } else {
+                net.flags.push(crate::circuit::Flag { at: end, rot: 0 });
+            }
+        }
+        drawn.push(name);
+    }
+    drawn
 }

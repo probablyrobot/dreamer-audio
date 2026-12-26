@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
-use daudio_core::circuit::{Circuit, CircuitOp};
+use daudio_core::circuit::{Arrangement, Circuit, CircuitOp};
 use daudio_core::scene::{self, Scene};
 use daudio_core::{Event, ProjectOp, ProjectOpResult, ProjectPath};
 use serde::Deserialize;
@@ -187,6 +187,15 @@ async fn select_project(
 }
 
 #[derive(Deserialize)]
+struct OfSheet {
+    /// The project; without one, the selected project.
+    project: Option<ProjectPath>,
+    /// The arrangement of the drawing: `staged`, which none given is,
+    /// or `single`.
+    sheet: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct OfProject {
     /// The project; without one, the selected project.
     project: Option<ProjectPath>,
@@ -222,25 +231,35 @@ fn read_circuit(
 /// A project's circuit: the file's content, what is wrong with it, and its
 /// drawing as keyed pieces of SVG. A file that cannot be read gives
 /// `error` and no drawing.
+///
+/// With `sheet=single` the drawing, what is found of it and what is laid
+/// over it are the single sheet's; the circuit is the file's either way.
 async fn circuit(
     State(shared): State<Arc<Shared>>,
-    Query(of): Query<OfProject>,
+    Query(of): Query<OfSheet>,
 ) -> Result<Json<Value>, Response> {
+    let arrangement = Arrangement::named(of.sheet.as_deref())
+        .map_err(|problem| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", &problem))?;
     let (project, circuit) = read_circuit(&shared, of.project)?;
     Ok(Json(match circuit {
-        Ok(circuit) => json!({
+        Ok(circuit) => {
+            let drawn = shared.arranged(&circuit, arrangement);
+            json!({
             "project": project,
             "error": null,
             "sheet": sheet(&shared, &project, &circuit),
+            "arrangement": arrangement.name(),
+            "kept": arrangement == Arrangement::Staged || circuit.single.is_some(),
             "circuit": circuit,
             "problems": circuit.problems(),
-            "lint": daudio_core::layout::lint(&circuit),
-            "scene": Scene::of(&circuit),
+            "lint": daudio_core::layout::lint(&drawn),
+            "scene": Scene::of(&drawn),
             "style": scene::STYLE,
-            "results": results(&shared, &project, &circuit, &Over::Schematic),
+            "results": results(&shared, &project, &drawn, &Over::Schematic),
             "results_style": scene::OVERLAY_STYLE,
             "classes_style": scene::CLASSES_STYLE,
-        }),
+            })
+        }
         Err(error) => json!({ "project": project, "error": error }),
     }))
 }
@@ -372,6 +391,10 @@ struct Show {
     /// The view to change to: one of `daudio_core::view::VIEWS`.
     #[serde(default)]
     view: Option<String>,
+    /// The arrangement of the schematic to change to: `staged` or
+    /// `single`.
+    #[serde(default)]
+    sheet: Option<String>,
 }
 
 /// Points every canvas at a piece of the selected project's circuit, or
@@ -387,6 +410,13 @@ async fn show(
         .as_deref()
         .and_then(daudio_core::view::view_problem)
     {
+        return Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            &problem,
+        ));
+    }
+    if let Err(problem) = Arrangement::named(body.sheet.as_deref()) {
         return Err(refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
             "refused",
@@ -423,20 +453,24 @@ async fn show(
             Some(key.clone())
         }
     };
-    if key.is_none() && body.view.is_none() {
+    if key.is_none() && body.view.is_none() && body.sheet.is_none() {
         return Err(refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
             "refused",
-            "say what to show: a `target`, a `view`, or both",
+            "say what to show: a `target`, a `view`, a `sheet`, or several",
         ));
     }
     shared.emit(Event::Show {
         key: key.clone(),
         view: body.view.clone(),
+        sheet: body.sheet.clone(),
     });
-    Ok(Json(
-        json!({ "project": project, "key": key, "view": body.view }),
-    ))
+    Ok(Json(json!({
+        "project": project,
+        "key": key,
+        "view": body.view,
+        "sheet": body.sheet,
+    })))
 }
 
 #[derive(Deserialize)]

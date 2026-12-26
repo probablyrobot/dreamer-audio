@@ -26,5 +26,6 @@
   {"op": "add_port", "name": "out", "kind": "output", "net": "out", "load": {"kind": "resistive", "resistance": "1M"}, "at": [45, 20]},
   {"op": "add_port", "name": "9V", "kind": "supply", "net": "vcc", "voltage": "9", "at": [16, 8]},
   {"op": "add_probe", "name": "out", "net": "out", "at": [36, 20]},
-  {"op": "add_probe", "name": "ic", "through": "R2"}
+  {"op": "add_probe", "name": "ic", "through": "R2"},
+  {"op": "tidy", "sheet": "single"}
 ]

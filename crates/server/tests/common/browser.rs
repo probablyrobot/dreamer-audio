@@ -276,6 +276,7 @@ impl Page<'_> {
             "g" => ("KeyG", 71),
             "l" => ("KeyL", 76),
             "k" => ("KeyK", 75),
+            "1" => ("Digit1", 49),
             "3" => ("Digit3", 51),
             "[" => ("BracketLeft", 219),
             "]" => ("BracketRight", 221),

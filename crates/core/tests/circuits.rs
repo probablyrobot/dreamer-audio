@@ -2,11 +2,12 @@
 //! valid and written the one way; every broken file says what is wrong
 //! with it; and the schema agrees with the code.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use daudio_core::circuit::{
-    Circuit, FORMAT, LOAD_KINDS, NET_CLASSES, PORT_KINDS, SOURCE_KINDS, kinds,
+    Arrangement, Circuit, FORMAT, LOAD_KINDS, NET_CLASSES, PORT_KINDS, SOURCE_KINDS, kinds,
 };
 use serde_json::Value;
 
@@ -287,7 +288,37 @@ fn the_pictures_of_the_fixtures_are_the_stored_ones() {
     the_references_are_laid_out_by_tidy_alone(update);
     for name in ["booster", "overdrive", "tube-amp", "power-amp"] {
         let (_, circuit) = read(&format!("{name}.json"));
+        // The single sheet's picture beside the staged one's: the same
+        // pieces but the frames, in other places.
+        let single = Scene::of(&circuit.arranged(Arrangement::Single));
+        let file = fixtures()
+            .join("pictures")
+            .join(format!("{name}-single.svg"));
+        if update {
+            fs::write(&file, single.to_svg()).unwrap();
+        }
+        assert!(
+            fs::read_to_string(&file).is_ok_and(|stored| stored == single.to_svg()),
+            "{name}: the single sheet differs from {}; run with DAUDIO_UPDATE_PICTURES=1",
+            file.display()
+        );
         let scene = Scene::of(&circuit);
+        // A probe is placed by hand, in each arrangement for itself.
+        let keys = |scene: &Scene| {
+            scene
+                .items
+                .iter()
+                .map(|item| item.key.clone())
+                .filter(|key| !key.starts_with("stage:") && !key.starts_with("probe:"))
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(keys(&single), keys(&scene), "{name}");
+        assert!(
+            !single
+                .items
+                .iter()
+                .any(|item| item.key.starts_with("stage:"))
+        );
         let picture = scene.to_svg();
         let file = fixtures().join("pictures").join(format!("{name}.svg"));
         if update {
@@ -718,13 +749,36 @@ fn the_schema_of_operations_names_every_operation() {
 
 /// The three large references are placed and wired by `tidy` and nothing
 /// else: with every place and wire taken away, `tidy` gives the file
-/// again. All four read well. (Called from the pictures test, so that
-/// storing the files again and storing their pictures do not race.)
+/// again, and `tidy` of the single sheet its single sheet. All four
+/// read well in both arrangements, and on the single sheet no net
+/// between two stages is left to its name but those the answer names
+/// with the reason. (Called from the pictures test, so that storing the
+/// files again and storing their pictures do not race.)
 fn the_references_are_laid_out_by_tidy_alone(update: bool) {
     use daudio_core::circuit::CircuitOp;
     use daudio_core::layout::lint;
-    for name in ["overdrive", "tube-amp", "power-amp"] {
+    let single = CircuitOp::Tidy {
+        stage: None,
+        sheet: Some("single".to_owned()),
+    };
+    for name in ["booster", "overdrive", "tube-amp", "power-amp"] {
         let (stored, mut bare) = read(&format!("{name}.json"));
+        bare.single = None;
+        // The booster is laid out by hand, by stage; its single sheet
+        // is tidy's like the others'.
+        if name == "booster" {
+            let (tidy, said) = bare.changed_by(std::slice::from_ref(&single)).unwrap();
+            if update {
+                fs::write(fixtures().join(format!("{name}.json")), tidy.to_json()).unwrap();
+            } else {
+                assert!(
+                    tidy.to_json() == stored,
+                    "{name}.json is not what tidy gives; store it again"
+                );
+            }
+            joined_by_wires(name, &tidy, &said[0]);
+            continue;
+        }
         for component in &mut bare.components {
             (component.at, component.rot, component.mirror) = (None, 0, false);
         }
@@ -739,7 +793,15 @@ fn the_references_are_laid_out_by_tidy_alone(update: bool) {
             probe.at = None;
         }
         assert!(lint(&bare).iter().any(|finding| finding.rule == "unplaced"));
-        let (tidy, said) = bare.changed_by(&[CircuitOp::Tidy { stage: None }]).unwrap();
+        let (tidy, said) = bare
+            .changed_by(&[
+                CircuitOp::Tidy {
+                    stage: None,
+                    sheet: None,
+                },
+                single.clone(),
+            ])
+            .unwrap();
         assert!(
             said[0].starts_with(&format!(
                 "laid out {} components in ",
@@ -748,6 +810,15 @@ fn the_references_are_laid_out_by_tidy_alone(update: bool) {
             "{}",
             said[0]
         );
+        assert!(
+            said[1].starts_with(&format!(
+                "laid out {} components on one sheet, ",
+                bare.components.len()
+            )) && said[1].ends_with(", on the single sheet"),
+            "{}",
+            said[1]
+        );
+        joined_by_wires(name, &tidy, &said[1]);
         if update {
             fs::write(fixtures().join(format!("{name}.json")), tidy.to_json()).unwrap();
         } else {
@@ -762,9 +833,54 @@ fn the_references_are_laid_out_by_tidy_alone(update: bool) {
     }
     for name in ["booster", "overdrive", "tube-amp", "power-amp"] {
         let (_, circuit) = read(&format!("{name}.json"));
-        let findings: Vec<String> = lint(&circuit).iter().map(ToString::to_string).collect();
-        assert_eq!(findings, Vec::<String>::new(), "{name}");
+        assert!(circuit.single.is_some(), "{name} keeps a single sheet");
+        for arrangement in [Arrangement::Staged, Arrangement::Single] {
+            let findings: Vec<String> = lint(&circuit.arranged(arrangement))
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            assert_eq!(findings, Vec::<String>::new(), "{name} {arrangement:?}");
+        }
     }
+}
+
+/// On the single sheet every signal net that joins two stages is drawn
+/// as wires, but those the answer of `tidy` names with their reason.
+fn joined_by_wires(name: &str, circuit: &Circuit, said: &str) {
+    let single = circuit.arranged(Arrangement::Single);
+    let named = said
+        .split_once("; named at their pins: ")
+        .map_or("", |(_, named)| named);
+    let named: BTreeSet<&str> = named
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut between = 0;
+    for net in single.nets.iter().filter(|net| net.class == "signal") {
+        let stages: BTreeSet<&str> = single
+            .components
+            .iter()
+            .filter(|component| component.pins.values().flatten().any(|on| *on == net.name))
+            .filter_map(|component| component.stage.as_deref())
+            .collect();
+        if stages.len() < 2 {
+            continue;
+        }
+        between += 1;
+        assert!(
+            !net.wires.is_empty() || named.contains(net.name.as_str()),
+            "{name}: the net {} joins {stages:?} and is neither drawn nor named in: {said}",
+            net.name
+        );
+    }
+    assert!(between > 0, "{name} has nets between its stages");
+    // And most of them are wires: the sheet is joined, not named.
+    let drawn = single
+        .nets
+        .iter()
+        .filter(|net| net.class == "signal" && !net.wires.is_empty())
+        .count();
+    assert!(drawn * 2 > single.nets.len() / 2, "{name}: {drawn} drawn");
 }
 
 #[test]
@@ -890,6 +1006,7 @@ fn the_linter_says_what_reads_badly_and_what_to_do() {
     let (one, said) = booster
         .changed_by(&[CircuitOp::Tidy {
             stage: Some("out".to_owned()),
+            sheet: None,
         }])
         .unwrap();
     assert!(
@@ -1489,4 +1606,172 @@ fn a_transcription_is_unverified_until_what_was_checked_is_said() {
         .unwrap();
     assert_eq!(said, ["read from a file of booster.cir"]);
     assert!(!file.origin.as_ref().unwrap().unverified());
+}
+
+/// The single sheet is another arrangement of the same circuit: a
+/// change to it leaves the staged drawing alone and the other way
+/// round, what the circuit loses it loses in both, and a circuit that
+/// keeps none is given one that the first change to it keeps.
+#[test]
+fn the_single_sheet_is_changed_apart_from_the_staged_drawing() {
+    use daudio_core::circuit::CircuitOp;
+    use daudio_core::layout::lint;
+    let ops = |text: &str| -> Vec<CircuitOp> { serde_json::from_str(text).unwrap() };
+    let staged = |circuit: &Circuit| {
+        let mut circuit = circuit.clone();
+        circuit.single = None;
+        circuit.to_json()
+    };
+    let (text, booster) = read("booster.json");
+    assert_eq!(booster.shows(), Arrangement::Staged);
+    assert_eq!(Circuit::from_json(&text).unwrap().to_json(), text);
+
+    // A copy to look at holds the other arrangement's places, and going
+    // back gives the circuit again.
+    let single = booster.arranged(Arrangement::Single);
+    assert_eq!(single.shows(), Arrangement::Single);
+    assert_ne!(single.components[0].at, booster.components[0].at);
+    assert_eq!(single.arranged(Arrangement::Staged).to_json(), text);
+    assert_eq!(booster.arranged(Arrangement::Staged), booster);
+
+    // A change to the single sheet.
+    let (changed, said) = booster
+        .changed_by(&ops(
+            r#"[{"op": "move", "item": "R1", "at": [40, 40], "sheet": "single"},
+                {"op": "rotate", "item": "R1", "rot": 90, "sheet": "single"}]"#,
+        ))
+        .unwrap();
+    assert!(
+        said.iter()
+            .all(|said| said.ends_with(", on the single sheet")),
+        "{said:?}"
+    );
+    assert_eq!(staged(&changed), staged(&booster));
+    let place = |circuit: &Circuit, reference: &str| {
+        let placed = circuit
+            .single
+            .as_ref()
+            .unwrap()
+            .components
+            .iter()
+            .find(|placed| placed.reference == reference)
+            .unwrap();
+        (placed.at, placed.rot)
+    };
+    assert_eq!(place(&changed, "R1"), ([40, 40], 90));
+    assert_eq!(place(&changed, "C1"), place(&booster, "C1"));
+    assert_eq!(Circuit::from_json(&changed.to_json()).unwrap(), changed);
+
+    // A change to the staged drawing, with the word or without.
+    for sheet in ["", r#", "sheet": "staged""#] {
+        let (moved, said) = changed
+            .changed_by(&ops(&format!(
+                r#"[{{"op": "move", "item": "R1", "at": [3, 3]{sheet}}}]"#
+            )))
+            .unwrap();
+        assert!(!said[0].contains("single"), "{said:?}");
+        assert_eq!(moved.single, changed.single);
+        assert_ne!(staged(&moved), staged(&changed));
+    }
+
+    // What the circuit loses, both drawings lose; a net renamed is
+    // drawn under its new name in both.
+    let (removed, _) = changed
+        .changed_by(&ops(r#"[{"op": "remove", "ref": "R1"}]"#))
+        .unwrap();
+    let places = removed.single.as_ref().unwrap();
+    assert!(
+        !places
+            .components
+            .iter()
+            .any(|placed| placed.reference == "R1")
+    );
+    assert!(
+        !removed
+            .problems()
+            .iter()
+            .any(|problem| problem.at.starts_with("single"))
+    );
+    let drawn = booster
+        .single
+        .as_ref()
+        .unwrap()
+        .nets
+        .iter()
+        .find(|drawn| !drawn.wires.is_empty() && drawn.name != "gnd" && drawn.name != "vcc")
+        .unwrap();
+    let (renamed, _) = booster
+        .changed_by(&ops(&format!(
+            r#"[{{"op": "rename_net", "from": "{}", "to": "elsewhere"}}]"#,
+            drawn.name
+        )))
+        .unwrap();
+    let places = renamed.single.as_ref().unwrap();
+    assert!(!places.nets.iter().any(|other| other.name == drawn.name));
+    assert_eq!(
+        places
+            .nets
+            .iter()
+            .find(|other| other.name == "elsewhere")
+            .map(|other| &other.wires),
+        Some(&drawn.wires)
+    );
+    assert!(renamed.problems().is_empty(), "{:?}", renamed.problems());
+    for arrangement in [Arrangement::Staged, Arrangement::Single] {
+        assert!(
+            !lint(&renamed.arranged(arrangement))
+                .iter()
+                .any(|finding| finding.rule == "loose"),
+            "{arrangement:?}"
+        );
+    }
+
+    // A circuit that keeps no single sheet has one to look at, the same
+    // every time, and the first change to it keeps that one, changed.
+    let mut bare = booster.clone();
+    bare.single = None;
+    let shown = bare.arranged(Arrangement::Single);
+    assert_eq!(shown, bare.arranged(Arrangement::Single));
+    assert_eq!(lint(&shown), Vec::new());
+    assert!(bare.single.is_none());
+    let (kept, _) = bare
+        .changed_by(&ops(
+            r#"[{"op": "rotate", "item": "R1", "rot": 90, "sheet": "single"}]"#,
+        ))
+        .unwrap();
+    for component in &shown.components {
+        let (at, rot) = place(&kept, &component.reference);
+        assert_eq!(Some(at), component.at, "{}", component.reference);
+        if component.reference != "R1" {
+            assert_eq!(rot, component.rot, "{}", component.reference);
+        }
+    }
+    assert_eq!(place(&kept, "R1").1, 90);
+
+    // What is no arrangement, and what is no change to a drawing.
+    let refused = |text: &str| booster.changed_by(&ops(text)).unwrap_err().to_string();
+    assert_eq!(
+        refused(r#"[{"op": "tidy", "sheet": "folded"}]"#),
+        "\"folded\" is not an arrangement; use staged or single; nothing was changed"
+    );
+    assert_eq!(
+        refused(r#"[{"op": "tidy", "stage": "gain", "sheet": "single"}]"#),
+        "the single sheet is laid out whole: leave the stage out; nothing was changed"
+    );
+    let add: CircuitOp =
+        serde_json::from_str(r#"{"op": "add", "ref": "R9", "kind": "resistor", "value": "1k"}"#)
+            .unwrap();
+    assert!(
+        add.clone()
+            .on_sheet(Some("single".to_owned()))
+            .unwrap_err()
+            .starts_with("`add` is not a change to the drawing: ")
+    );
+    assert_eq!(add.clone().on_sheet(None).unwrap(), add);
+    assert!(
+        serde_json::from_str::<CircuitOp>(
+            r#"{"op": "add", "ref": "R9", "kind": "resistor", "sheet": "single"}"#
+        )
+        .is_err()
+    );
 }

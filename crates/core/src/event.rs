@@ -98,6 +98,10 @@ pub enum Event {
         key: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view: Option<String>,
+        /// The arrangement of the schematic to change to: one of
+        /// [`crate::circuit::ARRANGEMENTS`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sheet: Option<String>,
     },
     /// A simulation left the queue and is running. `name` is the
     /// analysis's own.

@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use super::validate::{is_name, is_rotation};
 use super::{
-    Circuit, Component, Control, ControlKind, Flag, NET_CLASSES, Net, PORT_KINDS, Point, Port,
-    Probe, Setting, Stage, Termination, closest_kind, kind_named, split_reference,
+    Arrangement, Circuit, Component, Control, ControlKind, Drawn, Flag, NET_CLASSES, Net,
+    PORT_KINDS, Point, Port, Probe, Setting, Stage, Termination, closest_kind, kind_named,
+    split_reference,
 };
 
 /// Which text of a component `set` changes.
@@ -197,25 +198,45 @@ pub enum CircuitOp {
         item: String,
         #[serde(default)]
         at: Option<Point>,
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
     },
     /// Turns a component or a port: 0, 90, 180 or 270.
     Rotate {
         item: String,
         rot: u16,
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
     },
     Mirror {
         #[serde(rename = "ref")]
         reference: String,
         mirror: bool,
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
     },
     /// Draws wires of a net: `[x1, y1, x2, y2]` each.
     Wire {
         net: String,
         wires: Vec<[i32; 4]>,
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
     },
     Unwire {
         net: String,
         wires: Vec<[i32; 4]>,
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
     },
     /// Draws the net's symbol (ground, rail or name) at a point.
     Flag {
@@ -223,10 +244,18 @@ pub enum CircuitOp {
         at: Point,
         #[serde(default)]
         rot: u16,
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
     },
     Unflag {
         net: String,
         at: Point,
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
     },
     /// Places a component beside another without working out where:
     /// `relation` is `right_of`, `left_of`, `above` or `below`. With
@@ -244,16 +273,29 @@ pub enum CircuitOp {
         pin: Option<String>,
         #[serde(default)]
         faces: Option<String>,
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
     },
     /// Lays out the whole circuit, or one stage where it is: places,
     /// turns and wires, replacing those there were.
     Tidy {
         #[serde(default)]
         stage: Option<String>,
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
     },
     /// Draws as wires the signal nets that have none, where that can be
     /// done well. Moves nothing.
-    Route {},
+    Route {
+        /// The arrangement this changes: `staged`, which none given
+        /// is, or `single`.
+        #[serde(default)]
+        sheet: Option<String>,
+    },
 }
 
 /// Why a change was refused. Nothing was changed.
@@ -348,6 +390,50 @@ pub const OP_NAMES: [&str; 31] = [
 ];
 
 impl CircuitOp {
+    /// The arrangement a change to the drawing says it is to; none for
+    /// one that says nothing, or is not to the drawing.
+    pub fn sheet(&self) -> Option<&str> {
+        match self {
+            Self::Move { sheet, .. }
+            | Self::Rotate { sheet, .. }
+            | Self::Mirror { sheet, .. }
+            | Self::Wire { sheet, .. }
+            | Self::Unwire { sheet, .. }
+            | Self::Flag { sheet, .. }
+            | Self::Unflag { sheet, .. }
+            | Self::Place { sheet, .. }
+            | Self::Tidy { sheet, .. }
+            | Self::Route { sheet } => sheet.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The same change, to this arrangement. Only a change to the
+    /// drawing has one.
+    pub fn on_sheet(mut self, to: Option<String>) -> Result<Self, String> {
+        let name = self.name();
+        match &mut self {
+            Self::Move { sheet, .. }
+            | Self::Rotate { sheet, .. }
+            | Self::Mirror { sheet, .. }
+            | Self::Wire { sheet, .. }
+            | Self::Unwire { sheet, .. }
+            | Self::Flag { sheet, .. }
+            | Self::Unflag { sheet, .. }
+            | Self::Place { sheet, .. }
+            | Self::Tidy { sheet, .. }
+            | Self::Route { sheet } => *sheet = to,
+            _ if to.is_none() => {}
+            _ => {
+                return Err(format!(
+                    "`{name}` is not a change to the drawing: an arrangement goes with move, \
+                     rotate, mirror, wire, unwire, flag, unflag, place, tidy and route"
+                ));
+            }
+        }
+        Ok(self)
+    }
+
     /// As written in `"op"`.
     pub fn name(&self) -> &'static str {
         match self {
@@ -381,7 +467,7 @@ impl CircuitOp {
             Self::Unflag { .. } => "unflag",
             Self::Place { .. } => "place",
             Self::Tidy { .. } => "tidy",
-            Self::Route {} => "route",
+            Self::Route { .. } => "route",
         }
     }
 }
@@ -405,6 +491,7 @@ impl Circuit {
                 }
             }
             circuit.sweep_nets();
+            circuit.sweep_single();
         }
         Ok((circuit, done))
     }
@@ -472,7 +559,57 @@ impl Circuit {
             .ok_or_else(|| format!("there is no potentiometer, trimmer or switch called {device}"))
     }
 
+    /// One change. One to the single sheet is made on a copy whose own
+    /// places are that sheet's, by the same code as one to the staged
+    /// drawing, and the copy's places are kept.
     fn change(&mut self, op: &CircuitOp) -> Done {
+        let said = match Arrangement::named(op.sheet())? {
+            Arrangement::Staged => self.change_here(op)?,
+            Arrangement::Single => {
+                let mut copy = self.arranged(Arrangement::Single);
+                let said = match op {
+                    CircuitOp::Tidy { stage: Some(_), .. } => {
+                        return Err(
+                            "the single sheet is laid out whole: leave the stage out".to_owned()
+                        );
+                    }
+                    CircuitOp::Tidy { .. } => crate::layout::tidy_single(&mut copy)?,
+                    _ => copy.change_here(op)?,
+                };
+                self.keep_single(&copy);
+                format!("{said}, on the single sheet")
+            }
+        };
+        if let CircuitOp::RenameNet { from, to, .. } = op
+            && let Some(places) = &mut self.single
+        {
+            // What was drawn of the net goes with it; joined to another,
+            // it is drawn with that one's.
+            let mut moved: Vec<Drawn> = Vec::new();
+            places.nets.retain(|drawn| {
+                let gone = drawn.name == *from;
+                if gone {
+                    moved.push(drawn.clone());
+                }
+                !gone
+            });
+            for old in moved {
+                match places.nets.iter_mut().find(|drawn| drawn.name == *to) {
+                    Some(into) => {
+                        into.wires.extend(old.wires);
+                        into.flags.extend(old.flags);
+                    }
+                    None => places.nets.push(Drawn {
+                        name: to.clone(),
+                        ..old
+                    }),
+                }
+            }
+        }
+        Ok(said)
+    }
+
+    fn change_here(&mut self, op: &CircuitOp) -> Done {
         match op {
             CircuitOp::Describe { name, description } => {
                 if name.is_none() && description.is_none() {
@@ -1008,14 +1145,14 @@ impl Circuit {
                     n => format!("removed the stage {id}; {n} components are now in no stage"),
                 })
             }
-            CircuitOp::Move { item, at } => {
+            CircuitOp::Move { item, at, .. } => {
                 *self.place(item)?.0 = *at;
                 Ok(match at {
                     Some(at) => format!("{item} is at {}", point(*at)),
                     None => format!("{item} has no place"),
                 })
             }
-            CircuitOp::Rotate { item, rot } => {
+            CircuitOp::Rotate { item, rot, .. } => {
                 rotation(*rot)?;
                 match self.place(item)?.1 {
                     Some(turn) => *turn = *rot,
@@ -1023,7 +1160,9 @@ impl Circuit {
                 }
                 Ok(format!("{item} is turned {rot}"))
             }
-            CircuitOp::Mirror { reference, mirror } => {
+            CircuitOp::Mirror {
+                reference, mirror, ..
+            } => {
                 self.component(reference)?.mirror = *mirror;
                 Ok(if *mirror {
                     format!("{reference} is mirrored")
@@ -1031,7 +1170,7 @@ impl Circuit {
                     format!("{reference} is not mirrored")
                 })
             }
-            CircuitOp::Wire { net, wires } => {
+            CircuitOp::Wire { net, wires, .. } => {
                 name_for("a net", net)?;
                 if !self.net_exists(net) {
                     return Err(format!("there is no net \"{net}\""));
@@ -1051,7 +1190,7 @@ impl Circuit {
                 }
                 Ok(format!("drew {drawn} of {net}'s wires"))
             }
-            CircuitOp::Unwire { net, wires } => {
+            CircuitOp::Unwire { net, wires, .. } => {
                 let Some(line) = self.nets.iter_mut().find(|line| line.name == *net) else {
                     return Err(format!("there is no net \"{net}\""));
                 };
@@ -1064,7 +1203,7 @@ impl Circuit {
                 line.wires.retain(|wire| !wires.contains(wire));
                 Ok(format!("took {} of {net}'s wires away", wires.len()))
             }
-            CircuitOp::Flag { net, at, rot } => {
+            CircuitOp::Flag { net, at, rot, .. } => {
                 rotation(*rot)?;
                 if !self.net_exists(net) {
                     return Err(format!("there is no net \"{net}\""));
@@ -1074,7 +1213,7 @@ impl Circuit {
                 line.flags.push(Flag { at: *at, rot: *rot });
                 Ok(format!("{net} is marked at {}", point(*at)))
             }
-            CircuitOp::Unflag { net, at } => {
+            CircuitOp::Unflag { net, at, .. } => {
                 let Some(line) = self.nets.iter_mut().find(|line| line.name == *net) else {
                     return Err(format!("there is no net \"{net}\""));
                 };
@@ -1092,6 +1231,7 @@ impl Circuit {
                 gap,
                 pin,
                 faces,
+                ..
             } => {
                 let facing = match (pin, faces) {
                     (Some(pin), Some(faces)) => Some((pin.as_str(), faces.as_str())),
@@ -1100,8 +1240,8 @@ impl Circuit {
                 };
                 crate::layout::place_beside(self, reference, relation, of, *gap, facing)
             }
-            CircuitOp::Tidy { stage } => crate::layout::tidy(self, stage.as_deref()),
-            CircuitOp::Route {} => crate::layout::draw(self),
+            CircuitOp::Tidy { stage, .. } => crate::layout::tidy(self, stage.as_deref()),
+            CircuitOp::Route { .. } => crate::layout::draw(self),
         }
     }
 
