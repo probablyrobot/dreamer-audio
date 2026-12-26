@@ -130,6 +130,13 @@ pub enum SoundsCommand {
     /// Take a sound out of the library: its record and its file go to
     /// the projects repository's trash. Needs the backend.
     Remove { name: String },
+    /// Call a sound of the library something else: its record and its
+    /// file. Needs the backend.
+    Rename {
+        name: String,
+        /// The new name: small letters, digits, `-` and `_`.
+        to: String,
+    },
 }
 
 const NEEDS_BACKEND: &str = "the backend is not running, and it is the one that writes the \
@@ -379,6 +386,29 @@ pub(crate) async fn remove(projects: &Path, name: &str) -> Result<Sound, Failure
     }
 }
 
+pub(crate) async fn rename(projects: &Path, name: &str, to: &str) -> Result<Sound, Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let answer = client::post(
+                &info,
+                "/api/sounds/rename",
+                &json!({ "name": name, "to": to }),
+            )
+            .await
+            .map_err(without_status)?;
+            Ok(serde_json::from_value(answer["renamed"].clone())?)
+        }
+        Backend::None(_) => {
+            library(projects)?.find(name)?;
+            Err(NEEDS_BACKEND.into())
+        }
+    }
+}
+
+pub(crate) fn renamed_text(was: &str, sound: &Sound) -> String {
+    format!("{was} is now {} (sounds/{})\n", sound.name, sound.file)
+}
+
 pub(crate) fn removed_text(sound: &Sound) -> String {
     format!(
         "removed {}; its record and its file are in the trash (.trash/sounds)\n",
@@ -460,6 +490,10 @@ pub async fn run(
         SoundsCommand::Remove { name } => {
             let sound = remove(&projects, &name).await?;
             print!("{}", removed_text(&sound));
+        }
+        SoundsCommand::Rename { name, to } => {
+            let sound = rename(&projects, &name, &to).await?;
+            print!("{}", renamed_text(&name, &sound));
         }
     }
     Ok(ExitCode::SUCCESS)

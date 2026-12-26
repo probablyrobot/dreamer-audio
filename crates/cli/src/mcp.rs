@@ -952,6 +952,21 @@ fn sound_tools(project: &Value) -> Value {
             },
         },
         {
+            "name": "sounds_rename",
+            "description": "Call a sound of the library something else: its record and its \
+                file. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "to": { "type": "string", "description":
+                        "The new name: small letters, digits, `-` and `_`." },
+                },
+                "required": ["name", "to"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "play_list",
             "description": "The sounds there are to play in a project: what each render made \
                 since the window started gave, named like `7:out` (what came out), `7:in` \
@@ -978,7 +993,9 @@ fn sound_tools(project: &Value) -> Value {
                 "properties": {
                     "project": project,
                     "sound": { "type": "string", "description":
-                        "The sound to play (A), as `play_list` names it; the newest render's output if not given." },
+                        "The sound to play (A), as `play_list` names it; the newest render's output if not \
+                         given. `sound:NAME` is a sound of the library as it is, and `clip:FILE` a \
+                         clip of the project, through nothing." },
                     "against": { "type": "string", "description":
                         "A second sound (B), played in time with the first." },
                     "hear": { "type": "string", "enum": ["a", "b"], "description":
@@ -2103,6 +2120,11 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             "sounds_remove" => {
                 let name = arguments["name"].as_str().ok_or("give `name`")?;
                 sounds::removed_text(&sounds::remove(projects, name).await?)
+            }
+            "sounds_rename" => {
+                let name = arguments["name"].as_str().ok_or("give `name`")?;
+                let to = arguments["to"].as_str().ok_or("give `to`")?;
+                sounds::renamed_text(name, &sounds::rename(projects, name, to).await?)
             }
             "play_list" => {
                 let project = project_of(arguments)?;

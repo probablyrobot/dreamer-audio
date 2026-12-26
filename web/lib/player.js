@@ -15,16 +15,16 @@ const SWITCH = 0.005; // seconds a switch between two sounds takes
 
 // Blocks on the audio thread: lib/player-worklet.js.
 class WorkletEngine {
-  static async make(context) {
+  static async make(context, out) {
     await context.audioWorklet.addModule(new URL("./player-worklet.js", import.meta.url));
-    return new WorkletEngine(context);
+    return new WorkletEngine(context, out);
   }
 
-  constructor(context) {
+  constructor(context, out) {
     this.name = "worklet";
     this.context = context;
     this.node = new AudioWorkletNode(context, "daudio-sounds", { outputChannelCount: [2] });
-    this.node.connect(context.destination);
+    this.node.connect(out);
     this.at = 0;
     this.node.port.onmessage = (event) => {
       this.at = event.data.position;
@@ -50,9 +50,10 @@ class WorkletEngine {
 
 // Whole buffers, looped by the browser.
 class BufferEngine {
-  constructor(context) {
+  constructor(context, out) {
     this.name = "buffer";
     this.context = context;
+    this.out = out;
     this.buffers = [];
     this.sources = [];
     this.levels = [];
@@ -98,7 +99,7 @@ class BufferEngine {
       source.loopEnd = to;
       const level = this.context.createGain();
       level.gain.value = n === this.side ? this.gains[n] : 0;
-      source.connect(level).connect(this.context.destination);
+      source.connect(level).connect(this.out);
       source.start(when, from);
       this.sources.push(source);
       this.levels.push(level);
@@ -168,12 +169,18 @@ export class Player {
         // At the sounds' own rate, so that nothing here resamples them.
         this.context = new AudioContext({ sampleRate: rate, latencyHint: "interactive" });
         this.engine = null;
+        // What is heard passes through here on its way out, so that a
+        // meter can be given the samples that are sounding.
+        this.tap = this.context.createAnalyser();
+        this.tap.fftSize = 2048;
+        this.tap.connect(this.context.destination);
+        this.held = new Float32Array(this.tap.fftSize);
       }
       if (!this.engine) {
         this.engine =
           this.prefer === "worklet" && this.context.audioWorklet
-            ? await WorkletEngine.make(this.context).catch(() => new BufferEngine(this.context))
-            : new BufferEngine(this.context);
+            ? await WorkletEngine.make(this.context, this.tap).catch(() => new BufferEngine(this.context, this.tap))
+            : new BufferEngine(this.context, this.tap);
       }
       this.engine.load(sounds);
       this.wanted.playing = false;
@@ -208,6 +215,15 @@ export class Player {
       },
       () => {},
     );
+  }
+
+  // The samples that are sounding now, as they go out: a short block,
+  // or null when nothing is playing. What they amount to is for whoever
+  // asks to work out.
+  block() {
+    if (!this.tap || this.state !== "playing") return null;
+    this.tap.getFloatTimeDomainData(this.held);
+    return this.held;
   }
 
   // Seconds into the sound.

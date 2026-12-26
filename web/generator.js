@@ -56,8 +56,9 @@ const tonesText = (tones) =>
   tones.map((tone) => (tone.level === undefined ? tone.frequency : `${tone.frequency} ${tone.level}`)).join(", ");
 
 // `root` is the panel's element; `project()` gives the project a run is
-// made on. Answers with `{ signal() }` for looking in from outside.
-export async function generator(root, project) {
+// made on, and `onChange()` is told when the signal is another. Answers
+// with `{ signal() }` for looking in from outside.
+export async function generator(root, project, onChange = () => {}) {
   const find = (name) => root.querySelector(`[data-${name}]`);
   const [preset, wave, level, unit, fields, time, run, says, lamp] = [
     "preset",
@@ -82,6 +83,24 @@ export async function generator(root, project) {
   };
   preset.append(option("", "preset…"), ...listing.presets.map((entry) => option(entry.name)));
   wave.append(...listing.waves.map((kind) => option(kind.wave)));
+  // A button for each waveform: the select beside them holds the choice.
+  const waves = find("waves");
+  waves.append(
+    ...listing.waves.map((kind) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = kind.wave;
+      button.title = kind.about ?? "";
+      button.dataset.waveIs = kind.wave;
+      button.addEventListener("click", () => {
+        wave.value = kind.wave;
+        wave.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      return button;
+    }),
+  );
+  const makes = find("signal-makes");
+  let said = "";
   unit.append(...UNITS.map((name) => option(name)));
 
   const state = (kind, word) => {
@@ -94,6 +113,9 @@ export async function generator(root, project) {
   function show(signal) {
     wave.value = signal.wave;
     wave.title = kinds.get(signal.wave)?.about ?? "";
+    for (const button of waves.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.waveIs === signal.wave));
+    }
     const written = /^([+-]?[\d.]+)\s*(mVrms|Vrms|mV|V|dBV|dBu|dBFS)?$/i.exec(signal.level ?? "100mV");
     level.value = written ? written[1] : signal.level;
     unit.value = UNITS.find((name) => name.toLowerCase() === (written?.[2] ?? "V").toLowerCase()) ?? "V";
@@ -167,16 +189,24 @@ export async function generator(root, project) {
       ]);
       says.textContent = picture.text;
       says.classList.remove("bad");
+      said = picture.said;
+      makes.textContent = `Run a transient makes the analysis \`generator\`: ${
+        time.value.trim() === "" ? "this signal" : `${time.value.trim()} of this signal`
+      } into the input, drawn in the scope, the spectrum and the spectrogram.`;
       state("ok", "ready");
       run.disabled = project() === null;
+      onChange();
       request(REMEMBERED, { signal: { kind, ...settings }, time: time.value.trim() }).catch(() => {});
     } catch (error) {
       if (mine !== asked) return;
       plot.set([]);
       says.textContent = error.message;
       says.classList.add("bad");
+      said = "";
+      makes.textContent = "";
       state("bad", "not a signal");
       run.disabled = true;
+      onChange();
     }
   }
 
@@ -222,5 +252,14 @@ export async function generator(root, project) {
   time.value = typeof kept?.time === "string" ? kept.time : "";
   root.hidden = false;
   await look();
-  return { signal, plot, look, projectChanged: () => (run.disabled = project() === null || lamp.dataset.lamp === "bad") };
+  return {
+    signal,
+    plot,
+    look,
+    // What the signal is, in the backend's words; nothing when the
+    // settings make none.
+    said: () => said,
+    time: () => time.value.trim(),
+    projectChanged: () => (run.disabled = project() === null || lamp.dataset.lamp === "bad"),
+  };
 }

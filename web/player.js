@@ -12,7 +12,7 @@ import { Player } from "./lib/player.js";
 // `dsp` is the DSP crate, `shown()` gives `{ run, range }`: the kept run
 // the scope draws and the stretch of it that is in view, and
 // `onRegion(region)` is told the stretch that is gone round.
-export function player(root, { project, dsp, shown, onRegion }) {
+export function player(root, { project, dsp, shown, onRegion, onChange = () => {} }) {
   const find = (name) => root.querySelector(`[data-${name}]`);
   const [lamp, soundA, soundB, play, stop, matched, loopShown, loopAll, says] = [
     "play-state",
@@ -97,6 +97,7 @@ export function player(root, { project, dsp, shown, onRegion }) {
     lamp.dataset.lamp = kind;
     lamp.textContent = word;
     lamp.dataset.state = state;
+    onChange();
     const lines = playback?.says ?? [];
     const at = playing && state === "playing" ? ` · at ${dsp.eng(engine.position(), "s")}` : "";
     says.textContent = lines.length === 0 ? "" : `${lines.slice(1).join(" · ")}${at}`;
@@ -167,8 +168,11 @@ export function player(root, { project, dsp, shown, onRegion }) {
       sounds = [];
       playback = null;
     }
-    // A sound that is no longer listed is no longer held.
-    for (const id of read.keys()) if (!sounds.some((one) => one.id === id)) read.delete(id);
+    // A sound that is no longer listed or played is no longer held.
+    const played = [playback?.a.id, playback?.b?.id];
+    for (const id of read.keys()) {
+      if (!sounds.some((one) => one.id === id) && !played.includes(id)) read.delete(id);
+    }
     show();
     await apply();
   }
@@ -235,6 +239,7 @@ export function player(root, { project, dsp, shown, onRegion }) {
     const { run, range } = shown();
     const a = sounds.find((one) => one.id === soundA.value);
     loopShown.disabled = !(range && a && run !== undefined && a.id.split(/[.:]/)[0] === String(run));
+    onChange();
   }
 
   return {
@@ -242,6 +247,12 @@ export function player(root, { project, dsp, shown, onRegion }) {
     loop,
     scopeMoved,
     engine,
+    // For the source bar: the same askings the panel's own buttons make.
+    change,
+    canLoopShown: () => !loopShown.disabled,
+    loopShown: () => loopShown.click(),
+    word: () => lamp.textContent,
+    lampKind: () => lamp.dataset.lamp,
     state: () => ({ playback, sounds, state: lamp.dataset.state }),
   };
 }

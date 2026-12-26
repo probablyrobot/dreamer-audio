@@ -13,6 +13,7 @@ import { Picture, Plot, between, traceColour } from "./lib/plot.js";
 import { generator } from "./generator.js";
 import { player } from "./player.js";
 import { sounds } from "./sounds.js";
+import { source } from "./source.js";
 
 const root = document.getElementById("page");
 const projectName = root.querySelector("[data-project]");
@@ -62,6 +63,11 @@ let chosen = null;
 let sound = null;
 // The sound library's panel.
 let library = null;
+// The source bar.
+let bar = null;
+// The run the user asked to see, or null for the newest of each kind.
+let pinned = null;
+const shownRun = root.querySelector("[data-shown-run]");
 
 const section = (view) => root.querySelector(`[data-view="${view}"]`);
 const part = (view, name) => section(view).querySelector(`[data-${name}]`);
@@ -571,9 +577,26 @@ const shape = (run) => [...new Set(run.tables.map((name) => name.split(" with ")
 // The views that have a run to draw, each with the newest run that feeds
 // it, in the order they always stand in.
 function available() {
+  const asked = runs.find((run) => run.id === pinned);
   return Object.keys(NEEDS)
-    .map((view) => ({ view, run: runs.find((run) => feeds(run, view)) }))
+    .map((view) => ({
+      view,
+      run: asked && feeds(asked, view) ? asked : asked ? undefined : runs.find((run) => feeds(run, view)),
+    }))
     .filter((entry) => entry.run !== undefined);
+}
+
+// The runs there are to bring back, newest first.
+function listRuns() {
+  if (!runs.some((run) => run.id === pinned)) pinned = null;
+  shownRun.replaceChildren(
+    new Option("the newest of each kind", ""),
+    ...runs.map(
+      (run) => new Option(`${run.id}  ${run.name}: ${PHRASES[run.kind] ?? run.kind}, ${when(run.at)}${run.stale ? " (stale)" : ""}`, String(run.id)),
+    ),
+  );
+  shownRun.value = pinned === null ? "" : String(pinned);
+  shownRun.closest("label").hidden = runs.length < 2;
 }
 
 // Tabs when the pane is short, every view under the last when it is
@@ -582,7 +605,8 @@ function layout(views) {
   const height = root.getBoundingClientRect().height;
   const stacked = views.length > 1 && height >= 150 + 250 * views.length;
   root.classList.toggle("stacked", stacked);
-  const newest = runs[0] ? firstView(runs[0]) : null;
+  const first = runs.find((run) => run.id === pinned) ?? runs[0];
+  const newest = first ? firstView(first) : null;
   const active = [chosen, newest, views[0]?.view].find((view) =>
     views.some((entry) => entry.view === view),
   );
@@ -685,6 +709,7 @@ async function load() {
   reports.clear();
   if (project === null) {
     runs = [];
+    listRuns();
     say(null);
     layout([]);
     state.textContent = "";
@@ -701,9 +726,16 @@ async function load() {
     // view; the same analysis run again leaves the view chosen.
     const [newest, last] = [answer.runs[0], runs[0]];
     if (newest && last && newest.id !== last.id && shape(newest) !== shape(last)) chosen = null;
+    // A new run is what there is to look at, whatever was brought back.
+    if (newest && last && newest.id !== last.id) pinned = null;
     runs = answer.runs;
-    state.textContent = runs.length === 0 ? "Nothing has run yet. Try `daudio sim run op`." : unbuilt;
-    say(runs.length === 0 ? null : await reportOf(runs[0].id));
+    listRuns();
+    state.textContent =
+      runs.length === 0
+        ? "Nothing has run yet. Choose a source above and press Play through the circuit to hear it, or Run a transient under it to see it."
+        : unbuilt;
+    const said = runs.find((run) => run.id === pinned) ?? runs[0];
+    say(said ? await reportOf(said.id) : null);
     if (mine !== asked) return;
     await draw();
   } catch (error) {
@@ -739,6 +771,7 @@ async function start() {
         plots.scope.setRegion(region);
         plots.spectrogram.setRegion(region);
       },
+      onChange: () => bar?.show(),
     });
     plots.scope.onView = () => sound.scopeMoved();
     // A stretch dragged out on the spectrogram is gone round.
@@ -746,18 +779,50 @@ async function start() {
   }
   // The generator needs none of that: its picture is the backend's.
   let panel = null;
-  generator(root.querySelector("[data-generator]"), () => project)
+  const panels = {
+    generator: root.querySelector("[data-generator]"),
+    sound: root.querySelector("[data-sounds]"),
+    clip: root.querySelector("[data-clips]"),
+  };
+  generator(panels.generator, () => project, () => bar?.show())
     .then((made) => {
       panel = made;
+      panels.generator.dataset.ready = "yes";
       window.daudioAnalysis.generator = made;
+      bar?.show();
     })
     .catch((error) => console.error(error));
-  sounds(root.querySelector("[data-sounds]"), () => project)
+  sounds(panels.sound, () => project, {
+    onChange: () => bar?.show(),
+    preview: (id) => bar?.preview(id),
+    generated: () => (panel && panel.said() !== "" ? { signal: panel.signal() } : null),
+    copied: (file) => bar?.readClips(file),
+  })
     .then((made) => {
       library = made;
+      panels.sound.dataset.ready = "yes";
       window.daudioAnalysis.library = made;
+      bar?.show();
     })
     .catch((error) => console.error(error));
+  source(root.querySelector("[data-source]"), {
+    project: () => project,
+    dsp,
+    panels,
+    sound: () => sound,
+    generator: () => panel,
+    library: () => library,
+  })
+    .then((made) => {
+      bar = made;
+      window.daudioAnalysis.source = made;
+    })
+    .catch((error) => console.error(error));
+  shownRun.addEventListener("change", () => {
+    pinned = shownRun.value === "" ? null : Number(shownRun.value);
+    chosen = null;
+    load();
+  });
   for (const view of Object.keys(NEEDS)) {
     for (const select of section(view).querySelectorAll("select")) {
       select.addEventListener("change", () => draw());
@@ -782,6 +847,7 @@ async function start() {
         project = next;
         panel?.projectChanged();
         library?.projectChanged();
+        bar?.projectChanged();
         sound?.refresh();
         load();
       } else if (event.type === "sounds.changed") {
