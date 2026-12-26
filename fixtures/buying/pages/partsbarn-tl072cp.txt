@@ -1,0 +1,31 @@
+[Partsbarn](https://www.partsbarn.example/) English $ USD
+
+Search by part numbers or keywords
+
+In Stock
+
+# TL072CP Texas Instruments | Partsbarn
+
+|Manufacturer Product Number |TL072CP |
+| --- | --- |
+|Description |IC OP AMP 2CH 8-PDIP |
+|Manufacturer Standard Lead Time |26 Weeks |
+
+In-Stock: 1,676
+
+Can Ship Immediately
+
+Minimum: 1   Multiples: 1
+
+|Quantity |Unit Price |Ext Price |
+| --- | --- | --- |
+|1 |$0\.52000 |$0\.52 |
+|10 |$0\.45200 |$4\.52 |
+|100 |$0\.36300 |$36\.30 |
+
+Part Status
+
+Active
+
+|[EVM\-1](https://www.partsbarn.example/p/8132972) Texas Instruments |For Use With |**14** In Stock |1 : **$27\.50000** Bulk |
+|[BOARD\-2](https://www.partsbarn.example/p/23014958) Texas Instruments |For Use With |**13** In Stock |1 : **$187\.49000** Box |

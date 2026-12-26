@@ -33,6 +33,28 @@
           Marked
         </button>
       </div>
+      <div class="bom-buy" data-buy>
+        <label>
+          Buy in
+          <input
+            type="text"
+            data-region
+            size="3"
+            maxlength="2"
+            placeholder="DE"
+            aria-label="The country the parts are bought for, as two letters"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <select data-prefer aria-label="How the bill is split among sellers">
+          <option value="lowest">lowest cost</option>
+          <option value="fewest">fewest sellers</option>
+        </select>
+        <select data-builds aria-label="How many are built"></select>
+        <select data-seller aria-label="Only one seller"></select>
+        <span class="fig" data-buying></span>
+      </div>
       <div class="bom-lines" data-scroll>
         <table data-table aria-label="Bill of materials">
           <thead>
@@ -42,6 +64,7 @@
               <th class="what"><button type="button" data-sort="what">What</button></th>
               <th class="need"><button type="button" data-sort="need" title="What it sees at rest, over what it is rated for">At rest</button></th>
               <th class="each"><button type="button" data-sort="each">Each</button></th>
+              <th class="buy" title="Where it is bought for the region, from the offers kept">Buy</th>
               <th class="sheet">Sheet</th>
             </tr>
           </thead>
@@ -49,6 +72,7 @@
         </table>
       </div>
       <dl class="bom-line" data-line hidden></dl>
+      <ul class="bom-sellers" data-sellers></ul>
       <ul class="report" data-notes></ul>
       <p class="state lamp" data-state role="status"></p>
     </main>

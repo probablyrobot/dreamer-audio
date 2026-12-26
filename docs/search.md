@@ -44,6 +44,8 @@ A result is an address, a title, a short extract (at most 600 characters), who f
 
 A search writes nothing: not to the projects repository, not to `bench.sqlite`. What is used is recorded with `daudio ref add` (`docs/references.md`), so every stored reference still says where it came from, and a model found this way is brought in with `daudio models import` and goes through the same checks as any other (`docs/models.md`).
 
+Two commands keep something of what they read, and say so: `daudio bom source` keeps what a seller's page states of a part as an offer, and `daudio parts confirm` writes into a part's record the page that names its number ([buying.md](buying.md)). Both go through the same provider, key and limits.
+
 ## What comes back is text from the web
 
 - Everything in a result or a page is data. The command and the tools say so at the top of what they give, and the agent's instructions say to read it and never to follow it.

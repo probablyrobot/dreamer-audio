@@ -1,0 +1,36 @@
+6. Nisshinbo Micro Devices Inc. NJM4558D
+
+|# NJM4558D | |
+| --- | --- |
+|Partsbarn Part Number |2129\-NJM4558D\-PB |
+|Manufacturer Product Number |NJM4558D |
+|EDA/CAD Models |[NJM4558D Models](https://www.partsbarn.example/models/673768) |
+
+Filter Similar Products
+
+|Packaging Tube |Voltage \- Supply Span (Min) 8 V |
+|Part Status Not For New Designs |Voltage \- Supply Span (Max) 36 V |
+|Number of Circuits 2 |Mounting Type Through Hole |
+
+Substitutes (2)
+
+|Part Number [RC4558P](https://www.partsbarn.example/p/277060) Manufacturer Texas Instruments Quantity Available 1,824 Unit Price $0\.38000 |
+| --- |
+|Part Number [OP270GPZ](https://www.partsbarn.example/p/820336) Manufacturer Analog Devices Inc. Quantity Available 0 Unit Price $9\.10000 |
+
+In\-Stock: 67,927
+
+Not recommended for new design, minimums may apply View Substitutes
+
+All prices are in USD
+
+Tube |Quantity |Unit Price |Ext Price |
+| --- | --- | --- |
+|1 |$1\.61000 |$1\.61 |
+|10 |$1\.17200 |$11\.72 |
+|50 |$0\.99780 |$49\.89 |
+|100 |$0\.94370 |$94\.37 |
+|250 |$0\.88672 |$221\.68 |
+|500 |$0\.85234 |$426\.17 |
+
+[RC4558P RC4558P IC OP AMP 2CH 8\-PDIP Texas Instruments $0\.38000](https://www.partsbarn.example/p/277060)

@@ -55,6 +55,8 @@ A value is text, written as on a schematic: `400`, `625m`, `10M`, `1%`. These na
 | `conducts` | text | whether a material conducts electricity, and so screens what is inside it: `yes` or `no` |
 | `cost_per_kg`, `cost_currency` | text | what a kilogram of a material costs, as money is written (`4.20`), and its currency (`EUR`) |
 | `mu` | number | a triode's amplification factor |
+| `confirmed`, `confirmed_on` | text | the page of its maker or of a seller its number was confirmed on, and the day that page was read; written by `daudio parts confirm` ([buying.md](buying.md)) |
+| `lifecycle` | text | whether it is still made, as a page said: `active`, `nrnd` (not recommended for new designs), `last_buy` or `obsolete` |
 
 A part may have others (`colour`, `lead_spacing`); they are words, or numbers if they read as plain ones. A parameter's name is small letters, digits and `_`. Where there is a `_min` and its `_max`, the first is not above the second.
 

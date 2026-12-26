@@ -149,6 +149,21 @@ pub enum PartsCommand {
         #[arg(long)]
         add: bool,
     },
+    /// Confirm a part on a page of its maker or of a seller: the page
+    /// is read through the search provider, and if it names the
+    /// maker's number the record gets the page, the day and, where the
+    /// page says, whether the part is still made. A part is a real one
+    /// to order once it has a maker, the maker's number, a datasheet
+    /// and this. Needs a provider's key and the backend.
+    Confirm {
+        id: String,
+        /// The page that names it.
+        #[arg(value_name = "ADDRESS")]
+        page: String,
+        /// The address of its datasheet, to write into the record too.
+        #[arg(long, value_name = "ADDRESS")]
+        datasheet: Option<String>,
+    },
 }
 
 /// `name=value`, apart.
@@ -460,6 +475,18 @@ pub async fn run(
                 println!("{:#}", json!({ "gained": gained, "added": add }));
             } else {
                 print!("{text}");
+            }
+        }
+        PartsCommand::Confirm {
+            id,
+            page,
+            datasheet,
+        } => {
+            let (part, said) = crate::buying::confirm(&projects, &id, &page, datasheet).await?;
+            if as_json {
+                println!("{:#}", json!({ "part": part, "said": said }));
+            } else {
+                println!("{said}");
             }
         }
         PartsCommand::Remove { id } => {

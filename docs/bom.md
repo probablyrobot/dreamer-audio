@@ -96,6 +96,10 @@ daudio bom remove-extra enclosure
 
 A price is a snapshot: an amount as text with at most four places, a currency of three capital letters, the day it was read and where. The workbench looks no price up. Money is counted in whole ten-thousandths, never in floating point. The totals are by currency, over the fitted lines and the extras, each with the day of its oldest price and the number of lines that have none.
 
+A project also keeps where it is bought for (`"region": "DE"`, and a `"currency"` where it is not the country's): see [buying.md](buying.md).
+
+The list says how many of its lines are still only needs: lines whose part is not yet a real one, with a maker's number confirmed on a page.
+
 Something kept for a component the circuit no longer has is said in the list's notes and stays in the file until it is changed.
 
 ## Written out
@@ -118,6 +122,8 @@ The pane under the agent's (`/bom`) shows the same list as a table: quantity, re
 - Picking a line picks its components out on the canvas, which moves to them if one is out of view; pinning a component on the canvas picks its line here. `Escape` lets go. Both go through `POST /api/circuit/highlight` and the event `circuit.highlight`, which names the pane that picked so that it is not told what it said.
 - The pane runs nothing by itself. It uses the last run at rest the backend holds if the circuit is still the one that run measured, and otherwise says that ratings are not checked; `Measure` runs the analysis `op`.
 - `CSV` saves the file and `Table` copies the table (or saves it, where there is no clipboard).
+
+- The row under the filter and the `Buy` column say where each line is bought for the project's region: [buying.md](buying.md).
 
 The pane formats no number: what a part sees and is rated for come as text with the list.
 

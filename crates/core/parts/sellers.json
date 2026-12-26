@@ -1,0 +1,305 @@
+[
+  {
+    "id": "mouser",
+    "name": "Mouser Electronics",
+    "fronts": [
+      {
+        "host": "www.mouser.de",
+        "countries": [
+          "DE"
+        ],
+        "currency": "EUR"
+      }
+    ],
+    "kinds": [
+      "general"
+    ],
+    "small": "yes",
+    "paste": "{number}|{quantity}",
+    "upload": "xls xlsx csv",
+    "notes": "Only its shop for Germany is here: the one for the States was not read, and no page read lists the countries it sends to. Its bill-of-materials tool takes the maker's number or its own; it was read at eu.mouser.com/bomtool/. Whether its prices hold the tax was not found.",
+    "source": "https://www.mouser.de/en/ , https://www.mouser.de/en/new-customers/ , https://eu.mouser.com/en/help/tools/how-to-create-a-new-bom",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "digikey",
+    "name": "DigiKey",
+    "fronts": [
+      {
+        "host": "www.digikey.de",
+        "countries": [
+          "DE"
+        ],
+        "currency": "EUR"
+      },
+      {
+        "host": "www.digikey.com",
+        "countries": [
+          "*"
+        ],
+        "currency": "USD"
+      }
+    ],
+    "kinds": [
+      "general"
+    ],
+    "notes": "An order to Germany under 75 EUR is charged 25 EUR for sending. It has lists to upload (myLists); their form was not found. Its help pages were read through a summarising tool.",
+    "source": "https://www.digikey.de/de/help-support/delivery-information/delivery-time-and-cost , https://www.digikey.com/en/help-support/delivery-information",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "farnell",
+    "name": "Farnell",
+    "fronts": [
+      {
+        "host": "de.farnell.com",
+        "countries": [
+          "DE"
+        ],
+        "currency": "EUR",
+        "search": "https://de.farnell.com/search?st={number}"
+      }
+    ],
+    "kinds": [
+      "general"
+    ],
+    "small": "yes",
+    "upload": "xls xlsx csv",
+    "order": "https://de.farnell.com/bom-tool",
+    "notes": "An order under 75 EUR is charged 11.99 EUR for sending. Its quick order takes its own order codes, not makers' numbers. Prices are shown with or without the tax by a switch.",
+    "source": "https://de.farnell.com/help-angaben-zur-lieferung , https://de.farnell.com/bom-tool , https://de.farnell.com/quick-order",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "newark",
+    "name": "Newark",
+    "fronts": [
+      {
+        "host": "www.newark.com",
+        "countries": [
+          "US",
+          "CA",
+          "MX"
+        ],
+        "currency": "USD",
+        "search": "https://www.newark.com/search?st={number}"
+      }
+    ],
+    "kinds": [
+      "general"
+    ],
+    "upload": "xls xlsx csv",
+    "order": "https://www.newark.com/bom-tool",
+    "notes": "Its quick order takes its own order codes, not makers' numbers. A minimum order was not found.",
+    "source": "https://www.newark.com/help/delivery-information , https://www.newark.com/bom-tool , https://www.newark.com/quick-order",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "reichelt",
+    "name": "reichelt elektronik",
+    "fronts": [
+      {
+        "host": "www.reichelt.de",
+        "countries": [
+          "DE"
+        ],
+        "currency": "EUR",
+        "search": "https://www.reichelt.de/de/de/shop/suche?search={number}",
+        "vat": "incl"
+      }
+    ],
+    "kinds": [
+      "general"
+    ],
+    "notes": "Only its shop for Germany was read; it has shops for other countries. Prices hold the tax for a private customer. A minimum order was not found.",
+    "source": "https://www.reichelt.de/de/de/shop/service/-12_28 , https://www.reichelt.de/de/de/shop/service/-12_41",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "buerklin",
+    "name": "Bürklin Elektronik",
+    "fronts": [
+      {
+        "host": "www.buerklin.com",
+        "countries": [
+          "*"
+        ],
+        "currency": "EUR"
+      }
+    ],
+    "kinds": [
+      "general"
+    ],
+    "small": "yes",
+    "order": "https://www.buerklin.com/en/quick-order/",
+    "notes": "Outside the EU an order is 100 EUR at least; a guest can order only within Germany. Its order by file is a CSV of its own order numbers and amounts with a semicolon between. Prices are shown with or without the tax by a switch.",
+    "source": "https://www.buerklin.com/en/support/shipping/ , https://www.buerklin.com/en/support/faq/ , https://www.buerklin.com/en/quick-order/",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "musikding",
+    "name": "Musikding",
+    "fronts": [
+      {
+        "host": "www.musikding.de",
+        "countries": [
+          "DE",
+          "BE",
+          "GR",
+          "LT",
+          "PL",
+          "ES",
+          "DK",
+          "GB",
+          "LU",
+          "PT",
+          "CZ",
+          "EE",
+          "IE",
+          "MT",
+          "SE",
+          "HU",
+          "FI",
+          "IT",
+          "NL",
+          "SK",
+          "CY",
+          "FR",
+          "LV",
+          "AT",
+          "SI"
+        ],
+        "currency": "EUR",
+        "search": "https://www.musikding.de/?qs={number}",
+        "vat": "incl"
+      }
+    ],
+    "kinds": [
+      "pedal"
+    ],
+    "notes": "Sending within Germany is 4.90 EUR an order. A minimum order was not found.",
+    "source": "https://www.musikding.de/Versandkosten , https://www.musikding.de/AGB",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "banzai",
+    "name": "Banzai Music",
+    "fronts": [
+      {
+        "host": "www.banzaimusic.com",
+        "countries": [
+          "*"
+        ],
+        "currency": "EUR",
+        "vat": "incl"
+      }
+    ],
+    "kinds": [
+      "pedal"
+    ],
+    "small": "yes",
+    "notes": "It sends to Germany, the EU, the rest of Europe and abroad at rising cost; no list of countries was found. Its quick order adds one of its own numbers at a time.",
+    "source": "https://www.banzaimusic.com/shippingcost.html , https://www.banzaimusic.com/agb.html , https://www.banzaimusic.com/quickorder.html",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "tube-amp-doctor",
+    "name": "Tube Amp Doctor",
+    "fronts": [
+      {
+        "host": "www.tubeampdoctor.com",
+        "countries": [
+          "*"
+        ],
+        "currency": "EUR",
+        "search": "https://www.tubeampdoctor.com/en/search?sSearch={number}",
+        "vat": "incl"
+      }
+    ],
+    "kinds": [
+      "tube"
+    ],
+    "notes": "A minimum order was not found.",
+    "source": "https://www.tubeampdoctor.com/en/versandkostentabelle , https://www.tubeampdoctor.com/en/",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "tayda",
+    "name": "Tayda Electronics",
+    "fronts": [
+      {
+        "host": "www.taydaelectronics.com",
+        "countries": [
+          "*"
+        ],
+        "currency": "USD",
+        "search": "https://www.taydaelectronics.com/catalogsearch/result/?q={number}"
+      }
+    ],
+    "kinds": [
+      "pedal"
+    ],
+    "small": "no",
+    "order": "https://www.taydaelectronics.com/quick-order/",
+    "notes": "An order is 5 USD at least; there is no minimum on a part. It sends from Singapore, Thailand and the States. Its quick order takes a file with its own SKU and a QTY column.",
+    "source": "https://www.taydaelectronics.com/faq-page/ , https://www.taydaelectronics.com/quick-order/",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "love-my-switches",
+    "name": "Love My Switches",
+    "fronts": [
+      {
+        "host": "lovemyswitches.com",
+        "countries": [
+          "*"
+        ],
+        "currency": "USD"
+      }
+    ],
+    "kinds": [
+      "pedal"
+    ],
+    "notes": "Outside the States the buyer pays customs, duties and tax. A minimum order was not found.",
+    "source": "https://lovemyswitches.com/shipping-returns/ , https://lovemyswitches.com/faq/",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "amplified-parts",
+    "name": "Amplified Parts",
+    "fronts": [
+      {
+        "host": "www.amplifiedparts.com",
+        "countries": [
+          "*"
+        ],
+        "currency": "USD"
+      }
+    ],
+    "kinds": [
+      "tube"
+    ],
+    "notes": "tubesandmore.com (Antique Electronic Supply) sent on to this shop when it was read. A minimum order was not found.",
+    "source": "https://www.amplifiedparts.com/customer-service/store-policies , https://www.amplifiedparts.com/customer-service/shipping-and-delivery",
+    "read": "2026-12-26"
+  },
+  {
+    "id": "tube-depot",
+    "name": "Tube Depot",
+    "fronts": [
+      {
+        "host": "www.tubedepot.com",
+        "countries": [
+          "*"
+        ],
+        "currency": "USD"
+      }
+    ],
+    "kinds": [
+      "tube"
+    ],
+    "notes": "Free sending is for the 48 contiguous states only; abroad the buyer pays duty and tax. A minimum order was not found.",
+    "source": "https://www.tubedepot.com/pages/shipping-faq , https://www.tubedepot.com/",
+    "read": "2026-12-26"
+  }
+]

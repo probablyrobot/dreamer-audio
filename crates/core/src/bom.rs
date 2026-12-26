@@ -173,6 +173,9 @@ pub struct Kept {
     /// By a line's key.
     pub prices: BTreeMap<String, Price>,
     pub extras: Vec<Extra>,
+    /// Where the parts are bought for, when the project says: else it
+    /// is where the repository says.
+    pub place: crate::buying::Place,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -185,6 +188,10 @@ struct OnDisk {
     prices: BTreeMap<String, Price>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     extras: Vec<Extra>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    region: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    currency: String,
 }
 
 fn name_of_extra(id: &str) -> Option<String> {
@@ -257,10 +264,18 @@ impl Kept {
             }
             seen.push(&extra.id);
         }
+        let place = crate::buying::Place {
+            region: read.region,
+            currency: read.currency,
+        };
+        if let Some(problem) = place.problems().first() {
+            return Err(problem.clone());
+        }
         Ok(Self {
             devices: read.devices,
             prices: read.prices,
             extras: read.extras,
+            place,
         })
     }
 
@@ -279,6 +294,8 @@ impl Kept {
                 .collect(),
             prices: self.prices.clone(),
             extras,
+            region: self.place.region.clone(),
+            currency: self.place.currency.clone(),
         })
         .expect("what is kept is JSON");
         text.push('\n');
@@ -289,6 +306,7 @@ impl Kept {
         self.devices.values().all(|of| *of == OfDevice::default())
             && self.prices.is_empty()
             && self.extras.is_empty()
+            && self.place.is_empty()
     }
 }
 
@@ -311,6 +329,14 @@ pub enum BomOp {
     Extra(Extra),
     /// An extra line taken out.
     RemoveExtra { id: String },
+    /// Where this project's parts are bought for: a country, and a
+    /// currency if it is not the country's. An empty region is the
+    /// repository's again.
+    Region {
+        region: String,
+        #[serde(default)]
+        currency: String,
+    },
 }
 
 /// The device of a reference that is in the circuit and is a part.
@@ -432,6 +458,29 @@ impl Kept {
                 };
                 kept.extras.remove(at);
                 format!("took out the extra line {id}")
+            }
+            BomOp::Region { region, currency } => {
+                let place = crate::buying::Place {
+                    region: region.clone(),
+                    currency: currency.clone(),
+                };
+                if let Some(problem) = place.problems().first() {
+                    return Err(problem.clone());
+                }
+                if region.is_empty() && !currency.is_empty() {
+                    return Err("a currency goes with a region: DE, US".to_owned());
+                }
+                kept.place = place;
+                match (region.is_empty(), kept.place.pays_in()) {
+                    (true, _) => "this project is bought for where the repository says".to_owned(),
+                    (false, Some(currency)) => {
+                        format!("this project is bought for {region}, in {currency}")
+                    }
+                    (false, None) => format!(
+                        "this project is bought for {region}; what it pays in is not in the \
+                         short table, so say it with a currency"
+                    ),
+                }
             }
         };
         kept.devices.retain(|_, of| *of != OfDevice::default());
@@ -619,6 +668,11 @@ pub struct Bom {
     pub count: u32,
     /// How many fitted lines have no price, so that the totals are short.
     pub unpriced: u32,
+    /// How many fitted lines are still only needs: no part chosen, or
+    /// one that is not a real, orderable part (a maker, the maker's
+    /// number, a datasheet, and the page its number was confirmed on).
+    #[serde(default)]
+    pub needs: u32,
     /// Whether a run at rest said what the parts must withstand.
     pub measured: bool,
     pub notes: Vec<String>,
@@ -1243,7 +1297,18 @@ pub fn derive(
             "no run at rest says what the parts must withstand: ratings are not checked".to_owned(),
         );
     }
+    let needs = lines
+        .iter()
+        .filter(|line| line.fit)
+        .filter(|line| {
+            catalogue
+                .iter()
+                .find(|part| !line.part.is_empty() && part.id.eq_ignore_ascii_case(&line.part))
+                .is_none_or(|part| !crate::buying::unresolved(part).is_empty())
+        })
+        .count();
     Bom {
+        needs: u32::try_from(needs).unwrap_or(u32::MAX),
         count: lines
             .iter()
             .filter(|line| line.fit)
@@ -1361,6 +1426,19 @@ impl Bom {
             write!(text, "; {unchosen} with no part chosen").ok();
         }
         text.push('\n');
+        if self.needs > 0 {
+            writeln!(
+                text,
+                "{} still only {}: no real part with a maker's number confirmed on a page",
+                if self.needs == 1 {
+                    "1 line is".to_owned()
+                } else {
+                    format!("{} lines are", self.needs)
+                },
+                if self.needs == 1 { "a need" } else { "needs" }
+            )
+            .ok();
+        }
         for total in &self.totals {
             writeln!(
                 text,
@@ -1754,6 +1832,7 @@ mod tests {
              (6 times)\n\
              1 x SW1: any SPST switch\n\
              7 lines, 8 to buy; 6 with no part chosen\n\
+             7 lines are still only needs: no real part with a maker's number confirmed on a page\n\
              7 lines have no price\n"
         );
         assert!(bom.measured && bom.totals.is_empty() && bom.unpriced == 7);
@@ -2117,7 +2196,7 @@ mod tests {
         );
         assert!(
             text.contains(
-                "10 lines, 9 to buy; 5 with no part chosen\ntotal: 8.72 EUR, at prices since \
+                "10 lines, 9 to buy; 5 with no part chosen\n6 lines are still only needs: no real part with a maker's number confirmed on a page\ntotal: 8.72 EUR, at prices since \
                  2027-01-02\ntotal: 1.50 USD, at prices since 2026-12-01\n3 lines have no \
                  price: the total is short of them\n"
             ),
@@ -2307,6 +2386,7 @@ mod tests {
                 note: String::new(),
                 price: Some(price("7.9")),
             }],
+            ..Kept::default()
         };
         let bom = derive(&circuit, &catalogue, &kept, Some(&booster_at_rest()));
         let csv = bom.csv();
