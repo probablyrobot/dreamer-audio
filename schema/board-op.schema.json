@@ -195,6 +195,90 @@
         "area": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
         "why": { "type": "string" }
       }
+    },
+    {
+      "description": "Copper between pads of one net. With `from` and `to` (pads as R1.1, port in, pad gnd) a way is looked for on the front and the back that keeps the rules' clearance. With `points`, a track along them on a `layer` for a `net`, as it is said. The width is the net's unless said.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "route" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "net": { "type": "string" },
+        "layer": { "type": "string" },
+        "points": { "type": "array", "items": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 }, "minItems": 2 },
+        "width": { "type": "integer", "minimum": 50, "maximum": 20000 }
+      }
+    },
+    {
+      "description": "Take the tracks and vias of a net away; with no net, of every net. Pours stay.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "unroute" }, "net": { "type": "string" } }
+    },
+    {
+      "description": "A plated hole that joins every layer, on a net. Its hole and copper are the rule set's usual unless said.",
+      "type": "object",
+      "required": ["op", "net", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "via" },
+        "net": { "type": "string" },
+        "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+        "drill": { "type": "integer", "minimum": 1 },
+        "size": { "type": "integer", "minimum": 1 }
+      }
+    },
+    {
+      "description": "Pour a layer with a net's copper, a ground plane for one: inside the corners said, or over the whole board. It replaces the net's pour on that layer.",
+      "type": "object",
+      "required": ["op", "net", "layer"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "zone" },
+        "net": { "type": "string" },
+        "layer": { "type": "string" },
+        "outline": { "type": "array", "items": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 }, "minItems": 3 }
+      }
+    },
+    {
+      "description": "Take a net's pour away, on one layer or on all.",
+      "type": "object",
+      "required": ["op", "net"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "unzone" }, "net": { "type": "string" }, "layer": { "type": "string" } }
+    },
+    {
+      "description": "The width the tracks of a net, or of every net of a class (signal, supply, ground), are to have from now on; with no width, the usual again. Tracks already laid stay as they are, and the check says which are thinner.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "width" },
+        "net": { "type": "string" },
+        "class": { "enum": ["signal", "supply", "ground"] },
+        "width": { "type": "integer", "minimum": 50, "maximum": 20000 }
+      }
+    },
+    {
+      "description": "The rule set the board is held to (default, jlcpcb, oshpark, pcbway), and the optional rules asked for besides: star_ground, separation.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "rules" },
+        "set": { "type": "string" },
+        "also": { "type": "array", "items": { "enum": ["star_ground", "separation"] } }
+      }
+    },
+    {
+      "description": "Route every connection that is not made, on the front and the back, keeping the rules' clearance. What is on the board stays; what has no way is left unrouted and said.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "route_all" } }
     }
   ]
 }

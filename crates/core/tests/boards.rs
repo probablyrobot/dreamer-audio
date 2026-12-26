@@ -608,6 +608,9 @@ fn an_operation_says_what_it_changed_or_why_it_cannot() {
         { "op": "align", "things": ["R1"], "along": "row" }, { "op": "lock", "things": ["R1"] },
         { "op": "unplace", "things": ["R1"] }, { "op": "place_all" },
         { "op": "enclosure", "name": "125B" }, { "op": "keepout", "name": "a" },
+        { "op": "route" }, { "op": "unroute" }, { "op": "via", "net": "a", "at": [0, 0] },
+        { "op": "zone", "net": "a", "layer": "back" }, { "op": "unzone", "net": "a" },
+        { "op": "width" }, { "op": "rules" }, { "op": "route_all" },
     ]))
     .iter()
     .map(BoardOp::name)
@@ -679,6 +682,11 @@ fn the_schema_lists_what_the_code_knows() {
     board.footprints[0].holes.push([0, 0, 1000]);
     board.footprints[0].panel = Some([0, 0, 7200]);
     board.enclosure = Some("125B".to_owned());
+    board.rules = serde_json::from_value(json!({
+        "set": "jlcpcb", "also": ["separation"],
+        "widths": [{ "net": "in", "width": 400 }, { "class": "supply", "width": 800 }]
+    }))
+    .unwrap();
     board.keepouts.push(
         serde_json::from_value(json!({
             "name": "heatsink", "area": [0, 0, 1000, 1000], "why": "the heatsink"
@@ -727,6 +735,28 @@ fn the_schema_lists_what_the_code_knows() {
             .map(|known| known.name)
             .collect::<Vec<_>>()
     );
+    let rules = &schema["properties"]["rules"]["properties"];
+    assert_eq!(keys(&written["rules"]), keys(rules));
+    assert_eq!(
+        listed(&rules["set"]["enum"]),
+        daudio_core::board::rule_sets()
+            .iter()
+            .map(|set| set.name)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        listed(&rules["also"]["items"]["enum"]),
+        daudio_core::board::OPTIONAL_RULES
+    );
+    let mut width_keys: Vec<String> = written["rules"]["widths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(&keys)
+        .collect();
+    width_keys.sort();
+    width_keys.dedup();
+    assert_eq!(width_keys, keys(&defs["width"]["properties"]));
     for (section, def) in [
         ("keepouts", "keepout"),
         ("footprints", "footprint"),
@@ -799,6 +829,23 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "enclosure" },
         { "op": "keepout", "name": "heatsink", "area": [0, 0, 20000, 10000], "why": "the heatsink" },
         { "op": "keepout", "name": "heatsink" },
+        { "op": "route", "from": "R1.1", "to": "port in" },
+        { "op": "route", "from": "R1.1", "to": "port in", "width": 500 },
+        { "op": "route", "net": "in", "layer": "front", "points": [[0, 0], [1000, 0]], "width": 300 },
+        { "op": "unroute", "net": "in" },
+        { "op": "unroute" },
+        { "op": "via", "net": "in", "at": [1000, 1000] },
+        { "op": "via", "net": "in", "at": [1000, 1000], "drill": 400, "size": 800 },
+        { "op": "zone", "net": "gnd", "layer": "back" },
+        { "op": "zone", "net": "gnd", "layer": "back", "outline": [[0, 0], [1000, 0], [1000, 1000]] },
+        { "op": "unzone", "net": "gnd" },
+        { "op": "unzone", "net": "gnd", "layer": "back" },
+        { "op": "width", "net": "in", "width": 400 },
+        { "op": "width", "class": "supply", "width": 800 },
+        { "op": "width", "class": "supply" },
+        { "op": "rules", "set": "jlcpcb" },
+        { "op": "rules", "also": ["star_ground", "separation"] },
+        { "op": "route_all" },
     ]);
     let mut seen = Vec::new();
     for example in examples.as_array().unwrap() {
@@ -1591,4 +1638,426 @@ fn things_are_placed_turned_moved_and_locked_one_at_a_time() {
         let said = refused(&freed, value.clone());
         assert!(said.ends_with(wanted), "{value}: {said}");
     }
+}
+
+#[test]
+fn route_all_routes_the_booster_and_the_overdrive_and_they_pass_the_check() {
+    use daudio_core::board::scene::{Seen, Sheet, picture};
+    let catalogue = catalogue();
+
+    // The overdrive, as placed in its 125B.
+    let (overdrive, board, _) = overdrive_in_a_125b();
+    let (routed, changes) = board
+        .changed_by(&ops(json!([{ "op": "route_all" }])), &overdrive, &catalogue)
+        .unwrap();
+    assert_eq!(
+        changes,
+        ["62 of 62 connections are routed, in 67 tracks and 5 vias"]
+    );
+    assert_eq!(routed.problems(), Vec::new());
+    assert_eq!(routed.airwires(&overdrive, &catalogue), Vec::new());
+    assert_eq!(routed.left(&overdrive, &catalogue), Vec::new());
+    assert_eq!(routed.faults(&overdrive, &catalogue, None), Vec::new());
+    // Every track is on the front or the back, as wide as its net is to
+    // be, and nothing that was there has moved.
+    assert_eq!(routed.parts, board.parts);
+    for track in &routed.tracks {
+        assert!(["front", "back"].contains(&track.layer.as_str()));
+        assert_eq!(
+            track.width,
+            routed.width_of(&overdrive, &track.net),
+            "{}",
+            track.net
+        );
+    }
+    assert!(routed.tracks.iter().any(|track| track.width == 600));
+    assert!(routed.tracks.iter().any(|track| track.width == 300));
+    // Again there is nothing to do.
+    let (again, changes) = routed
+        .changed_by(&ops(json!([{ "op": "route_all" }])), &overdrive, &catalogue)
+        .unwrap();
+    assert_eq!((again, changes), (routed.clone(), Vec::new()));
+    // It passes a maker's rules too.
+    for set in ["jlcpcb", "oshpark", "pcbway"] {
+        let (held, _) = routed
+            .changed_by(
+                &ops(json!([{ "op": "rules", "set": set }])),
+                &overdrive,
+                &catalogue,
+            )
+            .unwrap();
+        assert_eq!(
+            held.faults(&overdrive, &catalogue, None),
+            Vec::new(),
+            "{set}"
+        );
+    }
+    let file = fixtures().join("boards/placed/overdrive-125B-routed.json");
+    let sheet = Sheet {
+        seen: Seen::default(),
+        palette: daudio_core::scene::PAPER,
+        title: None,
+    };
+    let made = picture(&routed, &overdrive, &catalogue, &sheet);
+    if std::env::var_os("DAUDIO_UPDATE_BOARDS").is_some() {
+        fs::write(&file, routed.to_json()).unwrap();
+        fs::write(file.with_extension("svg"), &made.svg).unwrap();
+    }
+    assert_eq!(
+        routed.to_json(),
+        fs::read_to_string(&file).unwrap_or_default(),
+        "the routed board is not the one kept; store it again with DAUDIO_UPDATE_BOARDS=1 and \
+         look at its picture"
+    );
+    assert_eq!(
+        made.svg,
+        fs::read_to_string(file.with_extension("svg")).unwrap()
+    );
+
+    // The booster, in a 1590B.
+    let booster = circuit("booster.json");
+    let (board, _) = Board::started(&booster, &catalogue).unwrap();
+    let (routed, changes) = board
+        .changed_by(
+            &ops(json!([
+                { "op": "enclosure", "name": "1590B" },
+                { "op": "place_all" },
+                { "op": "route_all" },
+            ])),
+            &booster,
+            &catalogue,
+        )
+        .unwrap();
+    assert!(
+        changes
+            .last()
+            .unwrap()
+            .starts_with("14 of 14 connections are routed"),
+        "{changes:?}"
+    );
+    assert_eq!(routed.left(&booster, &catalogue), Vec::new());
+    assert_eq!(routed.faults(&booster, &catalogue, None), Vec::new());
+}
+
+#[test]
+fn what_breaks_a_rule_is_said_with_its_place() {
+    use daudio_core::board::faults_text;
+    use daudio_core::results::{OperatingPoint, Reading};
+    let catalogue = catalogue();
+    let circuit = circuit("booster.json");
+    let (board, _) = Board::started(&circuit, &catalogue).unwrap();
+    let change = |board: &Board, value: Value| board.changed_by(&ops(value), &circuit, &catalogue);
+    let (routed, _) = change(
+        &board,
+        json!([
+            { "op": "enclosure", "name": "1590B" },
+            { "op": "place_all" },
+            { "op": "route_all" },
+        ]),
+    )
+    .unwrap();
+    let rules = |board: &Board| -> Vec<String> {
+        board
+            .faults(&circuit, &catalogue, None)
+            .into_iter()
+            .map(|fault| format!("{}: {}", fault.rule, fault.text))
+            .collect()
+    };
+    assert_eq!(rules(&routed), Vec::<String>::new());
+    assert_eq!(
+        faults_text(&routed.faults(&circuit, &catalogue, None)),
+        "the board passes its rules\n"
+    );
+    let pad = |name: &str| {
+        routed
+            .pads(&circuit, &catalogue)
+            .into_iter()
+            .find(|pad| pad.name() == name)
+            .unwrap()
+    };
+
+    // A track of the supply laid across to a pad of the ground: a short,
+    // where it is.
+    let (from, to) = (pad("port 9V").at, pad("pad gnd").at);
+    let (shorted, changes) = change(
+        &routed,
+        json!([{ "op": "route", "net": "vcc", "layer": "front", "points": [from, to] }]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        ["a track of vcc on the front, 0.6 mm wide, through 2 points"]
+    );
+    let found = shorted.faults(&circuit, &catalogue, None);
+    let short = found
+        .iter()
+        .find(|fault| fault.rule == "short" && fault.text.contains("pad gnd"))
+        .unwrap_or_else(|| panic!("{found:?}"));
+    assert_eq!(short.at, Some(to));
+    assert_eq!(
+        short.text,
+        format!(
+            "a track of vcc touches pad gnd (net gnd), at {}, {} mm",
+            f64::from(to[0]) / 1000.0,
+            f64::from(to[1]) / 1000.0
+        )
+    );
+
+    // A supply's track that is too thin: thinner than the rules allow,
+    // thinner than its net is to have, thinner than its current asks.
+    let (unrouted, _) = change(&routed, json!([{ "op": "unroute", "net": "vcc" }])).unwrap();
+    assert!(!unrouted.airwires(&circuit, &catalogue).is_empty());
+    assert!(
+        rules(&unrouted)[0].starts_with("unrouted: net vcc has "),
+        "{:?}",
+        rules(&unrouted)
+    );
+    let (thin, _) = change(
+        &unrouted,
+        json!([
+            { "op": "route", "from": "port 9V", "to": "R2.1", "width": 200 },
+        ]),
+    )
+    .unwrap();
+    let track = thin.tracks.iter().find(|track| track.net == "vcc").unwrap();
+    let start = track.points[0];
+    let at = format!(
+        "{}, {} mm",
+        f64::from(start[0]) / 1000.0,
+        f64::from(start[1]) / 1000.0
+    );
+    let widths = |board: &Board, point: Option<&OperatingPoint>| -> Vec<String> {
+        board
+            .faults(&circuit, &catalogue, point)
+            .into_iter()
+            .filter(|fault| fault.rule == "width" && fault.about == "vcc")
+            .map(|fault| fault.text)
+            .collect()
+    };
+    // Every piece of the way is said, the first where it starts.
+    let held = |lines: &[String], text: &str| {
+        assert!(!lines.is_empty(), "{text}");
+        assert_eq!(lines[0], format!("{text}, at {at}"));
+        assert!(lines.iter().all(|line| line.starts_with(text)), "{lines:?}");
+    };
+    held(
+        &widths(&thin, None),
+        "a track of vcc is 0.2 mm wide, and the thinnest the rules allow is 0.25 mm",
+    );
+    // A maker that makes thinner allows it; a width said for the class
+    // does not.
+    let (finer, _) = change(&thin, json!([{ "op": "rules", "set": "oshpark" }])).unwrap();
+    assert_eq!(widths(&finer, None), Vec::<String>::new());
+    let (said, changes) = change(
+        &finer,
+        json!([{ "op": "width", "class": "supply", "width": 500 }]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        [
+            "the tracks of every supply net are to be 0.5 mm wide; the ones there are stay as they \
+          are"
+        ]
+    );
+    held(
+        &widths(&said, None),
+        "a track of vcc is 0.2 mm wide, and its net is to have 0.5 mm",
+    );
+    // And the current the run found: 1.5 A through R2 asks more copper
+    // than 0.2 mm, by the formula.
+    let mut point = OperatingPoint::default();
+    point.components.insert(
+        "R2".to_owned(),
+        Reading {
+            current: Some(1.5),
+            power: None,
+        },
+    );
+    assert_eq!(daudio_core::board::width_for_current(1.5), 526);
+    held(
+        &widths(&finer, Some(&point)),
+        "a track of vcc is 0.2 mm wide and carries 1.50 A at rest, which asks 0.526 mm",
+    );
+
+    // Copper too near other copper, and too near the edge.
+    let gnd = pad("pad gnd").at;
+    // A tenth of a millimetre between the via's copper and the pad's.
+    let off = pad("pad gnd").size[1] / 2 + 400 + 100;
+    let (near, _) = change(
+        &routed,
+        json!([
+            { "op": "via", "net": "vcc", "at": [gnd[0], gnd[1] - off] },
+            { "op": "via", "net": "vcc", "at": [300, 20000], "drill": 300, "size": 500 },
+        ]),
+    )
+    .unwrap();
+    let found = rules(&near);
+    assert!(
+        found.iter().any(|line| line.starts_with(
+            "clearance: pad gnd (net gnd) is 0.1 mm from a via of vcc, and the rules ask 0.25 mm"
+        )),
+        "{found:?}"
+    );
+    assert!(found.contains(&"edge: a via of vcc is 0.05 mm from the board's edge, and the rules ask 0.5 mm, at 0.3, 20 mm".to_owned()), "{found:?}");
+    assert!(found.contains(&"hole: a via of vcc has a hole of 0.3 mm, and the smallest the rules allow is 0.4 mm, at 0.3, 20 mm".to_owned()), "{found:?}");
+    assert!(found.contains(&"ring: a via of vcc has 0.1 mm of copper about its hole, and the rules ask 0.2 mm, at 0.3, 20 mm".to_owned()), "{found:?}");
+
+    // High voltage: two nets 300 V apart at rest ask more room than the
+    // clearance.
+    let (b, c) = (pad("Q1.b").at, pad("Q1.c").at);
+    assert!((b[0] - c[0]).abs() + (b[1] - c[1]).abs() > 0);
+    let mut hot = OperatingPoint::default();
+    hot.nets.insert("vcc".to_owned(), 300.0);
+    hot.nets.insert("in".to_owned(), 0.0);
+    let close = change(
+        &unrouted,
+        json!([
+            { "op": "route", "net": "vcc", "layer": "front", "points": [[20000, 30000], [30000, 30000]] },
+            { "op": "route", "net": "in", "layer": "front", "points": [[20000, 31000], [30000, 31000]], "width": 300 },
+        ]),
+    );
+    let (close, _) = close.unwrap();
+    let found: Vec<String> = close
+        .faults(&circuit, &catalogue, Some(&hot))
+        .into_iter()
+        .filter(|fault| fault.rule == "creepage")
+        .map(|fault| fault.text)
+        .collect();
+    assert!(
+        found.contains(
+            &"a track of vcc is 0.55 mm from a track of in with 300 V between them at rest, \
+              which asks 1.25 mm, at 20, 31 mm"
+                .to_owned()
+        ),
+        "{found:?}"
+    );
+    // Without the run nothing is known of the voltage, and nothing said.
+    assert!(
+        !rules(&close)
+            .iter()
+            .any(|line| line.starts_with("creepage"))
+    );
+    // A supply beside a signal, when that is asked for.
+    let (apart, changes) =
+        change(&close, json!([{ "op": "rules", "also": ["separation"] }])).unwrap();
+    assert_eq!(changes, ["also asked for: separation"]);
+    assert!(
+        rules(&apart)
+            .iter()
+            .any(|line| line.starts_with("separation: ")
+                && line.contains("a supply and a signal are to keep 1 mm apart")),
+        "{:?}",
+        rules(&apart)
+    );
+
+    // Star grounding: on the routed board the stages' grounds meet
+    // before the star, and that is said; a pour is not a star.
+    let (star, _) = change(&routed, json!([{ "op": "rules", "also": ["star_ground"] }])).unwrap();
+    let found = rules(&star);
+    assert!(
+        found.iter().all(|line| line.starts_with("star_ground: ")),
+        "{found:?}"
+    );
+    let (poured, changes) = change(
+        &star,
+        json!([{ "op": "unroute", "net": "gnd" }, { "op": "zone", "net": "gnd", "layer": "back" }]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes.last().unwrap(),
+        "the back is poured with gnd, inside 4 corners"
+    );
+    assert!(
+        !poured
+            .airwires(&circuit, &catalogue)
+            .iter()
+            .any(|wire| wire.net == "gnd")
+    );
+    assert_eq!(rules(&poured).len(), 1, "{:?}", rules(&poured));
+    assert!(
+        rules(&poured)[0]
+            .starts_with("star_ground: gnd is poured on the back: a pour is not a star")
+    );
+    let (bare, changes) = change(&poured, json!([{ "op": "unzone", "net": "gnd" }])).unwrap();
+    assert_eq!(changes, ["1 pour of gnd is gone"]);
+    assert!(bare.zones.is_empty());
+
+    // What cannot be carried out.
+    let refused = |value: Value| change(&routed, value).unwrap_err().to_string();
+    for (value, wanted) in [
+        (
+            json!([{ "op": "route", "from": "R1.1", "to": "R1.1x" }]),
+            "there is no placed pad `R1.1x`",
+        ),
+        (
+            json!([{ "op": "route", "from": "port in", "to": "port out" }]),
+            "a track joins pads of one net",
+        ),
+        (
+            json!([{ "op": "route", "from": "port 9V", "to": "R2.1" }]),
+            "are joined already",
+        ),
+        (
+            json!([{ "op": "route", "net": "vcc", "points": [[0, 0], [1000, 0]] }]),
+            "says its net and its layer",
+        ),
+        (
+            json!([{ "op": "route", "net": "nine", "layer": "front", "points": [[0, 0], [1000, 0]] }]),
+            "the circuit has no net `nine`",
+        ),
+        (
+            json!([{ "op": "route", "net": "vcc", "layer": "inner1", "points": [[0, 0], [1000, 0]] }]),
+            "`inner1` is not a layer of this board",
+        ),
+        (
+            json!([{ "op": "route" }]),
+            "a route is from one pad to another",
+        ),
+        (
+            json!([{ "op": "unroute", "net": "nine" }]),
+            "there are no tracks or vias of `nine`",
+        ),
+        (
+            json!([{ "op": "via", "net": "nine", "at": [0, 0] }]),
+            "the circuit has no net `nine`",
+        ),
+        (
+            json!([{ "op": "zone", "net": "gnd", "layer": "middle" }]),
+            "is not a layer of this board",
+        ),
+        (
+            json!([{ "op": "unzone", "net": "gnd" }]),
+            "there is no pour of `gnd`",
+        ),
+        (
+            json!([{ "op": "width", "class": "loud", "width": 500 }]),
+            "a class is signal, supply or ground",
+        ),
+        (
+            json!([{ "op": "width", "net": "vcc", "width": 10 }]),
+            "a track is from 0.05 to 20 mm wide",
+        ),
+        (
+            json!([{ "op": "width", "width": 500 }]),
+            "for a net or for a class",
+        ),
+        (
+            json!([{ "op": "rules", "set": "anyone" }]),
+            "there is no rule set `anyone`",
+        ),
+        (
+            json!([{ "op": "rules", "also": ["tidy"] }]),
+            "`tidy` is not a rule that can be asked for",
+        ),
+        (json!([{ "op": "rules" }]), "say the rule `set`"),
+    ] {
+        let said = refused(value.clone());
+        assert!(said.contains(wanted), "{value}: {said}");
+    }
+    let (bare, _) = Board::started(&circuit, &catalogue).unwrap();
+    let said = change(&bare, json!([{ "op": "route_all" }]))
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("the board has no edge yet"), "{said}");
 }

@@ -25,6 +25,7 @@ Lengths are whole micrometres: 2.54 mm is `2540`. X grows to the right and Y dow
   "outline": [[0, 0], [60000, 0], [60000, 40000], [0, 40000]],
   "enclosure": "125B",
   "keepouts": [{"name": "heatsink", "area": [20000, 2000, 38000, 9000], "why": "the heatsink"}],
+  "rules": {"set": "jlcpcb", "also": ["separation"], "widths": [{"class": "supply", "width": 800}]},
   "footprints": [],
   "parts": [
     {"ref": "C1", "footprint": "BOX-5", "at": [12000, 9000]},
@@ -115,10 +116,18 @@ A change is a `BoardOp` (`crates/core/src/board/op.rs`, `schema/board-op.schema.
 | `place_all` | `daudio board place-all` | Places everything that is not locked. |
 | `enclosure` | `daudio board enclosure 125B`, `enclosure none` | The box the board is for, which gives it its outline. |
 | `keepout` | `daudio board keepout heatsink 20,2 38,9 --why "the heatsink"` | An area kept free; with no corners, takes it away. |
+| `route` | `daudio board route R1.1 Q1.b`, `route --net in --layer front 2,3 10,3 10,8` | Copper between two pads by a way that is looked for, or a track along the points said. |
+| `unroute` | `daudio board unroute in`, `unroute --all` | Takes a net's tracks and vias away. Pours stay. |
+| `via` | `daudio board via gnd 12,9` | A plated hole that joins every layer. |
+| `zone` | `daudio board zone gnd back`, `zone gnd back 0,0 30,0 30,20` | Pours a layer with a net's copper, over the board or inside corners. |
+| `unzone` | `daudio board unzone gnd [back]` | Takes a pour away. |
+| `width` | `daudio board width 9V 0.8`, `width class:supply 0.8` | The width a net's tracks, or a class's, are to have from now on. |
+| `rules` | `daudio board rules jlcpcb --also separation` | The rule set, and the optional rules asked for. |
+| `route_all` | `daudio board route-all` | Routes everything that is not connected. |
 
 An operation refuses only what cannot be carried out (a footprint there is none of, a net the circuit has not). What is merely unfinished, such as a footprint whose pads do not fit the part's pins, is taken and said in what is left.
 
-`daudio board new` starts a board: `fill`, a pad for each ground net, and a rectangle for the edge if `--size` is given. Routing and the rule check are their own steps and come after.
+`daudio board new` starts a board: `fill`, a pad for each ground net, and a rectangle for the edge if `--size` is given. Placing, routing and the rule check are their own steps and come after.
 
 ## Placing
 
@@ -148,6 +157,48 @@ Nothing is put over a locked thing or in a keep-out, half a millimetre is left b
 ### Keep-outs
 
 A keep-out is a named rectangle nothing is to be placed in, with what it is for: under a heatsink, about a tube, where a transformer stands. Place all leaves it free, and a thing put there by hand is said in what is left. A control is the exception: it goes where the face is drilled, and if that is in a keep-out, what is left says so.
+
+## Routing
+
+A track gets its net's width: what `width` says for the net, else for its class, else the rule set's usual (0.3 mm for a signal, 0.6 mm for a supply or the ground). A via gets the rule set's usual hole and copper (0.4 and 0.8 mm).
+
+`route` between two pads (`R1.1`, `port in`, `pad gnd`, as what is left names them) looks for a way and lays it; `route` along points lays exactly what is said, on the layer said, and is not checked for what it touches: the check says that afterwards.
+
+**Route all** (`daudio board route-all`, `crates/core/src/board/route.rs`) routes every connection that is not made, on the front and the back, whatever the board's layers. A way goes along a grid of 0.635 mm and its diagonals, changes sides through a pad's own hole for nothing or through a via at a cost, and keeps the rule set's clearance from every other net's copper, from holes, and the edge distance from the outline. Each net's pieces are joined one after another, the smallest piece first, to the nearest copper of the net, so a track may end on another track. Three orders of nets are tried (signals first, the ground and supplies first, the shortest first) and the one that leaves least is kept. What has no way stays unrouted and is said: nothing is forced, and nothing that was on the board is moved or taken away. The same board gives the same copper.
+
+It is good enough for a pedal or a small amplifier, and no rival to a tool made for routing: it does not push a track aside to let another by, so on a crowded board move a part or lay the hard connection by hand first. A pour is taken as whole: a zone joins whatever of its net lies in it, and neither the router nor the check works out whether tracks of other nets have cut it into islands.
+
+## The rule check
+
+`daudio board faults` holds the board to its rules and says each thing against them with its place, in millimetres. It ends with a failure when there is any.
+
+| | |
+| --- | --- |
+| `unrouted` | A net with connections not made, and where the first is. |
+| `short` | Copper of two nets touching. |
+| `clearance` | Copper of two nets nearer than the rule set's clearance. Pads of one part are not held against each other: a footprint is what it is. |
+| `creepage` | Two nets whose voltages at rest are more than 30 V apart, nearer than that voltage asks: 0.6 mm to 150 V, 1.25 mm to 300 V, 2.5 mm to 500 V and 0.005 mm more for each volt above, after IPC-2221's table for bare conductors on the outside of a board. |
+| `width` | A track thinner than the rule set allows, than its net is to have, or than its current at rest asks (IPC-2221's formula for an outer layer of 35 µm copper and a rise of 10 °C: 0.3 mm for 1 A). |
+| `hole`, `ring` | A hole smaller than the rule set's, or less copper about one than it asks: a footprint's pads once for the footprint, each via, each hole. |
+| `edge` | Copper nearer the outline than the rule set's edge distance, over it, or too near a hole. |
+| `courtyard` | Two things in the same room. |
+| `star_ground` | Asked for with `rules --also star_ground`. With the pad of the ground's wire taken away, no piece of the ground's copper may hold parts of two stages: each stage has its own way back to the star. A poured ground is not a star, and there must be exactly one placed pad for the ground's wire. |
+| `separation` | Asked for with `rules --also separation`. A supply's track and a signal's on one layer nearer than 1 mm. |
+
+Copper is measured as it is drawn, shape against shape: a round pad, a square one, an oval, a track with its round ends, a via.
+
+The current and the voltages are the run's at rest (`op`), as the bill of materials uses it. A net's current is the most any one part on it carries, and for a supply or the ground half of what all its parts carry together. That is the circuit at rest: what an output stage carries at full power is far more, so give those nets their width yourself (`width`). With `--no-run`, or where the circuit cannot be run, widths are held only to the rules and nothing is said of voltage, and the answer says that. The spacing for a voltage is a rule of thumb for making a board, not a statement that a mains or high-voltage design is safe. The formula for current and the table of spacings are IPC-2221's as they are commonly published, written here without the standard to hand: the formula is held to the figure every table gives for 1 A, and the spacings should be held against the standard before they are relied on.
+
+`daudio board rules` lists the rule sets:
+
+| | Clearance | Track | Hole | Ring | Edge | From |
+| --- | --- | --- | --- | --- | --- | --- |
+| `default` | 0.25 | 0.25 | 0.4 | 0.2 | 0.5 | Ours: no finer than any maker's below, and easy to solder by hand. |
+| `jlcpcb` | 0.10 | 0.10 | 0.15 | 0.18 | 0.2 | jlcpcb.com/capabilities/pcb-capabilities, two layers, 1 oz, read 2026-12-26. |
+| `oshpark` | 0.153 | 0.153 | 0.254 | 0.127 | 0.381 | docs.oshpark.com/services/two-layer, read 2026-12-26. |
+| `pcbway` | 0.10 | 0.10 | 0.15 | 0.15 | 0.25 | pcbway.com/capabilities.html, standard boards (the edge distance from its advanced table), read 2026-12-26. |
+
+All in millimetres. A maker changes its figures: hold a board against the maker's page before it is ordered. A new set changes `rule_sets` in `crates/core/src/board/rules.rs`, the `enum` in `schema/board.schema.json` and this table, with the page and the day it was read.
 
 ## Looking at it
 

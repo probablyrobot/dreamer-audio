@@ -1,0 +1,6 @@
+rules.set: there is no rule set `anyone`: `daudio board rules` lists them
+rules.also: `tidy` is not a rule that can be asked for: there are star_ground and separation
+rules.widths: a class is signal, supply or ground, not `loud`
+rules.widths: a width is for a net or for a class, one of the two
+rules.widths: the width for net in is from 0.05 to 20 mm
+rules.widths: there are two widths for net in

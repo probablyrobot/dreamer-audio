@@ -739,3 +739,173 @@ fn a_board_is_placed_by_commands_and_by_the_tools() {
         assert!(!left.contains(word), "{left}");
     }
 }
+
+#[test]
+fn a_board_is_routed_and_held_to_its_rules_by_commands_and_tools() {
+    let home = Home::new();
+    let file = home.project().join("board.json");
+    home.board(&["new"]).unwrap();
+    home.board(&["enclosure", "1590B"]).unwrap();
+    home.board(&["place-all"]).unwrap();
+
+    // Not routed yet: the check says so, with a place, and ends badly.
+    let (fine, said, _) = home.ran(&["board", "--project", "booster", "faults", "--no-run"]);
+    assert!(!fine);
+    assert!(
+        said.contains("unrouted: net vcc has 2 connections not routed, the first, at "),
+        "{said}"
+    );
+    assert!(
+        said.contains("note: the circuit was not run at rest (it was asked not to be)"),
+        "{said}"
+    );
+
+    // The rule sets there are, to the command and the agent alike.
+    let sets = home.board(&["rules"]).unwrap();
+    assert!(
+        sets.starts_with("default: roomy enough for any maker"),
+        "{sets}"
+    );
+    assert!(
+        sets.contains("oshpark: OSH Park, two layers; clearance 0.153 mm"),
+        "{sets}"
+    );
+    let answers = home.tools(&[("board_rules", json!({}))]);
+    assert_eq!(answers[0].as_ref().unwrap().trim_end(), sets.trim_end());
+
+    // Everything at once.
+    let routed = home.board(&["route-all"]).unwrap();
+    assert!(
+        routed.contains("14 of 14 connections are routed"),
+        "{routed}"
+    );
+    assert!(routed.contains("nothing is left to do"), "{routed}");
+    let passed = home.board(&["faults", "--no-run"]).unwrap();
+    assert!(passed.contains("the board passes its rules"), "{passed}");
+    let board: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(board["tracks"].as_array().unwrap().len() >= 14);
+    // Again writes nothing.
+    let before = fs::read_to_string(&file).unwrap();
+    home.board(&["route-all"]).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+    // One net taken away and made again by hand: a way looked for, a
+    // track along points, a via, a width, a pour.
+    let said = home.board(&["unroute", "vcc"]).unwrap();
+    assert!(said.contains("of vcc are gone"), "{said}");
+    let (_, said, _) = home.ran(&["board", "--project", "booster", "route", "port 9V", "R2.1"]);
+    assert!(
+        said.contains("port 9V is joined to R2.1 on vcc, 0.6 mm wide"),
+        "{said}"
+    );
+    let (_, said, _) = home.ran(&[
+        "board",
+        "--project",
+        "booster",
+        "width",
+        "class:supply",
+        "0.8",
+    ]);
+    assert!(
+        said.contains("the tracks of every supply net are to be 0.8 mm wide"),
+        "{said}"
+    );
+    let (_, said, _) = home.ran(&["board", "--project", "booster", "route", "R1.1", "R2.1"]);
+    assert!(
+        said.contains("R1.1 is joined to R2.1 on vcc, 0.8 mm wide"),
+        "{said}"
+    );
+    let (fine, said, _) = home.ran(&["board", "--project", "booster", "faults", "--no-run"]);
+    assert!(!fine);
+    assert!(
+        said.contains("width: a track of vcc is 0.6 mm wide, and its net is to have 0.8 mm, at "),
+        "{said}"
+    );
+    home.board(&["width", "class:supply"]).unwrap();
+    home.board(&["rules", "jlcpcb", "--also", "separation"])
+        .unwrap();
+    let board: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        board["rules"],
+        json!({ "set": "jlcpcb", "also": ["separation"] })
+    );
+    home.board(&["rules", "default", "--also", "none"]).unwrap();
+    let board: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(board["rules"].is_null());
+
+    let said = home
+        .board(&[
+            "route", "--net", "vcc", "--layer", "back", "1.5,1.5", "1.5,3",
+        ])
+        .unwrap();
+    assert!(
+        said.contains("a track of vcc on the back, 0.6 mm wide, through 2 points"),
+        "{said}"
+    );
+    let said = home.board(&["via", "vcc", "1.5,1.5"]).unwrap();
+    assert!(
+        said.contains("a via of vcc at 1.5, 1.5 mm, 0.8 mm with a hole of 0.4 mm"),
+        "{said}"
+    );
+    let said = home.board(&["zone", "gnd", "back"]).unwrap();
+    assert!(
+        said.contains("the back is poured with gnd, inside 4 corners"),
+        "{said}"
+    );
+    let said = home.board(&["unzone", "gnd", "back"]).unwrap();
+    assert!(said.contains("1 pour of gnd is gone"), "{said}");
+    let said = home.board(&["unroute", "--all"]).unwrap();
+    assert!(said.contains("of every net are gone"), "{said}");
+    let board: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(
+        board["tracks"].as_array().unwrap().is_empty()
+            && board["vias"].as_array().unwrap().is_empty()
+    );
+
+    // What cannot be carried out changes nothing.
+    let before = fs::read_to_string(&file).unwrap();
+    for (arguments, wanted) in [
+        (vec!["route", "R1.1"], "a route is from one pad to another"),
+        (
+            vec!["route", "port in", "port out"],
+            "a track joins pads of one net",
+        ),
+        (vec!["unroute"], "say the net, or --all"),
+        (vec!["rules", "anyone"], "there is no rule set `anyone`"),
+        (
+            vec!["width", "class:loud", "0.5"],
+            "a class is signal, supply or ground",
+        ),
+    ] {
+        let refused = home.board(&arguments).unwrap_err();
+        assert!(refused.contains(wanted), "{refused}");
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+    // The agent: route everything and hold it to the rules, unrun.
+    let answers = home.tools(&[
+        (
+            "board_edit",
+            json!({ "project": "booster", "ops": [{ "op": "route_all" }] }),
+        ),
+        (
+            "board_faults",
+            json!({ "project": "booster", "run": false }),
+        ),
+    ]);
+    assert!(
+        answers[0]
+            .as_ref()
+            .unwrap()
+            .contains("14 of 14 connections are routed")
+    );
+    let found = answers[1].as_ref().unwrap();
+    assert!(
+        found.contains("booster:\nthe board passes its rules"),
+        "{found}"
+    );
+    assert!(
+        found.contains("note: the circuit was not run at rest"),
+        "{found}"
+    );
+}

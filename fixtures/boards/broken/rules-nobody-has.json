@@ -1,0 +1,1 @@
+{"format": 1, "rules": {"set": "anyone", "also": ["tidy"], "widths": [{"class": "loud", "width": 500}, {"net": "in", "class": "signal", "width": 500}, {"net": "in", "width": 10}, {"net": "in", "width": 300}]}}
