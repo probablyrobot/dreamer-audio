@@ -187,6 +187,14 @@ pub enum Signal {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         full_scale: Option<Amount>,
     },
+    /// A sound of the library (`crate::sound`), by its name. Its record
+    /// says what full scale stands for and what source to model behind
+    /// it, unless `full_scale` here or the analysis's `driver` say other.
+    Sound {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        full_scale: Option<Amount>,
+    },
     /// What the signal generator is set to (`crate::generator`).
     Generator(Box<Generated>),
 }
@@ -490,6 +498,12 @@ impl Analysis {
                     ));
                 }
             }
+            Some(Signal::Sound { name, full_scale }) => {
+                check("signal.full_scale", full_scale.as_ref(), Unit::Volt, true);
+                if let Some(problem) = crate::sound::name_problem(name) {
+                    found.push(format!("`signal.name`: {problem}"));
+                }
+            }
             Some(Signal::Generator(generated)) => found.append(&mut generated.problems()),
             None => {}
         }
@@ -502,12 +516,13 @@ impl Analysis {
         if self.kind == Kind::Render
             && !matches!(
                 self.signal,
-                Some(Signal::Clip { .. } | Signal::Generator(_))
+                Some(Signal::Clip { .. } | Signal::Sound { .. } | Signal::Generator(_))
             )
         {
             found.push(
                 "a render plays a sound through the circuit: give `signal` as \
-                 {\"kind\": \"clip\", \"file\": a WAV in the project's `audio/`} or as a \
+                 {\"kind\": \"clip\", \"file\": a WAV in the project's `audio/`}, as \
+                 {\"kind\": \"sound\", \"name\": a sound of the library} or as a \
                  {\"kind\": \"generator\", ...}"
                     .to_owned(),
             );
@@ -576,6 +591,7 @@ impl Analysis {
                 cycles,
             }) => said.push(format!("burst of {cycles} cycles {frequency} {amplitude}")),
             Some(Signal::Clip { file, .. }) => said.push(format!("clip {file}")),
+            Some(Signal::Sound { name, .. }) => said.push(format!("sound {name}")),
             Some(Signal::Generator(generated)) => said.push(generated.said()),
             None => {}
         }

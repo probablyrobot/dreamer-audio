@@ -28,11 +28,42 @@
             <select data-level-unit aria-label="Unit of the level"></select>
           </label>
           <span class="fields" data-fields></span>
-          <label>for <input data-time size="6" spellcheck="false" placeholder="usual" /></label>
+          <label>for <input data-time size="6" spellcheck="false" /></label>
           <button type="button" data-run-signal disabled>Run</button>
         </div>
         <canvas data-picture aria-label="The generator's signal"></canvas>
         <p class="readout" data-signal-says></p>
+      </section>
+      <section class="library" data-sounds aria-label="Sound library" hidden>
+        <div class="view-top">
+          <h2>Sounds</h2>
+          <span class="from lamp" data-sounds-state></span>
+          <label><input data-sound-search size="14" spellcheck="false" placeholder="search" aria-label="Search the sounds" /></label>
+          <label><select data-sound-instrument aria-label="Instrument"></select></label>
+        </div>
+        <div class="settings">
+          <label>sound <select data-sound-list></select></label>
+          <label>full scale <input data-sound-full-scale size="6" spellcheck="false" /></label>
+          <label>source <select data-source-kind></select></label>
+          <label>R <input data-source-resistance size="5" spellcheck="false" /></label>
+          <label>L <input data-source-inductance size="5" spellcheck="false" /></label>
+          <label>C <input data-source-capacitance size="5" spellcheck="false" /></label>
+          <button type="button" data-sound-scope disabled>Run</button>
+          <button type="button" data-sound-render disabled>Render</button>
+        </div>
+        <canvas data-sound-picture aria-label="The sound"></canvas>
+        <p class="readout" data-sound-says></p>
+        <p class="readout licence" data-sound-licence></p>
+        <div class="settings drop" data-drop hidden>
+          <span>add <span class="file" data-drop-file></span> as</span>
+          <label><input data-drop-name size="16" spellcheck="false" aria-label="Name" /></label>
+          <label><select data-drop-instrument aria-label="Instrument"></select></label>
+          <label>captured <select data-drop-capture></select></label>
+          <label><select data-drop-licence aria-label="Licence"></select></label>
+          <label>by <input data-drop-by size="12" spellcheck="false" /></label>
+          <button type="button" data-drop-add>Add</button>
+          <button type="button" data-drop-cancel>Cancel</button>
+        </div>
       </section>
       <section class="player" data-player aria-label="Sound" hidden>
         <div class="view-top">

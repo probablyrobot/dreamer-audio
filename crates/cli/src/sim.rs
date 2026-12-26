@@ -47,6 +47,8 @@ pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` an
     \"amplitude\"}, {\"kind\": \"two_tone\", \"frequencies\": [f1, f2], \"amplitude\"}, \
     {\"kind\": \"step\", \"from\", \"to\"}, {\"kind\": \"burst\", \"frequency\", \"amplitude\", \
     \"cycles\"}, {\"kind\": \"clip\", \"file\" (a WAV in the project's audio/), \"full_scale\"}, \
+    {\"kind\": \"sound\", \"name\" (a sound of the library, `daudio sounds`; its record gives \
+    the level and the source to model, unless \"full_scale\" and `driver` say others)}, \
     and the signal generator, {\"kind\": \"generator\", \"wave\", \"level\", ...}, for a `tran` \
     or a `render`: waves sine, square, triangle, sawtooth, pulse, white, pink, multitone, \
     smpte and ccif (intermodulation), sweep (the response and the distortion against \
@@ -268,7 +270,8 @@ pub(crate) async fn analysed(
             };
             let runner = Runner::new(store.repository().cache_dir().join("sim"), |_| {});
             let library = daudio_server::models::library_of(store.repository())?;
-            Ok(analyses::run(&runner, &library, &directory, project, &analysis).await?)
+            let sounds = daudio_server::sounds::library_of(store.repository())?;
+            Ok(analyses::run(&runner, &library, &sounds, &directory, project, &analysis).await?)
         }
     }
 }

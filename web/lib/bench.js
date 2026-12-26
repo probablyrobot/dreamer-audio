@@ -35,6 +35,25 @@ export async function request(path, body) {
   return answer;
 }
 
+// POST of bytes (a file, a blob) as they are. Returns the parsed answer.
+export async function send(path, bytes) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
+    body: bytes,
+  });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = answer.error ?? {};
+    throw new RequestError(
+      response.status,
+      error.code ?? "failed",
+      error.message ?? `the request failed (${response.status})`,
+    );
+  }
+  return answer;
+}
+
 // GET of something that is not JSON: its bytes.
 export async function requestBytes(path) {
   const response = await fetch(path, { headers: { Authorization: `Bearer ${token}` } });

@@ -11,6 +11,7 @@ pub mod bom;
 pub mod circuits;
 pub mod client;
 pub mod db;
+pub mod fetch;
 pub mod generator;
 pub mod git;
 mod guard;
@@ -22,6 +23,8 @@ pub mod refs;
 pub mod render;
 pub mod runtime;
 pub mod sim;
+pub mod sounds;
+pub mod starter;
 mod tree_watch;
 pub mod websearch;
 
@@ -145,6 +148,12 @@ impl Shared {
     pub fn library(&self) -> Result<daudio_core::models::Library, String> {
         let database = self.database.lock().expect("database lock");
         Ok(models::library(&database)?.0)
+    }
+
+    /// The sound library as it is now.
+    pub fn sounds(&self) -> Result<sounds::Library, String> {
+        let database = self.database.lock().expect("database lock");
+        sounds::library(&database, self.store.repository()).map_err(|error| error.to_string())
     }
 
     /// Sends an event to every connection. Nobody listening is not an error.

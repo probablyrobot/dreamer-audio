@@ -82,6 +82,34 @@ fn keep(file: &Path, samples: &[f64], full_scale: f64, rate: u32) -> Result<(), 
 }
 
 impl Bench<'_> {
+    /// The sound a signal names, with the voltage its full scale stands
+    /// for and what to call it: a clip of the project's `audio/`, or a
+    /// sound of the library.
+    pub(super) fn heard(&self, signal: &Signal) -> Result<(Wav, f64, String), RunError> {
+        match signal {
+            Signal::Clip { file, full_scale } => {
+                let scale =
+                    self.quantity("signal.full_scale", full_scale.as_ref(), Unit::Volt, 1.0)?;
+                let (clip, _) = self.sound(file, "clip")?;
+                Ok((clip, scale, format!("`{file}`")))
+            }
+            Signal::Sound { name, full_scale } => {
+                let played = self
+                    .played
+                    .as_ref()
+                    .ok_or_else(|| settings(format!("the sound `{name}` was not read")))?;
+                let scale = self.quantity(
+                    "signal.full_scale",
+                    full_scale.as_ref(),
+                    Unit::Volt,
+                    played.scale,
+                )?;
+                Ok((played.sound.clone(), scale, format!("the sound `{name}`")))
+            }
+            _ => Err(settings("that signal is not a sound".to_owned())),
+        }
+    }
+
     /// A WAV of the project's `audio/`.
     pub(super) fn sound(&self, file: &str, what: &str) -> Result<(Wav, Vec<u8>), RunError> {
         let path = self.directory.join("audio").join(file);
@@ -95,18 +123,22 @@ impl Bench<'_> {
 
     pub(super) async fn render(&self, circuit: &Circuit) -> Result<Part, RunError> {
         let analysis = self.analysis;
-        let full_scale = match &analysis.signal {
-            Some(Signal::Clip { full_scale, .. }) => full_scale.as_ref(),
-            Some(Signal::Generator(generated)) => generated.full_scale.as_ref(),
+        let scale = match &analysis.signal {
+            Some(signal @ (Signal::Clip { .. } | Signal::Sound { .. })) => self.heard(signal)?.1,
+            Some(Signal::Generator(generated)) => self.quantity(
+                "signal.full_scale",
+                generated.full_scale.as_ref(),
+                Unit::Volt,
+                1.0,
+            )?,
             _ => {
                 return Err(settings(
-                    "a render plays a sound through the circuit: give `signal` as a clip or \
-                     as a generator"
+                    "a render plays a sound through the circuit: give `signal` as a clip, a \
+                     sound of the library or a generator"
                         .to_owned(),
                 ));
             }
         };
-        let scale = self.quantity("signal.full_scale", full_scale, Unit::Volt, 1.0)?;
         let out_scale = self.quantity(
             "output_full_scale",
             analysis.output_full_scale.as_ref(),
@@ -157,8 +189,8 @@ impl Bench<'_> {
                     crate::generator::volts(&made, fast, length).map_err(RunError::Settings)?;
                 (volts, fast, length, generated.said())
             }
-            Some(Signal::Clip { file, .. }) => {
-                let (clip, _) = self.sound(file, "clip")?;
+            Some(signal @ (Signal::Clip { .. } | Signal::Sound { .. })) => {
+                let (clip, _, called) = self.heard(signal)?;
                 // From its first sample to its last.
                 let frames = clip.channels.first().map_or(0, Vec::len);
                 let whole = frames.saturating_sub(1) as f64 / f64::from(clip.rate.max(1));
@@ -171,11 +203,9 @@ impl Bench<'_> {
                     .map(|sample| f64::from(*sample) * scale)
                     .collect();
                 if source.len() < 2 {
-                    return Err(settings(format!(
-                        "the clip `audio/{file}` has no sound in it"
-                    )));
+                    return Err(settings(format!("{called} has no sound in it")));
                 }
-                (source, own, length, format!("`{file}`"))
+                (source, own, length, called)
             }
             _ => return Err(settings("a render needs its `signal`".to_owned())),
         };
@@ -294,10 +324,13 @@ impl Bench<'_> {
                 eng(peak, "V")
             ));
         }
-        let from_file = matches!(analysis.signal, Some(Signal::Clip { .. }));
+        let from_file = matches!(
+            analysis.signal,
+            Some(Signal::Clip { .. } | Signal::Sound { .. })
+        );
         if from_file && peak_of(&source) >= scale * 0.999 {
             part.note(format!(
-                "the clip {played} reaches its own full scale: it may have been clipped when \
+                "{played} reaches its own full scale: it may have been clipped when \
                  it was recorded"
             ));
         }
@@ -344,7 +377,7 @@ impl Bench<'_> {
         });
         part.audio = Some(Rendered {
             at: None,
-            clip: played.trim_matches('`').to_owned(),
+            clip: played.replace('`', ""),
             input: written("in"),
             output: written(if heard.is_some() { "cabinet" } else { "out" }),
             dry: heard.is_some().then(|| written("out")),

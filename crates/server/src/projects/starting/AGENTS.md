@@ -33,6 +33,11 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | see the clips there are to play through the circuit, or add one | `audio_list`, `audio_add` | `daudio audio`, `daudio audio add guitar` (or `bass`, `music`, or a WAV file's path) |
 | see what the signal generator can make (waveforms, levels, presets), or what one setting makes | `sim_generator` | `daudio sim generator [SIGNAL]` |
 | measure with the generator: intermodulation, or the response and the distortion against frequency from one sweep | `sim_run` with a `tran` whose `signal` is of kind `generator` | `daudio sim run --settings '{"name": "imd", "kind": "tran", "signal": {"kind": "generator", "wave": "smpte", "level": "100mV"}}'` |
+| see the sound library every project shares (guitar, bass, piano and others, each with its level, source and licence), or one sound of it | `sounds_list`, `sounds_show` | `daudio sounds [WORDS] [--instrument guitar]`, `daudio sounds show NAME` |
+| play a sound of the library through the circuit | `sim_run` with a `tran` or a `render` whose `signal` is of kind `sound` | `daudio sim run --settings '{"name": "riff", "kind": "render", "signal": {"kind": "sound", "name": "guitar-single-chords"}}'` |
+| add a sound to the library from a file, or from an address, with its licence | `sounds_add`, `sounds_fetch` | `daudio sounds add FILE --instrument guitar --capture di --licence own`, `daudio sounds fetch https://… --instrument piano --capture line --licence CC-BY-4.0 --by WHO` |
+| put back a sound's file that is not here | `sounds_get` | `daudio sounds get NAME [--file FILE]` |
+| keep what the generator makes as a sound of the library, copy a sound into a project as a clip, or take one out | `sounds_make`, `sounds_copy`, `sounds_remove` | `daudio sounds make NAME SIGNAL`, `daudio sounds copy NAME`, `daudio sounds remove NAME` |
 | keep what the generator makes as a clip: a string, a chord, a tone | `audio_make` | `daudio audio make e-chord '{"kind": "generator", "wave": "strum", "chord": "E"}'` |
 | play a clip through the circuit and have it as sound | `sim_run` with a `render` | `daudio sim run --settings '{"name": "riff", "kind": "render", "signal": {"kind": "clip", "file": "guitar.wav"}}'` |
 | see the sounds there are to play: what the renders gave | `play_list` | `daudio play` |

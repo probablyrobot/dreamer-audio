@@ -6,6 +6,7 @@
 //!                    analysis.json, audio/, refs/
 //! bench.sqlite       parts, references, the search index, measurements
 //! refs/              what was fetched for the parts' references
+//! sounds/            the sound library's files
 //! .cache/            rendered audio and waveforms; not versioned
 //! .trash/            deleted projects; not versioned
 //! ```

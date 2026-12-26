@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+claxon = "0.4.3"
 daudio-core.workspace = true
 daudio-dsp.workspace = true
 futures-util = "0.3.34"
