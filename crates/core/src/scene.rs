@@ -137,9 +137,9 @@ pub fn text_box(class: &str, at: [f64; 2], anchor: &str, content: &str) -> [f64;
     [left, at[1] - size / 2.0, left + width, at[1] + size / 2.0]
 }
 
-const NOTHING: [f64; 4] = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+pub(crate) const NOTHING: [f64; 4] = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
 
-fn join(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+pub(crate) fn join(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     [
         a[0].min(b[0]),
         a[1].min(b[1]),
@@ -152,7 +152,7 @@ fn around(point: [f64; 2], by: f64) -> [f64; 4] {
     [point[0] - by, point[1] - by, point[0] + by, point[1] + by]
 }
 
-fn grown(bounds: [f64; 4], by: f64) -> [f64; 4] {
+pub(crate) fn grown(bounds: [f64; 4], by: f64) -> [f64; 4] {
     [
         bounds[0] - by,
         bounds[1] - by,
@@ -162,7 +162,7 @@ fn grown(bounds: [f64; 4], by: f64) -> [f64; 4] {
 }
 
 /// Text made safe to stand in SVG.
-fn esc(text: &str) -> String {
+pub(crate) fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -1207,7 +1207,21 @@ pub struct Palette {
     pub ground: &'static str,
     /// The first probe's, the second's: the colours of their traces.
     pub probes: [&'static str; PROBE_COLOURS],
+    /// A board's copper, a colour for each layer: the front, the four
+    /// there can be inside, the back.
+    pub copper: [&'static str; COPPER_COLOURS],
+    /// A pad, which is copper on every layer it has a hole through.
+    pub pad: &'static str,
 }
+
+/// How many colours a board's copper has: one for each layer of the
+/// largest board.
+pub const COPPER_COLOURS: usize = 6;
+
+/// The names the copper colours have in a stylesheet, in the palette's
+/// order: `--copper-front`.
+pub const COPPER_NAMES: [&str; COPPER_COLOURS] =
+    ["front", "inner1", "inner2", "inner3", "inner4", "back"];
 
 /// The canvas's own colours: the ones `web/style.css` sets. The probes'
 /// are the Okabe-Ito set, which keeps apart for the common colour-vision
@@ -1223,6 +1237,10 @@ pub const DARK: Palette = Palette {
     probes: [
         "#56b4e9", "#cc79a7", "#f0e442", "#009e73", "#d55e00", "#e69f00",
     ],
+    copper: [
+        "#d9634c", "#5fb36a", "#b07fd9", "#d9b84c", "#4cc4c4", "#4c8fd9",
+    ],
+    pad: "#c9b26a",
 };
 
 /// Dark on white, for paper.
@@ -1237,6 +1255,10 @@ pub const PAPER: Palette = Palette {
     probes: [
         "#0072b2", "#a8508a", "#7d6f00", "#00785a", "#b84f00", "#8f6100",
     ],
+    copper: [
+        "#b23a22", "#2e7d3a", "#7a45a8", "#8a6d00", "#0f7f7f", "#1f5fae",
+    ],
+    pad: "#8c7a3a",
 };
 
 /// What a sheet says about itself in its corner: a title, then lines of
@@ -1265,10 +1287,10 @@ pub struct Picture {
     pub size: [f64; 2],
 }
 
-/// `STYLE` with every custom property replaced by a colour.
-fn style_in(palette: &Palette) -> String {
+/// A style with every custom property replaced by a colour.
+pub(crate) fn style_in(style: &str, palette: &Palette) -> String {
     let mut out = String::new();
-    let mut rest = STYLE;
+    let mut rest = style;
     while let Some(start) = rest.find("var(--") {
         out.push_str(&rest[..start]);
         let end = start + rest[start..].find(')').unwrap_or(rest.len() - start - 1);
@@ -1280,7 +1302,12 @@ fn style_in(palette: &Palette) -> String {
             "mark" => palette.mark,
             "supply" => palette.supply,
             "ground" => palette.ground,
-            "paper" => palette.paper,
+            "paper" | "well" => palette.paper,
+            "pad" => palette.pad,
+            name if name.starts_with("copper-") => COPPER_NAMES
+                .iter()
+                .position(|layer| name[7..] == **layer)
+                .map_or(palette.ink, |order| palette.copper[order]),
             name => name
                 .strip_prefix("probe-")
                 .and_then(|order| order.parse::<usize>().ok())
@@ -1328,10 +1355,28 @@ pub fn picture(circuit: &Circuit, sheet: &Sheet<'_>) -> Result<Picture, String> 
                 .any(|c| c.reference == reference && c.stage.as_deref() == Some(only))
         })
     };
+    let style = style_in(STYLE, &sheet.palette);
+    let pieces = scene
+        .items
+        .iter()
+        .filter(|item| shown(item))
+        .map(|item| item.svg.as_str());
+    Ok(on_sheet(view, &style, &sheet.palette, sheet.title, pieces))
+}
+
+/// Pieces of a drawing on a sheet: a ground of the palette's paper, the
+/// style with its colours written out, and a title block under the
+/// drawing if one is given.
+pub(crate) fn on_sheet<'a>(
+    view: [f64; 4],
+    style: &str,
+    palette: &Palette,
+    title: Option<&TitleBlock>,
+    pieces: impl Iterator<Item = &'a str>,
+) -> Picture {
     let [l, t, mut r, mut b] = view;
-    let palette = &sheet.palette;
     let mut corner = String::new();
-    if let Some(block) = sheet.title {
+    if let Some(block) = title {
         // The block sits under the drawing, at the right, inside a frame
         // around the whole sheet.
         let column = block
@@ -1399,22 +1444,22 @@ pub fn picture(circuit: &Circuit, sheet: &Sheet<'_>) -> Result<Picture, String> 
         n(b - t),
         n((r - l) * 10.0),
         n((b - t) * 10.0),
-        style_in(palette),
+        style,
         palette.ink,
         palette.paper,
         palette.line,
         palette.faint,
         palette.paper,
     );
-    for item in scene.items.iter().filter(|item| shown(item)) {
-        svg.push_str(&item.svg);
+    for piece in pieces {
+        svg.push_str(piece);
         svg.push('\n');
     }
     svg.push_str("</g>\n");
     svg.push_str(&corner);
     svg.push_str("</svg>\n");
-    Ok(Picture {
+    Picture {
         svg,
         size: [r - l, b - t],
-    })
+    }
 }

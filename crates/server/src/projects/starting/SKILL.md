@@ -80,6 +80,8 @@ When the user wants a board, `board_new` starts one from the circuit: every part
 
 The board holds only what the circuit does not. Never copy a net or a part into it: change the circuit, then read `board_left`, which says what the board now has to do (a new part with no footprint, a part that is gone, a pin no pad is settled for, connections not routed). `fill` gives new parts their footprints and `prune` lets go of what the circuit no longer has. Which pad a transistor's pin is on comes from its part's `pinout`; with no part the commonest order is taken, so name the part before trusting it. A footprint from a KiCad file comes in with `board_import`, with where it is from and the licence its source states; do not guess one.
 
+`board_picture` shows you the board as the user's pane draws it: copper coloured by layer, thin lines for the connections still to make, and what has no place yet in a dashed box under the board. The user sees the same in the circuit pane, under Board.
+
 Placing the parts, routing and the files a maker needs are not built yet: say so if asked, and do not write places or tracks into `board.json` by hand.
 
 ## Where things came from

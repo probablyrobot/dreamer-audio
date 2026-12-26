@@ -555,6 +555,26 @@ fn board_tools(project: &Value) -> Value {
             },
         },
         {
+            "name": "board_picture",
+            "description": "Look at the board: a picture of it as the pane draws it, made \
+                without a window. Copper is coloured by layer, pads are gold, thin lines are \
+                the connections still to make, and what has no place yet lies in a dashed box \
+                under the board. Look after placing or routing, as well as reading board_left.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "side": { "enum": ["front", "back"], "description":
+                        "The side it is seen from; from the back it is mirrored. Front \
+                         unless said." },
+                    "layers": { "type": "array", "items": { "type": "string" }, "description":
+                        "Only these layers' copper: front, back, inner1. Without it, every \
+                         layer's." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "board_import",
             "description": "Add a footprint of the board's own from a KiCad footprint file \
                 (.kicad_mod) on this computer. Say where it is from and the licence its \
@@ -1289,6 +1309,53 @@ async fn picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
     ]))
 }
 
+/// A picture of a project's board, for `board_picture`.
+async fn board_picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
+    let project = project_of(arguments)?;
+    let back = match &arguments["side"] {
+        Value::Null => false,
+        Value::String(side) if side == "front" => false,
+        Value::String(side) if side == "back" => true,
+        _ => return Err("`side` is front or back".into()),
+    };
+    let layers: Vec<String> = match &arguments["layers"] {
+        Value::Null => Vec::new(),
+        Value::Array(names) if names.iter().all(Value::is_string) => names
+            .iter()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect(),
+        _ => return Err("`layers` is a list of layers' names".into()),
+    };
+    let wanted = board::Wanted {
+        back,
+        layers: &layers,
+        dark: false,
+        title: false,
+    };
+    let (project, picture) = board::pictured(projects, project.as_ref(), wanted).await?;
+    let png = render::png(&picture, 24.0, PICTURE_SIDE)?;
+    let per_mm = f64::from(png.width) / picture.size[0];
+    let mut text = format!(
+        "{project}: the board from the {}, {} by {} pixels, {:.1} to a millimetre",
+        if back { "back" } else { "front" },
+        png.width,
+        png.height,
+        per_mm
+    );
+    if per_mm < 8.0 {
+        text.push_str("; the names are too small to read at this size");
+    }
+    text.push('\n');
+    Ok(json!([
+        {
+            "type": "image",
+            "data": base64::engine::general_purpose::STANDARD.encode(&png.bytes),
+            "mimeType": "image/png",
+        },
+        { "type": "text", "text": text },
+    ]))
+}
+
 /// Runs a tool. `None` if there is no tool of that name.
 async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<String, Failure>> {
     let result = async {
@@ -1955,6 +2022,8 @@ pub async fn handle(projects: &Path, message: &Value) -> Option<Value> {
                 .unwrap_or_else(|| json!({}));
             let called = if name == "circuit_picture" {
                 Some(picture(projects, &arguments).await)
+            } else if name == "board_picture" {
+                Some(board_picture(projects, &arguments).await)
             } else {
                 call(projects, name, &arguments)
                     .await

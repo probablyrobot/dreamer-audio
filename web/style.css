@@ -38,6 +38,17 @@
   --probe-4: #d55e00;
   --probe-5: #e69f00;
 
+  /* A board's copper, a colour for each layer: the front, the layers
+     there can be inside, the back. And a pad, which is copper on every
+     layer its hole goes through. */
+  --copper-front: #d9634c;
+  --copper-inner1: #5fb36a;
+  --copper-inner2: #b07fd9;
+  --copper-inner3: #d9b84c;
+  --copper-inner4: #4cc4c4;
+  --copper-back: #4c8fd9;
+  --pad: #c9b26a;
+
   /* States, for lamps and marks. */
   --ok: #6fd08c;
   --changed: #e8a23d;
@@ -593,6 +604,83 @@ body.pane {
   stroke: var(--mark);
   stroke-width: 1.5px;
   vector-effect: non-scaling-stroke;
+}
+
+/* A net picked on the schematic. */
+.canvas .net.selected,
+.canvas .net.picked {
+  color: var(--mark);
+}
+
+/* The board: a thing on it is pointed at and picked as a component is,
+   and a net shows on every pad and piece of copper it has. */
+.canvas .pcb.part .hit {
+  pointer-events: all;
+}
+
+.canvas .pcb.part:hover .hit,
+.canvas .pcb.part.selected .hit {
+  fill: color-mix(in srgb, var(--mark) 14%, transparent);
+}
+
+.canvas .pcb.part.picked .hit {
+  fill: color-mix(in srgb, var(--mark) 22%, transparent);
+  stroke: var(--mark);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.canvas .pcb.on-net,
+.canvas .pcb.picked[data-net],
+.canvas .pcb.copper.selected,
+.canvas .pcb.air.selected {
+  color: var(--mark);
+}
+
+.canvas .pcb .pad.on-net,
+.canvas .pcb .pad.picked {
+  fill: var(--mark);
+}
+
+.canvas .pcb .pad.long.on-net,
+.canvas .pcb .pad.long.picked {
+  fill: none;
+  stroke: var(--mark);
+}
+
+/* What of a board is not shown. A pad with a hole is on every layer and
+   stays. */
+.canvas .hide-front .l-front,
+.canvas .hide-inner1 .l-inner1,
+.canvas .hide-inner2 .l-inner2,
+.canvas .hide-inner3 .l-inner3,
+.canvas .hide-inner4 .l-inner4,
+.canvas .hide-back .l-back,
+.canvas .hide-silk .pcb .silk,
+.canvas .hide-silk .pcb text,
+.canvas .hide-air .pcb.air {
+  display: none;
+}
+
+.canvas-top .views,
+.canvas-top .board-tools,
+.canvas-top [data-layers] {
+  flex: none;
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.canvas-top .board-tools {
+  margin-left: auto;
+}
+
+.canvas-top .board-tools[hidden] {
+  display: none;
+}
+
+.canvas-top .views button:first-of-type,
+.canvas-top .board-tools button:first-of-type {
+  margin-left: 0;
 }
 
 /* What just changed, or was pointed at, glows for a moment. */

@@ -8,11 +8,13 @@
     <link rel="stylesheet" href="style.css" />
     <style data-scene-style></style>
     <style data-results-style></style>
+    <style data-board-style></style>
   </head>
   <body class="pane">
     <main id="page" class="canvas-pane">
       <div class="bar canvas-top">
         <span class="project" data-project></span>
+        <span class="views" data-views role="group" aria-label="View"></span>
         <span class="problems lamp" data-problems></span>
         <span class="results lamp" data-results></span>
         <button
@@ -24,7 +26,13 @@
         >
           Voltages
         </button>
-        <button type="button" data-fit title="Fit the whole circuit (F)">Fit</button>
+        <span class="board-tools" data-board-tools role="group" aria-label="What of the board is shown" hidden>
+          <button type="button" data-flip aria-pressed="false" title="See the board from the back (X)">
+            From the back
+          </button>
+          <span data-layers></span>
+        </span>
+        <button type="button" data-fit title="Fit everything in the pane (F)">Fit</button>
       </div>
       <div class="sheet-area" data-sheet-area>
         <svg class="canvas" data-canvas tabindex="0" aria-label="Circuit">
@@ -36,8 +44,8 @@
         <dl class="sheet" data-sheet hidden></dl>
       </div>
       <p class="status" data-status>
-        <span data-at title="Where the pointer is, in grid steps"></span>
-        <span data-zoom title="How many pixels a grid step is"></span>
+        <span data-at title="Where the pointer is: grid steps on the schematic, millimetres on the board"></span>
+        <span data-zoom title="How many pixels a grid step, or a millimetre of the board, is"></span>
         <span data-measure></span>
         <span data-count></span>
       </p>

@@ -10,9 +10,12 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use daudio_core::ProjectPath;
+use daudio_core::board::scene::{Seen, Sheet};
 use daudio_core::board::{self, BoardOp, Footprint, Point, What, left_text, mm};
+use daudio_core::scene::{self, Picture};
 use daudio_server::boards::{self, Edited, View};
-use daudio_server::parts;
+use daudio_server::git::Git;
+use daudio_server::{parts, render};
 use serde_json::json;
 
 use crate::circuit;
@@ -120,6 +123,92 @@ pub enum BoardCommand {
     },
     /// Take one of the board's own footprints away, if nothing uses it.
     Unimport { name: String },
+    /// Write a picture of the board, as the pane draws it. With no file
+    /// it prints the SVG.
+    Render {
+        #[arg(long, value_name = "FILE")]
+        svg: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        png: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        pdf: Option<PathBuf>,
+        /// Seen from the back: mirrored, as the board is when turned over.
+        #[arg(long)]
+        back: bool,
+        /// Only this layer's copper: front, back, inner1. Give it again
+        /// for another. Without it, every layer's.
+        #[arg(long, value_name = "NAME")]
+        layer: Vec<String>,
+        /// The pane's colours instead of dark on white.
+        #[arg(long)]
+        dark: bool,
+        /// Leave out the title block (project, revision, date).
+        #[arg(long)]
+        no_title: bool,
+        /// Pixels to a millimetre in a PNG.
+        #[arg(long, value_name = "PIXELS", default_value_t = 20.0)]
+        scale: f64,
+    },
+}
+
+/// How a picture of a board is wanted.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Wanted<'a> {
+    pub back: bool,
+    /// Only these layers' copper; every layer's when there is none.
+    pub layers: &'a [String],
+    pub dark: bool,
+    pub title: bool,
+}
+
+/// The picture of a project's board: the project and the picture. It is
+/// made here from the files; a running backend only says which project
+/// is selected.
+pub(crate) async fn pictured(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    wanted: Wanted<'_>,
+) -> Result<(ProjectPath, Picture), Failure> {
+    let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let view = boards::view(&store.directory(&project), &catalogue)?;
+    let names = view.board.layer_names();
+    if let Some(unknown) = wanted.layers.iter().find(|layer| !names.contains(layer)) {
+        return Err(format!(
+            "`{project}`'s board has no layer `{unknown}`; its layers are {}",
+            names.join(", ")
+        )
+        .into());
+    }
+    let block = wanted.title.then(|| {
+        let mut block = render::title_block(&Git::new(), &store, &project, &circuit, None);
+        block.lines.insert(
+            1,
+            (
+                "board".to_owned(),
+                if wanted.back {
+                    "from the back".to_owned()
+                } else {
+                    "from the front".to_owned()
+                },
+            ),
+        );
+        block
+    });
+    let sheet = Sheet {
+        seen: Seen {
+            back: wanted.back,
+            layers: (!wanted.layers.is_empty()).then_some(wanted.layers),
+        },
+        palette: if wanted.dark {
+            scene::DARK
+        } else {
+            scene::PAPER
+        },
+        title: block.as_ref(),
+    };
+    let picture = board::scene::picture(&view.board, &circuit, &catalogue, &sheet);
+    Ok((project, picture))
 }
 
 /// A length in millimetres as a command gives it: `60`, `2.54`, `60mm`.
@@ -423,6 +512,53 @@ pub async fn run(
             footprint: imported(&file, name.as_deref(), &source, &licence)?,
         },
         BoardCommand::Unimport { name } => BoardOp::Unimport { name },
+        BoardCommand::Render {
+            svg,
+            png,
+            pdf,
+            back,
+            layer,
+            dark,
+            no_title,
+            scale,
+        } => {
+            if !(1.0..=200.0).contains(&scale) {
+                return Err("--scale is pixels to a millimetre, from 1 to 200".into());
+            }
+            let wanted = Wanted {
+                back,
+                layers: &layer,
+                dark,
+                title: !no_title,
+            };
+            let (project, picture) = pictured(&projects, chosen, wanted).await?;
+            let mut wrote = Vec::new();
+            let mut write = |file: &PathBuf, bytes: &[u8]| -> Result<(), Failure> {
+                std::fs::write(file, bytes)
+                    .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
+                wrote.push(file.display().to_string());
+                Ok(())
+            };
+            if let Some(file) = &svg {
+                write(file, picture.svg.as_bytes())?;
+            }
+            if let Some(file) = &png {
+                write(file, &render::png(&picture, scale, render::LONGEST)?.bytes)?;
+            }
+            if let Some(file) = &pdf {
+                write(file, &render::pdf(&picture)?)?;
+            }
+            if wrote.is_empty() {
+                print!("{}", picture.svg);
+            } else if target.json {
+                println!("{:#}", json!({ "project": project, "files": wrote }));
+            } else {
+                for file in &wrote {
+                    println!("{project}: wrote {file}");
+                }
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
     };
     let (project, made) = edit(&projects, chosen, &[op]).await?;
     if target.json {

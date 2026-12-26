@@ -61,6 +61,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | start the project's board from its circuit: a footprint for every part, a pad for each port's wire and the ground | `board_new` | `daudio board new [--size 60x40]` |
 | read the board: what is on it with its footprint and place, which net each pad is on, and what is left to do | `board_read`, `board_left` | `daudio board`, `daudio board left` |
 | change the board: a part's footprint, the outline, the layers, a pad for a wire, footprints for new parts, letting go of what the circuit no longer has | `board_edit` | `daudio board footprint Q5 TO-220`, `daudio board outline 60x40`, `daudio board layers 4`, `daudio board pad shield gnd`, `daudio board fill`, `daudio board forget pad:shield`, `daudio board prune` |
+| look at the board, from either side, with every layer's copper or only some | `board_picture` | `daudio board render --png FILE [--back] [--layer NAME]` |
 | see the footprints there are, or one's pads; bring one in from a KiCad file, with its source and licence | `board_footprints`, `board_import` | `daudio board footprints [WORDS]`, `daudio board import FILE --source WHERE --licence LICENCE`, `daudio board unimport NAME` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
 | take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |

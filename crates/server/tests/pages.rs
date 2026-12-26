@@ -2089,6 +2089,7 @@ async fn the_bill_of_materials_pane_draws_a_circuits_list_and_picks_out_its_line
             project: path("booster"),
             devices: vec!["C1".to_owned(), "C2".to_owned()],
             keys: vec!["component:C1".to_owned(), "component:C2".to_owned()],
+            net: None,
             from: "bom".to_owned(),
         }
     );
@@ -2839,5 +2840,393 @@ async fn the_sound_library_is_searched_shown_added_to_and_played_through_the_cir
     assert_eq!(runs["runs"][0]["name"], "sound-render", "{runs}");
     assert!(runs["runs"][0]["audio"].as_u64().unwrap() > 0, "{runs}");
     page.shot("sounds-rendered").await;
+    server.shutdown().await.unwrap();
+}
+
+/// The overdrive's board, drawn in the pane the schematic is in: what is
+/// picked in one view is picked in the other, the board is seen from
+/// either side with its layers shown or not, and the pane says what a
+/// piece measures.
+#[tokio::test]
+async fn the_canvas_shows_the_board_with_what_was_picked_on_the_schematic() {
+    use daudio_core::board::Board;
+    use daudio_core::board::scene::{Seen, Sheet as BoardSheet, picture};
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    fs::write(directory.join("circuit.json"), fixture("overdrive.json")).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let mut socket = connect(&server).await;
+
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1200, 800).await;
+    page.wait_for("document.querySelector(\"[data-key='component:U1a']\") !== null")
+        .await;
+    assert_eq!(page.eval("window.daudioCanvas.view()").await, "schematic");
+    assert_eq!(
+        page.eval("document.querySelector('[data-board-tools]').hidden")
+            .await,
+        true
+    );
+
+    // No board yet: the board's view says so, and how to start one.
+    page.click("[data-view='board']").await;
+    page.wait_for(
+        "document.querySelector('[data-state]').textContent.startsWith('This project has no board yet')",
+    )
+    .await;
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-scene] > [data-key]').length")
+            .await,
+        0
+    );
+    page.press("s").await;
+    page.wait_for("document.querySelector(\"[data-key='component:U1a']\") !== null")
+        .await;
+
+    // A board is started, its parts set out in rows, and one connection
+    // routed. Placing is not built yet, so the file is written here.
+    let started = client::post(
+        &info,
+        "/api/board/start",
+        &json!({ "project": "overdrive", "size": [100_000, 60_000] }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(started["board"]["parts"].as_array().unwrap().len(), 39);
+    let file = directory.join("board.json");
+    let mut board = Board::from_json(&fs::read_to_string(&file).unwrap()).unwrap();
+    for (index, placed) in board.parts.iter_mut().enumerate() {
+        let (column, row) = ((index % 7) as i32, (index / 7) as i32);
+        placed.at = Some([10_000 + column * 13_000, 8_000 + row * 9_000]);
+    }
+    let catalogue = catalogue(&info).await;
+    let circuit = Circuit::from_json(&fixture("overdrive.json")).unwrap();
+    // One connection of the supply, straight from pad to pad.
+    let wire = board
+        .airwires(&circuit, &catalogue)
+        .into_iter()
+        .find(|wire| wire.net == "vcc")
+        .expect("something of vcc to connect");
+    let mut value = serde_json::to_value(&board).unwrap();
+    value["tracks"] = json!([{ "net": "vcc", "layer": "front", "width": 500,
+                               "points": [wire.a, wire.b] }]);
+    let board = Board::from_json(&value.to_string()).unwrap();
+    assert_eq!(board.problems(), Vec::new());
+    fs::write(&file, board.to_json()).unwrap();
+
+    // A component is picked on the schematic: one half of the op-amp.
+    page.click("[data-key='component:U1a'] .hit").await;
+    page.wait_for(
+        "document.querySelector(\"[data-key='component:U1a']\").classList.contains('selected')",
+    )
+    .await;
+    let pinned = event_where(
+        &mut socket,
+        |event| matches!(event, Event::Highlight { from, .. } if from == "circuit"),
+    )
+    .await;
+    assert!(
+        matches!(&pinned, Event::Highlight { devices, net, .. }
+            if devices == &["U1".to_owned()] && net.is_none()),
+        "{pinned:?}"
+    );
+
+    // On the board it is the whole case, and it is picked there.
+    page.click("[data-view='board']").await;
+    page.wait_for(
+        "document.querySelector(\"[data-key='part:U1']\")?.classList.contains('selected') === true",
+    )
+    .await;
+    assert_eq!(page.eval("window.daudioCanvas.view()").await, "board");
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-views] button')]\
+             .map((b) => [b.dataset.view, b.getAttribute('aria-pressed')])"
+        )
+        .await,
+        json!([["schematic", "false"], ["board", "true"]])
+    );
+    let shown = page
+        .eval("document.querySelector('[data-info]').innerText")
+        .await;
+    let shown = shown.as_str().unwrap().to_owned();
+    for word in ["U1", "DIP-8", "side", "front", "takes", "pad 1", "U1a.out"] {
+        assert!(shown.contains(word), "nothing of {word} in: {shown}");
+    }
+    assert!(
+        page.eval("document.querySelector('[data-zoom]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .ends_with("px/mm")
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-problems]').dataset.lamp")
+            .await,
+        "warn"
+    );
+    assert!(
+        page.eval("document.querySelector('[data-problems]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .ends_with("left to do")
+    );
+
+    // Piece for piece the backend's picture of the board, made with no
+    // page: the same keys, the same markup.
+    let sheet = BoardSheet {
+        seen: Seen::default(),
+        palette: PAPER,
+        title: None,
+    };
+    let backend = picture(&board, &circuit, &catalogue, &sheet);
+    let drawn = pieces(&mut page, None).await;
+    assert!(drawn.as_object().unwrap().len() > 45, "{drawn:?}");
+    let wanted = pieces(&mut page, Some(&backend.svg)).await;
+    // The page marks what is picked; the picture does not.
+    let unmarked = |piece: &serde_json::Value| {
+        piece
+            .as_str()
+            .unwrap()
+            .replace(" selected", "")
+            .replace(" on-net", "")
+    };
+    assert_eq!(
+        drawn.as_object().unwrap().len(),
+        wanted.as_object().unwrap().len()
+    );
+    for (key, piece) in wanted.as_object().unwrap() {
+        assert_eq!(unmarked(&drawn[key]), unmarked(piece), "{key}");
+    }
+    for key in [
+        "edge",
+        "copper:front:vcc",
+        "part:U1",
+        "part:R1",
+        "port:in",
+        "pad:gnd",
+    ] {
+        assert!(drawn.get(key).is_some(), "no piece {key}");
+    }
+    assert!(
+        drawn
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|key| key.starts_with("air:")),
+        "nothing left to connect is drawn"
+    );
+    // All of it is in view.
+    assert_eq!(
+        page.eval(
+            "(() => { const c = document.querySelector('[data-canvas]').getBoundingClientRect(); \
+             const s = document.querySelector('[data-scene]').getBoundingClientRect(); \
+             return s.width > 200 && s.left >= c.left - 1 && s.right <= c.right + 1 && \
+               s.top >= c.top - 1 && s.bottom <= c.bottom + 1; })()"
+        )
+        .await,
+        true
+    );
+    page.shot("board-overdrive").await;
+
+    // Back on the schematic it is still picked, as the section it was.
+    page.press("s").await;
+    page.wait_for(
+        "document.querySelector(\"[data-key='component:U1a']\")?.classList.contains('selected') === true",
+    )
+    .await;
+    page.press("b").await;
+    page.wait_for(
+        "document.querySelector(\"[data-key='part:U1']\")?.classList.contains('selected') === true",
+    )
+    .await;
+
+    // A thing picked on the board is told to the other panes.
+    page.click("[data-key='part:Q1'] .hit").await;
+    let pinned = event_where(
+        &mut socket,
+        |event| matches!(event, Event::Highlight { devices, .. } if devices == &["Q1".to_owned()]),
+    )
+    .await;
+    assert!(matches!(&pinned, Event::Highlight { from, .. } if from == "circuit"));
+
+    // What another pane picks is marked on the board: components, or a
+    // net, which is its pads and its copper.
+    client::post(
+        &info,
+        "/api/circuit/highlight",
+        &json!({ "project": "overdrive", "refs": ["C1", "U1b"], "from": "bom" }),
+    )
+    .await
+    .unwrap();
+    page.wait_for("document.querySelectorAll('[data-scene] .picked').length === 2")
+        .await;
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-scene] .picked')].map((node) => node.dataset.key).sort()"
+        )
+        .await,
+        json!(["part:C1", "part:U1"])
+    );
+    let picked = client::post(
+        &info,
+        "/api/circuit/highlight",
+        &json!({ "project": "overdrive", "net": "vcc", "from": "bom" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(picked["keys"], json!(["net:vcc"]));
+    page.wait_for(
+        "document.querySelector(\"[data-key='copper:front:vcc']\").classList.contains('picked')",
+    )
+    .await;
+    assert_eq!(
+        page.eval(
+            "(() => { const all = [...document.querySelectorAll('[data-scene] .picked')]; \
+             return all.length > 3 && all.every((node) => node.dataset.net === 'vcc'); })()"
+        )
+        .await,
+        true
+    );
+    page.shot("board-net-picked").await;
+    // A net that is not the circuit's, or a net with components, is
+    // refused.
+    for body in [
+        json!({ "project": "overdrive", "net": "nowhere", "from": "bom" }),
+        json!({ "project": "overdrive", "net": "vcc", "refs": ["C1"], "from": "bom" }),
+    ] {
+        assert!(
+            client::post(&info, "/api/circuit/highlight", &body)
+                .await
+                .is_err(),
+            "{body}"
+        );
+    }
+    // The same pick, on the schematic, is the net's wires.
+    page.press("s").await;
+    page.wait_for(
+        "document.querySelector(\"[data-key='net:vcc']\")?.classList.contains('picked') === true",
+    )
+    .await;
+    page.press("b").await;
+    page.wait_for(
+        "document.querySelector(\"[data-key='copper:front:vcc']\")?.classList.contains('picked') === true",
+    )
+    .await;
+
+    // Pointing at a thing says what it measures.
+    page.press("Escape").await;
+    page.hover("[data-key='part:R1'] .hit").await;
+    page.wait_for("document.querySelector('[data-info]').innerText.includes('AXIAL-10.16')")
+        .await;
+    let shown = page
+        .eval("document.querySelector('[data-info]').innerText")
+        .await;
+    let shown = shown.as_str().unwrap().to_owned();
+    for word in ["R1", "at", "mm", "takes", "12.46 mm by 3 mm", "pad 2"] {
+        assert!(shown.contains(word), "nothing of {word} in: {shown}");
+    }
+
+    // A layer's copper is hidden and shown again; pads with holes stay.
+    let showing = |selector: &str| {
+        format!("getComputedStyle(document.querySelector(\"{selector}\")).display !== 'none'")
+    };
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-layers] button')]\
+             .map((b) => [b.dataset.layer, b.getAttribute('aria-pressed')])"
+        )
+        .await,
+        json!([
+            ["front", "true"],
+            ["back", "true"],
+            ["silk", "true"],
+            ["air", "true"]
+        ])
+    );
+    page.click("[data-layer='front']").await;
+    page.wait_for(&format!("!({})", showing("[data-key='copper:front:vcc']")))
+        .await;
+    assert_eq!(page.eval(&showing("[data-key='part:R1'] .pad")).await, true);
+    page.click("[data-layer='air']").await;
+    page.wait_for(&format!("!({})", showing(".pcb.air"))).await;
+    page.click("[data-layer='silk']").await;
+    page.wait_for(&format!("!({})", showing("[data-key='part:R1'] .silk")))
+        .await;
+    page.shot("board-layers-hidden").await;
+    page.click("[data-layer='front']").await;
+    page.click("[data-layer='silk']").await;
+    page.wait_for(&showing("[data-key='copper:front:vcc']"))
+        .await;
+
+    // Seen from the back it is mirrored, and what is on the front is
+    // behind; what was pinned stays pinned.
+    page.click("[data-key='part:Q1'] .hit").await;
+    let middle = "(() => { const r = document.querySelector(\"[data-key='part:C1'] .hit\")\
+                  .getBoundingClientRect(); return r.x + r.width / 2; })()";
+    let before = page.eval(middle).await.as_f64().unwrap();
+    page.click("[data-flip]").await;
+    page.wait_for("document.querySelector('[data-count]').textContent.endsWith('from the back')")
+        .await;
+    page.wait_for(
+        "document.querySelector(\"[data-key='part:Q1']\")?.classList.contains('selected') === true",
+    )
+    .await;
+    assert_eq!(
+        page.eval("document.querySelector(\"[data-key='part:Q1']\").classList.contains('behind')")
+            .await,
+        true
+    );
+    let after = page.eval(middle).await.as_f64().unwrap();
+    // C1 is the first thing, at the left; from the back it is at the right.
+    assert!(before < 600.0 && after > 600.0, "{before} {after}");
+    page.shot("board-from-the-back").await;
+
+    // A change to the board on disk is drawn without asking.
+    let mut value = serde_json::to_value(&board).unwrap();
+    value["holes"] = json!([{ "at": [4000, 4000], "drill": 3200 }]);
+    fs::write(
+        &file,
+        Board::from_json(&value.to_string()).unwrap().to_json(),
+    )
+    .unwrap();
+    page.wait_for("document.querySelector(\"[data-key='hole:4000,4000']\") !== null")
+        .await;
+
+    // The pane remembers how this project was looked at.
+    page.reload().await;
+    page.wait_for("document.querySelector(\"[data-key='part:Q1']\") !== null")
+        .await;
+    assert_eq!(page.eval("window.daudioCanvas.view()").await, "board");
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-flip]').getAttribute('aria-pressed'), \
+             document.querySelector(\"[data-layer='air']\").getAttribute('aria-pressed'), \
+             document.querySelector(\"[data-layer='front']\").getAttribute('aria-pressed')]"
+        )
+        .await,
+        json!(["true", "false", "true"])
+    );
+    shares_the_tokens(&mut page).await;
+    drop(page);
     server.shutdown().await.unwrap();
 }

@@ -797,3 +797,309 @@ fn the_schema_of_operations_names_every_operation() {
     // An operation with a field it has not is refused.
     assert!(serde_json::from_value::<BoardOp>(json!({ "op": "prune", "all": true })).is_err());
 }
+
+/// The divider's board with its two resistors and its input placed, the
+/// input routed to R1, and the rest left: something of every kind to
+/// draw.
+fn placed_divider() -> (Circuit, Board) {
+    let circuit = divider();
+    let (mut board, _) = Board::started(&circuit, &catalogue()).unwrap();
+    board.outline = vec![[0, 0], [40_000, 0], [40_000, 30_000], [0, 30_000]];
+    for placed in &mut board.parts {
+        match (placed.reference.as_deref(), placed.port.as_deref()) {
+            (Some("R1"), _) => placed.at = Some([10_000, 10_000]),
+            (Some("R2"), _) => {
+                placed.at = Some([20_000, 18_000]);
+                placed.rot = 90;
+            }
+            (_, Some("in")) => placed.at = Some([3_000, 10_000]),
+            _ => {}
+        }
+    }
+    let read = |value: Value| Board::from_json(&value.to_string()).unwrap();
+    let extra = read(json!({
+        "format": 1,
+        "tracks": [{ "net": "in", "layer": "front", "width": 300,
+                     "points": [[3000, 10000], [4920, 10000]] }],
+        "vias": [{ "net": "gnd", "at": [30000, 25000], "drill": 400, "size": 800 }],
+        "zones": [{ "net": "gnd", "layer": "back",
+                    "outline": [[0, 0], [40000, 0], [40000, 30000], [0, 30000]] }],
+        "holes": [{ "at": [3000, 3000], "drill": 3200 }],
+        "texts": [{ "text": "IN", "at": [3000, 13000], "size": 1000 },
+                  { "text": "REV A", "at": [30000, 3000], "size": 1000, "side": "back" }],
+    }));
+    board.tracks = extra.tracks;
+    board.vias = extra.vias;
+    board.zones = extra.zones;
+    board.holes = extra.holes;
+    board.texts = extra.texts;
+    assert_eq!(board.problems(), Vec::new());
+    (circuit, board)
+}
+
+#[test]
+fn a_board_is_drawn_in_keyed_pieces_with_what_there_is_to_say_of_each() {
+    use daudio_core::board::scene::{Seen, drawing};
+    let (circuit, board) = placed_divider();
+    let catalogue = catalogue();
+    let drawn = drawing(&board, &circuit, &catalogue, Seen::default());
+    let keys: Vec<&str> = drawn.items.iter().map(|item| item.key.as_str()).collect();
+    // The edge, copper from the far side to the near, what is not placed,
+    // parts, the via, the hole, what is still to connect, the words.
+    assert_eq!(
+        keys,
+        [
+            "edge",
+            "copper:back:gnd",
+            "copper:front:in",
+            "tray",
+            "part:R1",
+            "part:R2",
+            "port:in",
+            "port:out",
+            "pad:gnd",
+            "via:30000,25000",
+            "hole:3000,3000",
+            "air:mid",
+            "text:0",
+            "text:1",
+        ]
+    );
+    assert_eq!(drawn.layers, ["front", "back"]);
+    assert_eq!(drawn.of["R1"], "part:R1");
+    assert_eq!(drawn.of.len(), 2);
+
+    // Every piece is one group with its key; a pad says its net.
+    for item in &drawn.items {
+        assert!(
+            item.svg.starts_with("<g class=\"pcb ") && item.svg.ends_with("</g>"),
+            "{}",
+            item.svg
+        );
+        assert!(
+            item.svg.contains(&format!("data-key=\"{}\"", item.key)),
+            "{}",
+            item.key
+        );
+        let [l, t, r, b] = item.bounds;
+        assert!(l <= r && t <= b, "{}: {:?}", item.key, item.bounds);
+    }
+    let r1 = &drawn.item("part:R1").unwrap().svg;
+    assert!(r1.contains("data-net=\"in\"") && r1.contains("data-net=\"mid\""));
+    // R1 lies from 4.92 to 15.08 mm: its pads are 10.16 mm apart.
+    assert!(r1.contains("cx=\"4.92\" cy=\"10\"") && r1.contains("cx=\"15.08\" cy=\"10\""));
+    // R2 is turned a quarter, counter-clockwise: its first pad is below.
+    let r2 = &drawn.item("part:R2").unwrap().svg;
+    assert!(r2.contains("cx=\"20\" cy=\"23.08\"") && r2.contains("cx=\"20\" cy=\"12.92\""));
+    // What has no place is drawn under the board, and marked.
+    let out = drawn.item("port:out").unwrap();
+    assert!(out.svg.contains(" unplaced"));
+    assert!(out.bounds[1] > 30.0, "{:?}", out.bounds);
+    assert!(!r1.contains("unplaced"));
+
+    // What there is to say, lengths in millimetres.
+    let rows = |key: &str| -> Vec<String> {
+        drawn.about[key]
+            .iter()
+            .map(|[word, value]| format!("{word}: {value}"))
+            .collect()
+    };
+    assert_eq!(rows("edge"), ["board: 40 mm by 30 mm", "copper: 2 layers"]);
+    assert_eq!(
+        rows("part:R1"),
+        [
+            "R1: AXIAL-10.16: a quarter-watt resistor, lying down, its leads 10.16 mm apart",
+            "at: 10, 10 mm",
+            "side: front",
+            "takes: 12.46 mm by 3 mm",
+            "pad 1: R1.1 on in",
+            "pad 2: R1.2 on mid",
+        ]
+    );
+    assert_eq!(
+        rows("copper:front:in"),
+        [
+            "in: copper on the front",
+            "tracks: 1, 1.92 mm in all",
+            "width: 0.3 mm"
+        ]
+    );
+    assert_eq!(
+        rows("copper:back:gnd"),
+        ["gnd: copper on the back", "zones: 1"]
+    );
+    assert_eq!(
+        rows("air:mid"),
+        ["mid: 1 connection to make", "R1.2 to R2.1: 13.975 mm"]
+    );
+    assert_eq!(rows("port:out")[1], "place: not placed yet");
+    assert_eq!(
+        rows("via:30000,25000"),
+        ["via: gnd", "size: 0.8 mm", "drill: 0.4 mm"]
+    );
+
+    // Seen from the back everything is mirrored, the back's copper lies
+    // on top, and what is on the front is behind.
+    let back = drawing(
+        &board,
+        &circuit,
+        &catalogue,
+        Seen {
+            back: true,
+            layers: None,
+        },
+    );
+    assert!(back.back);
+    let position = |key: &str| back.items.iter().position(|item| item.key == key).unwrap();
+    assert!(position("copper:front:in") < position("copper:back:gnd"));
+    for item in &drawn.items {
+        let [l, t, r, b] = item.bounds;
+        let other = back.item(&item.key).unwrap().bounds;
+        for (got, wanted) in other.iter().zip([-r, t, -l, b]) {
+            assert!((got - wanted).abs() < 1e-9, "{}: {other:?}", item.key);
+        }
+    }
+    assert!(back.item("part:R1").unwrap().svg.contains(" behind"));
+    // Words on the side that is looked at read the right way round; the
+    // others are mirrored, as through the board.
+    assert!(!drawn.item("text:0").unwrap().svg.contains("scale(-1 1)"));
+    assert!(drawn.item("text:1").unwrap().svg.contains("scale(-1 1)"));
+    assert!(back.item("text:0").unwrap().svg.contains("scale(-1 1)"));
+    assert!(!back.item("text:1").unwrap().svg.contains("scale(-1 1)"));
+
+    // Only some layers' copper.
+    let only = ["back".to_owned()];
+    let some = drawing(
+        &board,
+        &circuit,
+        &catalogue,
+        Seen {
+            back: false,
+            layers: Some(&only),
+        },
+    );
+    assert!(some.item("copper:back:gnd").is_some());
+    assert!(some.item("copper:front:in").is_none());
+    assert!(some.item("part:R1").is_some());
+
+    // Sections of one case are one piece.
+    let overdrive = circuit_named("overdrive.json");
+    let (started, _) = Board::started(&overdrive, &catalogue).unwrap();
+    let drawn = drawing(&started, &overdrive, &catalogue, Seen::default());
+    assert_eq!(drawn.of["U1a"], "part:U1");
+    assert_eq!(drawn.of["U1b"], "part:U1");
+    assert!(drawn.item("part:U1").is_some());
+    // Nothing is placed, so nothing is to be connected yet, and all of it
+    // is drawn under where the board will be.
+    assert!(drawn.items.iter().all(|item| !item.key.starts_with("air:")));
+    assert_eq!(
+        drawn.about["tray"],
+        [["not placed yet".to_owned(), "39 things".to_owned()]]
+    );
+}
+
+fn circuit_named(name: &str) -> Circuit {
+    circuit(name)
+}
+
+/// The picture of each reference circuit's board as it starts, and of
+/// one with copper on it: the canvas's pieces with the colours written
+/// out.
+#[test]
+fn a_boards_picture_is_its_pieces_with_the_colours_written_out() {
+    use daudio_core::board::scene::{STYLE, Seen, Sheet, drawing, picture};
+    use daudio_core::scene::{COPPER_NAMES, DARK, PAPER, TitleBlock};
+    let catalogue = catalogue();
+    let mut boards: Vec<(String, Circuit, Board)> =
+        ["booster", "overdrive", "tube-amp", "power-amp"]
+            .iter()
+            .map(|name| {
+                let circuit = circuit(&format!("{name}.json"));
+                let (board, _) = Board::started(&circuit, &catalogue).unwrap();
+                ((*name).to_owned(), circuit, board)
+            })
+            .collect();
+    let (circuit, board) = placed_divider();
+    boards.push(("divider".to_owned(), circuit, board));
+    for (name, circuit, board) in &boards {
+        let sheet = Sheet {
+            seen: Seen::default(),
+            palette: PAPER,
+            title: None,
+        };
+        let made = picture(board, circuit, &catalogue, &sheet);
+        assert!(!made.svg.contains("var(--"), "{name}");
+        assert!(!made.svg.contains("fill:transparent"), "{name}");
+        let drawn = drawing(board, circuit, &catalogue, Seen::default());
+        for item in &drawn.items {
+            assert!(made.svg.contains(&item.svg), "{name}: {}", item.key);
+        }
+        assert_eq!(
+            made.size,
+            [
+                drawn.bounds[2] - drawn.bounds[0],
+                drawn.bounds[3] - drawn.bounds[1]
+            ]
+        );
+        let file = fixtures()
+            .join("boards/pictures")
+            .join(format!("{name}.svg"));
+        if std::env::var_os("DAUDIO_UPDATE_BOARDS").is_some() {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, &made.svg).unwrap();
+        }
+        assert_eq!(
+            made.svg,
+            fs::read_to_string(&file).unwrap_or_default(),
+            "{name}: the picture is not the one kept; store it again with \
+             DAUDIO_UPDATE_BOARDS=1 and look at it"
+        );
+    }
+
+    // The canvas's colours, and a title block, as a circuit's sheet has.
+    let (_, circuit, board) = boards.last().unwrap();
+    let block = TitleBlock {
+        title: "Divider".to_owned(),
+        lines: vec![("project".to_owned(), "tests/divider".to_owned())],
+    };
+    let dark = picture(
+        board,
+        circuit,
+        &catalogue,
+        &Sheet {
+            seen: Seen::default(),
+            palette: DARK,
+            title: Some(&block),
+        },
+    );
+    for wanted in [
+        format!("fill=\"{}\"", DARK.paper),
+        format!(".pcb.copper{{color:{}}}", DARK.copper[0]),
+        format!(".pcb.copper.l-back{{color:{}}}", DARK.copper[5]),
+        format!(".pcb .pad{{fill:{}}}", DARK.pad),
+        "<text class=\"title\"".to_owned(),
+        "tests/divider".to_owned(),
+    ] {
+        assert!(dark.svg.contains(&wanted), "{wanted}");
+    }
+
+    // The colours are the stylesheet's tokens, and the drawing's own
+    // defaults for where no page sets them.
+    let sheet = include_str!("../../../web/style.css");
+    let token = |name: &str| {
+        let start = sheet
+            .find(&format!("\n  --{name}: "))
+            .unwrap_or_else(|| panic!("no token --{name}"));
+        let rest = &sheet[start + name.len() + 7..];
+        rest[..rest.find(';').unwrap()].to_owned()
+    };
+    for (layer, colour) in COPPER_NAMES.iter().zip(DARK.copper) {
+        assert_eq!(token(&format!("copper-{layer}")), colour);
+        assert!(
+            STYLE.contains(&format!("var(--copper-{layer},{colour})")),
+            "{layer}"
+        );
+    }
+    assert_eq!(token("pad"), DARK.pad);
+    assert!(STYLE.contains(&format!("var(--pad,{})", DARK.pad)));
+}

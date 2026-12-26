@@ -15,6 +15,7 @@ mod footprint;
 mod kicad;
 mod left;
 mod op;
+pub mod scene;
 mod summary;
 mod write;
 
