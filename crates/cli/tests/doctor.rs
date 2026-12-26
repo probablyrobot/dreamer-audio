@@ -117,6 +117,7 @@ fn a_complete_machine_passes() {
             "harness",
             "git",
             "projects repository",
+            "parts catalogue",
             "wasm32 target",
             "wasm-bindgen",
             "web search"

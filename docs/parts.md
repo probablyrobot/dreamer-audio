@@ -64,7 +64,11 @@ A parameter that the source does not give is left out. Nothing is guessed.
 
 A new database is given the parts in `crates/core/parts/seed.json`: resistor and capacitor classes by rating and dielectric, potentiometers by taper, and the small-signal transistors, JFETs, op-amps, diodes, zeners, LEDs and tubes an audio builder reaches for, each with the generic model of its class. Their source is "the seed that comes with dreamer-audio".
 
-The seed is copied once, when the database gets the parts tables. After that the rows are the user's: an edited part stays edited and a removed one stays removed, whatever a later version of the app ships. The ratings in the seed are the usual ones for the number, from memory of the datasheets and not fetched from them; a record that matters should be checked against the maker's sheet and its `source` and `datasheet` set (`daudio parts edit`).
+The seed is copied once, when the database gets the parts tables. After that the rows are the user's: an edited part stays edited and a removed one stays removed, whatever a later version of the app ships, and nothing is written into a catalogue when it is opened.
+
+A later version's seed has more: the heatsinks, the materials, thermal figures for the power devices. A catalogue made before them lacks them, and the heat and the enclosure then say `unknown` for what its records do not state. `daudio parts seed` says what the seed of this build has that the catalogue has not: the records of ids it lacks, and for a record it has, the parameters it lacks. It changes nothing. `daudio parts seed --add` gives them to the catalogue, through the backend: a record that is absent is added whole, a parameter that is absent is added to its record, and no value that is there is changed, so a rating somebody corrected stays corrected. A part that was removed on purpose is one the catalogue lacks, so it is listed, and comes back with `--add`: read the list first. `daudio doctor` says when there is something to take.
+
+The seed's figures are as before: The ratings in the seed are the usual ones for the number, from memory of the datasheets and not fetched from them; a record that matters should be checked against the maker's sheet and its `source` and `datasheet` set (`daudio parts edit`).
 
 ## Searching
 

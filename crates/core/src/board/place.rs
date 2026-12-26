@@ -188,7 +188,7 @@ impl Board {
         let controls = todo(Role::Control, placer.board);
         let lamps = todo(Role::Lamp, placer.board);
         let holes = controls_across(right - left, controls.len());
-        let lamp_holes = lamps_across(right - left, controls.len(), lamps.len());
+        let lamp_holes = lamps_across(right - left, bottom - top, controls.len(), lamps.len());
         for (index, hole) in controls
             .iter()
             .zip(holes)

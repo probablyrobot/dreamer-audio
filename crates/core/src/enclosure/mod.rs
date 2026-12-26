@@ -264,6 +264,34 @@ pub struct Item {
     pub behind: Option<i32>,
 }
 
+/// Where a thing's name is written beside it on its panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Label {
+    pub panel: String,
+    pub what: String,
+    pub text: String,
+    /// The middle of its baseline, on the panel.
+    pub at: [i32; 2],
+    /// The box its letters take: left, top, right, bottom.
+    pub about: [i32; 4],
+    /// Whether it is clear of every other thing and name, and on the
+    /// panel.
+    pub clear: bool,
+}
+
+/// How tall a name's letters are, and how wide one is taken to be.
+pub const LABEL_HEIGHT: i32 = 2_400;
+const LABEL_LETTER: i32 = 1_450;
+/// How far a name is from what it names.
+const LABEL_GAP: i32 = 800;
+/// How near two things' outlines on one panel may come: room for a nut
+/// and for a line between them on a drawing.
+pub const BETWEEN: i32 = 1_000;
+
+fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
 /// One hole to make.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Opening {
@@ -307,6 +335,26 @@ impl Item {
 
     pub fn behind(&self) -> i32 {
         self.behind.unwrap_or(self.of_kind().behind)
+    }
+
+    /// What it takes of its panel, holes and body together: left, top,
+    /// right, bottom.
+    pub fn outline(&self) -> [i32; 4] {
+        let [w, h] = self.footprint();
+        let mut about = [
+            self.at[0] - w / 2,
+            self.at[1] - h / 2,
+            self.at[0] + w / 2,
+            self.at[1] + h / 2,
+        ];
+        for opening in self.openings() {
+            let [w, h] = opening.cut.unwrap_or([opening.drill; 2]);
+            about[0] = about[0].min(opening.at[0] - w / 2);
+            about[1] = about[1].min(opening.at[1] - h / 2);
+            about[2] = about[2].max(opening.at[0] + w / 2);
+            about[3] = about[3].max(opening.at[1] + h / 2);
+        }
+        about
     }
 
     /// The holes it is: one, or a vent's many.
@@ -791,6 +839,92 @@ impl Enclosure {
         self.items.iter().flat_map(Item::openings).collect()
     }
 
+    /// Where each thing's name goes: under it, or else above it, to its
+    /// right or to its left, on the first side where it is on the panel
+    /// and under no other thing and no other name. One with no such side
+    /// stays under its thing and is said not to be clear. With `sizes`
+    /// the name has its hole's size after it, as a drilling template
+    /// writes it. Every view and sheet that writes a name asks here.
+    pub fn labels(&self, sizes: bool) -> Vec<Label> {
+        let Some(shape) = &self.shape else {
+            return Vec::new();
+        };
+        let mut labels: Vec<Label> = Vec::new();
+        for item in &self.items {
+            let Some([across, down]) = shape.panel(&item.panel) else {
+                continue;
+            };
+            let text = if sizes {
+                let n = |length: i32| {
+                    let text = format!("{:.1}", f64::from(length) / 1000.0);
+                    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+                };
+                match item.openings().first().and_then(|opening| opening.cut) {
+                    Some([w, h]) => format!("{} {} x {}", item.what, n(w), n(h)),
+                    None => format!("{} {}", item.what, n(item.drill())),
+                }
+            } else {
+                item.what.clone()
+            };
+            let wide = i32::try_from(text.chars().count()).unwrap_or(40) * LABEL_LETTER;
+            let [left, top, right, bottom] = item.outline();
+            let (x, y) = ((left + right) / 2, (top + bottom) / 2);
+            // The box of the letters on each side: below, above, right,
+            // left.
+            let sides = [
+                [
+                    x - wide / 2,
+                    bottom + LABEL_GAP,
+                    x + wide / 2,
+                    bottom + LABEL_GAP + LABEL_HEIGHT,
+                ],
+                [
+                    x - wide / 2,
+                    top - LABEL_GAP - LABEL_HEIGHT,
+                    x + wide / 2,
+                    top - LABEL_GAP,
+                ],
+                [
+                    right + LABEL_GAP,
+                    y - LABEL_HEIGHT / 2,
+                    right + LABEL_GAP + wide,
+                    y + LABEL_HEIGHT / 2,
+                ],
+                [
+                    left - LABEL_GAP - wide,
+                    y - LABEL_HEIGHT / 2,
+                    left - LABEL_GAP,
+                    y + LABEL_HEIGHT / 2,
+                ],
+            ];
+            let free = |about: &[i32; 4]| {
+                about[0] >= 0
+                    && about[1] >= 0
+                    && about[2] <= across
+                    && about[3] <= down
+                    && !self.items.iter().any(|other| {
+                        other.panel == item.panel
+                            && other.what != item.what
+                            && overlap(*about, other.outline())
+                    })
+                    && !labels
+                        .iter()
+                        .any(|other| other.panel == item.panel && overlap(*about, other.about))
+            };
+            let found = sides.iter().find(|side| free(side));
+            let about = *found.unwrap_or(&sides[0]);
+            labels.push(Label {
+                panel: item.panel.clone(),
+                what: item.what.clone(),
+                text,
+                at: [(about[0] + about[2]) / 2, about[3] - LABEL_HEIGHT / 5],
+                about,
+                clear: found.is_some(),
+            });
+        }
+        labels
+    }
+
     /// Its panels' area together, in square metres: what it has of
     /// outside surface.
     pub fn area(&self) -> Option<f64> {
@@ -1164,7 +1298,12 @@ impl Enclosure {
             if lamps.is_empty() {
                 lamps.push("lamp".to_owned());
             }
-            let under = crate::board::lamps_across(known.board[0], through_top.len(), lamps.len());
+            let under = crate::board::lamps_across(
+                known.board[0],
+                known.board[1],
+                through_top.len(),
+                lamps.len(),
+            );
             for (lamp, under) in lamps.into_iter().zip(under) {
                 let at = on_board.get(&lamp).map_or(
                     [
@@ -1427,6 +1566,81 @@ impl Enclosure {
                             one.what, one.panel, other.what, other.panel
                         )
                     });
+                }
+            }
+        }
+
+        // Two outlines on one panel that meet or all but meet, where
+        // nothing behind the panel is in the way.
+        for (index, one) in self.items.iter().enumerate() {
+            for other in &self.items[index + 1..] {
+                if one.panel != other.panel
+                    || one.kind == "vent"
+                    || other.kind == "vent"
+                    || shape.panel(&one.panel).is_none()
+                {
+                    continue;
+                }
+                let (a, b) = (one.outline(), other.outline());
+                let near = [
+                    a[0] - BETWEEN,
+                    a[1] - BETWEEN,
+                    a[2] + BETWEEN,
+                    a[3] + BETWEEN,
+                ];
+                if overlap(near, b) && !overlap(a, b) {
+                    check.faults.push(format!(
+                        "{} and {} are nearer than {} on the {}: their outlines all but touch",
+                        one.what,
+                        other.what,
+                        said(BETWEEN),
+                        one.panel
+                    ));
+                }
+            }
+        }
+        // A name that has no clear place beside its thing, and a word
+        // that would be printed over a hole.
+        for label in self.labels(false) {
+            if !label.clear {
+                check.faults.push(format!(
+                    "the name of {} has no clear place beside it on the {}: every side is under \
+                     another thing or over the edge; move it or its neighbour",
+                    label.what, label.panel
+                ));
+            }
+        }
+        for legend in &self.legends {
+            let height = legend.height.unwrap_or(3_000);
+            let wide = i32::try_from(legend.text.chars().count()).unwrap_or(40) * height * 6 / 10;
+            let about = [
+                legend.at[0] - wide / 2,
+                legend.at[1] - height,
+                legend.at[0] + wide / 2,
+                legend.at[1],
+            ];
+            for item in &self.items {
+                if item.panel != legend.panel {
+                    continue;
+                }
+                let covered = item.openings().iter().any(|opening| {
+                    let [w, h] = opening.cut.unwrap_or([opening.drill; 2]);
+                    overlap(
+                        about,
+                        [
+                            opening.at[0] - w / 2,
+                            opening.at[1] - h / 2,
+                            opening.at[0] + w / 2,
+                            opening.at[1] + h / 2,
+                        ],
+                    )
+                });
+                if covered {
+                    check.faults.push(format!(
+                        "the word \"{}\" on the {} is over the hole of {}: it would be printed \
+                         where the panel is cut",
+                        legend.text, legend.panel, item.what
+                    ));
                 }
             }
         }
