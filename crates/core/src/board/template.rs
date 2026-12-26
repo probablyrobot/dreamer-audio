@@ -17,12 +17,12 @@ use super::{Board, Key, said};
 pub const SHEET: [i32; 2] = [210_000, 297_000];
 /// How long the ruler printed on the sheet is.
 pub const RULER: i32 = 100_000;
-/// The hole a 6.35 mm jack's bush takes.
-pub const JACK: i32 = 9_500;
-/// The hole a supply socket for a panel takes.
-pub const SOCKET: i32 = 12_000;
-/// The hole a footswitch's bush takes.
-pub const FOOTSWITCH: i32 = 12_000;
+/// The holes a jack's bush, a supply socket and a footswitch's bush
+/// take: the enclosure's kinds' own (`enclosure::ITEM_KINDS`), which say
+/// whose sheets they are, and a test holds these to them.
+pub const JACK: i32 = 9_200;
+pub const SOCKET: i32 = 12_800;
+pub const FOOTSWITCH: i32 = 12_500;
 
 /// One hole to drill.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

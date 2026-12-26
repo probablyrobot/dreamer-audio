@@ -1164,17 +1164,20 @@ impl Item {
     /// knob, or the nut and washer of what is held by one. Nothing for a
     /// plain hole.
     pub fn cover(&self) -> i32 {
+        if let Some(outside) = self.outside() {
+            return outside.size[0].max(outside.size[1]);
+        }
         match self.kind.as_str() {
-            "control" => KNOB,
-            "vent" | "hole" | "cutout" | "transformer" => 0,
+            "vent" | "hole" | "cutout" | "transformer" | "foot" => 0,
+            // Its maker's sheet does not state what holds it: ours.
             _ => self.drill().max(self.cut().map_or(0, |[w, h]| w.max(h))) + 5_000,
         }
     }
 
     fn covered_by(&self) -> String {
-        match self.kind.as_str() {
-            "control" => format!("{}'s knob", self.what),
-            _ => format!("{}'s nut and washer", self.what),
+        match self.outside() {
+            Some(outside) => format!("{}'s {}", self.what, outside.what),
+            None => format!("{}'s nut and washer", self.what),
         }
     }
 }

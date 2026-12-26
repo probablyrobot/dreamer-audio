@@ -81,6 +81,12 @@ pub enum EnclosureCommand {
     /// the day it was read; what the drawing does not state is listed as
     /// not known. Needs no project and no backend.
     Boxes { name: Option<String> },
+    /// What is known of each kind of thing that goes through a panel, or
+    /// of one, and where from: the hole, its screws, what it takes
+    /// behind the panel and outside it, the maker's sheet a figure was
+    /// read from with the day, which figures are ours, and what the
+    /// sheet does not state. Needs no project and no backend.
+    Kinds { name: Option<String> },
     /// Size a box of one's own.
     Shape {
         /// folded, extrusion or cabinet
@@ -949,6 +955,13 @@ pub async fn run(
             } else {
                 println!("{}", view_text(&answer));
             }
+            return Ok(ExitCode::SUCCESS);
+        }
+        EnclosureCommand::Kinds { name } => {
+            print!(
+                "{}",
+                daudio_core::enclosure::kinds_text(name.as_deref()).map_err(Failure::from)?
+            );
             return Ok(ExitCode::SUCCESS);
         }
         EnclosureCommand::Boxes { name } => {

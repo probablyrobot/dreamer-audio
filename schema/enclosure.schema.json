@@ -248,7 +248,8 @@
       "vent",
       "hole",
       "cutout",
-      "transformer"
+      "transformer",
+      "foot"
      ]
     },
     "panel": {
