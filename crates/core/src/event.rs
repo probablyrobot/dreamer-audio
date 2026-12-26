@@ -47,6 +47,14 @@ pub enum Event {
     /// controls again; what was run at other positions is stale.
     #[serde(rename = "controls.changed")]
     ControlsChanged { project: ProjectPath },
+    /// A project's enclosure file changed: its box, what is on a panel,
+    /// its artwork. Ask for the enclosure again.
+    #[serde(rename = "enclosure.changed")]
+    EnclosureChanged { project: ProjectPath },
+    /// A command said how a project's enclosure is to be looked at as a
+    /// solid: the pane that shows it takes that look.
+    #[serde(rename = "enclosure.look")]
+    EnclosureLook { project: ProjectPath },
     /// The parts catalogue changed: a part was added, edited or removed.
     /// Ask for the parts again.
     #[serde(rename = "parts.changed")]

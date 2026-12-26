@@ -202,9 +202,58 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
         "overdrive: placed RV1, RV2, RV3, lamp, footswitch, in, out, 9V"
     );
     assert_eq!(
-        home.on(&["enclosure", "legend", "top", "33,24", "OVERDRIVE"])
+        home.on(&["enclosure", "legend", "top", "33,10", "OVERDRIVE"])
             .unwrap(),
         "overdrive: `OVERDRIVE` is written on the top"
+    );
+    // Its artwork: the colours, a first design, and a graphic from a
+    // file of ours, of which only the path is taken.
+    assert_eq!(
+        home.on(&["enclosure", "art"]).unwrap(),
+        "overdrive: no artwork yet; `daudio enclosure art first` makes a first design"
+    );
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "colours",
+            "--box",
+            "#2F3338",
+            "--ink",
+            "#f2f2f2"
+        ])
+        .unwrap(),
+        "overdrive: the box is #2f3338, the ink is #f2f2f2"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "art", "first", "--title", "OVERDRIVE"])
+            .unwrap(),
+        "overdrive: a first design: scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, \
+         name-RV3, title"
+    );
+    let bolt = home.dir.path().join("bolt.svg");
+    fs::write(
+        &bolt,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 36\">\n\
+         <script>fetch('http://example.invalid/')</script>\n\
+         <path d=\"M14 0 L2 20 H11 L8 36 L22 14 H13 Z\"/>\n</svg>\n",
+    )
+    .unwrap();
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "graphic",
+            "bolt",
+            "top",
+            "32.75,86",
+            "7",
+            bolt.to_str().unwrap(),
+            "--colour",
+            "#e8a23d",
+        ])
+        .unwrap(),
+        "overdrive: the graphic `bolt` is on the top; not taken, being no path: script"
     );
     // What is kept is the reference enclosure, byte for byte.
     assert_eq!(
@@ -226,6 +275,7 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
         "  footswitch (footswitch): a hole of 12 mm, 32.75 mm from the left, 101.2 mm from the top",
         "  in (jack): a hole of 9.5 mm, 16.5 mm from the left, 19.9 mm from the top",
         "legend on the top: OVERDRIVE",
+        "artwork: 8 marks on the top",
         "nothing is left to do, and nothing is wrong",
     ] {
         assert!(
@@ -239,7 +289,7 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
     let said = home
         .on(&["enclosure", "export", out.to_str().unwrap()])
         .unwrap();
-    assert!(said.starts_with("overdrive: wrote 3 files\n"), "{said}");
+    assert!(said.starts_with("overdrive: wrote 8 files\n"), "{said}");
     let mut names: Vec<String> = fs::read_dir(&out)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -248,10 +298,93 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
     assert_eq!(
         names,
         [
+            "overdrive-art-top-proof.pdf",
+            "overdrive-art-top-uv.svg",
+            "overdrive-body.stl",
             "overdrive-legend-top.svg",
+            "overdrive-lid.stl",
             "overdrive-panel-back.pdf",
-            "overdrive-panel-top.pdf"
+            "overdrive-panel-top.pdf",
+            "overdrive.step"
         ]
+    );
+    // The artwork for the printer is the stored one, and the solids are
+    // the box: a body and a lid, in millimetres.
+    assert_eq!(
+        fs::read_to_string(out.join("overdrive-art-top-uv.svg")).unwrap(),
+        fixture("drawn/overdrive-125B-art-top-uv.svg")
+    );
+    let body = fs::read_to_string(out.join("overdrive-body.stl")).unwrap();
+    assert!(
+        body.starts_with("solid overdrive body\n") && body.ends_with("endsolid overdrive body\n")
+    );
+    let step = fs::read_to_string(out.join("overdrive.step")).unwrap();
+    assert!(step.starts_with("ISO-10303-21;\n") && step.contains("FACETED_BREP"));
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "export",
+            out.to_str().unwrap(),
+            "--art",
+            "gold-leaf"
+        ])
+        .unwrap_err(),
+        "daudio: `gold-leaf` is not a way to put artwork on a box; there are: uv, waterslide, \
+         waterslide-mirrored, etch"
+    );
+    let names: Vec<String> = names
+        .into_iter()
+        .filter(|name| name.contains("-panel-") || name.contains("-legend-"))
+        .collect();
+
+    // A shaded picture of it, as it is looked at: a PNG of the size
+    // asked for, and a look that is none is refused.
+    let shot = home.dir.path().join("box.png");
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "render",
+            "--shaded",
+            "--orbit",
+            "top",
+            "--apart",
+            "20",
+            "--ghost",
+            "--pixels",
+            "320x240",
+            "--png",
+            shot.to_str().unwrap(),
+        ])
+        .unwrap(),
+        format!(
+            "overdrive: wrote {}, seen top, the lid 20 mm off, the walls seen through",
+            shot.display()
+        )
+    );
+    let png = fs::read(&shot).unwrap();
+    assert_eq!(&png[1..4], b"PNG");
+    assert_eq!(
+        [&png[16..20], &png[20..24]].map(|size| u32::from_be_bytes(size.try_into().unwrap())),
+        [320, 240]
+    );
+    assert!(
+        home.on(&[
+            "enclosure",
+            "render",
+            "--shaded",
+            "--orbit",
+            "0,120",
+            "--png",
+            shot.to_str().unwrap()
+        ])
+        .unwrap_err()
+        .contains("raised -90 to 90")
+    );
+    // The pane is the backend's: without one, the command says so.
+    assert!(
+        home.on(&["enclosure", "view", "--orbit", "front"])
+            .unwrap_err()
+            .starts_with("daudio: the pane is the running backend's, and none is running")
     );
     // Each template is a page of A4, so that a millimetre on it is one.
     for name in &names[1..] {
@@ -460,7 +593,9 @@ fn the_tube_amplifier_gets_a_folded_chassis_through_the_tools() {
     );
 
     let wrote = said[4].as_ref().unwrap();
-    assert!(wrote.starts_with("tube-amp: wrote 5 files\n"), "{wrote}");
+    // Three templates, the flat pattern twice, and the chassis as a
+    // solid twice: it has no lid.
+    assert!(wrote.starts_with("tube-amp: wrote 7 files\n"), "{wrote}");
     // The flat pattern is the one kept with the fixtures.
     for ending in ["svg", "dxf"] {
         assert_eq!(

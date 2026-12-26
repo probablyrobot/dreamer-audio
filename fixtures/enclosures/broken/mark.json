@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "artwork": {
+    "marks": [
+      {
+        "id": "name",
+        "panel": "top",
+        "mark": {
+          "kind": "text",
+          "at": [
+            30000,
+            60000
+          ],
+          "text": "GAIN",
+          "height": 3000
+        }
+      },
+      {
+        "id": "name",
+        "panel": "top",
+        "mark": {
+          "kind": "circle",
+          "at": [
+            30000,
+            70000
+          ],
+          "radius": 2000
+        }
+      }
+    ]
+  }
+}

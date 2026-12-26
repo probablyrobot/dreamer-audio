@@ -46,6 +46,9 @@
    "items": {
     "$ref": "#/$defs/legend"
    }
+  },
+  "artwork": {
+   "$ref": "#/$defs/artwork"
   }
  },
  "$defs": {
@@ -325,6 +328,329 @@
      "description": "How tall its letters are; 3 mm if not said."
     }
    }
+  },
+  "artwork": {
+   "description": "What is printed on the panels.",
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "colour": {
+     "type": "string",
+     "pattern": "^#[0-9a-fA-F]{6}$",
+     "description": "The colour of the box under the artwork; its finish's usual one if not said."
+    },
+    "ink": {
+     "type": "string",
+     "pattern": "^#[0-9a-fA-F]{6}$",
+     "description": "The ink of a mark that says none; #f2f2f2 if not said."
+    },
+    "marks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/mark"
+     },
+     "description": "In the order they are printed."
+    }
+   }
+  },
+  "mark": {
+   "description": "One mark on a panel.",
+   "type": "object",
+   "required": [
+    "id",
+    "panel",
+    "mark"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{1,40}$",
+     "description": "The mark's own name."
+    },
+    "panel": {
+     "$ref": "#/$defs/panel"
+    },
+    "colour": {
+     "type": "string",
+     "pattern": "^#[0-9a-fA-F]{6}$",
+     "description": "Its ink, where it is not the artwork's."
+    },
+    "mark": {
+     "$ref": "#/$defs/drawn"
+    }
+   }
+  },
+  "drawn": {
+   "description": "What a mark is. Lengths are micrometres on its panel, from the top left corner as the panel is seen from outside.",
+   "oneOf": [
+    {
+     "description": "Words.",
+     "type": "object",
+     "required": [
+      "kind",
+      "at",
+      "text",
+      "height"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "text"
+      },
+      "at": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "The foot of the line, at its `align`."
+      },
+      "text": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 60
+      },
+      "height": {
+       "type": "integer",
+       "minimum": 100,
+       "maximum": 100000,
+       "description": "How tall its letters are."
+      },
+      "align": {
+       "enum": [
+        "left",
+        "middle",
+        "right"
+       ],
+       "description": "Middle if not said."
+      },
+      "turn": {
+       "type": "integer",
+       "minimum": -360,
+       "maximum": 360,
+       "description": "Turned clockwise, in degrees."
+      }
+     }
+    },
+    {
+     "description": "Ticks round a control from one end of its travel to the other, 300 degrees, with what is written at each end.",
+     "type": "object",
+     "required": [
+      "kind",
+      "what",
+      "radius",
+      "ticks"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "scale"
+      },
+      "what": {
+       "type": "string",
+       "minLength": 1,
+       "description": "The control it is round, on the same panel."
+      },
+      "radius": {
+       "type": "integer",
+       "minimum": 1000,
+       "maximum": 100000,
+       "description": "Where its ticks begin, from the control's middle."
+      },
+      "ticks": {
+       "type": "integer",
+       "minimum": 2,
+       "maximum": 101,
+       "description": "How many, both ends counted."
+      },
+      "from": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 60
+      },
+      "to": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 60
+      }
+     }
+    },
+    {
+     "description": "A line.",
+     "type": "object",
+     "required": [
+      "kind",
+      "from",
+      "to",
+      "width"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "line"
+      },
+      "from": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "Where it begins."
+      },
+      "to": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "Where it ends."
+      },
+      "width": {
+       "type": "integer",
+       "minimum": 10,
+       "maximum": 50000
+      }
+     }
+    },
+    {
+     "description": "A rectangle.",
+     "type": "object",
+     "required": [
+      "kind",
+      "at",
+      "size"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "rect"
+      },
+      "at": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "Its middle."
+      },
+      "size": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "Across and down."
+      },
+      "width": {
+       "type": "integer",
+       "minimum": 10,
+       "maximum": 50000,
+       "description": "An outline so wide; filled if not said."
+      }
+     }
+    },
+    {
+     "description": "A circle.",
+     "type": "object",
+     "required": [
+      "kind",
+      "at",
+      "radius"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "circle"
+      },
+      "at": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "Its middle."
+      },
+      "radius": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000000
+      },
+      "width": {
+       "type": "integer",
+       "minimum": 10,
+       "maximum": 50000,
+       "description": "An outline so wide; filled if not said."
+      }
+     }
+    },
+    {
+     "description": "Shapes read from an SVG file, filled with the ink.",
+     "type": "object",
+     "required": [
+      "kind",
+      "at",
+      "size",
+      "view",
+      "paths",
+      "source"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "graphic"
+      },
+      "at": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "Its middle."
+      },
+      "size": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "Across and down."
+      },
+      "view": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 4,
+       "maxItems": 4,
+       "description": "The part of the file's own space its shapes are in: left, top, width, height, in thousandths of its units."
+      },
+      "paths": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 400,
+       "items": {
+        "type": "string",
+        "pattern": "^[0-9 \\t\\r\\n,.+\\-eEMmLlHhVvCcSsQqTtAaZz]+$"
+       },
+       "description": "Its paths' data, as the file wrote them."
+      },
+      "source": {
+       "type": "string",
+       "maxLength": 120,
+       "description": "The file it was read from, by its name."
+      }
+     }
+    }
+   ]
   }
  }
 }

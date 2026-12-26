@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use daudio_core::ProjectPath;
 use daudio_core::board::mm;
+use daudio_core::enclosure::shade::Look;
 use daudio_core::enclosure::{Check, Enclosure, EnclosureOp};
 use daudio_core::scene::Picture;
 use daudio_core::view::Overlays;
@@ -169,13 +170,47 @@ pub enum EnclosureCommand {
     },
     /// Take words off a panel.
     Unlegend { panel: String, text: String },
+    /// The artwork printed on the box: words, scales round the
+    /// controls, lines, shapes and graphics, each mark with a name of
+    /// its own. Without a command, what there is.
+    Art {
+        #[command(subcommand)]
+        command: Option<ArtCommand>,
+    },
     /// Write the drawings the box is made from into a directory: each
-    /// panel's drilling template as a PDF at full size, the legends as
-    /// artwork, and for a box cut from sheet or board its flat pattern
-    /// as SVG and DXF.
+    /// panel's drilling template as a PDF at full size, the legends and
+    /// the artwork, for a box cut from sheet or board its flat pattern
+    /// as SVG and DXF, and the box as solids (STL and STEP).
     Export {
         #[arg(value_name = "DIRECTORY")]
         directory: PathBuf,
+        /// How the artwork is put on the box: uv (a white layer under
+        /// the colour), waterslide, waterslide-mirrored or etch.
+        #[arg(long, value_name = "PROCESS", default_value = "uv")]
+        art: String,
+    },
+    /// Turn the enclosure in the pane: show it as a shaded solid, seen
+    /// the way you say. With nothing said, the three-quarter look. The
+    /// pane goes to the enclosure if it is showing something else.
+    View {
+        /// Where it is seen from: three-quarter, top, bottom, front,
+        /// back, left, right, or degrees round the box and up over it,
+        /// as `-35,35`.
+        #[arg(long, value_name = "LOOK", allow_hyphen_values = true)]
+        orbit: Option<String>,
+        /// Lift the lid off this far.
+        #[arg(long, value_name = "MM")]
+        apart: Option<f64>,
+        /// Lift the lid off 30 mm.
+        #[arg(long)]
+        explode: bool,
+        /// Cut it open: what is further along x (across), y (from the
+        /// back) or z (down from the face) is left out, as `x=30`.
+        #[arg(long, value_name = "AXIS=MM")]
+        section: Option<String>,
+        /// See through its walls.
+        #[arg(long)]
+        ghost: bool,
     },
     /// Draw the enclosure as the pane shows it, to a file: its panels
     /// side by side, each as it is seen from outside, or the box itself.
@@ -190,6 +225,29 @@ pub enum EnclosureCommand {
         /// The box from in front and above, and not its panels laid flat.
         #[arg(long)]
         solid: bool,
+        /// The box as a shaded model with what is on it, into the PNG:
+        /// its walls as thick as they are and its holes through them.
+        #[arg(long)]
+        shaded: bool,
+        /// Where a shaded model is seen from: three-quarter, top, bottom,
+        /// front, back, left, right, or degrees round the box and up over
+        /// it, as `-35,35`.
+        #[arg(long, value_name = "LOOK", allow_hyphen_values = true)]
+        orbit: Option<String>,
+        /// A shaded model with its lid lifted off this far.
+        #[arg(long, value_name = "MM")]
+        apart: Option<f64>,
+        /// A shaded model cut open: what is further along x (across), y
+        /// (from the back) or z (down from the face) is left out, as
+        /// `x=30`.
+        #[arg(long, value_name = "AXIS=MM")]
+        section: Option<String>,
+        /// A shaded model's walls seen through.
+        #[arg(long)]
+        ghost: bool,
+        /// A shaded picture's size in pixels.
+        #[arg(long, value_name = "WxH", default_value = "1200x900")]
+        pixels: String,
         /// How far the box is turned, in degrees: at 0 its front faces
         /// you, at 90 its left side.
         #[arg(
@@ -296,6 +354,271 @@ pub(crate) async fn pictured(
     ))
 }
 
+/// A change to the artwork. Lengths are millimetres; a place on a panel
+/// is from its top left corner as it is seen from outside.
+#[derive(Debug, Subcommand)]
+pub enum ArtCommand {
+    /// Words: the foot of their line, at its middle unless `--align`.
+    Text {
+        id: String,
+        panel: String,
+        #[arg(value_name = "X,Y", allow_hyphen_values = true)]
+        at: String,
+        text: String,
+        /// How tall the letters are [default: 3]
+        #[arg(long, value_name = "MM")]
+        height: Option<f64>,
+        /// left, middle or right [default: middle]
+        #[arg(long)]
+        align: Option<String>,
+        /// Turned clockwise, in degrees.
+        #[arg(long, value_name = "DEGREES", allow_hyphen_values = true)]
+        turn: Option<i32>,
+        #[arg(long, value_name = "#RRGGBB")]
+        colour: Option<String>,
+    },
+    /// Ticks round a control from one end of its travel to the other,
+    /// called `scale-WHAT` unless `--id`.
+    Scale {
+        what: String,
+        #[arg(long)]
+        id: Option<String>,
+        /// Where the ticks begin, from the control's middle [default: 8.5]
+        #[arg(long, value_name = "MM")]
+        radius: Option<f64>,
+        /// How many ticks, both ends counted [default: 11]
+        #[arg(long)]
+        ticks: Option<u32>,
+        /// What is written at the low end, and at the high end.
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long, value_name = "#RRGGBB")]
+        colour: Option<String>,
+    },
+    /// A line from one place to another.
+    Line {
+        id: String,
+        panel: String,
+        #[arg(value_name = "X,Y", allow_hyphen_values = true)]
+        from: String,
+        #[arg(value_name = "X,Y", allow_hyphen_values = true)]
+        to: String,
+        /// How wide [default: 0.3]
+        #[arg(long, value_name = "MM")]
+        width: Option<f64>,
+        #[arg(long, value_name = "#RRGGBB")]
+        colour: Option<String>,
+    },
+    /// A rectangle by its middle and its size: filled, or with `--width`
+    /// an outline.
+    Rect {
+        id: String,
+        panel: String,
+        #[arg(value_name = "X,Y", allow_hyphen_values = true)]
+        at: String,
+        #[arg(value_name = "WxH")]
+        size: String,
+        #[arg(long, value_name = "MM")]
+        width: Option<f64>,
+        #[arg(long, value_name = "#RRGGBB")]
+        colour: Option<String>,
+    },
+    /// A circle: filled, or with `--width` an outline.
+    Circle {
+        id: String,
+        panel: String,
+        #[arg(value_name = "X,Y", allow_hyphen_values = true)]
+        at: String,
+        #[arg(value_name = "RADIUS")]
+        radius: f64,
+        #[arg(long, value_name = "MM")]
+        width: Option<f64>,
+        #[arg(long, value_name = "#RRGGBB")]
+        colour: Option<String>,
+    },
+    /// The shapes of an SVG file, in one colour: only its paths are
+    /// taken, and nothing in the file is followed. With only a width,
+    /// as tall as the file's proportions make it.
+    Graphic {
+        id: String,
+        panel: String,
+        #[arg(value_name = "X,Y", allow_hyphen_values = true)]
+        at: String,
+        #[arg(value_name = "W[xH]")]
+        size: String,
+        #[arg(value_name = "FILE.svg")]
+        file: PathBuf,
+        #[arg(long, value_name = "#RRGGBB")]
+        colour: Option<String>,
+    },
+    /// Move marks by so much, across and down.
+    Move {
+        #[arg(value_name = "DX,DY", allow_hyphen_values = true)]
+        by: String,
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
+    /// Line marks up: by their left, centre or right, or their top,
+    /// middle or bottom.
+    Align {
+        edge: String,
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
+    /// The colour of the box under the artwork, and the ink of a mark
+    /// that says none; `none` is the usual one again.
+    Colours {
+        #[arg(long = "box", value_name = "#RRGGBB")]
+        colour: Option<String>,
+        #[arg(long, value_name = "#RRGGBB")]
+        ink: Option<String>,
+    },
+    /// A first design: a scale round each control with its name over
+    /// it, and with `--title` that written where there is room.
+    First {
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Take marks off.
+    Remove {
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
+}
+
+/// A graphic mark from an SVG file: the change that puts it on a panel,
+/// and what of the file was not taken.
+pub(crate) fn graphic(
+    id: &str,
+    panel: &str,
+    at: [i32; 2],
+    size: &str,
+    file: &Path,
+    colour: Option<String>,
+) -> Result<(EnclosureOp, Vec<String>), Failure> {
+    use daudio_core::enclosure::art::{Drawn, import_svg};
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| format!("{} cannot be read: {error}", file.display()))?;
+    let read = import_svg(&text).map_err(|problem| format!("{}: {problem}", file.display()))?;
+    let size = match lengths::<2>(size, "") {
+        Ok(size) => size,
+        Err(_) => {
+            let [wide] = lengths::<1>(size, "a size, 30x12, or a width, 30")?;
+            let high = f64::from(wide) * f64::from(read.view[3]) / f64::from(read.view[2]);
+            [wide, high.round() as i32]
+        }
+    };
+    let source = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok((
+        EnclosureOp::Art {
+            id: id.to_owned(),
+            panel: panel.to_owned(),
+            colour,
+            mark: Drawn::Graphic {
+                at,
+                size,
+                view: read.view,
+                paths: read.paths,
+                source,
+            },
+        },
+        read.left,
+    ))
+}
+
+/// The artwork as a command and a tool say it.
+pub(crate) fn art_text(project: &ProjectPath, found: &Enclosure) -> String {
+    let mut text = format!("{project}: ");
+    if found.artwork.is_empty() {
+        text.push_str("no artwork yet; `daudio enclosure art first` makes a first design\n");
+        return text;
+    }
+    text.push_str(&format!(
+        "the box is {}, the ink {}\n",
+        found.colour(),
+        found
+            .artwork
+            .ink
+            .as_deref()
+            .unwrap_or(daudio_core::enclosure::art::INK)
+    ));
+    let mm = |length: i32| f64::from(length) / 1000.0;
+    for mark in &found.artwork.marks {
+        use daudio_core::enclosure::art::Drawn;
+        let what = match &mark.mark {
+            Drawn::Text {
+                at, text, height, ..
+            } => format!(
+                "`{text}`, letters {} mm, at {}, {}",
+                mm(*height),
+                mm(at[0]),
+                mm(at[1])
+            ),
+            Drawn::Scale {
+                what,
+                radius,
+                ticks,
+                from,
+                to,
+            } => format!(
+                "round {what}, {ticks} ticks from {} mm{}",
+                mm(*radius),
+                match (from, to) {
+                    (Some(from), Some(to)) => format!(", `{from}` to `{to}`"),
+                    _ => String::new(),
+                }
+            ),
+            Drawn::Line { from, to, width } => format!(
+                "from {}, {} to {}, {}, {} mm wide",
+                mm(from[0]),
+                mm(from[1]),
+                mm(to[0]),
+                mm(to[1]),
+                mm(*width)
+            ),
+            Drawn::Rect { at, size, .. } => format!(
+                "{} by {} mm at {}, {}",
+                mm(size[0]),
+                mm(size[1]),
+                mm(at[0]),
+                mm(at[1])
+            ),
+            Drawn::Circle { at, radius, .. } => {
+                format!("{} mm round {}, {}", mm(*radius), mm(at[0]), mm(at[1]))
+            }
+            Drawn::Graphic {
+                at,
+                size,
+                source,
+                paths,
+                ..
+            } => format!(
+                "{} by {} mm at {}, {}, {} shapes from {source}",
+                mm(size[0]),
+                mm(size[1]),
+                mm(at[0]),
+                mm(at[1]),
+                paths.len()
+            ),
+        };
+        text.push_str(&format!(
+            "  {} ({} on the {}{}): {what}\n",
+            mark.id,
+            mark.mark.kind(),
+            mark.panel,
+            mark.colour
+                .as_deref()
+                .map_or_else(String::new, |colour| format!(", {colour}"))
+        ));
+    }
+    text
+}
+
 /// Lengths in millimetres with an `x` or a comma between them.
 fn lengths<const N: usize>(text: &str, what: &str) -> Result<[i32; N], Failure> {
     let read: Vec<i32> = text
@@ -363,7 +686,9 @@ pub(crate) async fn export(
     projects: &Path,
     chosen: Option<&ProjectPath>,
     directory: &Path,
+    art: &str,
 ) -> Result<(ProjectPath, Vec<(String, String)>), Failure> {
+    let process = daudio_core::enclosure::art::process_named(art)?;
     let (project, found, _, _) = shown(projects, chosen, &[]).await?;
     if found.shape.is_none() {
         return Err("the project has no box yet: `daudio enclosure box 125B` chooses one".into());
@@ -389,6 +714,35 @@ pub(crate) async fn export(
             sheet.svg.into_bytes(),
         ));
     }
+    for panel in found.art_panels() {
+        use daudio_core::enclosure::art::{PROCESSES, Process};
+        let about = PROCESSES
+            .iter()
+            .find(|(known, _, _)| *known == art)
+            .map_or("", |(_, _, about)| about);
+        if let Some(sheet) = found.art_sheet(panel, process) {
+            files.push((
+                format!("{name}-art-{panel}-{art}.svg"),
+                format!("the {panel}'s artwork at full size, {about}"),
+                sheet.svg.into_bytes(),
+            ));
+        }
+        // And as it will look, to print on paper and hold to the box.
+        if let Some(sheet) = found.art_sheet(panel, Process::Waterslide) {
+            let picture = Picture {
+                svg: sheet.svg,
+                size: millimetres(sheet.size),
+            };
+            files.push((
+                format!("{name}-art-{panel}-proof.pdf"),
+                format!(
+                    "the {panel}'s artwork as it will look with the holes drawn, to print at \
+                     100 % and hold to the box"
+                ),
+                render::pdf_full_size(&picture)?,
+            ));
+        }
+    }
     if let Some(flat) = found.flat() {
         files.push((
             format!("{name}-flat.svg"),
@@ -399,6 +753,35 @@ pub(crate) async fn export(
             format!("{name}-flat.dxf"),
             "the same in millimetres, cuts on the layer CUT and bends on BEND".to_owned(),
             flat.dxf.into_bytes(),
+        ));
+    }
+    // The box itself, for a program that draws in three dimensions or a
+    // machine that cuts.
+    let board = match circuit::on_disk(projects, chosen).await {
+        Ok((store, project, _)) => enclosure::board(&store.directory(&project)),
+        Err(_) => None,
+    };
+    if let Some(model) = found.model(board.as_ref(), 0) {
+        let mut shells = Vec::new();
+        for solid in model
+            .solids
+            .iter()
+            .filter(|solid| matches!(solid.name.as_str(), "body" | "lid"))
+        {
+            files.push((
+                format!("{name}-{}.stl", solid.name),
+                format!(
+                    "the {} as a solid, in millimetres, with every hole through it",
+                    solid.name
+                ),
+                solid.stl(&format!("{name} {}", solid.name)).into_bytes(),
+            ));
+            shells.push(solid);
+        }
+        files.push((
+            format!("{name}.step"),
+            "the same as STEP (AP214), as flat faces".to_owned(),
+            daudio_core::enclosure::solid::step(&name, &shells).into_bytes(),
         ));
     }
     if files.is_empty() {
@@ -417,6 +800,90 @@ pub(crate) async fn export(
         wrote.push((path.display().to_string(), about));
     }
     Ok((project, wrote))
+}
+
+/// A look from what a command or a tool says of it.
+pub(crate) fn look_of(
+    orbit: Option<&str>,
+    apart: Option<f64>,
+    section: Option<&str>,
+    ghost: bool,
+) -> Result<Look, Failure> {
+    let look = Look {
+        orbit: orbit
+            .map(Look::orbit_of)
+            .transpose()?
+            .unwrap_or(Look::default().orbit),
+        apart: apart.map_or(0, mm),
+        section: section.map(Look::section_of).transpose()?,
+        ghost,
+    };
+    match look.problem() {
+        Some(problem) => Err(problem.into()),
+        None => Ok(look),
+    }
+}
+
+/// Has the pane show a project's enclosure as a shaded solid, looked
+/// at one way: what the backend answers.
+pub(crate) async fn view(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    look: &Look,
+) -> Result<serde_json::Value, Failure> {
+    use crate::projects::{Backend, backend, without_status};
+    match backend(projects).await? {
+        Backend::Running(info) => {
+            let mut body = json!(look);
+            if let Some(project) = chosen {
+                body["project"] = json!(project);
+            }
+            Ok(
+                daudio_server::client::post(&info, "/api/enclosure/look", &body)
+                    .await
+                    .map_err(without_status)?,
+            )
+        }
+        Backend::None(_) => Err(
+            "the pane is the running backend's, and none is running: start it with `daudio \
+             up`; `daudio enclosure render --shaded` draws the same to a file without one"
+                .into(),
+        ),
+    }
+}
+
+pub(crate) fn view_text(answer: &serde_json::Value) -> String {
+    format!(
+        "{}: the pane shows the enclosure as a solid, {}",
+        answer["project"].as_str().unwrap_or_default(),
+        answer["said"].as_str().unwrap_or_default()
+    )
+}
+
+/// A project's enclosure as a shaded model, looked at one way.
+pub(crate) async fn shaded_picture(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    look: &Look,
+    size: [u32; 2],
+    dark: bool,
+) -> Result<(ProjectPath, render::Png), Failure> {
+    let (store, project, _) = circuit::on_disk(projects, chosen).await?;
+    let directory = store.directory(&project);
+    let found = enclosure::kept(&directory)?;
+    let board = enclosure::board(&directory);
+    let model = found.model(board.as_ref(), look.apart).ok_or_else(|| {
+        format!(
+            "`{project}` has no box of a known size yet: `daudio enclosure box 125B` gives it one"
+        )
+    })?;
+    let ground = if dark {
+        [0x16, 0x18, 0x1b]
+    } else {
+        [0xff, 0xff, 0xff]
+    };
+    let picture = render::shaded(&model, look, size, found.finish.as_deref(), ground)?;
+    Ok((project, picture))
 }
 
 /// What was written, as a command and a tool say it.
@@ -467,6 +934,23 @@ pub async fn run(
                 ExitCode::from(1)
             });
         }
+        EnclosureCommand::View {
+            orbit,
+            apart,
+            explode,
+            section,
+            ghost,
+        } => {
+            let apart = apart.or(explode.then_some(30.0));
+            let look = look_of(orbit.as_deref(), apart, section.as_deref(), ghost)?;
+            let answer = view(&projects, chosen, &look).await?;
+            if target.json {
+                println!("{answer:#}");
+            } else {
+                println!("{}", view_text(&answer));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         EnclosureCommand::Boxes { name } => {
             print!("{}", boxes_text(name.as_deref())?);
             return Ok(ExitCode::SUCCESS);
@@ -476,12 +960,41 @@ pub async fn run(
             png,
             pdf,
             solid,
+            shaded,
+            orbit,
+            apart,
+            section,
+            ghost,
+            pixels,
             turn,
             overlay,
             dark,
             no_title,
             scale,
         } => {
+            if shaded {
+                let look = look_of(orbit.as_deref(), apart, section.as_deref(), ghost)?;
+                let Some(file) = &png else {
+                    return Err("a shaded model is a PNG: say where with --png FILE".into());
+                };
+                let size = pixels
+                    .split_once('x')
+                    .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
+                    .ok_or("--pixels is a width and a height, as 1200x900")?;
+                let (project, picture) =
+                    shaded_picture(&projects, chosen, &look, size, dark).await?;
+                std::fs::write(file, &picture.bytes)
+                    .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
+                if target.json {
+                    println!(
+                        "{:#}",
+                        json!({ "project": project, "files": [file.display().to_string()], "look": look })
+                    );
+                } else {
+                    println!("{project}: wrote {}, {}", file.display(), look.said());
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             if !(1.0..=200.0).contains(&scale) {
                 return Err("--scale is pixels to a millimetre, from 1 to 200".into());
             }
@@ -520,8 +1033,165 @@ pub async fn run(
             }
             return Ok(ExitCode::SUCCESS);
         }
-        EnclosureCommand::Export { directory } => {
-            let (project, wrote) = export(&projects, chosen, &directory).await?;
+        EnclosureCommand::Art { command: None } => {
+            let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
+            if target.json {
+                println!(
+                    "{:#}",
+                    json!({ "project": project, "artwork": found.artwork, "colour": found.colour() })
+                );
+            } else {
+                print!("{}", art_text(&project, &found));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        EnclosureCommand::Art {
+            command: Some(command),
+        } => {
+            use daudio_core::enclosure::art::Drawn;
+            let place = |text: &str| lengths::<2>(text, "a place across and down: 30,20");
+            let mut left = Vec::new();
+            let art =
+                |id: String, panel: String, colour: Option<String>, mark: Drawn| EnclosureOp::Art {
+                    id,
+                    panel,
+                    colour,
+                    mark,
+                };
+            let op = match command {
+                ArtCommand::Text {
+                    id,
+                    panel,
+                    at,
+                    text,
+                    height,
+                    align,
+                    turn,
+                    colour,
+                } => art(
+                    id,
+                    panel,
+                    colour,
+                    Drawn::Text {
+                        at: place(&at)?,
+                        text,
+                        height: mm(height.unwrap_or(3.0)),
+                        align,
+                        turn,
+                    },
+                ),
+                ArtCommand::Scale {
+                    what,
+                    id,
+                    radius,
+                    ticks,
+                    from,
+                    to,
+                    colour,
+                } => {
+                    let (_, found, _, _) = shown(&projects, chosen, &[]).await?;
+                    let panel = found
+                        .items
+                        .iter()
+                        .find(|item| item.what == what)
+                        .map(|item| item.panel.clone())
+                        .ok_or_else(|| format!("{what} is on no panel: place it first"))?;
+                    art(
+                        id.unwrap_or_else(|| format!("scale-{what}")),
+                        panel,
+                        colour,
+                        Drawn::Scale {
+                            what,
+                            radius: mm(radius.unwrap_or(8.5)),
+                            ticks: ticks.unwrap_or(11),
+                            from,
+                            to,
+                        },
+                    )
+                }
+                ArtCommand::Line {
+                    id,
+                    panel,
+                    from,
+                    to,
+                    width,
+                    colour,
+                } => art(
+                    id,
+                    panel,
+                    colour,
+                    Drawn::Line {
+                        from: place(&from)?,
+                        to: place(&to)?,
+                        width: mm(width.unwrap_or(0.3)),
+                    },
+                ),
+                ArtCommand::Rect {
+                    id,
+                    panel,
+                    at,
+                    size,
+                    width,
+                    colour,
+                } => art(
+                    id,
+                    panel,
+                    colour,
+                    Drawn::Rect {
+                        at: place(&at)?,
+                        size: lengths(&size, "a size across and down: 30x12")?,
+                        width: length(width),
+                    },
+                ),
+                ArtCommand::Circle {
+                    id,
+                    panel,
+                    at,
+                    radius,
+                    width,
+                    colour,
+                } => art(
+                    id,
+                    panel,
+                    colour,
+                    Drawn::Circle {
+                        at: place(&at)?,
+                        radius: mm(radius),
+                        width: length(width),
+                    },
+                ),
+                ArtCommand::Graphic {
+                    id,
+                    panel,
+                    at,
+                    size,
+                    file,
+                    colour,
+                } => {
+                    let (op, not_taken) = graphic(&id, &panel, place(&at)?, &size, &file, colour)?;
+                    left = not_taken;
+                    op
+                }
+                ArtCommand::Move { by, ids } => EnclosureOp::ArtMove {
+                    ids,
+                    by: lengths(&by, "how far across and down: 2,-1.5")?,
+                },
+                ArtCommand::Align { edge, ids } => EnclosureOp::ArtAlign { ids, edge },
+                ArtCommand::Colours { colour, ink } => EnclosureOp::ArtColours { colour, ink },
+                ArtCommand::First { title } => EnclosureOp::ArtFirst { title },
+                ArtCommand::Remove { ids } => EnclosureOp::Unart { ids },
+            };
+            let (project, mut said) = edit(&projects, chosen, &[op]).await?;
+            said.extend(left);
+            if target.json {
+                println!("{:#}", json!({ "project": project, "result": said }));
+            } else {
+                println!("{project}: {}", said.join("; "));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        EnclosureCommand::Export { directory, art } => {
+            let (project, wrote) = export(&projects, chosen, &directory, &art).await?;
             if target.json {
                 let files: Vec<_> = wrote
                     .iter()

@@ -9,7 +9,7 @@ daudio enclosure box 125B                       # a standard die-cast box
 daudio enclosure material AL-DIECAST --finish powder
 daudio enclosure place-all                      # controls, jacks, footswitch, lamp
 daudio enclosure                                # the box, its panels, what is left and wrong
-daudio enclosure export ~/made/overdrive        # templates at full size, legends, flat pattern
+daudio enclosure export ~/made/overdrive        # templates at full size, legends, artwork, flat pattern, STL and STEP
 
 daudio enclosure shape folded 430x200x60 --thickness 1.5   # a chassis of one's own size
 daudio enclosure material STEEL-SHEET
@@ -93,6 +93,33 @@ It is a start. Move a thing with `place`; a place over the edge or in another's 
 
 `legend` writes words on a panel, the middle of their baseline at a place, 3 mm tall unless said.
 
+## The artwork
+
+What is printed, etched or stuck on the box is part of `enclosure.json`: `artwork`, with the colour of the box under it, the ink, and marks on panels. Each mark has a name of its own, by which it is changed, moved and taken off, and is one of:
+
+| Mark | What it is |
+| --- | --- |
+| `text` | words: the foot of their line at a place, at its middle unless `align` says `left` or `right`, so tall, turned if said |
+| `scale` | ticks round a control from one end of its travel to the other, with what is written at each end. It goes where its control goes. A potentiometer turns 300 degrees, as its maker's sheet has it (Taiwan Alpha's 16 mm series, read 2026-12-26), and the ticks run from seven o'clock round by twelve to five |
+| `line`, `rect`, `circle` | a line so wide; a rectangle or a circle, filled, or an outline so wide |
+| `graphic` | the shapes of an SVG file in one colour, at a place and a size |
+
+```sh
+daudio enclosure art first --title OVERDRIVE     # a scale round each control, its name over it, a title
+daudio enclosure art colours --box '#2f3338' --ink '#f2f2f2'
+daudio enclosure art text model top 32.75,112 "MK II" --height 2.5
+daudio enclosure art scale RV1 --ticks 11 --from 0 --to 10
+daudio enclosure art graphic bolt top 32.75,86 7 ~/art/bolt.svg --colour '#e8a23d'
+daudio enclosure art move 0,-2 title bolt
+daudio enclosure art align centre title bolt
+daudio enclosure art remove bolt
+daudio enclosure art                             # what there is
+```
+
+A graphic's file is data. Only the `d` of each of its paths and its `viewBox` are taken; nothing in it is followed: no script, style, link, picture or `transform`, and what was not taken is said. Draw its shapes as paths first (a drawing program's "object to path"). The paths are kept in the project's file with the name of the file they came from; whose the drawing is, is the user's to know.
+
+The artwork is one drawing wherever it is seen: on the flat panels, on the shaded solid with nothing where a hole is, and in the files written for whoever prints it. A control is taken to wear a knob 15 mm across and whatever is held by a nut to be covered 2.5 mm round its hole; letters of 1.2 mm and lines of 0.15 mm are taken to be the least a printer holds. Those are round figures of ours, said with the check: ask whoever prints it. There is no picture for a background, no area kept clear by hand, and no fonts but the computer's sans serif: the letters a printer's program draws from the SVG are its own.
+
 ## The material
 
 A material is a part of the catalogue of kind `material` ([parts](parts.md)), which no circuit has. The ones that come with the app are classes, not products: `AL-DIECAST`, `AL-SHEET`, `AL-EXTRUDED`, `STEEL-SHEET`, `STAINLESS-SHEET`, `PLYWOOD-BIRCH`, `PINE`, `ACRYLIC`, `PLASTIC-PRINTED`, with the usual figures for each.
@@ -122,6 +149,11 @@ The `finish` is `bare`, `painted`, `powder`, `anodised` or `varnished`. All but 
 | two things on one panel whose outlines are nearer than 1 mm | wrong |
 | a thing's name that has no clear place beside it: under it, above it, right or left of it, on the panel and under no other thing or name | wrong |
 | a word of a legend that lies over a hole | wrong |
+| a mark of the artwork under a control's knob, or under the nut and washer of what is held by one | wrong |
+| a mark within 1.5 mm of its panel's edge, or over it | wrong |
+| letters under 1.2 mm high, or a line under 0.15 mm wide | wrong |
+| a mark too like the box's colour to be read (a contrast under 2.5 to 1) | wrong |
+| a scale round a control that is not on its panel | wrong |
 | a thing in the board's way, unless it is soldered to the board | wrong |
 | the board not inside the walls with 1 mm to spare, or its parts reaching below the floor; in a standard box the walls are where the maker's drawing has them at the board's depth, nearer than at the rim | wrong |
 | in a standard box, the board or a thing behind a panel where a corner boss of the lid's screws is | wrong |
@@ -143,17 +175,23 @@ A circuit with a supply over 60 V is taken to be fed from the mains; `daudio enc
 | --- | --- |
 | `NAME-panel-PANEL.pdf` | a drilling template for each panel with anything on it, at full size: each hole with its middle marked, what it is for and its size, and a 100 mm line to hold a ruler to. A page of A4 where the panel fits one, and a page as large as the panel needs where it does not |
 | `NAME-legend-PANEL.svg` | the words on a panel at full size, the panel's edge and holes drawn thin to lay it by |
+| `NAME-art-PANEL-PROCESS.svg` | a panel's artwork at full size, the page being the panel, in layers a printer's program shows by name. With `--art uv` (unless said): `white`, every mark in one ink for the white a UV printer lays first, `colour` over it, and `drill`, the panel's edge and each hole with a cross at its middle, to lay the print by and not to print. With `waterslide`: `colour` with the box's colour carried 2 mm past the edge, `cut` and `drill`; `waterslide-mirrored` is the same the other way round, for a decal laid face down. With `etch`: `etch` in one colour, and `drill` |
+| `NAME-art-PANEL-proof.pdf` | the same as it will look with the holes drawn, to print on paper at 100 % and hold to the box |
+| `NAME-body.stl`, `NAME-lid.stl` | the box as solids in millimetres, every hole through its wall: closed meshes, each edge shared by two triangles. A cast box is a body and a lid; a tray, an extrusion or a cabinet is a body |
+| `NAME.step` | the same solids as STEP (AP214), as flat faces (`FACETED_BREP`) |
 | `NAME-flat.svg`, `NAME-flat.dxf` | what is cut flat, seen from outside, in millimetres. In the DXF the cuts are on the layer `CUT` and the bends on `BEND` |
 
 Print a template at 100 %, with no fitting to the page, and measure its line before drilling through it.
 
 A folded tray's blank is its top with a flange on each edge and the corners cut away, the four bends down. Each bend is taken to have an inside radius of the sheet's thickness and a K factor of 0.4, which takes `2 (r + t) - (π/2)(r + 0.4 t)` from the two outside lengths it joins: 2.701 mm in 1.5 mm sheet. **Ask the shop for its own figures**; a blank made to these will be within a few tenths of a millimetre of the size asked, not exact. The corners are open and nothing joins them. An extrusion's flat pattern is its two end panels at the box's outside size, not the profile's inside; a cabinet's is its six panels at their outside sizes, with nothing taken off for how they are joined.
 
-There is no 3D model yet.
+The solids are the box as its record has it: walls as thick as they are, a cast box's inside tapering from its floor to its rim as the maker's drawing gives the two, and its lid with the holes of its screws. They have no rounded corners and no bosses (the bosses are drawn in the view as blocks of their own): a drawing's radii are not all stated, and none is guessed. A hole too near an edge or across another is left out of the solid and said. Tests read the STL and the STEP back with readers that share nothing with their writers, to the box's size and the count of its holes (`crates/core/tests/solids.rs`). The STEP file has not been opened in a CAD program by us: say if yours refuses it.
 
 ## How it is looked at
 
 `daudio enclosure render` draws the box as the circuit pane shows it ([views](views.md)): its panels side by side, each seen from outside, or with `--solid` the box itself from in front and above, turned by `--turn` degrees. These are pictures to look at, with no ruler on them: what a drill follows is the template above.
+
+With `--shaded` the picture is of the solids, lit, with what is on the box and in it and its artwork on its panels: `--orbit` says where it is seen from (`three-quarter`, `top`, `bottom`, `front`, `back`, `left`, `right`, or degrees round and up as `-35,35`), `--apart MM` lifts the lid, `--section x=30` cuts it open and `--ghost` sees through its walls. `daudio enclosure view` with the same words turns the box in the running pane. What stands on the box (knobs, nuts, jacks, the footswitch, the lamp) is drawn at the round sizes of its kind, to look at and not to measure.
 
 ## In the bill
 
@@ -199,6 +237,11 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `refit` | puts the board and everything place all places back where place all puts them for the box as it is now, and leaves the rest |
 | `remove` | takes a thing off its panel |
 | `legend`, `unlegend` | words on a panel |
+| `art` | a mark of the artwork on a panel, new or in place of the one of that `id` |
+| `unart` | takes marks off, by their names |
+| `art_move`, `art_align` | moves marks by so much; lines them up by their `left`, `centre`, `right`, `top`, `middle` or `bottom` |
+| `art_colours` | the colour of the box under the artwork, and the ink; `none` is the usual one again |
+| `art_first` | a first design: a scale round each control with its name over it, and a title where there is room |
 
 An operation refuses only what cannot be: a box there is none of, a panel the box has not, a material the catalogue has not.
 

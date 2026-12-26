@@ -67,6 +67,13 @@ fn kept(name: &str, got: &str) {
     );
 }
 
+/// A graphic of ours, as an SVG file has it.
+const BOLT: &str = "M14 0 L2 20 H11 L8 36 L22 14 H13 Z";
+const BOLT_FILE: &str = "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" \
+    viewBox=\"0 0 24 36\" onload=\"alert(1)\">\n<title>a bolt</title>\n<script>fetch('http://x')</script>\n\
+    <image href=\"http://example.invalid/a.png\"/>\n<g transform=\"translate(1 1)\">\
+    <path id=\"p\" d=\"M14 0 L2 20 H11 L8 36 L22 14 H13 Z\"/></g>\n<circle cx=\"3\" cy=\"3\" r=\"2\"/>\n</svg>\n";
+
 fn overdrive_box() -> (Circuit, Vec<Part>, Enclosure) {
     let circuit = circuit("overdrive.json");
     let catalogue = parts::seed();
@@ -79,7 +86,13 @@ fn overdrive_box() -> (Circuit, Vec<Part>, Enclosure) {
             { "op": "box", "name": "125B" },
             { "op": "material", "id": "AL-DIECAST", "finish": "powder" },
             { "op": "place_all" },
-            { "op": "legend", "panel": "top", "at": [33000, 24000], "text": "OVERDRIVE" },
+            { "op": "legend", "panel": "top", "at": [33000, 10000], "text": "OVERDRIVE" },
+            // Its artwork: the first design, and a graphic that is ours.
+            { "op": "art_colours", "colour": "#2f3338", "ink": "#f2f2f2" },
+            { "op": "art_first", "title": "OVERDRIVE" },
+            { "op": "art", "id": "bolt", "panel": "top", "colour": "#e8a23d", "mark": {
+                "kind": "graphic", "at": [32750, 86000], "size": [7000, 10500],
+                "view": [0, 0, 24000, 36000], "paths": [BOLT], "source": "bolt.svg" } },
         ]),
     );
     (circuit, catalogue, found)
@@ -652,7 +665,10 @@ fn changing_the_material_changes_weight_cost_and_the_screening_check() {
 
 #[test]
 fn what_is_in_the_way_or_missing_is_said() {
-    let (circuit, catalogue, found) = overdrive_box();
+    let (circuit, catalogue, mut found) = overdrive_box();
+    // Of the box and what is through it: its artwork, which follows the
+    // controls about and has faults of its own, has its own test.
+    found.artwork = Default::default();
     let after = |list: Value| -> Check {
         made(&circuit, None, &catalogue, &found, list).check(&circuit, None, &catalogue)
     };
@@ -950,6 +966,24 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "refit" },
         { "op": "remove", "what": "RV1" },
         { "op": "legend", "panel": "top", "at": [33000, 30000], "text": "GAIN", "height": 3000 },
+        { "op": "art", "id": "a", "panel": "top", "colour": "#ffffff", "mark":
+          { "kind": "text", "at": [33000, 60000], "text": "GAIN", "height": 3000, "align": "left", "turn": 90 } },
+        { "op": "art", "id": "b", "panel": "top", "mark":
+          { "kind": "scale", "what": "RV1", "radius": 8500, "ticks": 11, "from": "0", "to": "10" } },
+        { "op": "art", "id": "c", "panel": "top", "mark":
+          { "kind": "line", "from": [5000, 60000], "to": [60000, 60000], "width": 300 } },
+        { "op": "art", "id": "d", "panel": "top", "mark":
+          { "kind": "rect", "at": [33000, 60000], "size": [20000, 8000], "width": 300 } },
+        { "op": "art", "id": "e", "panel": "top", "mark":
+          { "kind": "circle", "at": [33000, 60000], "radius": 4000, "width": 300 } },
+        { "op": "art", "id": "f", "panel": "top", "mark":
+          { "kind": "graphic", "at": [33000, 60000], "size": [7000, 10500],
+            "view": [0, 0, 24000, 36000], "paths": ["M0 0L1 1Z"], "source": "bolt.svg" } },
+        { "op": "unart", "ids": ["a"] },
+        { "op": "art_move", "ids": ["a"], "by": [1000, -1000] },
+        { "op": "art_align", "ids": ["a", "c"], "edge": "left" },
+        { "op": "art_colours", "colour": "#2f3338", "ink": "none" },
+        { "op": "art_first", "title": "OVERDRIVE" },
         { "op": "unlegend", "panel": "top", "text": "GAIN" },
     ]);
     let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -1355,7 +1389,11 @@ fn every_name_is_clear_of_every_hole_and_the_lamp_of_every_control() {
         boxed(json!([{ "op": "place", "what": "lamp", "panel": "top", "at": [33000, 46500] }]));
     assert_eq!(
         old.check(&circuit, None, &catalogue).faults,
-        ["RV2 and lamp are nearer than 1 mm on the top: their outlines all but touch"]
+        [
+            "RV2 and lamp are nearer than 1 mm on the top: their outlines all but touch",
+            // And RV2's scale is printed where the lamp's nut sits.
+            "the mark `scale-RV2` on the top is under lamp's nut and washer"
+        ]
     );
     let rv2 = old
         .labels(false)
@@ -1602,6 +1640,429 @@ fn a_transformer_is_bolted_on_its_drawings_mounting_centres() {
         "{:?}",
         unsized_one.problems()
     );
+}
+
+/// One change to the overdrive's box, or why it is refused.
+fn art_change(found: &Enclosure, op: Value) -> Result<(Enclosure, String), String> {
+    let circuit = circuit("overdrive.json");
+    let catalogue = parts::seed();
+    let op: EnclosureOp = serde_json::from_value(op).unwrap();
+    found.changed_by(&circuit, None, &catalogue, &op)
+}
+
+/// What the check finds wrong with the artwork after one change.
+fn art_faults(found: &Enclosure, op: Value) -> Vec<String> {
+    let circuit = circuit("overdrive.json");
+    let catalogue = parts::seed();
+    let (next, _) = art_change(found, op).unwrap();
+    next.check(&circuit, None, &catalogue)
+        .faults
+        .into_iter()
+        .filter(|fault| {
+            fault.contains("mark") || fault.contains("letters") || fault.contains("line of")
+        })
+        .collect()
+}
+
+#[test]
+fn artwork_is_marks_on_panels_changed_all_or_none_and_checked() {
+    let (circuit, catalogue, found) = overdrive_box();
+    // The first design: a scale and a name for each control, the title,
+    // and the graphic; nothing of it is wrong.
+    let names: Vec<&str> = found
+        .artwork
+        .marks
+        .iter()
+        .map(|mark| mark.id.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "scale-RV1",
+            "name-RV1",
+            "scale-RV2",
+            "name-RV2",
+            "scale-RV3",
+            "name-RV3",
+            "title",
+            "bolt"
+        ]
+    );
+    let check = found.check(&circuit, None, &catalogue);
+    assert!(
+        !check.faults.iter().any(|fault| fault.contains("mark")),
+        "{:?}",
+        check.faults
+    );
+    assert!(
+        check
+            .notes
+            .iter()
+            .any(|note| note.contains("knob to be 15 mm across"))
+    );
+    // Made again, it is the same; and it reads back as it was written.
+    let (again, said) =
+        art_change(&found, json!({ "op": "art_first", "title": "OVERDRIVE" })).unwrap();
+    assert_eq!(
+        said,
+        "a first design: scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, name-RV3, title"
+    );
+    assert_eq!(again.artwork.marks.len(), found.artwork.marks.len());
+    assert_eq!(Enclosure::from_json(&found.to_json()).unwrap(), found);
+
+    // Under a knob, under a nut, by the edge, too small, too thin, too
+    // like the box: each is said.
+    let rv2 = found
+        .items
+        .iter()
+        .find(|item| item.what == "RV2")
+        .unwrap()
+        .at;
+    let text = |at: [i32; 2], height: i32| {
+        json!({ "op": "art", "id": "x", "panel": "top", "mark":
+            { "kind": "text", "at": at, "text": "GAIN", "height": height } })
+    };
+    assert_eq!(
+        art_faults(&found, text([rv2[0], rv2[1] + 5000], 3000)),
+        ["the mark `x` on the top is under RV2's knob"]
+    );
+    let switch = found
+        .items
+        .iter()
+        .find(|item| item.what == "footswitch")
+        .unwrap()
+        .at;
+    assert_eq!(
+        art_faults(&found, text([switch[0], switch[1] + 8000], 3000)),
+        ["the mark `x` on the top is under footswitch's nut and washer"]
+    );
+    assert_eq!(
+        art_faults(&found, text([4000, 60000], 3000)),
+        ["the mark `x` is within 1.5 mm of the edge of the top, or over it"]
+    );
+    assert_eq!(
+        art_faults(&found, text([33000, 70000], 1000)),
+        ["the letters of `x` are 1 mm high: under 1.2 mm, too small to print"]
+    );
+    assert_eq!(
+        art_faults(
+            &found,
+            json!({ "op": "art", "id": "x", "panel": "top", "mark":
+                { "kind": "line", "from": [10000, 70000], "to": [50000, 70000], "width": 100 } })
+        ),
+        ["the line of `x` is 0.1 mm wide: under 0.15 mm, too thin to print"]
+    );
+    assert_eq!(
+        art_faults(
+            &found,
+            json!({ "op": "art", "id": "x", "panel": "top", "colour": "#33373c", "mark":
+                { "kind": "circle", "at": [33000, 70000], "radius": 2000 } })
+        ),
+        ["the mark `x` is #33373c on a box of #2f3338: too alike to be read"]
+    );
+    // A scale too small to clear its own knob is under it.
+    assert_eq!(
+        art_faults(
+            &found,
+            json!({ "op": "art", "id": "scale-RV1", "panel": "top", "mark":
+                { "kind": "scale", "what": "RV1", "radius": 6000, "ticks": 11 } })
+        ),
+        ["the mark `scale-RV1` on the top is under RV1's knob"]
+    );
+
+    // What cannot be is refused, and nothing is changed.
+    for (op, why) in [
+        (
+            json!({ "op": "art", "id": "s", "panel": "back", "mark":
+                { "kind": "scale", "what": "RV1", "radius": 8500, "ticks": 11 } }),
+            "a scale goes round something on its panel, and RV1 is not on the back",
+        ),
+        (
+            json!({ "op": "art", "id": "no good", "panel": "top", "mark":
+                { "kind": "circle", "at": [33000, 60000], "radius": 2000 } }),
+            "a mark's name is letters, digits, `-` and `_`, at most 40: not `no good`",
+        ),
+        (
+            json!({ "op": "art", "id": "g", "panel": "top", "mark":
+                { "kind": "graphic", "at": [33000, 60000], "size": [7000, 10500],
+                  "view": [0, 0, 24000, 36000], "paths": ["M0 0\"/><script>"], "source": "x.svg" } }),
+            "the mark `g` is not a graphic as one is written",
+        ),
+        (
+            json!({ "op": "art_colours", "colour": "red" }),
+            "the box's colour is written as `#rrggbb`",
+        ),
+        (
+            json!({ "op": "unart", "ids": ["nothing"] }),
+            "there is no mark `nothing`; there are: scale-RV1, name-RV1, scale-RV2, name-RV2, \
+             scale-RV3, name-RV3, title, bolt",
+        ),
+        (
+            json!({ "op": "art_move", "ids": ["scale-RV1"], "by": [1000, 0] }),
+            "the scale `scale-RV1` is round RV1 and goes where it goes",
+        ),
+        (
+            json!({ "op": "art_align", "ids": ["title", "bolt"], "edge": "upwards" }),
+            "marks are lined up by: left, centre, right, top, middle, bottom; not `upwards`",
+        ),
+    ] {
+        assert_eq!(art_change(&found, op.clone()).unwrap_err(), why, "{op}");
+    }
+
+    // Moved, lined up and taken off.
+    let place = |found: &Enclosure, id: &str| {
+        let mark = found
+            .artwork
+            .marks
+            .iter()
+            .find(|mark| mark.id == id)
+            .unwrap();
+        found.mark_bounds(mark).unwrap()
+    };
+    let was = place(&found, "bolt");
+    let (moved, said) = art_change(
+        &found,
+        json!({ "op": "art_move", "ids": ["bolt"], "by": [2000, -1000] }),
+    )
+    .unwrap();
+    assert_eq!(said, "moved 2 mm across and -1 mm down: bolt");
+    assert_eq!(
+        place(&moved, "bolt"),
+        [was[0] + 2000, was[1] - 1000, was[2] + 2000, was[3] - 1000]
+    );
+    let (lined, said) = art_change(
+        &moved,
+        json!({ "op": "art_align", "ids": ["title", "bolt"], "edge": "centre" }),
+    )
+    .unwrap();
+    assert_eq!(said, "lined up by their centre: title, bolt");
+    let (title, bolt) = (place(&lined, "title"), place(&lined, "bolt"));
+    assert_eq!((title[0] + title[2]) / 2, (bolt[0] + bolt[2]) / 2);
+    let (fewer, said) =
+        art_change(&found, json!({ "op": "unart", "ids": ["title", "bolt"] })).unwrap();
+    assert_eq!(said, "off the box: title, bolt");
+    assert_eq!(fewer.artwork.marks.len(), 6);
+}
+
+#[test]
+fn a_graphic_is_only_the_paths_of_its_file() {
+    use daudio_core::enclosure::art::import_svg;
+    // Nothing of the file is followed or kept but its paths' data and
+    // its view: no script, no picture, no handler, no address.
+    let read = import_svg(BOLT_FILE).unwrap();
+    assert_eq!(read.paths, [BOLT]);
+    assert_eq!(read.view, [0, 0, 24000, 36000]);
+    assert_eq!(
+        read.left,
+        [
+            "not taken, being no path: script, image, circle",
+            "the file moves or turns some of its shapes (`transform`), which is not followed: \
+             they are where their own numbers put them"
+        ]
+    );
+    for (file, why) in [
+        (
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"4\" height=\"4\"/></svg>",
+            "the file has no path to take (it has: rect): draw its shapes as paths (a drawing \
+             program's \"object to path\")",
+        ),
+        (
+            "<html><path d=\"M0 0L1 1Z\"/></html>",
+            "the file has no `viewBox` and no width and height: not an SVG to read",
+        ),
+    ] {
+        assert_eq!(import_svg(file).unwrap_err(), why);
+    }
+    // A path that is more than a path's data is not one.
+    let sly =
+        "<svg viewBox=\"0 0 1 1\"><path d=\"M0 0 url(http://x)\"/><path d=\"M0 0L1 1Z\"/></svg>";
+    let read = import_svg(sly).unwrap();
+    assert_eq!(read.paths, ["M0 0L1 1Z"]);
+    assert_eq!(
+        read.left,
+        ["not taken, being no path: a path that is not one"]
+    );
+}
+
+#[test]
+fn the_artwork_is_written_for_a_printer_with_nothing_under_a_knob() {
+    use daudio_core::enclosure::art::{KNOB, Process};
+    let (_, _, found) = overdrive_box();
+    assert_eq!(found.art_panels(), ["top"]);
+    let sheet = found.art_sheet("top", Process::Uv).unwrap();
+    kept("drawn/overdrive-125B-art-top-uv.svg", &sheet.svg);
+    // At full size: the page is the panel, in millimetres.
+    let [w, h] = found.shape.as_ref().unwrap().panel("top").unwrap();
+    let (w, h) = (f64::from(w) / 1000.0, f64::from(h) / 1000.0);
+    assert!(sheet.svg.starts_with(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}mm\" height=\"{h}mm\" viewBox=\"0 0 {w} {h}\">"
+    )));
+    // Its layers, by name, in the order they are laid: white under the
+    // colour, and the holes to lay it by.
+    let layers: Vec<&str> = sheet
+        .svg
+        .split("<g id=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect();
+    assert_eq!(layers, ["white", "colour", "drill"]);
+    let layer = |name: &str| {
+        let from = sheet.svg.find(&format!("<g id=\"{name}\"")).unwrap();
+        let rest = &sheet.svg[from..];
+        let to = rest[1..].find("<g id=\"").map_or(rest.len(), |at| at + 1);
+        rest[..to].to_owned()
+    };
+    // The white layer is the colour layer's shapes, all in one ink.
+    let (white, colour) = (layer("white"), layer("colour"));
+    assert_eq!(
+        white.matches("<text").count(),
+        colour.matches("<text").count()
+    );
+    assert!(!white.contains("#f2f2f2") && !white.contains("#e8a23d"));
+    assert!(colour.contains("fill=\"#f2f2f2\"") && colour.contains("fill=\"#e8a23d\""));
+    // The holes it is laid by are the panel's, each where it is drilled.
+    let top: Vec<_> = found
+        .openings()
+        .into_iter()
+        .filter(|o| o.panel == "top")
+        .collect();
+    let holes = attributes(&layer("drill"), "circle", &["cx", "cy", "r"]);
+    assert_eq!(holes.len(), top.len());
+    assert_eq!(
+        top.len(),
+        8,
+        "three controls with their tabs, the lamp and the footswitch"
+    );
+    for (hole, opening) in holes.iter().zip(&top) {
+        assert_eq!(
+            hole,
+            &[
+                f64::from(opening.at[0]) / 1000.0,
+                f64::from(opening.at[1]) / 1000.0,
+                f64::from(opening.drill) / 2000.0
+            ]
+        );
+    }
+    // Nothing is under a knob: every word's foot, read out of the file,
+    // is further from every control than its knob reaches.
+    let words = attributes(&colour, "text", &["x", "y"]);
+    assert_eq!(
+        words.len(),
+        10,
+        "three names, six ends of scales, the title"
+    );
+    for item in found.items.iter().filter(|item| item.kind == "control") {
+        let (cx, cy) = (
+            f64::from(item.at[0]) / 1000.0,
+            f64::from(item.at[1]) / 1000.0,
+        );
+        for word in &words {
+            let apart = (word[0] - cx).hypot(word[1] - cy);
+            assert!(
+                apart > f64::from(KNOB) / 2000.0,
+                "{word:?} is under {}",
+                item.what
+            );
+        }
+    }
+    // A scale's ticks run 300 degrees: its first and last ticks are 60
+    // degrees apart round the bottom of RV1, read out of the file.
+    let rv1 = found
+        .items
+        .iter()
+        .find(|item| item.what == "RV1")
+        .unwrap()
+        .at;
+    let ticks = colour
+        .split("<path d=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let ends: Vec<[f64; 2]> = ticks
+        .split('M')
+        .skip(1)
+        .map(|tick| {
+            let from: Vec<f64> = tick
+                .split('L')
+                .next()
+                .unwrap()
+                .split(' ')
+                .map(|number| number.parse().unwrap())
+                .collect();
+            [
+                from[0] - f64::from(rv1[0]) / 1000.0,
+                from[1] - f64::from(rv1[1]) / 1000.0,
+            ]
+        })
+        .collect();
+    assert_eq!(ends.len(), 11);
+    let angle = |at: [f64; 2]| at[0].atan2(-at[1]).to_degrees();
+    assert!((angle(ends[0]) + 150.0).abs() < 0.1, "{}", angle(ends[0]));
+    assert!((angle(ends[10]) - 150.0).abs() < 0.1, "{}", angle(ends[10]));
+    assert!(angle(ends[5]).abs() < 0.1);
+
+    // For a decal laid face down it is the other way round, with the
+    // box's colour carried past the edge and a line to cut by.
+    let decal = found
+        .art_sheet("top", Process::WaterslideMirrored)
+        .unwrap()
+        .svg;
+    assert!(decal.contains(&format!("<g transform=\"translate({w} 0) scale(-1 1)\">")));
+    assert!(decal.contains("<rect x=\"-2\" y=\"-2\""));
+    assert!(decal.contains("<g id=\"cut\""));
+    // For etching, one colour.
+    let etch = found.art_sheet("top", Process::Etch).unwrap().svg;
+    assert!(etch.contains("<g id=\"etch\"") && !etch.contains("#f2f2f2"));
+}
+
+#[test]
+fn the_artwork_lies_on_the_solid_and_is_seen_from_its_side_only() {
+    use daudio_core::enclosure::shade::{LOOKS, Look, Raster, colour_of, shade};
+    let (_, _, found) = overdrive_box();
+    let model = found.model(None, 0).unwrap();
+    assert_eq!(model.colour, Some([0x2f, 0x33, 0x38]));
+    assert_eq!(model.art.len(), 1);
+    let patch = &model.art[0];
+    assert_eq!(patch.panel, "top");
+    let [x, y, _] = model.size;
+    // Just over the face, from corner to corner of the panel.
+    assert_eq!(
+        patch.corners,
+        [[0, 0, -40], [x, 0, -40], [x, y, -40], [0, y, -40]]
+    );
+    assert!(patch.svg.contains("mask=\"url(#holes)\""));
+    // With a picture that is all one red, the top seen from above shows
+    // red where no knob or switch is in the way, and from below none.
+    let red = Raster {
+        width: 2,
+        height: 2,
+        points: [255, 0, 0, 255].repeat(4),
+    };
+    let look = |name: &str| Look {
+        orbit: LOOKS.iter().find(|(known, _)| *known == name).unwrap().1,
+        ..Look::default()
+    };
+    let colours =
+        |solid: &daudio_core::enclosure::solid::Solid| colour_of(solid, None, model.colour);
+    let reds = |name: &str, art: &[Raster]| {
+        shade(
+            &model,
+            &look(name),
+            [120, 160],
+            &colours,
+            [255, 255, 255],
+            art,
+        )
+        .chunks(4)
+        .filter(|point| point[0] > 240 && point[1] < 10 && point[2] < 10)
+        .count()
+    };
+    let from_above = reds("top", std::slice::from_ref(&red));
+    assert!(from_above > 3000, "{from_above}");
+    assert_eq!(reds("bottom", std::slice::from_ref(&red)), 0);
+    assert_eq!(reds("top", &[]), 0);
 }
 
 /// An enclosure made for other figures of its box (issue 138): the board

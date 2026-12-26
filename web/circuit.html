@@ -59,6 +59,16 @@
           <button type="button" data-turn="-30" title="Turn the box to the left ([)">Turn left</button>
           <button type="button" data-turn="30" title="Turn the box to the right (])">Turn right</button>
         </span>
+        <span class="board-tools" data-shaded-tools role="group" aria-label="The enclosure as a solid" hidden>
+          <button type="button" data-shaded aria-pressed="false" title="The box as a shaded solid: drag to turn it, shift-drag to move it, wheel to come nearer (3)">
+            3D
+          </button>
+          <select data-look-name title="Where it is seen from" aria-label="Where it is seen from"></select>
+          <button type="button" data-apart aria-pressed="false" title="Lift the lid off (L)">Lid off</button>
+          <button type="button" data-ghost aria-pressed="false" title="See through the walls to what is inside (G)">See through</button>
+          <button type="button" data-cut aria-pressed="false" title="Cut the box open down its middle (K)">Cut</button>
+          <button type="button" data-reset-look title="Put the eye back (R)">Reset</button>
+        </span>
         <button type="button" data-fit title="Fit everything in the pane (F)">Fit</button>
       </div>
       <div class="sheet-area" data-sheet-area>
@@ -66,6 +76,7 @@
           <g class="scene" data-scene></g>
           <g class="scene overlay" data-overlay></g>
         </svg>
+        <canvas class="solid" data-solid-canvas tabindex="0" aria-label="The enclosure as a solid" hidden></canvas>
         <p class="state" data-state role="status"></p>
         <dl class="info" data-info hidden></dl>
         <dl class="sheet" data-sheet hidden></dl>

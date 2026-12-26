@@ -44,6 +44,8 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/board/edit", post(board_edit))
         .route("/api/board/footprints", get(board_footprints))
         .route("/api/controls", get(controls).post(controls_change))
+        .route("/api/enclosure/solid", get(enclosure_solid))
+        .route("/api/enclosure/look", post(enclosure_look))
         .route("/api/sim/run", post(sim_run))
         .route("/api/sim/cancel", post(sim_cancel))
         .route("/api/sim/generator", get(sim_generator))
@@ -2069,6 +2071,81 @@ async fn enclosure_view(
         "style": STYLE,
         "results": results(&shared, &project, &circuit, &Over::Enclosure(&enclosure, seen)),
     })))
+}
+
+#[derive(Deserialize)]
+struct OfSolid {
+    project: Option<ProjectPath>,
+    /// How far the lid is lifted off, in micrometres.
+    apart: Option<i32>,
+}
+
+/// A project's enclosure as solids for a page to shade and turn, with
+/// the look a command last asked for.
+async fn enclosure_solid(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfSolid>,
+) -> Result<Json<Value>, Response> {
+    let (project, directory, _) = board_of(&shared, of.project)?;
+    let enclosure = crate::enclosure::kept(&directory)
+        .map_err(|error| refuse(StatusCode::CONFLICT, "unreadable", &error.to_string()))?;
+    let look = shared
+        .looks
+        .lock()
+        .expect("looks lock")
+        .get(&project)
+        .copied()
+        .unwrap_or_default();
+    let apart = of.apart.unwrap_or(look.apart).clamp(0, 500_000);
+    let board = crate::enclosure::board(&directory);
+    let Some(model) = enclosure.model(board.as_ref(), apart) else {
+        return Ok(Json(json!({ "project": project, "exists": false })));
+    };
+    Ok(Json(json!({
+        "project": project,
+        "exists": true,
+        "model": model.json(enclosure.finish.as_deref()),
+        "look": look,
+        "looks": daudio_core::enclosure::shade::LOOKS
+            .map(|(name, orbit)| json!({ "name": name, "orbit": orbit })),
+    })))
+}
+
+/// How a project's solid enclosure is to be looked at: the pane that
+/// shows it is told.
+async fn enclosure_look(
+    State(shared): State<Arc<Shared>>,
+    Json(mut body): Json<Value>,
+) -> Result<Json<Value>, Response> {
+    use daudio_core::enclosure::shade::Look;
+    let refused = |problem: &str| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", problem);
+    let chosen = match body.as_object_mut().and_then(|body| body.remove("project")) {
+        None | Some(Value::Null) => None,
+        Some(project) => Some(
+            serde_json::from_value::<ProjectPath>(project)
+                .map_err(|error| refused(&format!("`project` is not a project: {error}")))?,
+        ),
+    };
+    let look: Look = serde_json::from_value(body).map_err(|error| {
+        refused(&format!(
+            "not a look (`orbit`, `apart`, `section`, `ghost`): {error}"
+        ))
+    })?;
+    if let Some(problem) = look.problem() {
+        return Err(refused(&problem));
+    }
+    let (project, _, _) = board_of(&shared, chosen)?;
+    shared
+        .looks
+        .lock()
+        .expect("looks lock")
+        .insert(project.clone(), look);
+    shared.emit(Event::EnclosureLook {
+        project: project.clone(),
+    });
+    Ok(Json(
+        json!({ "project": project, "look": look, "said": look.said() }),
+    ))
 }
 
 #[derive(Deserialize)]

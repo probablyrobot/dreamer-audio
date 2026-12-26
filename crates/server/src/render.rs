@@ -120,6 +120,66 @@ pub fn png(picture: &Picture, per_step: f64, longest: u32) -> Result<Png, String
     })
 }
 
+/// The solid enclosure, shaded as it is looked at, as a PNG. The
+/// triangles and the shading are the core's; only the file is made here.
+pub fn shaded(
+    model: &daudio_core::enclosure::solid::Model,
+    look: &daudio_core::enclosure::shade::Look,
+    [width, height]: [u32; 2],
+    finish: Option<&str>,
+    ground: [u8; 3],
+) -> Result<Png, String> {
+    use daudio_core::enclosure::shade::{Raster, colour_of, shade};
+    if !(16..=LONGEST).contains(&width) || !(16..=LONGEST).contains(&height) {
+        return Err(format!(
+            "a picture is 16 to {LONGEST} pixels a side, and not {width} by {height}"
+        ));
+    }
+    let colours =
+        |solid: &daudio_core::enclosure::solid::Solid| colour_of(solid, finish, model.colour);
+    // The artwork of each panel, as a picture fine enough for the size
+    // it is seen at.
+    let longest = model.size.iter().copied().max().unwrap_or(1).max(1);
+    let per_mm =
+        (f64::from(width.max(height)) * 2.0 / (f64::from(longest) / 1000.0)).clamp(4.0, 40.0);
+    let mut art = Vec::new();
+    for patch in &model.art {
+        let tree = tree(&patch.svg)?;
+        let side =
+            |length: i32| ((f64::from(length) / 1000.0 * per_mm).round() as u32).clamp(1, 4096);
+        let (wide, high) = (side(patch.size[0]), side(patch.size[1]));
+        let mut pixels = tiny_skia::Pixmap::new(wide, high)
+            .ok_or_else(|| format!("a picture of {wide} by {high} pixels cannot be made"))?;
+        let from = tree.size();
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(
+                wide as f32 / from.width(),
+                high as f32 / from.height(),
+            ),
+            &mut pixels.as_mut(),
+        );
+        art.push(Raster {
+            width: wide,
+            height: high,
+            points: pixels.take(),
+        });
+    }
+    let points = shade(model, look, [width, height], &colours, ground, &art);
+    let size = tiny_skia::IntSize::from_wh(width, height)
+        .ok_or_else(|| format!("a picture of {width} by {height} pixels cannot be made"))?;
+    let pixels = tiny_skia::Pixmap::from_vec(points, size)
+        .ok_or_else(|| "the picture's points are not its size".to_owned())?;
+    let bytes = pixels
+        .encode_png()
+        .map_err(|error| format!("the picture cannot be written as PNG: {error}"))?;
+    Ok(Png {
+        bytes,
+        width,
+        height,
+    })
+}
+
 /// A picture as a one-page PDF, its text as text.
 pub fn pdf(picture: &Picture) -> Result<Vec<u8>, String> {
     let tree = tree(&picture.svg)?;

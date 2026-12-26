@@ -364,9 +364,21 @@ pub fn drawing(
         let key = format!("panel:{}", face.name);
         let whole = [0.0, 0.0, face.size[0], face.size[1]];
         let bounds = face.place.about(whole);
+        // Painted, where the artwork says the box's colour.
+        let painted = enclosure
+            .artwork
+            .colour
+            .as_deref()
+            .map_or_else(String::new, |colour| {
+                format!(
+                    "<rect width=\"{}\" height=\"{}\" fill=\"{colour}\"/>",
+                    n(face.size[0]),
+                    n(face.size[1])
+                )
+            });
         let mut svg = format!(
             "<g class=\"box panel\" data-key=\"{key}\"><g transform=\"{}\">\
-             <rect class=\"face\" width=\"{}\" height=\"{}\"/></g>",
+             <rect class=\"face\" width=\"{}\" height=\"{}\"/>{painted}</g>",
             face.place.matrix(),
             n(face.size[0]),
             n(face.size[1])
@@ -576,6 +588,42 @@ pub fn drawing(
                 row("letters", said(legend.height.unwrap_or(3_000))),
             ],
         );
+        items.push(Item { key, svg, bounds });
+    }
+    // The artwork, each mark a piece, in the order it is printed.
+    for mark in &enclosure.artwork.marks {
+        let Some(face) = faces.iter().find(|face| face.name == mark.panel) else {
+            continue;
+        };
+        let Some(taken) = enclosure.mark_bounds(mark) else {
+            continue;
+        };
+        let key = format!("art:{}", mark.id);
+        let ink = enclosure.ink_of(mark);
+        let svg = format!(
+            "<g class=\"art\" data-key=\"{key}\"><g transform=\"{}\" \
+             font-family=\"sans-serif\">{}</g></g>",
+            face.place.matrix(),
+            enclosure.mark_svg(mark, &ink)
+        );
+        about.insert(
+            key.clone(),
+            vec![
+                row("artwork", mark.mark.kind().to_owned()),
+                row("name", mark.id.clone()),
+                row("panel", mark.panel.clone()),
+                row("ink", ink),
+                row(
+                    "takes",
+                    format!(
+                        "{} by {}",
+                        said(taken[2] - taken[0]),
+                        said(taken[3] - taken[1])
+                    ),
+                ),
+            ],
+        );
+        let bounds = face.place.about(taken.map(mm));
         items.push(Item { key, svg, bounds });
     }
     let [l, t, r, b] = all.unwrap_or([0.0, 0.0, 60.0, 40.0]);
