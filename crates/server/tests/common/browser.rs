@@ -337,7 +337,12 @@ impl Page<'_> {
     /// has stopped moving: a page that is still laying itself out, or a
     /// canvas that sets its view on its next frame, has the element
     /// somewhere else a moment later, and a mouse sent to where it was
-    /// misses it. Two frames apart it must be in the same place.
+    /// misses it. Two frames apart it must be in the same place, and
+    /// they are frames the browser really drew: a page sets its view on
+    /// its next frame, and on a busy computer that frame can be long in
+    /// coming. A timer standing in for it would find the element twice
+    /// where it was, call it still, and send the mouse to a place the
+    /// element leaves a moment later.
     async fn middle_of(&mut self, selector: &str, into_view: bool) -> Value {
         let quoted = serde_json::to_string(selector).unwrap();
         let scroll = if into_view {
@@ -347,9 +352,7 @@ impl Page<'_> {
         };
         let expression = format!(
             "(async () => {{ const e = document.querySelector({quoted}); if (!e) return null; \
-             {scroll} const frame = () => new Promise((done) => {{ \
-               const timer = setTimeout(done, 100); \
-               requestAnimationFrame(() => {{ clearTimeout(timer); done(); }}); }}); \
+             {scroll} const frame = () => new Promise((done) => requestAnimationFrame(done)); \
              const at = () => {{ const r = e.getBoundingClientRect(); \
                return [r.x + r.width / 2, r.y + r.height / 2]; }}; \
              let was = at(); \
