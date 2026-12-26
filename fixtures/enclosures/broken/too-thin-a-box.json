@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "folded",
+    "size": [
+      430000,
+      200000,
+      5000
+    ],
+    "thickness": 1500
+  }
+}

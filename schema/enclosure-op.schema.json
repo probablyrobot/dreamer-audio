@@ -1,0 +1,318 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/probablyrobot/dreamer-audio/schema/enclosure-op.schema.json",
+ "title": "dreamer-audio enclosure operation",
+ "description": "One change to a project's enclosure. Operations are applied in order, all or none. Lengths are whole micrometres. An operation refuses only what cannot be: a box there is none of, a panel the box has not. A thing over an edge or in another's way is work left, said by the check.",
+ "oneOf": [
+  {
+   "description": "Choose a standard die-cast box. What is placed stays where it is.",
+   "type": "object",
+   "required": [
+    "op",
+    "name"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "box"
+    },
+    "name": {
+     "type": "string"
+    }
+   }
+  },
+  {
+   "description": "Size a box of one's own.",
+   "type": "object",
+   "required": [
+    "op",
+    "kind",
+    "size",
+    "thickness"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "shape"
+    },
+    "kind": {
+     "enum": [
+      "folded",
+      "extrusion",
+      "cabinet"
+     ]
+    },
+    "size": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 10000,
+      "maximum": 2000000
+     },
+     "minItems": 3,
+     "maxItems": 3,
+     "description": "Across, from back to front, and high, in micrometres."
+    },
+    "thickness": {
+     "type": "integer"
+    }
+   }
+  },
+  {
+   "description": "What it is made of, a material of the catalogue, and its finish. With neither, none.",
+   "type": "object",
+   "required": [
+    "op"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "material"
+    },
+    "id": {
+     "type": "string"
+    },
+    "finish": {
+     "enum": [
+      "bare",
+      "painted",
+      "powder",
+      "anodised",
+      "varnished"
+     ]
+    }
+   }
+  },
+  {
+   "description": "Whether it is fed from the mains; without `powered`, as the circuit's supplies say.",
+   "type": "object",
+   "required": [
+    "op"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "mains"
+    },
+    "powered": {
+     "type": "boolean"
+    }
+   }
+  },
+  {
+   "description": "Where the board sits under the top; without `at`, not said.",
+   "type": "object",
+   "required": [
+    "op"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "board"
+    },
+    "at": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "maxItems": 2
+    },
+    "under": {
+     "type": "integer"
+    },
+    "tall": {
+     "type": "integer"
+    }
+   }
+  },
+  {
+   "description": "Put something through a panel, or move what is there under that name; what is not given stays as it was.",
+   "type": "object",
+   "required": [
+    "op",
+    "what",
+    "panel",
+    "at"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "place"
+    },
+    "what": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 40,
+     "description": "What it is for: a component's reference (RV1), a port's name (in), or a name of its own (footswitch)."
+    },
+    "panel": {
+     "enum": [
+      "top",
+      "bottom",
+      "front",
+      "back",
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "Its middle, from the panel's left and top as it is seen from outside."
+    },
+    "drill": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "A round hole's diameter, where it is not its kind's."
+    },
+    "size": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "A cut-out's width and height; for a vent, the area its holes are spread over."
+    },
+    "pitch": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "How far apart a vent's holes are."
+    },
+    "body": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "How wide it is behind the panel, where that is not its kind's."
+    },
+    "behind": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "How far it reaches in behind the panel, where that is not its kind's."
+    },
+    "kind": {
+     "enum": [
+      "control",
+      "switch",
+      "jack",
+      "socket",
+      "footswitch",
+      "lamp",
+      "tube_noval",
+      "tube_octal",
+      "mains",
+      "fuse",
+      "bond",
+      "mount",
+      "vent",
+      "hole",
+      "cutout"
+     ],
+     "description": "What it is, where it is no control, port, tube or LED of the circuit."
+    }
+   }
+  },
+  {
+   "description": "Place everything of the circuit that is not placed yet, the same every time for the same box and circuit. It moves nothing.",
+   "type": "object",
+   "required": [
+    "op"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "place_all"
+    }
+   }
+  },
+  {
+   "description": "Take something off its panel.",
+   "type": "object",
+   "required": [
+    "op",
+    "what"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "remove"
+    },
+    "what": {
+     "type": "string"
+    }
+   }
+  },
+  {
+   "description": "Write words on a panel, new or in place of the same words there.",
+   "type": "object",
+   "required": [
+    "op",
+    "panel",
+    "at",
+    "text"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "legend"
+    },
+    "panel": {
+     "enum": [
+      "top",
+      "bottom",
+      "front",
+      "back",
+      "left",
+      "right"
+     ]
+    },
+    "at": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "maxItems": 2
+    },
+    "text": {
+     "type": "string"
+    },
+    "height": {
+     "type": "integer"
+    }
+   }
+  },
+  {
+   "description": "Take words off a panel.",
+   "type": "object",
+   "required": [
+    "op",
+    "panel",
+    "text"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "unlegend"
+    },
+    "panel": {
+     "enum": [
+      "top",
+      "bottom",
+      "front",
+      "back",
+      "left",
+      "right"
+     ]
+    },
+    "text": {
+     "type": "string"
+    }
+   }
+  }
+ ]
+}

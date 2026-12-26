@@ -115,9 +115,11 @@ impl Board {
             drill: SOCKET,
         });
         if wide >= 60_000 {
-            // Seen from outside the end with the face down, the input,
-            // which is on the right of the face, is on the left.
-            for (what, x) in [("in", 11_000), ("out", wide - 11_000)] {
+            // The input is on the right of the face, as a pedal has it.
+            // Seen from outside the end with the face down, as it is
+            // drawn, that is the right too: turning the box over and
+            // walking round it each swap the sides once.
+            for (what, x) in [("in", wide - 11_000), ("out", 11_000)] {
                 holes.push(PanelHole {
                     panel: "end",
                     what: what.to_owned(),

@@ -1,0 +1,169 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "folded",
+    "size": [
+      430000,
+      200000,
+      60000
+    ],
+    "thickness": 1500
+  },
+  "material": "STEEL-SHEET",
+  "finish": "powder",
+  "items": [
+    {
+      "what": "V1",
+      "kind": "tube_noval",
+      "panel": "top",
+      "at": [
+        43000,
+        66600
+      ]
+    },
+    {
+      "what": "V2",
+      "kind": "tube_noval",
+      "panel": "top",
+      "at": [
+        129000,
+        66600
+      ]
+    },
+    {
+      "what": "V3",
+      "kind": "tube_noval",
+      "panel": "top",
+      "at": [
+        215000,
+        66600
+      ]
+    },
+    {
+      "what": "V4",
+      "kind": "tube_octal",
+      "panel": "top",
+      "at": [
+        301000,
+        66600
+      ]
+    },
+    {
+      "what": "V5",
+      "kind": "tube_octal",
+      "panel": "top",
+      "at": [
+        387000,
+        66600
+      ]
+    },
+    {
+      "what": "RV1",
+      "kind": "control",
+      "panel": "front",
+      "at": [
+        80600,
+        30000
+      ]
+    },
+    {
+      "what": "RV2",
+      "kind": "control",
+      "panel": "front",
+      "at": [
+        134300,
+        30000
+      ]
+    },
+    {
+      "what": "RV3",
+      "kind": "control",
+      "panel": "front",
+      "at": [
+        188100,
+        30000
+      ]
+    },
+    {
+      "what": "RV4",
+      "kind": "control",
+      "panel": "front",
+      "at": [
+        241800,
+        30000
+      ]
+    },
+    {
+      "what": "RV5",
+      "kind": "control",
+      "panel": "front",
+      "at": [
+        295600,
+        30000
+      ]
+    },
+    {
+      "what": "RV6",
+      "kind": "control",
+      "panel": "front",
+      "at": [
+        349300,
+        30000
+      ]
+    },
+    {
+      "what": "in",
+      "kind": "jack",
+      "panel": "front",
+      "at": [
+        26800,
+        30000
+      ]
+    },
+    {
+      "what": "lamp",
+      "kind": "lamp",
+      "panel": "front",
+      "at": [
+        403100,
+        30000
+      ]
+    },
+    {
+      "what": "earth",
+      "kind": "bond",
+      "panel": "back",
+      "at": [
+        268700,
+        30000
+      ]
+    },
+    {
+      "what": "fuse",
+      "kind": "fuse",
+      "panel": "back",
+      "at": [
+        161200,
+        30000
+      ]
+    },
+    {
+      "what": "mains",
+      "kind": "mains",
+      "panel": "back",
+      "at": [
+        53700,
+        30000
+      ]
+    },
+    {
+      "what": "spk",
+      "kind": "jack",
+      "panel": "back",
+      "at": [
+        376200,
+        30000
+      ]
+    }
+  ]
+}

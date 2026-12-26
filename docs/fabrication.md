@@ -53,6 +53,8 @@ A sheet of A4 to print at 100 % and tape to the box: the face, the jacks' end, a
 | a control or a lamp on the board | its footprint's `panel` | where it is placed. The board has its back to the face, so what is on the board's left, seen from its front, is on the face's right. |
 | the footswitch | 12 mm | the face, in the middle across, 20 mm from the lower end |
 | the supply socket | 12 mm | the jacks' end, in the middle |
-| the two jacks | 9.5 mm | the jacks' end, 11 mm from each side; in a box narrower than 60 mm, one in each side instead |
+| the two jacks | 9.5 mm | the jacks' end, 11 mm from each side; in a box narrower than 60 mm, one in each side instead. The end is drawn with the face's edge at the bottom, so the input, which is on the right of the face, is on its right too. |
+
+This is the template of a board laid out for a standard box. A project with an [enclosure](enclosures.md) gets a template for each of its panels from `daudio enclosure export`, whatever the box.
 
 These places and sizes are the usual ones, written down as the enclosures are ([board-file.md](board-file.md)) and from no maker's drawing: hold the parts in hand against the sheet before drilling.

@@ -32,7 +32,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub use crate::circuit::Problem;
-pub use enclosure::{Enclosure, controls_across, enclosure_named, enclosures};
+pub use enclosure::{Enclosure, controls_across, enclosure_named, enclosures, lamps_across};
 pub use fab::{Drilled, EDGE_LINE, FabFile, MASK_BACK, PRINT_LINE, PRINT_TALL};
 pub use footprint::{
     Footprint, PAD_SHAPES, Pad, PinPads, Section, Wanted, mm, name_problem, of_package, pads_of,

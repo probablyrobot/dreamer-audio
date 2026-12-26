@@ -1,0 +1,983 @@
+//! Enclosures: the two reference boxes in `fixtures/enclosures/` (the
+//! overdrive's 125B and the tube amplifier's folded chassis) as place
+//! all gives them, with their drawings; what is left and wrong as a box
+//! changes; every broken file with its message; and the schemas against
+//! the code. Store the fixtures again with
+//! `DAUDIO_UPDATE_ENCLOSURES=1 cargo test -p daudio-core --test enclosures`
+//! and look at the drawings.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use daudio_core::board::{Board, RULER, SHEET};
+use daudio_core::circuit::Circuit;
+use daudio_core::enclosure::{
+    Check, Enclosure, EnclosureOp, FINISHES, FORMAT, ITEM_KINDS, OP_NAMES, PANELS, bend_deduction,
+    wanted,
+};
+use daudio_core::parts::{self, Part};
+use serde_json::{Value, json};
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+}
+
+fn circuit(name: &str) -> Circuit {
+    let text = fs::read_to_string(fixtures().join("circuits").join(name)).unwrap();
+    Circuit::from_json(&text).unwrap()
+}
+
+fn ops(list: Value) -> Vec<EnclosureOp> {
+    serde_json::from_value(list).unwrap()
+}
+
+/// The enclosure after these changes.
+fn made(
+    circuit: &Circuit,
+    board: Option<&Board>,
+    catalogue: &[Part],
+    from: &Enclosure,
+    list: Value,
+) -> Enclosure {
+    ops(list).iter().fold(from.clone(), |now, op| {
+        now.changed_by(circuit, board, catalogue, op)
+            .unwrap_or_else(|problem| panic!("{op:?}: {problem}"))
+            .0
+    })
+}
+
+/// Holds a stored file to what the code gives, or stores it.
+fn kept(name: &str, got: &str) {
+    let file = fixtures().join("enclosures").join(name);
+    if std::env::var_os("DAUDIO_UPDATE_ENCLOSURES").is_some() {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, got).unwrap();
+    }
+    let expected = fs::read_to_string(&file).unwrap_or_else(|_| {
+        panic!(
+            "{} is not there; store it with DAUDIO_UPDATE_ENCLOSURES=1",
+            file.display()
+        )
+    });
+    assert!(
+        got == expected,
+        "{} is not what is kept; store it again with DAUDIO_UPDATE_ENCLOSURES=1 and look at it",
+        file.display()
+    );
+}
+
+fn overdrive_box() -> (Circuit, Vec<Part>, Enclosure) {
+    let circuit = circuit("overdrive.json");
+    let catalogue = parts::seed();
+    let found = made(
+        &circuit,
+        None,
+        &catalogue,
+        &Enclosure::new(),
+        json!([
+            { "op": "box", "name": "125B" },
+            { "op": "material", "id": "AL-DIECAST", "finish": "powder" },
+            { "op": "place_all" },
+            { "op": "legend", "panel": "top", "at": [33000, 24000], "text": "OVERDRIVE" },
+        ]),
+    );
+    (circuit, catalogue, found)
+}
+
+fn tube_chassis() -> (Circuit, Vec<Part>, Enclosure) {
+    let circuit = circuit("tube-amp.json");
+    let catalogue = parts::seed();
+    let found = made(
+        &circuit,
+        None,
+        &catalogue,
+        &Enclosure::new(),
+        json!([
+            { "op": "shape", "kind": "folded", "size": [430000, 200000, 60000], "thickness": 1500 },
+            { "op": "material", "id": "STEEL-SHEET", "finish": "powder" },
+            { "op": "place_all" },
+        ]),
+    );
+    (circuit, catalogue, found)
+}
+
+/// Numbers of an attribute of every element called `tag` in an SVG: a
+/// reader that shares nothing with what wrote it.
+fn attributes(svg: &str, tag: &str, names: &[&str]) -> Vec<Vec<f64>> {
+    svg.split(&format!("<{tag} "))
+        .skip(1)
+        .map(|rest| {
+            let element = rest.split('>').next().unwrap();
+            names
+                .iter()
+                .map(|name| {
+                    element
+                        .split(&format!("{name}=\""))
+                        .nth(1)
+                        .and_then(|rest| rest.split('"').next())
+                        .and_then(|text| text.parse().ok())
+                        .unwrap_or(f64::NAN)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn the_overdrive_gets_a_125b_with_its_controls_jacks_footswitch_and_lamp() {
+    let (circuit, catalogue, found) = overdrive_box();
+    let on = |panel: &str| -> Vec<(&str, &str)> {
+        let mut on: Vec<_> = found
+            .items
+            .iter()
+            .filter(|item| item.panel == panel)
+            .map(|item| (item.what.as_str(), item.kind.as_str()))
+            .collect();
+        on.sort();
+        on
+    };
+    assert_eq!(
+        on("top"),
+        [
+            ("RV1", "control"),
+            ("RV2", "control"),
+            ("RV3", "control"),
+            ("footswitch", "footswitch"),
+            ("lamp", "lamp"),
+        ]
+    );
+    assert_eq!(
+        on("back"),
+        [("9V", "socket"), ("in", "jack"), ("out", "jack")]
+    );
+    // Seen from above the input is on the right, as a pedal has it: on
+    // the back, seen from behind, that is the left.
+    let across = |what: &str| {
+        found
+            .items
+            .iter()
+            .find(|item| item.what == what)
+            .unwrap()
+            .at[0]
+    };
+    assert!(across("in") < across("out"));
+    assert!(
+        across("RV1") > across("RV3"),
+        "RV1 is on the left of the board, seen from its front"
+    );
+
+    let check = found.check(&circuit, None, &catalogue);
+    assert_eq!(check.left, Vec::<String>::new());
+    assert_eq!(check.faults, Vec::<String>::new());
+    assert_eq!(check.screens, Some(true));
+    assert!(!check.mains);
+    // Placing again places nothing and moves nothing.
+    let (again, said) = found
+        .changed_by(&circuit, None, &catalogue, &EnclosureOp::PlaceAll)
+        .unwrap();
+    assert_eq!(again, found);
+    assert_eq!(said, "everything of the circuit was placed already");
+
+    kept("overdrive-125B.json", &found.to_json());
+    assert_eq!(
+        Enclosure::from_json(&found.to_json()).unwrap().to_json(),
+        found.to_json()
+    );
+
+    // The drilling template: a sheet for each panel with a hole, on A4
+    // in millimetres, so that a millimetre is one.
+    let sheets = found.sheets();
+    let names: Vec<&str> = sheets.iter().map(|sheet| sheet.name.as_str()).collect();
+    assert_eq!(names, ["top", "back"]);
+    for sheet in &sheets {
+        assert_eq!(sheet.size, SHEET);
+        assert!(
+            sheet
+                .svg
+                .contains("width=\"210mm\" height=\"297mm\" viewBox=\"0 0 210 297\"")
+        );
+        // The line to hold a ruler to is as long as it says.
+        assert!(
+            sheet.svg.contains(&format!("M15 24H{}", 15 + RULER / 1000)),
+            "{}",
+            sheet.name
+        );
+        kept(
+            &format!("drawn/overdrive-125B-{}.svg", sheet.name),
+            &sheet.svg,
+        );
+    }
+    // Each hole is drawn where it is and as wide as it is: the panel's
+    // corner is 15 mm in and 42 mm down the page.
+    let mut drawn = attributes(&sheets[0].svg, "circle", &["cx", "cy", "r"]);
+    let mut holes: Vec<Vec<f64>> = found
+        .openings()
+        .iter()
+        .filter(|opening| opening.panel == "top")
+        .map(|opening| {
+            vec![
+                15.0 + f64::from(opening.at[0]) / 1000.0,
+                42.0 + f64::from(opening.at[1]) / 1000.0,
+                f64::from(opening.drill) / 2000.0,
+            ]
+        })
+        .collect();
+    drawn.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    holes.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(drawn, holes);
+    assert_eq!(holes.len(), 5);
+    // The legend is artwork of its own, the panel's size.
+    let art = found.legend_art();
+    assert_eq!(art.len(), 1);
+    assert!(art[0].svg.contains("width=\"66mm\" height=\"121mm\""));
+    assert!(art[0].svg.contains(">OVERDRIVE</text>"));
+
+    // The box and what is on it are lines of the bill.
+    let lines: Vec<(String, u32)> = found
+        .hardware()
+        .into_iter()
+        .map(|line| (line.id, line.quantity))
+        .collect();
+    let expected = [
+        ("enclosure", 1),
+        ("knob", 3),
+        ("jack-socket", 2),
+        ("supply-socket", 1),
+        ("footswitch", 1),
+        ("lamp-bezel", 1),
+    ];
+    assert_eq!(
+        lines,
+        expected.map(|(id, quantity)| (id.to_owned(), quantity))
+    );
+}
+
+/// With the board laid out for the box, the controls come through where
+/// the board has them, and the board fits.
+#[test]
+fn a_boards_controls_come_through_where_the_board_has_them() {
+    let circuit = circuit("overdrive.json");
+    let catalogue = parts::seed();
+    let board = Board::from_json(
+        &fs::read_to_string(fixtures().join("boards/placed/overdrive-125B.json")).unwrap(),
+    )
+    .unwrap();
+    let found = made(
+        &circuit,
+        Some(&board),
+        &catalogue,
+        &Enclosure::new(),
+        json!([
+            { "op": "box", "name": "125B" },
+            { "op": "material", "id": "AL-DIECAST" },
+            { "op": "place_all" },
+        ]),
+    );
+    let holes: BTreeMap<String, [i32; 2]> = board
+        .panel_holes()
+        .unwrap()
+        .into_iter()
+        .filter(|hole| hole.panel == "face")
+        .map(|hole| (hole.what, hole.at))
+        .collect();
+    for name in ["RV1", "RV2", "RV3"] {
+        let item = found.items.iter().find(|item| item.what == name).unwrap();
+        assert_eq!(item.at, holes[name], "{name}");
+    }
+    let check = found.check(&circuit, Some(&board), &catalogue);
+    assert_eq!(check.faults, Vec::<String>::new());
+    assert_eq!(check.left, Vec::<String>::new());
+
+    // A board laid out for another box is said, and one that is too
+    // tall for this one is wrong.
+    let other = made(
+        &circuit,
+        Some(&board),
+        &catalogue,
+        &found,
+        json!([{ "op": "box", "name": "1590BB" }]),
+    );
+    let check = other.check(&circuit, Some(&board), &catalogue);
+    assert!(
+        check
+            .left
+            .contains(&"the board is laid out for a 125B, and the box is a 1590BB".to_owned()),
+        "{:?}",
+        check.left
+    );
+    let tall = made(
+        &circuit,
+        Some(&board),
+        &catalogue,
+        &found,
+        json!([{ "op": "board", "at": found.board.unwrap().at, "tall": 30000 }]),
+    );
+    let check = tall.check(&circuit, Some(&board), &catalogue);
+    assert_eq!(
+        check.faults,
+        ["the board's parts reach 42.6 mm under the top, and the box is 35.5 mm deep inside"]
+    );
+    let aside = made(
+        &circuit,
+        Some(&board),
+        &catalogue,
+        &found,
+        json!([{ "op": "board", "at": [1000, 7400] }]),
+    );
+    let check = aside.check(&circuit, Some(&board), &catalogue);
+    assert!(
+        check
+            .faults
+            .iter()
+            .any(|fault| fault.starts_with("the board, ")
+                && fault.ends_with("does not fit inside the walls with 1 mm to spare")),
+        "{:?}",
+        check.faults
+    );
+}
+
+/// A DXF's entities, read by a reader that shares nothing with what
+/// wrote it: each as its kind, its layer and its numbers by group code.
+fn dxf(text: &str) -> Vec<(String, String, BTreeMap<u32, f64>)> {
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len() % 2, 0, "a DXF is pairs of lines");
+    let mut entities = Vec::new();
+    for pair in lines.chunks(2) {
+        let (code, value) = (pair[0].trim().parse::<u32>().unwrap(), pair[1].trim());
+        match code {
+            0 => entities.push((value.to_owned(), String::new(), BTreeMap::new())),
+            8 => entities.last_mut().unwrap().1 = value.to_owned(),
+            2 => {}
+            code => {
+                entities
+                    .last_mut()
+                    .unwrap()
+                    .2
+                    .insert(code, value.parse().unwrap());
+            }
+        }
+    }
+    entities
+}
+
+#[test]
+fn the_tube_amplifier_gets_a_folded_steel_chassis_with_a_flat_pattern() {
+    let (circuit, catalogue, found) = tube_chassis();
+    // 470 V on a supply: it is taken to be fed from the mains.
+    assert!(found.is_mains(&circuit));
+    let check = found.check(&circuit, None, &catalogue);
+    assert_eq!(check.left, Vec::<String>::new());
+    assert_eq!(check.faults, Vec::<String>::new());
+    assert!(check.mains);
+    let kinds: Vec<&str> = found.items.iter().map(|item| item.kind.as_str()).collect();
+    for kind in [
+        "mains",
+        "fuse",
+        "bond",
+        "tube_noval",
+        "tube_octal",
+        "control",
+        "jack",
+        "lamp",
+    ] {
+        assert!(kinds.contains(&kind), "no {kind}");
+    }
+    // Its tubes, one socket each, through the top.
+    let tubes: Vec<&str> = found
+        .items
+        .iter()
+        .filter(|item| item.kind.starts_with("tube"))
+        .map(|item| {
+            assert_eq!(item.panel, "top");
+            item.what.as_str()
+        })
+        .collect();
+    let expected: Vec<String> = wanted(&circuit, &catalogue, true)
+        .into_iter()
+        .filter(|wanted| wanted.kind.starts_with("tube"))
+        .map(|wanted| wanted.what)
+        .collect();
+    assert_eq!(tubes, expected);
+    assert!(tubes.len() >= 3, "{tubes:?}");
+    kept("tube-amp-chassis.json", &found.to_json());
+
+    // The flat pattern, by hand. A right-angle bend in 1.5 mm sheet with
+    // an inside radius of 1.5 mm and a K factor of 0.4: the neutral line
+    // is 1.5 + 0.4 * 1.5 = 2.1 mm from the bend's centre, a quarter turn
+    // of it is 2.1 * pi / 2 = 3.299 mm, and the two outside lengths it
+    // joins overlap by 2 * (1.5 + 1.5) = 6 mm: 6 - 3.299 = 2.701 mm is
+    // taken from each bend.
+    assert_eq!(bend_deduction(1500), 2701);
+    let flat = found.flat().unwrap();
+    // Across: flange, top, flange, with two bends between.
+    // To the micrometre: half of an odd deduction is not a whole one.
+    for (got, outside) in flat.size.iter().zip([430_000, 200_000]) {
+        assert!(
+            (got - (outside + 2 * 60_000 - 2 * 2701)).abs() <= 1,
+            "{got}"
+        );
+    }
+    assert_eq!(flat.bends, 4);
+    kept("drawn/tube-amp-chassis-flat.svg", &flat.svg);
+    kept("drawn/tube-amp-chassis-flat.dxf", &flat.dxf);
+
+    let entities = dxf(&flat.dxf);
+    assert_eq!(entities.first().unwrap().0, "SECTION");
+    assert_eq!(entities.last().unwrap().0, "EOF");
+    let lines = |layer: &str| -> Vec<&BTreeMap<u32, f64>> {
+        entities
+            .iter()
+            .filter(|(kind, on, _)| kind == "LINE" && on == layer)
+            .map(|(_, _, numbers)| numbers)
+            .collect()
+    };
+    // Four bends, each as long as the top is between its bends.
+    let bends = lines("BEND");
+    assert_eq!(bends.len(), 4);
+    let mut lengths: Vec<f64> = bends
+        .iter()
+        .map(|line| (line[&11] - line[&10]).hypot(line[&21] - line[&20]))
+        .collect();
+    lengths.sort_by(f64::total_cmp);
+    let near = |a: f64, b: f64| (a - b).abs() < 0.002;
+    assert!(
+        near(lengths[0], 200.0 - 2.701) && near(lengths[3], 430.0 - 2.701),
+        "{lengths:?}"
+    );
+    // The outline is closed (every corner is where two cuts meet) and is
+    // as large as the blank; the one cut-out, the mains inlet, is too.
+    let cuts = lines("CUT");
+    assert_eq!(cuts.len(), 12 + 4);
+    let mut ends: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+    let key = |x: f64, y: f64| ((x * 1000.0).round() as i64, (y * 1000.0).round() as i64);
+    for line in &cuts {
+        *ends.entry(key(line[&10], line[&20])).or_default() += 1;
+        *ends.entry(key(line[&11], line[&21])).or_default() += 1;
+    }
+    assert!(ends.values().all(|count| *count == 2), "{ends:?}");
+    let most = |code: u32| cuts.iter().map(|line| line[&code]).fold(f64::MIN, f64::max);
+    assert!(near(
+        most(10).max(most(11)),
+        f64::from(flat.size[0]) / 1000.0
+    ));
+    assert!(near(
+        most(20).max(most(21)),
+        f64::from(flat.size[1]) / 1000.0
+    ));
+    // Every round hole is there, as wide as it is, inside the blank.
+    let circles: Vec<&BTreeMap<u32, f64>> = entities
+        .iter()
+        .filter(|(kind, on, _)| kind == "CIRCLE" && on == "CUT")
+        .map(|(_, _, numbers)| numbers)
+        .collect();
+    let round: Vec<_> = found
+        .openings()
+        .into_iter()
+        .filter(|o| o.cut.is_none())
+        .collect();
+    assert_eq!(circles.len(), round.len());
+    let mut radii: Vec<f64> = circles.iter().map(|circle| circle[&40]).collect();
+    let mut expected: Vec<f64> = round.iter().map(|o| f64::from(o.drill) / 2000.0).collect();
+    radii.sort_by(f64::total_cmp);
+    expected.sort_by(f64::total_cmp);
+    assert_eq!(radii, expected);
+    // A tube's hole in the top is as far from the blank's left edge as
+    // it is from the chassis's left side, less the one bend between; and
+    // as far from the blank's far edge (a DXF's y goes up) as from the
+    // back, the same way.
+    let v1 = found
+        .items
+        .iter()
+        .find(|item| item.kind.starts_with("tube"))
+        .unwrap();
+    let on_flat = circles.iter().find(|circle| {
+        near(circle[&10], 60.0 + f64::from(v1.at[0]) / 1000.0 - 2.701)
+            && near(
+                f64::from(flat.size[1]) / 1000.0 - circle[&20],
+                60.0 + f64::from(v1.at[1]) / 1000.0 - 2.701,
+            )
+    });
+    assert!(on_flat.is_some(), "{} is not where it should be", v1.what);
+    // The picture has the same holes.
+    assert_eq!(attributes(&flat.svg, "circle", &["r"]).len(), round.len());
+    assert_eq!(flat.svg.matches("class=\"bend\"").count(), 4);
+
+    // A cast box is only drilled: it has no flat pattern. A cabinet's is
+    // its six boards.
+    assert!(overdrive_box().2.flat().is_none());
+    let cabinet = made(
+        &circuit,
+        None,
+        &catalogue,
+        &found,
+        json!([{ "op": "shape", "kind": "cabinet", "size": [430000, 200000, 60000], "thickness": 12000 }]),
+    );
+    let flat = cabinet.flat().unwrap();
+    assert_eq!(flat.bends, 0);
+    assert_eq!(flat.svg.matches("<path class=\"cut\"").count(), 6);
+}
+
+/// The seed's materials, each with a price.
+fn priced() -> Vec<Part> {
+    let mut catalogue = parts::seed();
+    for (id, each) in [
+        ("STEEL-SHEET", "1.20"),
+        ("AL-SHEET", "4.50"),
+        ("PLYWOOD-BIRCH", "2"),
+    ] {
+        let part = catalogue.iter_mut().find(|part| part.id == id).unwrap();
+        part.params
+            .insert("cost_per_kg".to_owned(), each.to_owned());
+        part.params
+            .insert("cost_currency".to_owned(), "EUR".to_owned());
+    }
+    catalogue
+}
+
+#[test]
+fn changing_the_material_changes_weight_cost_and_the_screening_check() {
+    let (circuit, _, steel) = tube_chassis();
+    let catalogue = priced();
+    let of = |id: &str| -> Check {
+        made(
+            &circuit,
+            None,
+            &catalogue,
+            &steel,
+            json!([{ "op": "material", "id": id }]),
+        )
+        .check(&circuit, None, &catalogue)
+    };
+    // By hand: the top and the four flanges, less every hole, 1.5 mm
+    // thick, at the material's density.
+    let mut area = 430.0 * 200.0 + 2.0 * 430.0 * 60.0 + 2.0 * 200.0 * 60.0;
+    for opening in steel.openings() {
+        area -= match opening.cut {
+            Some([w, h]) => f64::from(w) * f64::from(h) / 1e6,
+            None => std::f64::consts::PI * (f64::from(opening.drill) / 2000.0).powi(2),
+        };
+    }
+    let grams = |density: f64| area * 1.5 * density / 1e6;
+    let (in_steel, in_aluminium, in_plywood) =
+        (of("STEEL-SHEET"), of("AL-SHEET"), of("PLYWOOD-BIRCH"));
+    for (check, density) in [
+        (&in_steel, 7850.0),
+        (&in_aluminium, 2700.0),
+        (&in_plywood, 680.0),
+    ] {
+        let weight = check.weight.unwrap() as f64;
+        // To the gram: the areas are whole square micrometres.
+        assert!(
+            (weight - grams(density)).abs() <= 1.0,
+            "{weight} for {}",
+            grams(density)
+        );
+    }
+    assert!(in_steel.weight > in_aluminium.weight && in_aluminium.weight > in_plywood.weight);
+    // The cost is the weight at the record's price, to the hundredth.
+    let cost = |check: &Check, each: f64| {
+        let expected = format!("{:.2} EUR", check.weight.unwrap() as f64 / 1000.0 * each);
+        assert_eq!(check.cost.as_deref(), Some(expected.as_str()));
+    };
+    cost(&in_steel, 1.2);
+    cost(&in_aluminium, 4.5);
+    cost(&in_plywood, 2.0);
+    assert_ne!(in_steel.cost, in_aluminium.cost);
+    // Steel and aluminium screen; plywood does not, and with an input in
+    // the box that is wrong.
+    assert_eq!(in_steel.screens, Some(true));
+    assert_eq!(in_aluminium.screens, Some(true));
+    assert_eq!(in_plywood.screens, Some(false));
+    assert_eq!(in_steel.faults, Vec::<String>::new());
+    assert_eq!(in_aluminium.faults, Vec::<String>::new());
+    assert_eq!(
+        in_plywood.faults,
+        [
+            "PLYWOOD-BIRCH does not conduct, so the box screens nothing and the input will pick up \
+          hum: line it with foil or conductive paint joined to the circuit's ground, or choose a \
+          metal"
+        ]
+    );
+    assert!(
+        in_plywood
+            .notes
+            .iter()
+            .any(|note| note.contains("no protective earth"))
+    );
+
+    // A record that states no price gives no cost, and says so; one with
+    // no density gives no weight.
+    let seed = parts::seed();
+    let check = steel.check(&circuit, None, &seed);
+    assert!(check.weight.is_some() && check.cost.is_none());
+    assert!(
+        check
+            .notes
+            .iter()
+            .any(|note| note.contains("states no `cost_per_kg`")),
+        "{:?}",
+        check.notes
+    );
+    let mut bare = seed.clone();
+    bare.iter_mut()
+        .find(|part| part.id == "STEEL-SHEET")
+        .unwrap()
+        .params
+        .remove("density");
+    let check = steel.check(&circuit, None, &bare);
+    assert!(check.weight.is_none());
+    assert!(
+        check
+            .notes
+            .iter()
+            .any(|note| note.contains("states no `density`"))
+    );
+    // No material is work left, and nothing is said of screening.
+    let none = made(&circuit, None, &seed, &steel, json!([{ "op": "material" }]));
+    let check = none.check(&circuit, None, &seed);
+    assert_eq!(check.left, ["the box is of no material yet"]);
+    assert_eq!(check.screens, None);
+}
+
+#[test]
+fn what_is_in_the_way_or_missing_is_said() {
+    let (circuit, catalogue, found) = overdrive_box();
+    let after = |list: Value| -> Check {
+        made(&circuit, None, &catalogue, &found, list).check(&circuit, None, &catalogue)
+    };
+    // Too near an edge: a potentiometer is 17 mm wide behind the panel.
+    let check =
+        after(json!([{ "op": "place", "what": "RV3", "panel": "top", "at": [6000, 33000] }]));
+    assert_eq!(
+        check.faults,
+        [
+            "RV3 is too near the edge of the top: it is 17 mm wide behind the panel, and the wall \
+          is 2 mm"
+        ]
+    );
+    // In each other's way on one panel.
+    let check =
+        after(json!([{ "op": "place", "what": "RV1", "panel": "top", "at": [40000, 33000] }]));
+    assert_eq!(
+        check.faults,
+        ["RV1 and RV2 are in each other's way on the top"]
+    );
+    // Round a corner: a jack through the back reaches 21 mm in, where a
+    // control near the back edge hangs 25 mm down.
+    let check = after(json!([
+        { "op": "place", "what": "RV3", "panel": "top", "at": [55000, 14000] },
+    ]));
+    assert_eq!(
+        check.faults,
+        ["RV3 on the top and in on the back meet behind the panels"]
+    );
+    // Off its panel: it is left to do.
+    let check = after(json!([{ "op": "remove", "what": "out" }]));
+    assert_eq!(check.left, ["the output out is not through any panel"]);
+    // A bare metal box with nothing joining it to ground.
+    let check = after(json!([
+        { "op": "remove", "what": "in" }, { "op": "remove", "what": "out" },
+    ]));
+    assert!(
+        check.left.contains(
+            &"nothing joins the metal box to the circuit's ground: a jack with a metal bush, or \
+              an earth stud (`bond`)"
+                .to_owned()
+        ),
+        "{:?}",
+        check.left
+    );
+    // A thing of the circuit that the circuit no longer has.
+    let mut fewer = circuit.clone();
+    fewer
+        .components
+        .retain(|component| component.reference != "RV3");
+    let check = found.check(&fewer, None, &catalogue);
+    assert_eq!(
+        check.left,
+        ["RV3 is on the top and the circuit has no such thing"]
+    );
+    // Said to be fed from the mains: an inlet, a fuse and an earth.
+    let check = after(json!([{ "op": "mains", "powered": true }]));
+    assert_eq!(
+        check.left,
+        [
+            "a metal box fed from the mains has a protective earth: place an earth stud (`bond`) \
+             beside the inlet",
+            "it is fed from the mains and has no mains inlet (`mains`)",
+            "it is fed from the mains and has no fuse holder (`fuse`)",
+        ]
+    );
+    // A vent is its holes, and takes its weight off.
+    let vented = made(
+        &circuit,
+        None,
+        &catalogue,
+        &found,
+        json!([{ "op": "place", "what": "vent", "kind": "vent", "panel": "bottom",
+                 "at": [33000, 60000], "size": [40000, 20000], "pitch": 8000 }]),
+    );
+    let holes: Vec<_> = vented
+        .openings()
+        .into_iter()
+        .filter(|o| o.what == "vent")
+        .collect();
+    assert_eq!(holes.len(), 5 * 3);
+    assert!(holes.iter().all(|hole| hole.drill == 4000));
+    let across: Vec<i32> = holes.iter().take(5).map(|hole| hole.at[0]).collect();
+    assert_eq!(across, [17000, 25000, 33000, 41000, 49000]);
+    assert!(
+        vented.check(&circuit, None, &catalogue).weight
+            < found.check(&circuit, None, &catalogue).weight
+    );
+    // No box at all.
+    let check = Enclosure::new().check(&circuit, None, &catalogue);
+    assert_eq!(
+        check.left,
+        ["there is no box yet: choose a standard one, or size one"]
+    );
+}
+
+#[test]
+fn an_operation_refuses_only_what_cannot_be() {
+    let (circuit, catalogue, found) = overdrive_box();
+    let refused = |from: &Enclosure, op: Value| -> String {
+        let op: EnclosureOp = serde_json::from_value(op).unwrap();
+        from.changed_by(&circuit, None, &catalogue, &op)
+            .unwrap_err()
+    };
+    assert_eq!(
+        refused(&found, json!({ "op": "box", "name": "1590Z" })),
+        "there is no box called `1590Z`; there are: 1590A, 1590B, 125B, 1590BB"
+    );
+    assert_eq!(
+        refused(&found, json!({ "op": "material", "id": "2N3904" })),
+        "2N3904 is a npn, not a material"
+    );
+    assert_eq!(
+        refused(&found, json!({ "op": "material", "id": "UNOBTAINIUM" })),
+        "the catalogue has no part `UNOBTAINIUM`"
+    );
+    assert!(
+        refused(&found, json!({ "op": "material", "finish": "chrome" }))
+            .starts_with("`chrome` is not a finish")
+    );
+    assert!(
+        refused(
+            &found,
+            json!({ "op": "place", "what": "handle", "panel": "top", "at": [0, 0] })
+        )
+        .starts_with("handle is no control, port, tube or LED of the circuit: say its `kind`")
+    );
+    assert_eq!(
+        refused(&found, json!({ "op": "remove", "what": "RV9" })),
+        "RV9 is not placed"
+    );
+    assert_eq!(
+        refused(&Enclosure::new(), json!({ "op": "place_all" })),
+        "there is no box yet: choose one, or size one"
+    );
+    assert!(
+        refused(&found, json!({ "op": "shape", "kind": "folded", "size": [5000, 200000, 60000], "thickness": 1500 }))
+            .starts_with("a box is from 10 mm to 2 m each way")
+    );
+    // A tray has no bottom.
+    let (_, _, tray) = tube_chassis();
+    assert_eq!(
+        refused(
+            &tray,
+            json!({ "op": "place", "what": "vent", "kind": "vent", "panel": "bottom",
+            "at": [0, 0], "size": [10000, 10000] })
+        ),
+        "the box has no panel `bottom`; it has: top, front, back, left, right"
+    );
+    // A place over the edge is taken, and is work left.
+    let (over, _) = found
+        .changed_by(
+            &circuit,
+            None,
+            &catalogue,
+            &serde_json::from_value(
+                json!({ "op": "place", "what": "RV1", "panel": "top", "at": [-5000, 0] }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert!(!over.check(&circuit, None, &catalogue).faults.is_empty());
+}
+
+#[test]
+fn every_broken_file_says_what_is_wrong_with_it() {
+    let directory = fixtures().join("enclosures/broken");
+    let mut files: Vec<PathBuf> = fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ending| ending == "json"))
+        .collect();
+    files.sort();
+    assert!(files.len() >= 6, "{}", files.len());
+    for file in files {
+        let got = Enclosure::from_json(&fs::read_to_string(&file).unwrap())
+            .expect_err(&format!("{} reads", file.display()));
+        if std::env::var_os("DAUDIO_UPDATE_ENCLOSURES").is_some() {
+            fs::write(file.with_extension("txt"), format!("{got}\n")).unwrap();
+        }
+        let expected = fs::read_to_string(file.with_extension("txt"))
+            .unwrap_or_else(|_| panic!("{} has no .txt beside it", file.display()));
+        assert_eq!(got, expected.trim_end(), "{}", file.display());
+    }
+}
+
+fn keys(value: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    keys
+}
+
+fn listed(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .unwrap_or_else(|| panic!("not a list: {value}"))
+        .iter()
+        .map(|item| item.as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_schema_lists_what_the_code_knows() {
+    let path = fixtures().join("../schema/enclosure.schema.json");
+    let schema: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(schema["properties"]["format"]["const"], FORMAT);
+    let defs = &schema["$defs"];
+    assert_eq!(listed(&defs["panel"]["enum"]), PANELS);
+    assert_eq!(listed(&schema["properties"]["finish"]["enum"]), FINISHES);
+    let kinds: Vec<&str> = ITEM_KINDS.iter().map(|kind| kind.name).collect();
+    assert_eq!(listed(&defs["item"]["properties"]["kind"]["enum"]), kinds);
+    let boxes: Vec<&str> = daudio_core::board::enclosures()
+        .iter()
+        .map(|known| known.name)
+        .collect();
+    let shapes = defs["shape"]["oneOf"].as_array().unwrap();
+    assert_eq!(listed(&shapes[0]["properties"]["name"]["enum"]), boxes);
+    let shape_kinds: Vec<&str> = shapes
+        .iter()
+        .map(|shape| shape["properties"]["kind"]["const"].as_str().unwrap())
+        .collect();
+    assert_eq!(shape_kinds, ["box", "folded", "extrusion", "cabinet"]);
+
+    // An enclosure with one of everything: every key the writer writes
+    // is a property of the schema, at each level, and the schema has no
+    // other.
+    let (circuit, catalogue, found) = overdrive_box();
+    let full = made(
+        &circuit,
+        None,
+        &catalogue,
+        &found,
+        json!([
+            { "op": "mains", "powered": false },
+            { "op": "place", "what": "vent", "kind": "vent", "panel": "bottom", "at": [33000, 60000],
+              "drill": 3000, "size": [40000, 20000], "pitch": 8000, "body": 0, "behind": 0 },
+            { "op": "legend", "panel": "top", "at": [33000, 90000], "text": "BYPASS", "height": 2500 },
+        ]),
+    );
+    let written: Value = serde_json::from_str(&full.to_json()).unwrap();
+    assert_eq!(keys(&written), keys(&schema["properties"]));
+    assert_eq!(keys(&written["board"]), keys(&defs["board"]["properties"]));
+    let vent = written["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["what"] == "vent")
+        .unwrap();
+    assert_eq!(keys(vent), keys(&defs["item"]["properties"]));
+    let legend = written["legends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|legend| legend["text"] == "BYPASS")
+        .unwrap();
+    assert_eq!(keys(legend), keys(&defs["legend"]["properties"]));
+    assert_eq!(keys(&written["shape"]), keys(&shapes[0]["properties"]));
+    let (_, _, tray) = tube_chassis();
+    let written: Value = serde_json::from_str(&tray.to_json()).unwrap();
+    for shape in &shapes[1..] {
+        assert_eq!(keys(&written["shape"]), keys(&shape["properties"]));
+    }
+}
+
+/// `schema/enclosure-op.schema.json` describes the operations there are:
+/// the same names in the same order, and each one's fields.
+#[test]
+fn the_schema_of_operations_names_every_operation() {
+    let schema = fs::read_to_string(fixtures().join("../schema/enclosure-op.schema.json")).unwrap();
+    let schema: Value = serde_json::from_str(&schema).unwrap();
+    let described: Vec<&str> = schema["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|op| op["properties"]["op"]["const"].as_str().unwrap())
+        .collect();
+    assert_eq!(described, OP_NAMES);
+    // One of each, with every field it can have: it reads as an
+    // operation, and has no field its schema does not list.
+    let examples = json!([
+        { "op": "box", "name": "125B" },
+        { "op": "shape", "kind": "folded", "size": [430000, 200000, 60000], "thickness": 1500 },
+        { "op": "material", "id": "STEEL-SHEET", "finish": "powder" },
+        { "op": "material" },
+        { "op": "mains", "powered": true },
+        { "op": "mains" },
+        { "op": "board", "at": [8500, 7400], "under": 11000, "tall": 12000 },
+        { "op": "board" },
+        { "op": "place", "what": "RV1", "panel": "front", "at": [60000, 30000] },
+        { "op": "place", "what": "vent", "kind": "vent", "panel": "top", "at": [60000, 30000],
+          "drill": 3000, "size": [40000, 20000], "pitch": 8000, "body": 0, "behind": 0 },
+        { "op": "place_all" },
+        { "op": "remove", "what": "RV1" },
+        { "op": "legend", "panel": "top", "at": [33000, 30000], "text": "GAIN", "height": 3000 },
+        { "op": "unlegend", "panel": "top", "text": "GAIN" },
+    ]);
+    let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for example in examples.as_array().unwrap() {
+        let op: EnclosureOp = serde_json::from_value(example.clone())
+            .unwrap_or_else(|error| panic!("{example}: {error}"));
+        let _ = op;
+        let name = example["op"].as_str().unwrap().to_owned();
+        let fields = seen.entry(name).or_default();
+        fields.extend(keys(example));
+        fields.sort();
+        fields.dedup();
+    }
+    for op in schema["oneOf"].as_array().unwrap() {
+        let name = op["properties"]["op"]["const"].as_str().unwrap();
+        assert_eq!(seen[name], keys(&op["properties"]), "{name}");
+        // What the schema requires, the code requires: without it the
+        // operation does not read.
+        for required in listed(&op["required"]) {
+            if required == "op" {
+                continue;
+            }
+            let mut example = examples
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|example| example["op"] == name && example.get(&required).is_some())
+                .unwrap()
+                .clone();
+            example.as_object_mut().unwrap().remove(&required);
+            assert!(
+                serde_json::from_value::<EnclosureOp>(example).is_err(),
+                "{name} reads without `{required}`"
+            );
+        }
+    }
+    // A field no operation has is refused.
+    assert!(
+        serde_json::from_value::<EnclosureOp>(
+            json!({ "op": "box", "name": "125B", "colour": "red" })
+        )
+        .is_err()
+    );
+}

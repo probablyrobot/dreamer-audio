@@ -1,0 +1,327 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/probablyrobot/dreamer-audio/schema/enclosure.schema.json",
+ "title": "dreamer-audio enclosure",
+ "description": "The box a project's circuit lives in: its shape, its material, and what comes through its panels. Which controls and ports there are is read from the circuit and never copied here. Lengths are whole micrometres; a panel is seen from outside, and a place on it is from its top left corner as seen. See docs/enclosures.md.",
+ "type": "object",
+ "required": [
+  "format"
+ ],
+ "additionalProperties": false,
+ "properties": {
+  "format": {
+   "const": 1
+  },
+  "shape": {
+   "$ref": "#/$defs/shape"
+  },
+  "material": {
+   "type": "string",
+   "description": "The id of the catalogue's material it is made of."
+  },
+  "finish": {
+   "enum": [
+    "bare",
+    "painted",
+    "powder",
+    "anodised",
+    "varnished"
+   ]
+  },
+  "mains": {
+   "type": "boolean",
+   "description": "Whether it is fed from the mains, where that is not what the circuit's supplies say."
+  },
+  "board": {
+   "$ref": "#/$defs/board"
+  },
+  "items": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/item"
+   }
+  },
+  "legends": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/legend"
+   }
+  }
+ },
+ "$defs": {
+  "panel": {
+   "enum": [
+    "top",
+    "bottom",
+    "front",
+    "back",
+    "left",
+    "right"
+   ]
+  },
+  "shape": {
+   "oneOf": [
+    {
+     "description": "A standard die-cast box, by name.",
+     "type": "object",
+     "required": [
+      "kind",
+      "name"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "box"
+      },
+      "name": {
+       "enum": [
+        "1590A",
+        "1590B",
+        "125B",
+        "1590BB"
+       ]
+      }
+     }
+    },
+    {
+     "description": "A tray folded from one sheet: the top and four flanges, open underneath.",
+     "type": "object",
+     "required": [
+      "kind",
+      "size",
+      "thickness"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "folded"
+      },
+      "size": {
+       "type": "array",
+       "items": {
+        "type": "integer",
+        "minimum": 10000,
+        "maximum": 2000000
+       },
+       "minItems": 3,
+       "maxItems": 3,
+       "description": "Across, from back to front, and high, in micrometres."
+      },
+      "thickness": {
+       "type": "integer",
+       "minimum": 300,
+       "maximum": 50000
+      }
+     }
+    },
+    {
+     "description": "An extrusion closed round its top, bottom and sides, with a front and a back panel.",
+     "type": "object",
+     "required": [
+      "kind",
+      "size",
+      "thickness"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "extrusion"
+      },
+      "size": {
+       "type": "array",
+       "items": {
+        "type": "integer",
+        "minimum": 10000,
+        "maximum": 2000000
+       },
+       "minItems": 3,
+       "maxItems": 3,
+       "description": "Across, from back to front, and high, in micrometres."
+      },
+      "thickness": {
+       "type": "integer",
+       "minimum": 300,
+       "maximum": 50000
+      }
+     }
+    },
+    {
+     "description": "Six boards.",
+     "type": "object",
+     "required": [
+      "kind",
+      "size",
+      "thickness"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "cabinet"
+      },
+      "size": {
+       "type": "array",
+       "items": {
+        "type": "integer",
+        "minimum": 10000,
+        "maximum": 2000000
+       },
+       "minItems": 3,
+       "maxItems": 3,
+       "description": "Across, from back to front, and high, in micrometres."
+      },
+      "thickness": {
+       "type": "integer",
+       "minimum": 300,
+       "maximum": 50000
+      }
+     }
+    }
+   ]
+  },
+  "board": {
+   "description": "Where the board sits under the top.",
+   "type": "object",
+   "required": [
+    "at",
+    "under",
+    "tall"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "at": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "The corner of its outline's rectangle, on the top panel."
+    },
+    "under": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "How far under the top's inside its near face is."
+    },
+    "tall": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "How far its tallest part stands from its far face."
+    }
+   }
+  },
+  "item": {
+   "description": "One thing that comes through a panel.",
+   "type": "object",
+   "required": [
+    "what",
+    "kind",
+    "panel",
+    "at"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "what": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 40,
+     "description": "What it is for: a component's reference (RV1), a port's name (in), or a name of its own (footswitch)."
+    },
+    "kind": {
+     "enum": [
+      "control",
+      "switch",
+      "jack",
+      "socket",
+      "footswitch",
+      "lamp",
+      "tube_noval",
+      "tube_octal",
+      "mains",
+      "fuse",
+      "bond",
+      "mount",
+      "vent",
+      "hole",
+      "cutout"
+     ]
+    },
+    "panel": {
+     "$ref": "#/$defs/panel"
+    },
+    "at": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "Its middle, from the panel's left and top as it is seen from outside."
+    },
+    "drill": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "A round hole's diameter, where it is not its kind's."
+    },
+    "size": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "A cut-out's width and height; for a vent, the area its holes are spread over."
+    },
+    "pitch": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "How far apart a vent's holes are."
+    },
+    "body": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "How wide it is behind the panel, where that is not its kind's."
+    },
+    "behind": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "How far it reaches in behind the panel, where that is not its kind's."
+    }
+   }
+  },
+  "legend": {
+   "description": "Words on a panel.",
+   "type": "object",
+   "required": [
+    "panel",
+    "at",
+    "text"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "panel": {
+     "$ref": "#/$defs/panel"
+    },
+    "at": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "The middle of its baseline."
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 40
+    },
+    "height": {
+     "type": "integer",
+     "minimum": 1000,
+     "maximum": 50000,
+     "description": "How tall its letters are; 3 mm if not said."
+    }
+   }
+  }
+ }
+}

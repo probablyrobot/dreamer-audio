@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "legends": [
+    {
+      "panel": "top",
+      "at": [
+        0,
+        0
+      ],
+      "text": "GAIN",
+      "height": 200
+    }
+  ]
+}

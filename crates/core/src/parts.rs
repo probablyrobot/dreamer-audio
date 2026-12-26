@@ -90,7 +90,7 @@ const fn param(name: &'static str, measure: Measure, what: &'static str) -> Para
 }
 
 /// The parameters with a meaning. A part may have others; they are words.
-pub const PARAMS: [Param; 28] = [
+pub const PARAMS: [Param; 36] = [
     param(
         "voltage",
         Measure::Of(Unit::Volt),
@@ -222,11 +222,47 @@ pub const PARAMS: [Param; 28] = [
         "the air's temperature above which it may dissipate less than its `power`, falling in a \
          line to nothing at `temp_max`, in degrees Celsius",
     ),
+    param(
+        "density",
+        Measure::Number,
+        "a material's mass for its volume, in kilograms a cubic metre",
+    ),
+    param(
+        "thermal_conductivity",
+        Measure::Number,
+        "how well a material carries heat, in watts a metre and kelvin",
+    ),
+    param(
+        "emissivity_bare",
+        Measure::Number,
+        "how much of a black body's heat a material's bare surface radiates, from 0 to 1",
+    ),
+    param(
+        "emissivity_painted",
+        Measure::Number,
+        "the same with paint, powder coat or varnish on it",
+    ),
+    param("emissivity_anodised", Measure::Number, "the same anodised"),
+    param(
+        "conducts",
+        Measure::Text,
+        "whether a material conducts electricity, and so screens what is inside it: yes or no",
+    ),
+    param(
+        "cost_per_kg",
+        Measure::Text,
+        "what a kilogram of a material costs, as money is written: 4.20",
+    ),
+    param(
+        "cost_currency",
+        Measure::Text,
+        "the currency of `cost_per_kg`: EUR",
+    ),
 ];
 
 /// Kinds of part that the catalogue has and no circuit does: they are
 /// not components, and are chosen for something a circuit has.
-pub const CATALOGUE_ONLY: [&str; 1] = ["heatsink"];
+pub const CATALOGUE_ONLY: [&str; 2] = ["heatsink", "material"];
 
 /// Further ones: `mu` is here and not above only to keep tubes together.
 const MORE: [Param; 1] = [param(
