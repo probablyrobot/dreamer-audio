@@ -3901,3 +3901,334 @@ async fn a_source_is_picked_and_played_through_the_circuit_from_the_pane() {
     assert_eq!(after["runs"][0]["id"], 3, "{after}");
     server.shutdown().await.unwrap();
 }
+
+/// A knob turned in the pane is a trial position: the runs the pane
+/// shows are made again with it, the circuit's file is as it was until
+/// the positions are kept, and going back to what is stored brings the
+/// first curves back. A position tried from outside shows on the knob.
+#[tokio::test]
+async fn a_knob_turned_in_the_pane_is_tried_and_the_runs_follow() {
+    if !ngspice() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let file = store.directory(&made).join("circuit.json");
+    fs::write(&file, fixture("overdrive.json")).unwrap();
+    let stored = fs::read(&file).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    // The response and a short transient, as the knobs are stored.
+    for settings in [
+        json!({ "name": "response", "kind": "ac" }),
+        json!({ "name": "wave", "kind": "tran", "time": "20ms" }),
+    ] {
+        client::post(&info, "/api/sim/run", &json!({ "settings": settings }))
+            .await
+            .unwrap();
+    }
+    // The newest run of a kind: its number, whether it is stale, and
+    // what it found, in its first line.
+    let newest = |kind: &'static str| {
+        let info = info.clone();
+        async move {
+            let runs = client::get(&info, "/api/sim/runs?project=overdrive")
+                .await
+                .unwrap();
+            let run = runs["runs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|run| run["kind"] == kind)
+                .unwrap()
+                .clone();
+            (
+                run["id"].as_u64().unwrap(),
+                run["stale"].as_bool().unwrap(),
+                run["says"].as_str().unwrap().to_owned(),
+            )
+        }
+    };
+    let (first_id, stale, first_said) = newest("ac").await;
+    assert!(!stale);
+
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    // Tall, so that the scope and the response are both drawn.
+    let mut page = browser.open(&url, 1100, 2400).await;
+    let knob = |name: &str| format!("document.querySelector('[data-control=\"{name}\"]')");
+    let doing = "document.querySelector('[data-controls]').dataset.doing";
+    let scope_stale = "document.querySelector('[data-view=\"scope\"]').classList.contains('stale')";
+    page.wait_for(&format!(
+        "document.querySelectorAll('[data-knobs] .knob').length === 3 \
+         && {}.dataset.turn === '0.500' && {doing} === 'stored'",
+        knob("RV1")
+    ))
+    .await;
+    page.wait_for(
+        "!document.querySelector('[data-view=\"scope\"]').hidden \
+         && !document.querySelector('[data-view=\"response\"]').hidden",
+    )
+    .await;
+    assert_eq!(
+        page.eval(&format!(
+            "{}.querySelector('.name').textContent",
+            knob("RV1")
+        ))
+        .await,
+        "Drive"
+    );
+    let figure = page
+        .eval(&format!(
+            "{}.querySelector('.figure').textContent",
+            knob("RV1")
+        ))
+        .await;
+    assert!(figure.as_str().unwrap().starts_with("0.50 · "), "{figure}");
+    shares_the_tokens(&mut page).await;
+    page.shot("controls-stored").await;
+
+    // Drive turned all the way up, with the keys: a trial position.
+    page.click("[data-control='RV1'] .dial").await;
+    page.press("End").await;
+    page.wait_for(&format!(
+        "{}.dataset.turn === '1.000' && {}.dataset.tried === 'true'",
+        knob("RV1"),
+        knob("RV1")
+    ))
+    .await;
+    // The transient is of another position now: stale, and dimmed,
+    // until it has been made again.
+    page.wait_for(scope_stale).await;
+    page.wait_for(&format!("!{scope_stale} && {doing} === 'tried'"))
+        .await;
+    // The response was made again, and with more drive it is another.
+    let (turned_id, stale, turned_said) = newest("ac").await;
+    assert!(turned_id > first_id && !stale, "{turned_id} {stale}");
+    assert_ne!(turned_said, first_said);
+    let (_, stale, _) = newest("tran").await;
+    assert!(!stale);
+    page.wait_for(
+        "document.querySelector('[data-view=\"response\"] [data-from]').textContent.startsWith('from response') \
+         && !document.querySelector('[data-view=\"response\"]').classList.contains('stale')",
+    )
+    .await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-controls-state]').textContent")
+            .await,
+        "trial positions: not stored"
+    );
+    // Nothing of that is in the circuit's file.
+    assert_eq!(fs::read(&file).unwrap(), stored);
+    page.shot("controls-tried").await;
+
+    // Back to stored: the first curves again, and the run of them is
+    // the one that was kept, not made twice.
+    page.click("[data-controls-back]").await;
+    page.wait_for(&format!(
+        "{}.dataset.turn === '0.500' && {}.dataset.tried === 'false'",
+        knob("RV1"),
+        knob("RV1")
+    ))
+    .await;
+    page.wait_for(&format!("!{scope_stale} && {doing} === 'stored'"))
+        .await;
+    let (_, stale, back_said) = newest("ac").await;
+    assert!(!stale);
+    assert_eq!(back_said, first_said);
+
+    // A position tried from outside, as the agent's tool and the
+    // command do it, shows on the knob.
+    let answer = client::post(
+        &info,
+        "/api/controls",
+        &json!({ "project": "overdrive", "op": "set", "ref": "RV2", "setting": 0.2 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer["tried"], true, "{answer}");
+    page.wait_for(&format!(
+        "{}.dataset.turn === '0.200' && {}.dataset.tried === 'true'",
+        knob("RV2"),
+        knob("RV2")
+    ))
+    .await;
+    page.wait_for(&format!("!{scope_stale} && {doing} === 'tried'"))
+        .await;
+
+    // Held as A, and turned on: the response at the new position is
+    // laid over the one that was held.
+    let (held_id, _, _) = newest("ac").await;
+    page.click("[data-controls-hold]").await;
+    page.wait_for("!document.querySelector('[data-controls-release]').hidden")
+        .await;
+    page.click("[data-control='RV1'] .dial").await;
+    page.press("Home").await;
+    page.wait_for(&format!("{}.dataset.turn === '0.000'", knob("RV1")))
+        .await;
+    page.wait_for(&format!(
+        "document.querySelector('[data-view=\"response\"] [data-compare]').value === '{held_id}' \
+         && !document.querySelector('[data-view=\"response\"]').classList.contains('stale')"
+    ))
+    .await;
+    page.wait_for("window.daudioAnalysis.plots.response.traces.length >= 2")
+        .await;
+    let differs = page
+        .eval("document.querySelector('[data-view=\"response\"] [data-differs]').textContent")
+        .await;
+    let differs = differs.as_str().unwrap();
+    // With no drive there is less gain than there was at half.
+    assert!(
+        differs.starts_with("against response ") && differs.contains("largest gain -"),
+        "{differs}"
+    );
+    page.shot("controls-held").await;
+
+    // Kept: now the file has them, and nothing is tried.
+    assert_eq!(fs::read(&file).unwrap(), stored);
+    page.click("[data-controls-keep]").await;
+    page.wait_for(&format!("{doing} === 'stored'")).await;
+    let kept = fs::read_to_string(&file).unwrap();
+    assert!(
+        kept.contains(r#"{"ref": "RV1", "name": "Drive", "setting": 0}"#)
+            && kept.contains(r#"{"ref": "RV2", "name": "Tone", "setting": 0.2}"#),
+        "{kept}"
+    );
+    assert_eq!(
+        page.eval(&format!("{}.dataset.tried", knob("RV1"))).await,
+        "false"
+    );
+    server.shutdown().await.unwrap();
+}
+
+/// The controls page is the build's face: with a box, each knob is
+/// where its hole is on the box's top. A knob turned there is the same
+/// trial position the backend holds for every pane, and is stored only
+/// when kept.
+#[tokio::test]
+async fn the_controls_page_shows_the_face_of_the_build_with_knobs_that_turn() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    let file = directory.join("circuit.json");
+    fs::write(&file, fixture("overdrive.json")).unwrap();
+    fs::write(
+        directory.join("enclosure.json"),
+        fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/enclosures/overdrive-125b.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let stored = fs::read(&file).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/controls#token={}",
+        info.port, info.token
+    );
+    // Narrow, as beside the other panes or on a telephone.
+    let mut page = browser.open(&url, 420, 760).await;
+    page.wait_for(
+        "document.querySelectorAll('[data-face] .knob').length === 3 \
+         && document.querySelector('[data-face] [data-kind=\"footswitch\"]') !== null \
+         && document.querySelector('[data-face] [data-kind=\"lamp\"]') !== null",
+    )
+    .await;
+    // Level is on the left of the box's top and Drive on the right, as
+    // they are drilled, and the footswitch is under them all.
+    let middles = page
+        .eval(
+            "JSON.stringify(['RV3', 'RV2', 'RV1'].map((name) => { \
+               const box = document.querySelector(`[data-control=\"${name}\"] .dial`).getBoundingClientRect(); \
+               return Math.round(box.left + box.width / 2); }))",
+        )
+        .await;
+    let middles: Vec<i64> = serde_json::from_str(middles.as_str().unwrap()).unwrap();
+    assert!(
+        middles[0] < middles[1] && middles[1] < middles[2],
+        "{middles:?}"
+    );
+    assert_eq!(
+        page.eval(
+            "document.querySelector('.on-face[data-kind=\"footswitch\"]').getBoundingClientRect().top \
+             > document.querySelector('[data-control=\"RV1\"] .dial').getBoundingClientRect().bottom"
+        )
+        .await,
+        true
+    );
+    shares_the_tokens(&mut page).await;
+
+    // Tone turned down with the keys: tried, and the backend has it.
+    page.click("[data-control='RV2'] .dial").await;
+    page.press("Home").await;
+    page.wait_for(
+        "document.querySelector('[data-control=\"RV2\"]').dataset.turn === '0.000' \
+         && document.querySelector('#page').dataset.doing === 'tried'",
+    )
+    .await;
+    let answer = client::get(&info, "/api/controls?project=overdrive")
+        .await
+        .unwrap();
+    assert_eq!(answer["tried"], true);
+    assert_eq!(answer["controls"][1]["now"], 0.0, "{answer}");
+    assert_eq!(answer["controls"][1]["stored"], 0.5);
+    assert_eq!(fs::read(&file).unwrap(), stored);
+    assert!(
+        page.eval("document.querySelector('[data-said]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("(tried; stored"),
+    );
+    page.shot("controls-face").await;
+
+    // A position tried elsewhere shows here too.
+    client::post(
+        &info,
+        "/api/controls",
+        &json!({ "project": "overdrive", "op": "set", "ref": "RV1", "setting": 0.9 }),
+    )
+    .await
+    .unwrap();
+    page.wait_for("document.querySelector('[data-control=\"RV1\"]').dataset.turn === '0.900'")
+        .await;
+    // Back to stored, from the page.
+    page.click("[data-controls-back]").await;
+    page.wait_for(
+        "document.querySelector('[data-control=\"RV2\"]').dataset.turn === '0.500' \
+         && document.querySelector('#page').dataset.doing === 'stored'",
+    )
+    .await;
+    assert_eq!(fs::read(&file).unwrap(), stored);
+    server.shutdown().await.unwrap();
+}

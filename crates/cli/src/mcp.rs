@@ -93,6 +93,31 @@ pub fn tools() -> Value {
             "inputSchema": only_project,
         },
         {
+            "name": "circuit_controls",
+            "description": "The circuit's controls (potentiometers, trimmers, switches) and \
+                where each stands: its stored position, the resistance each side of a wiper, \
+                and the position that is tried if one is. With `ref` and `setting`, try a \
+                control at a position without storing it: every run is then made with it and \
+                the user's panes show it, as when they turn the knob themselves, and \
+                circuit.json is as it was. `keep` stores what is tried (one step that can be \
+                undone); `back` drops it, for `ref` or for all. Trying, keeping and going \
+                back need the running window. To store a position at once use circuit_edit \
+                with `control`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "ref": { "type": "string", "description": "The control: RV1, SW1." },
+                    "setting": { "description":
+                        "A rotation from 0 to 1, or a switch's position, to try." },
+                    "keep": { "type": "boolean", "description": "Store what is tried." },
+                    "back": { "type": "boolean", "description":
+                        "Drop what is tried: of `ref`, or of every control." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "circuit_lint",
             "description": "Say what makes a circuit's drawing hard to read: parts with no \
                 place, symbols or text over each other, wires through symbols, too many \
@@ -1796,6 +1821,30 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 } else {
                     format!("{project}:\n{}\n", problems.join("\n"))
                 }
+            }
+            "circuit_controls" => {
+                use daudio_core::trial::TrialOp;
+                let project = project_of(arguments)?;
+                let reference = arguments["ref"].as_str().map(str::to_owned);
+                let op = if arguments["keep"].as_bool() == Some(true) {
+                    Some(TrialOp::Keep)
+                } else if arguments["back"].as_bool() == Some(true) {
+                    Some(TrialOp::Back { reference })
+                } else {
+                    match (&arguments["setting"], reference) {
+                        (Value::Null, _) => None,
+                        (setting, Some(reference)) => Some(TrialOp::Set {
+                            reference,
+                            setting: serde_json::from_value(setting.clone()).map_err(
+                                |_| "`setting` is a rotation from 0 to 1, or a position's name",
+                            )?,
+                        }),
+                        (_, None) => return Err("give the `ref` of the control to try".into()),
+                    }
+                };
+                circuit::controls_text(
+                    &circuit::controls(projects, project.as_ref(), op.as_ref()).await?,
+                )
             }
             "circuit_lint" => {
                 let project = project_of(arguments)?;

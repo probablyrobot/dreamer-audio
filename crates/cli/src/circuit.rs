@@ -15,6 +15,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use daudio_core::ProjectPath;
 use daudio_core::circuit::{Circuit, CircuitOp, Field, KINDS, Setting, Termination};
 use daudio_core::scene::{self, Picture, Sheet};
+use daudio_core::trial::TrialOp;
 use daudio_server::circuits;
 use daudio_server::client;
 use daudio_server::git::Git;
@@ -191,6 +192,20 @@ pub enum CircuitCommand {
         /// Remove the control instead.
         #[arg(long, conflicts_with_all = ["setting", "name"])]
         remove: bool,
+        /// Try the position without storing it: runs are made with it
+        /// and the panes show it, and `circuit.json` is as it was until
+        /// `daudio circuit controls --keep`. Needs the backend.
+        #[arg(long = "try", conflicts_with_all = ["name", "remove"], requires = "setting")]
+        tried: bool,
+    },
+    /// The controls and where each stands: its stored position, and
+    /// the one that is tried if one is. `--keep` stores what is tried;
+    /// `--back` drops it, for one control (`--back RV1`) or all.
+    Controls {
+        #[arg(long, conflicts_with = "back")]
+        keep: bool,
+        #[arg(long, value_name = "REF", num_args = 0..=1, default_missing_value = "")]
+        back: Option<String>,
     },
     /// Add a probe: on a net, between two, or through a component.
     AddProbe {
@@ -593,11 +608,7 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
         } => vec![CircuitOp::Control {
             reference,
             name,
-            // A number is a rotation; anything else a switch's position.
-            setting: setting.map(|text| match text.parse::<f64>() {
-                Ok(turn) => Setting::Rotation(turn),
-                Err(_) => Setting::Position(text),
-            }),
+            setting: setting.map(setting_of),
         }],
         CircuitCommand::AddProbe {
             name,
@@ -792,6 +803,84 @@ pub(crate) async fn read_text(
 
 /// What the checks find in a project's circuit: the project, and a line
 /// for each problem.
+/// A number is a rotation; anything else a switch's position.
+pub(crate) fn setting_of(text: String) -> Setting {
+    match text.parse::<f64>() {
+        Ok(turn) => Setting::Rotation(turn),
+        Err(_) => Setting::Position(text),
+    }
+}
+
+/// A project's controls, after a change to what is tried if one is
+/// given: what `/api/controls` answers. Without a backend nothing is
+/// tried, and only the stored positions can be said.
+pub(crate) async fn controls(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    op: Option<&TrialOp>,
+) -> Result<Value, Failure> {
+    match backend(projects).await? {
+        Backend::Running(info) => match op {
+            None => {
+                let query = chosen.map_or_else(String::new, |project| {
+                    format!("?project={}", url_encoded(&project.to_string()))
+                });
+                Ok(client::get(&info, &format!("/api/controls{query}"))
+                    .await
+                    .map_err(without_status)?)
+            }
+            Some(op) => {
+                let mut body = json!(op);
+                if let Some(project) = chosen {
+                    body["project"] = json!(project);
+                }
+                Ok(client::post(&info, "/api/controls", &body)
+                    .await
+                    .map_err(without_status)?)
+            }
+        },
+        Backend::None(store) => {
+            if op.is_some() {
+                return Err(
+                    "a position is tried in the running backend, and none is running: start \
+                     it with `daudio up`, or store the position with `daudio circuit control`"
+                        .into(),
+                );
+            }
+            let (project, file) = file_on_disk(&store, chosen)?;
+            let (_, circuit) = circuits::read(&file)?;
+            let knobs = daudio_core::trial::knobs(&circuit, &daudio_core::trial::Positions::new());
+            Ok(json!({
+                "project": project,
+                "tried": false,
+                "text": daudio_core::trial::text(&knobs),
+                "controls": knobs,
+            }))
+        }
+    }
+}
+
+/// What to say of the controls after a command.
+pub(crate) fn controls_text(answer: &Value) -> String {
+    let mut text = format!(
+        "{}:\n{}",
+        answer["project"].as_str().unwrap_or_default(),
+        answer["text"].as_str().unwrap_or_default()
+    );
+    if answer["kept"] == json!(true) {
+        text.push_str("the positions that were tried are stored in circuit.json\n");
+    }
+    text
+}
+
+fn said_controls(answer: &Value, as_json: bool) {
+    if as_json {
+        println!("{answer:#}");
+    } else {
+        print!("{}", controls_text(answer));
+    }
+}
+
 pub(crate) async fn problems(
     projects: &Path,
     chosen: Option<&ProjectPath>,
@@ -1166,6 +1255,30 @@ pub async fn run(
                 println!("{}:", if again { "made again" } else { "took back" });
             }
             report(&answer, target.json);
+        }
+        CircuitCommand::Control {
+            reference,
+            setting: Some(setting),
+            tried: true,
+            ..
+        } => {
+            let op = TrialOp::Set {
+                reference,
+                setting: setting_of(setting),
+            };
+            let answer = controls(&projects, chosen, Some(&op)).await?;
+            said_controls(&answer, target.json);
+        }
+        CircuitCommand::Controls { keep, back } => {
+            let op = match (keep, back) {
+                (true, _) => Some(TrialOp::Keep),
+                (false, Some(reference)) => Some(TrialOp::Back {
+                    reference: (!reference.is_empty()).then_some(reference),
+                }),
+                (false, None) => None,
+            };
+            let answer = controls(&projects, chosen, op.as_ref()).await?;
+            said_controls(&answer, target.json);
         }
         command => {
             let ops = operations(command)?;

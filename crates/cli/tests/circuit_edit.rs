@@ -420,3 +420,75 @@ fn the_same_commands_work_on_disk_when_no_backend_runs() {
     assert_eq!(answer["changed"], true);
     assert_eq!(answer["problems"], serde_json::json!([]));
 }
+
+/// A position is tried in the running backend and stored only when it
+/// is kept; with no backend there is nowhere to try one.
+#[test]
+fn a_position_is_tried_through_the_backend_and_stored_only_when_kept() {
+    let home = Home::new();
+    fs::write(home.file(), fixture("booster.json")).unwrap();
+    let stored = fs::read_to_string(home.file()).unwrap();
+    home.with_backend(|| {
+        home.run(&["projects", "select", "booster"]).unwrap();
+        let tried = home.circuit("control RV1 0.25 --try").unwrap();
+        println!("{tried}");
+        assert!(
+            tried.starts_with("booster:\nRV1 Volume: 0.25 · ")
+                && tried.contains(", log (tried; stored 0.7)\nSW1 Bright: off\n"),
+            "{tried}"
+        );
+        home.circuit("control SW1 on --try").unwrap();
+        // Nothing of it is in the file, and reading the circuit says what
+        // is stored.
+        assert_eq!(fs::read_to_string(home.file()).unwrap(), stored);
+        let said = home.circuit("controls").unwrap();
+        assert!(
+            said.contains("SW1 Bright: on (tried; stored off)"),
+            "{said}"
+        );
+        // What cannot be is refused, and changes nothing.
+        let refused = home.circuit("control RV1 1.5 --try").unwrap_err();
+        assert!(refused.contains("0 to 1"), "{refused}");
+        let refused = home.circuit("control SW1 middle --try").unwrap_err();
+        assert!(refused.contains("SW1"), "{refused}");
+        let refused = home.circuit("control R1 0.5 --try").unwrap_err();
+        assert!(refused.contains("R1"), "{refused}");
+        // One control back, and the other kept.
+        let back = home.circuit("controls --back SW1").unwrap();
+        assert!(
+            back.contains("SW1 Bright: off\n") && back.contains("(tried; stored 0.7)"),
+            "{back}"
+        );
+        let kept = home.circuit("controls --keep").unwrap();
+        assert!(
+            kept.contains("RV1 Volume: 0.25 · ")
+                && !kept.contains("(tried")
+                && kept.ends_with("the positions that were tried are stored in circuit.json"),
+            "{kept}"
+        );
+        assert_eq!(
+            fs::read_to_string(home.file()).unwrap(),
+            stored.replace(
+                r#"{"ref": "RV1", "name": "Volume", "setting": 0.7}"#,
+                r#"{"ref": "RV1", "name": "Volume", "setting": 0.25}"#
+            )
+        );
+        // Keeping is a change like any other: it is taken back.
+        home.circuit("undo").unwrap();
+        assert_eq!(fs::read_to_string(home.file()).unwrap(), stored);
+        // With nothing tried, keeping and going back change nothing.
+        let nothing = home.circuit("controls --keep").unwrap();
+        assert!(!nothing.contains("are stored in"), "{nothing}");
+        home.circuit("controls --back").unwrap();
+        assert_eq!(fs::read_to_string(home.file()).unwrap(), stored);
+    });
+    // With no backend: the stored positions are said, and a trial is
+    // refused with what to do.
+    let said = home.circuit("controls --project booster").unwrap();
+    assert!(said.starts_with("booster:\nRV1 Volume: 0.70 · "), "{said}");
+    let refused = home
+        .circuit("control RV1 0.25 --try --project booster")
+        .unwrap_err();
+    assert!(refused.contains("none is running"), "{refused}");
+    assert_eq!(fs::read_to_string(home.file()).unwrap(), stored);
+}

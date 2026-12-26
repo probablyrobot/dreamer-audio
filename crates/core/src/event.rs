@@ -42,6 +42,11 @@ pub enum Event {
     /// played again; the analysis pane does what it says.
     #[serde(rename = "playback.changed")]
     PlaybackChanged { project: ProjectPath },
+    /// The trial positions of a project's controls changed: a knob was
+    /// turned, or the positions were kept or dropped. Ask for the
+    /// controls again; what was run at other positions is stale.
+    #[serde(rename = "controls.changed")]
+    ControlsChanged { project: ProjectPath },
     /// The parts catalogue changed: a part was added, edited or removed.
     /// Ask for the parts again.
     #[serde(rename = "parts.changed")]

@@ -43,6 +43,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/board/start", post(board_start))
         .route("/api/board/edit", post(board_edit))
         .route("/api/board/footprints", get(board_footprints))
+        .route("/api/controls", get(controls).post(controls_change))
         .route("/api/sim/run", post(sim_run))
         .route("/api/sim/cancel", post(sim_cancel))
         .route("/api/sim/generator", get(sim_generator))
@@ -339,7 +340,8 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Ove
         "name": found.name,
         "with": found.with,
         "at": found.at,
-        "stale": stamp(shared, circuit).as_deref() != Some(found.stamp.as_str()),
+        "stale": stamp(shared, &shared.tried(project, circuit)).as_deref()
+            != Some(found.stamp.as_str()),
         "nets": found.point.nets,
         "components": found.point.components,
         "warnings": found.warnings,
@@ -685,6 +687,10 @@ struct SimRun {
     /// Or settings to run as they are, without keeping them.
     #[serde(default)]
     settings: Option<daudio_core::analysis::Analysis>,
+    /// Or a kept run's number, to make that run again as it was made:
+    /// on the circuit as it is now, at the positions that are tried.
+    #[serde(default)]
+    again: Option<u64>,
 }
 
 /// Runs an analysis on a project's circuit and answers with its report.
@@ -703,7 +709,20 @@ async fn sim_run(
     };
     let (project, file) = circuit_file(&shared, body.project)?;
     let directory = file.parent().unwrap_or(&file).to_owned();
-    let analysis = match (body.settings, body.name) {
+    let before = body.again.map(|id| {
+        kept(&shared, &project)
+            .get(&project)
+            .and_then(|kept| kept.iter().find(|kept| kept.id == id))
+            .and_then(|kept| kept.settings.clone())
+            .ok_or_else(|| {
+                refuse(
+                    StatusCode::NOT_FOUND,
+                    "no_run",
+                    &format!("there is no kept run {id} to make again"),
+                )
+            })
+    });
+    let analysis = match (before.transpose()?.or(body.settings), body.name) {
         (Some(settings), _) => settings,
         (None, Some(name)) => analyses::named(&directory, &name).map_err(|e| refused(&e))?,
         (None, None) => {
@@ -722,6 +741,8 @@ async fn sim_run(
             "the circuit cannot be read: {error}"
         )))
     })?;
+    // As it is tried: a knob turned in a pane is where it stands.
+    let circuit = shared.tried(&project, &circuit);
     let stamp = stamp(&shared, &circuit);
     let sounds = shared
         .sounds()
@@ -783,6 +804,7 @@ async fn sim_run(
             at,
             stamp,
             sine: sine_of(&analysis),
+            settings: Some(analysis.clone()),
             report: report.clone(),
         };
         kept.push(one.clone());
@@ -800,6 +822,99 @@ async fn sim_run(
     );
     shared.emit(Event::ResultsChanged { project });
     Ok(Json(json!(report)))
+}
+
+/// A project's controls: each with its stored position and where it
+/// stands now, and whether anything is tried.
+async fn controls(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, file) = circuit_file(&shared, of.project)?;
+    let (_, circuit) = circuits::read(&file).map_err(|error| edit_error(&error))?;
+    let mut answer = controls_of(&shared, &project, &circuit);
+    // The top of the project's box, if it has one: where a page that
+    // shows the build's face puts each knob.
+    answer["face"] = json!(
+        file.parent()
+            .and_then(|directory| crate::enclosure::kept(directory).ok())
+            .and_then(|enclosure| enclosure.face())
+    );
+    Ok(Json(answer))
+}
+
+fn controls_of(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
+    let trial = shared.trial.lock().expect("trial lock");
+    let none = daudio_core::trial::Positions::new();
+    let knobs = daudio_core::trial::knobs(circuit, trial.get(project).unwrap_or(&none));
+    json!({
+        "project": project,
+        "tried": knobs.iter().any(|knob| knob.tried),
+        "text": daudio_core::trial::text(&knobs),
+        "controls": knobs,
+    })
+}
+
+/// Tries a control at a position, goes back to what is stored, or
+/// stores what is tried. Only keeping writes the circuit's file, and it
+/// does so as any other change to the circuit: one step that can be
+/// undone.
+async fn controls_change(
+    State(shared): State<Arc<Shared>>,
+    Json(mut body): Json<Value>,
+) -> Result<Json<Value>, Response> {
+    use daudio_core::trial::{self, TrialOp};
+    // The operation as it is written, with the project beside it.
+    let refused = |problem: &str| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", problem);
+    let chosen = match body.as_object_mut().and_then(|body| body.remove("project")) {
+        None | Some(Value::Null) => None,
+        Some(project) => Some(
+            serde_json::from_value::<ProjectPath>(project)
+                .map_err(|error| refused(&format!("`project` is not a project: {error}")))?,
+        ),
+    };
+    let op: TrialOp = serde_json::from_value(body).map_err(|error| {
+        refused(&format!(
+            "not a change of trial positions (`set` with `ref` and `setting`, `back`, `keep`): {error}"
+        ))
+    })?;
+    let (project, file) = circuit_file(&shared, chosen)?;
+    let (_, circuit) = circuits::read(&file).map_err(|error| edit_error(&error))?;
+    let was = shared
+        .trial
+        .lock()
+        .expect("trial lock")
+        .get(&project)
+        .cloned()
+        .unwrap_or_default();
+    let next = trial::changed(&circuit, &was, &op).map_err(|problem| refused(&problem))?;
+    let mut circuit = circuit;
+    let mut kept = false;
+    if op == TrialOp::Keep {
+        let ops = trial::keeping(&circuit, &was);
+        if !ops.is_empty() {
+            let mut history = shared.history.lock().expect("history lock");
+            let made = circuits::edit(&file, &ops, false).map_err(|error| edit_error(&error))?;
+            history.made(&project, &made);
+            circuit = circuits::read(&file).map_err(|error| edit_error(&error))?.1;
+            kept = true;
+        }
+    }
+    {
+        let mut trial = shared.trial.lock().expect("trial lock");
+        if next.is_empty() {
+            trial.remove(&project);
+        } else {
+            trial.insert(project.clone(), next.clone());
+        }
+    }
+    // The tree's watcher says that the circuit changed, when it did.
+    shared.emit(Event::ControlsChanged {
+        project: project.clone(),
+    });
+    let mut answer = controls_of(&shared, &project, &circuit);
+    answer["kept"] = json!(kept);
+    Ok(Json(answer))
 }
 
 /// The kept reports, with this project's read from the cache if this
@@ -885,7 +1000,9 @@ async fn sim_runs(
     Query(of): Query<OfProject>,
 ) -> Result<Json<Value>, Response> {
     let (project, circuit) = read_circuit(&shared, of.project)?;
-    let now = circuit.ok().and_then(|circuit| stamp(&shared, &circuit));
+    let now = circuit
+        .ok()
+        .and_then(|circuit| stamp(&shared, &shared.tried(&project, &circuit)));
     let reports = kept(&shared, &project);
     let runs: Vec<Value> = reports
         .get(&project)
@@ -898,6 +1015,8 @@ async fn sim_runs(
                 "id": kept.id,
                 "name": kept.report.name,
                 "kind": kept.report.kind,
+                "again": kept.settings.is_some(),
+                "swept": kept.settings.as_ref().is_some_and(|settings| settings.sweep.is_some()),
                 "at": kept.at,
                 "stale": kept.stamp.is_none() || kept.stamp != now,
                 "says": kept.report.summary.first(),
@@ -915,7 +1034,9 @@ fn sounds_of(
     project: Option<ProjectPath>,
 ) -> Result<(ProjectPath, Vec<crate::playback::Listed>), Response> {
     let (project, circuit) = read_circuit(shared, project)?;
-    let now = circuit.ok().and_then(|circuit| stamp(shared, &circuit));
+    let now = circuit
+        .ok()
+        .and_then(|circuit| stamp(shared, &shared.tried(&project, &circuit)));
     // The files are read without the lock held.
     let kept = kept(shared, &project)
         .get(&project)
@@ -1082,7 +1203,9 @@ async fn sim_report(
     Query(of): Query<OfRun>,
 ) -> Result<Json<Value>, Response> {
     let (project, circuit) = read_circuit(&shared, of.project)?;
-    let now = circuit.ok().and_then(|circuit| stamp(&shared, &circuit));
+    let now = circuit
+        .ok()
+        .and_then(|circuit| stamp(&shared, &shared.tried(&project, &circuit)));
     let reports = kept(&shared, &project);
     let kept = reports.get(&project).and_then(|kept| match of.id {
         Some(id) => kept.iter().find(|kept| kept.id == id),

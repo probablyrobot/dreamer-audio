@@ -240,7 +240,7 @@ pub fn num(value: f64) -> String {
 }
 
 /// How far along its track a potentiometer's wiper is, from pin 1.
-fn travel(turn: f64, taper: Taper) -> f64 {
+pub(crate) fn travel(turn: f64, taper: Taper) -> f64 {
     let log = |turn: f64| (LOG_BASE.powf(turn) - 1.0) / (LOG_BASE - 1.0);
     match taper {
         Taper::Linear => turn,

@@ -146,11 +146,34 @@ daudio play stop
 - **In the pane** the source bar is always there, under the header: the source (the generator, a sound of the library, a clip of the project), how much of it to render, and **Play through the circuit**, which asks for a `render` named `play` of that source and then for its output to be played with its input as B. While the run goes the bar says so and has Cancel. **Play the source alone** plays a sound or a clip as it is, with no run; for the generator it renders first and plays what went in. Beside them: Stop, which of the two is heard (in, out), the matching, the loop, and a meter of what is sounding (the root mean square and the highest sample of the block going out, worked out by `daudio-dsp`). Under the bar is the panel of the source that is chosen. The bar asks only what `daudio sim run` and `daudio play` ask, so what an agent starts shows there. **Compare two renders** keeps the two sounds of any kept renders, Play and Stop, which is heard, the matching, and the loop: **Loop what the scope shows** takes the stretch the scope is zoomed to when the scope shows the render that is A, and dragging across the spectrogram picks one there. The stretch is marked on both. The scope, the spectrum and the spectrogram draw a render from the files it wrote, as volts, as they draw a transient.
 - **How it is played.** Behind one small interface (`web/lib/player.js`) are two engines. The first runs on the audio thread a block at a time (an AudioWorklet, `web/lib/player-worklet.js`) and keeps between blocks all it needs to go on; the second gives the browser whole buffers, where the first cannot be had (`?engine=buffer` in the pane's address asks for it). Sound is played at the rate it was rendered at; the browser brings it to the device's. A sample past full scale is held to full scale as it is played.
 
+## Turning the controls
+
+A control can be tried at a position without storing it. A trial position is held by the backend, in memory only: every run is made with it in place of the stored one, every pane shows it, and `circuit.json` is as it was. It is stored when somebody says to keep it, as one change to the circuit that can be undone; going back drops it; a backend that stops forgets it.
+
+```sh
+daudio circuit control RV1 0.9 --try   # try Drive nearly full; needs the running backend
+daudio circuit controls                # each control: where it stands, the resistance each side of the wiper, the taper, and what is stored
+daudio circuit controls --back RV1     # one control back to stored; --back alone, all of them
+daudio circuit controls --keep         # store what is tried in circuit.json
+```
+
+The agent's tool is `circuit_controls`, with `ref` and `setting`, `back` or `keep`.
+
+The analysis pane's **Controls** strip, under the source bar, has a knob for each potentiometer, a trimmer apart from the panel's, and keys for a switch's positions. A knob is dragged, turned by the wheel or by the arrow keys (a hundredth a step; a fifth of that with shift; Page Up and Down a tenth; Home and End the ends), and a double click types its position. The pointer is where it stands and the short mark outside the cap is where it is stored; beside it are its position, the resistance each side of the wiper and its taper, as the backend gives them. The strip's lamp says `trial positions: not stored` while any is tried. **Keep these positions** stores them and **Back to stored** drops them; **stored** under one knob puts that one back.
+
+While **the runs follow** is ticked, a turned knob makes again what the pane shows: the newest run at rest and the newest frequency response at once, the newest transient and the newest render when the knob has rested for most of a second. A run is made again as it was made, by its number (`again` in the request to `/api/sim/run`), on the circuit as it is tried now; an analysis that holds a control itself (`controls`) still holds it. Until the new run arrives the old one is drawn dimmed and its view says that it is stale; a long one that a further turn has overtaken is stopped, and **Cancel** stops one by hand. If the sound that is playing was that render's, the new render's takes its place, the same side heard and matched as before: it starts again from its beginning, and does not change in time.
+
+**Hold as A** takes what has run at the present positions as the thing to compare with: the views are laid against those runs (their **against**), so the response at the next position is drawn over the held one, dashed, and under the response the pane says how much more gain there is where it is largest and at 100 Hz, 1 kHz and 10 kHz. **Let A go** ends it. **sweep** on a knob runs the frequency response at five positions across its travel.
+
+The page `/controls` (`daudio url controls` prints its address) is the build's face alone, narrow enough to stand beside the other panes and turned by a finger as well as a pointer. Where the project has an enclosure, it is the box's top at its own proportions, each knob where its hole is, with the footswitch and the lamp drawn where they are; otherwise the controls are in a row. The circuit has no bypass, so the footswitch switches nothing and the lamp is lit. It sets the same trial positions through the same route, and follows the ones set elsewhere.
+
+A measurement (`daudio measure`) is made on the stored circuit, because it is kept by the hash of what it was made on: a trial position is not measured.
+
 ## What ran, and what is showing
 
 The backend keeps the last sixteen reports of each project, and writes each into the cache (`.cache/runs/`, a directory for each project) as it is made: a backend started again reads them back, so the pane shows what was run before, and a new run is numbered after them. Like everything in the cache they can be made again, and nothing of a project is lost with them. What was found at rest for the drawing is not kept that way: the first run at rest puts it back.
 
-Each view of the pane says which run it is drawn from and when (`from play, 13:01`), and that it is stale when the circuit has changed since. **showing**, in the header, lists the kept runs: choosing one draws that run in the views it feeds, until a new run arrives. When nothing has run, the pane says what to press.
+Each view of the pane says which run it is drawn from and when (`from play, 13:01`), and that it is stale when the circuit, or the position of a control, has changed since. **showing**, in the header, lists the kept runs: choosing one draws that run in the views it feeds, until a new run arrives. When nothing has run, the pane says what to press.
 
 ## `analysis.json`
 

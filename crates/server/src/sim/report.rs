@@ -299,6 +299,10 @@ pub struct Kept {
     /// The sine it drove the circuit with, where it drove it with one:
     /// its frequency in hertz and its amplitude in volts.
     pub sine: Option<(f64, f64)>,
+    /// The settings it was made with, so that it can be made again as it
+    /// was: none for one kept before they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<daudio_core::analysis::Analysis>,
     pub report: Report,
 }
 
@@ -558,6 +562,7 @@ mod kept_tests {
             at: 1_000 + id,
             stamp: Some("abc".to_owned()),
             sine: Some((1000.0, 0.1)),
+            settings: None,
             report: Report {
                 project: project.clone(),
                 name: format!("run-{id}"),

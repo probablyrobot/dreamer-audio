@@ -593,6 +593,29 @@ pub struct Check {
     pub mains: bool,
 }
 
+/// The top of the box as somebody playing it sees it: its size, and
+/// what comes through it, each where it is. A page puts the circuit's
+/// knobs on it; nothing of the circuit is in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Face {
+    /// Across and down, in thousandths of a millimetre.
+    pub size: [i32; 2],
+    pub items: Vec<OnFace>,
+}
+
+/// One thing on the top.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OnFace {
+    /// A component (`RV1`), a port or a name of its own (`footswitch`).
+    pub what: String,
+    /// One of [`ITEM_KINDS`].
+    pub kind: String,
+    /// Its middle, from the top panel's corner.
+    pub at: [i32; 2],
+    /// How wide its hole is.
+    pub drill: i32,
+}
+
 /// A box in the enclosure's own space: across, from the back, down from
 /// the top.
 type Solid = [[i32; 2]; 3];
@@ -781,6 +804,24 @@ impl Enclosure {
                 .map(|[w, h]| f64::from(w) * f64::from(h) / 1e12)
                 .sum(),
         )
+    }
+
+    /// The top panel with what is on it, or none without a box or with
+    /// nothing on its top.
+    pub fn face(&self) -> Option<Face> {
+        let size = self.shape.as_ref()?.panel("top")?;
+        let items: Vec<OnFace> = self
+            .items
+            .iter()
+            .filter(|item| item.panel == "top" && item.kind != "vent")
+            .map(|item| OnFace {
+                what: item.what.clone(),
+                kind: item.kind.clone(),
+                at: item.at,
+                drill: item.drill(),
+            })
+            .collect();
+        (!items.is_empty()).then_some(Face { size, items })
     }
 
     /// The room inside it, in cubic metres.

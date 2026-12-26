@@ -139,6 +139,9 @@ pub(crate) struct Shared {
     /// How many reports have been kept, for numbering them.
     pub reported: std::sync::atomic::AtomicU64,
     pub at_rest: Mutex<BTreeMap<ProjectPath, sim::AtRest>>,
+    /// The positions of controls that are being tried and are not
+    /// stored: in memory only, and never in a project until kept.
+    pub trial: Mutex<BTreeMap<ProjectPath, daudio_core::trial::Positions>>,
     /// What is asked to be played, and what the pane that plays it last
     /// said. In memory only.
     pub playback: Mutex<Option<daudio_core::playback::Playback>>,
@@ -158,6 +161,21 @@ impl Shared {
     pub fn sounds(&self) -> Result<sounds::Library, String> {
         let database = self.database.lock().expect("database lock");
         sounds::library(&database, self.store.repository()).map_err(|error| error.to_string())
+    }
+
+    /// A project's circuit as it is tried: with the trial positions of
+    /// its controls in place of the stored ones. Whatever runs, or asks
+    /// whether a run is of the circuit as it is, asks here.
+    pub fn tried(
+        &self,
+        project: &ProjectPath,
+        circuit: &daudio_core::circuit::Circuit,
+    ) -> daudio_core::circuit::Circuit {
+        let trial = self.trial.lock().expect("trial lock");
+        match trial.get(project) {
+            Some(positions) => daudio_core::trial::tried(circuit, positions),
+            None => circuit.clone(),
+        }
     }
 
     /// Sends an event to every connection. Nobody listening is not an error.
@@ -311,6 +329,7 @@ impl Server {
             history: Mutex::new(circuits::History::default()),
             runner,
             reports: Mutex::new(BTreeMap::new()),
+            trial: Mutex::new(BTreeMap::new()),
             reported: std::sync::atomic::AtomicU64::new(0),
             at_rest: Mutex::new(BTreeMap::new()),
             playback: Mutex::new(None),
