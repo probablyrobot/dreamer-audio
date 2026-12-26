@@ -10,6 +10,17 @@
     "format": { "const": 1 },
     "name": { "type": "string" },
     "description": { "type": "string" },
+    "origin": {
+      "type": "object",
+      "description": "Where the circuit came from, if it is somebody else's. A transcription with nothing checked is unverified.",
+      "additionalProperties": false,
+      "required": ["source", "how"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1, "description": "The address it was read at, or its title and author." },
+        "how": { "enum": ["file", "transcribed"], "description": "Read from a file the source gives, or transcribed from its drawing." },
+        "checked": { "type": "string", "description": "What was held against the source and agreed." }
+      }
+    },
     "stages": {
       "description": "Named groups of components, from the input on the left to the output on the right.",
       "type": "array",

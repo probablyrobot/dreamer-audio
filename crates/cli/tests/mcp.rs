@@ -191,7 +191,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
             assert!(tool["description"].as_str().unwrap().len() > 20);
         }
         let edit = tools.iter().find(|tool| tool["name"] == "circuit_edit").unwrap();
-        assert_eq!(edit["inputSchema"]["properties"]["ops"]["items"]["oneOf"].as_array().unwrap().len(), 29);
+        assert_eq!(edit["inputSchema"]["properties"]["ops"]["items"]["oneOf"].as_array().unwrap().len(), 31);
 
         // Nothing is selected yet, and a tool that needs a project says so.
         assert_eq!(mcp.call("projects_list", json!({})).unwrap(), "pedals/\n  buffer\nno project is selected\n");

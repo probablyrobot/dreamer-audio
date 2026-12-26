@@ -31,24 +31,64 @@ pub enum Start {
     Project(ProjectPath),
 }
 
-/// The built-in templates: a name and the files it writes. `{name}` in a
-/// file is replaced by the project's name.
-const TEMPLATES: [(&str, &[(&str, &str)]); 1] = [(
-    "empty",
-    &[
-        // An empty circuit with the project's name; see `write_template`.
-        (CIRCUIT_FILE, ""),
-        ("notes.md", "# {name}\n"),
-        (
-            "analysis.json",
-            "{\n  \"format\": 1,\n  \"analyses\": []\n}\n",
-        ),
-    ],
-)];
+/// A circuit a new project can start from.
+struct Template {
+    name: &'static str,
+    /// What it is, in a line.
+    about: &'static str,
+    /// The text of its circuit file; none for the empty one, which is
+    /// made with the project's name.
+    circuit: &'static str,
+}
+
+/// The built-in templates. The circuits are the reference circuits of
+/// `fixtures/circuits/`: written for this repository, each in the style
+/// of a kind of circuit and a copy of nobody's drawing, so they are free
+/// to give out and to change.
+const TEMPLATES: [Template; 5] = [
+    Template {
+        name: "empty",
+        about: "a circuit with nothing in it but a ground",
+        circuit: "",
+    },
+    Template {
+        name: "booster",
+        about: "one transistor, a volume control and a bright switch: the smallest thing to \
+                start a pedal from",
+        circuit: include_str!("../../../../fixtures/circuits/booster.json"),
+    },
+    Template {
+        name: "overdrive",
+        about: "an op-amp overdrive pedal on 9 V: buffer, clipping amplifier with diodes in \
+                its feedback, tone, volume, buffer",
+        circuit: include_str!("../../../../fixtures/circuits/overdrive.json"),
+    },
+    Template {
+        name: "tube-amp",
+        about: "a 50 W tube guitar amplifier: three twin triodes, a tone stack, a push-pull \
+                pair of power pentodes and an output transformer",
+        circuit: include_str!("../../../../fixtures/circuits/tube-amp.json"),
+    },
+    Template {
+        name: "power-amp",
+        about: "a fully complementary hi-fi power amplifier on +/-80 V, with 55 transistors",
+        circuit: include_str!("../../../../fixtures/circuits/power-amp.json"),
+    },
+];
+
+const NO_ANALYSES: &str = "{\n  \"format\": 1,\n  \"analyses\": []\n}\n";
 
 /// The names of the built-in templates.
 pub fn templates() -> Vec<&'static str> {
-    TEMPLATES.iter().map(|(name, _)| *name).collect()
+    TEMPLATES.iter().map(|template| template.name).collect()
+}
+
+/// The built-in templates, each with what it is.
+pub fn templates_about() -> Vec<(&'static str, &'static str)> {
+    TEMPLATES
+        .iter()
+        .map(|template| (template.name, template.about))
+        .collect()
 }
 
 #[derive(Debug)]
@@ -350,20 +390,28 @@ impl Store {
         place: &ProjectPath,
         name: &str,
     ) -> Result<(), ProjectError> {
-        let (_, files) = TEMPLATES
+        let template = TEMPLATES
             .iter()
-            .find(|(known, _)| *known == template)
+            .find(|known| known.name == template)
             .ok_or_else(|| ProjectError::NoTemplate(template.to_owned()))?;
         let directory = self.directory(place);
         fs::create_dir(&directory)?;
-        for (file, text) in *files {
-            let text = if *file == CIRCUIT_FILE {
-                Circuit::empty(name).to_json()
-            } else {
-                text.replace("{name}", name)
-            };
-            fs::write(directory.join(file), text)?;
-        }
+        let (circuit, notes) = if template.circuit.is_empty() {
+            (Circuit::empty(name).to_json(), format!("# {name}\n"))
+        } else {
+            (
+                template.circuit.to_owned(),
+                format!(
+                    "# {name}\n\nStarted from the template `{}` that comes with dreamer-audio: \
+                     {}. It was written for dreamer-audio in the style of a kind of circuit, \
+                     and is a copy of nobody's drawing: it is yours to change.\n",
+                    template.name, template.about
+                ),
+            )
+        };
+        fs::write(directory.join(CIRCUIT_FILE), circuit)?;
+        fs::write(directory.join("notes.md"), notes)?;
+        fs::write(directory.join("analysis.json"), NO_ANALYSES)?;
         Ok(())
     }
 

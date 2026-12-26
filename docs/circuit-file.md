@@ -42,6 +42,22 @@ A project's `circuit.json` is the whole truth about its circuit: enough to draw 
 }
 ```
 
+### Origin
+
+A circuit that is somebody else's says so in the file itself:
+
+```json
+"origin": {"source": "https://example.org/fuzz.html", "how": "transcribed", "checked": "Q2's collector at -4.6 V against the -4.5 V the page gives"}
+```
+
+| Field | |
+| --- | --- |
+| `source` | The address it was read at, or its title and author. |
+| `how` | `file`: read from a file the source gives, by an import ([import](import.md)). `transcribed`: read off a drawing, part by part. |
+| `checked` | What was held against the source and agreed. A transcription without it is **unverified**: it may not be the circuit its source shows, and `daudio circuit read` and `check` say so at their head. |
+
+The operations are `origin` (`daudio circuit origin SOURCE [--transcribed]`) and `checked` (`daudio circuit checked WHAT`). Saying the origin again takes the check away. An import sets the origin itself. A circuit of one's own has none.
+
 ### Components
 
 | Field | |

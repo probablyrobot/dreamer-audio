@@ -559,6 +559,55 @@ fn valued(text: &str, unit: Unit) -> Option<String> {
     (amount > 0.0).then(|| written(amount))
 }
 
+/// A potentiometer's value with its taper, as it is marked on the part:
+/// `A250k` and `250kA` are logarithmic, `B10k` linear, `C1M` the reverse.
+/// The words beside it are what the control is called: `Fuzz B1k`.
+fn tapered(text: &str) -> Option<(String, String)> {
+    let letter = |c: char| matches!(c, 'A' | 'B' | 'C');
+    let read = |word: &str| -> Option<(String, Option<char>)> {
+        let (bare, taper) = if word.len() > 1 && word.starts_with(letter) {
+            (&word[1..], word.chars().next())
+        } else if word.len() > 2
+            && word.ends_with(letter)
+            && word.starts_with(|c: char| c.is_ascii_digit())
+        {
+            (&word[..word.len() - 1], word.chars().last())
+        } else {
+            (word, None)
+        };
+        if !bare.starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        Some((valued(bare, Unit::Ohm)?, taper))
+    };
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let (at, (value, taper)) = words
+        .iter()
+        .enumerate()
+        .find_map(|(at, word)| Some((at, read(word)?)))?;
+    let tapers = ["log", "audio", "lin", "linear", "revlog", "reverse"];
+    let has = |what: &[&str]| {
+        words
+            .iter()
+            .any(|word| what.contains(&word.to_lowercase().as_str()))
+    };
+    let name: Vec<&str> = words
+        .iter()
+        .enumerate()
+        .filter(|(nth, word)| *nth != at && !tapers.contains(&word.to_lowercase().as_str()))
+        .map(|(_, word)| *word)
+        .collect();
+    let value = match taper {
+        Some('A') => format!("{value} log"),
+        Some('C') => format!("{value} revlog"),
+        Some(_) => value,
+        None if has(&["revlog", "reverse"]) => format!("{value} revlog"),
+        None if has(&["log", "audio"]) => format!("{value} log"),
+        None => value,
+    };
+    Some((value, name.join(" ")))
+}
+
 /// The voltage a rail's name says: `+9V`, `-15V`, `+3V3`, `12V`.
 fn volts_of(name: &str) -> Option<f64> {
     let (sign, rest) = match name.as_bytes().first()? {
@@ -579,6 +628,15 @@ fn volts_of(name: &str) -> Option<f64> {
         format!("{whole}.{part}")
     };
     text.parse::<f64>().ok().map(|volts| sign * volts)
+}
+
+/// Whether a symbol's name is that of a kind of part and not of a part:
+/// `Q_NPN_BCE`, `D`, `LED`, against `BC108`.
+fn generic(item: &str) -> bool {
+    ["Q_", "D_", "LED", "OPAMP", "DIODE"]
+        .iter()
+        .any(|start| item.starts_with(start))
+        || matches!(item, "D" | "Q" | "NPN" | "PNP" | "TRIODE" | "PENTODE")
 }
 
 /// The names a ground goes by, the first that is there being the one.
@@ -646,6 +704,9 @@ fn kind_of(drawn: &[&Drawn], asked: &Asked) -> Result<Kind, String> {
                 || item.starts_with("C_POL")
             {
                 return one("capacitor_polarized", vec![("+", a), ("-", b)]);
+            }
+            if matches!(letters.as_str(), "SW" | "S") {
+                return one("switch_spst", vec![("1", a), ("2", b)]);
             }
             match letters.as_str() {
                 // A source of a simulation: its first pin is its positive
@@ -941,6 +1002,8 @@ pub fn read(
     let mut unchosen: Vec<String> = Vec::new();
     let mut unknown: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut driven: Option<String> = None;
+    // What a control is called, where its value says.
+    let mut called: BTreeMap<String, String> = BTreeMap::new();
     for reference in references {
         let group = &by_reference[reference];
         let first = group[0];
@@ -1032,7 +1095,22 @@ pub fn read(
                 }
             }
             let (value, model) = match found.kind {
-                "resistor" | "potentiometer" | "trimmer" => (valued(&first.value, Unit::Ohm), None),
+                "resistor" => (valued(&first.value, Unit::Ohm), None),
+                "potentiometer" | "trimmer" => {
+                    let read = tapered(&first.value);
+                    if let Some((_, name)) = &read
+                        && !name.is_empty()
+                    {
+                        called.insert(reference.clone(), name.clone());
+                    }
+                    (read.map(|read| read.0), None)
+                }
+                "switch_spst" => {
+                    if !first.value.is_empty() && !first.value.eq_ignore_ascii_case(&first.item) {
+                        called.insert(reference.clone(), first.value.clone());
+                    }
+                    (None, None)
+                }
                 "capacitor" | "capacitor_polarized" => (valued(&first.value, Unit::Farad), None),
                 "inductor" => (valued(&first.value, Unit::Henry), None),
                 _ => {
@@ -1044,7 +1122,8 @@ pub fn read(
                     match known {
                         Some(model) => (None, Some(model.name.clone())),
                         None if first.value.is_empty()
-                            || first.value.eq_ignore_ascii_case(&first.item) =>
+                            || (first.value.eq_ignore_ascii_case(&first.item)
+                                && generic(&first.item)) =>
                         {
                             unchosen.push(reference.clone());
                             (None, None)
@@ -1056,7 +1135,11 @@ pub fn read(
                     }
                 }
             };
-            if value.is_none() && model.is_none() && pins_of(found.kind).is_none() {
+            if value.is_none()
+                && model.is_none()
+                && pins_of(found.kind).is_none()
+                && found.kind != "switch_spst"
+            {
                 whole.left.push(format!(
                     "{reference}'s value, `{}`, is not one that can be read: it is taken with \
                      none",
@@ -1191,7 +1274,7 @@ pub fn read(
     if !unsaid.is_empty() {
         whole.left.push(format!(
             "{} {} a power symbol and no voltage in {}: give {} a supply port with the voltage \
-             it has",
+             it has, unless the circuit feeds it itself",
             listed(&unsaid),
             if unsaid.len() == 1 { "has" } else { "have" },
             if unsaid.len() == 1 {
@@ -1312,14 +1395,22 @@ pub fn read(
     // A potentiometer is a control, at its middle until somebody says.
     let controls: Vec<(String, String, f64)> = parts
         .iter()
-        .filter(|part| matches!(part.kind.as_str(), "potentiometer" | "trimmer"))
-        .map(|part| (part.reference.clone(), part.reference.clone(), 0.5))
+        .filter(|part| {
+            matches!(
+                part.kind.as_str(),
+                "potentiometer" | "trimmer" | "switch_spst"
+            )
+        })
+        .map(|part| {
+            let name = called.get(&part.reference).unwrap_or(&part.reference);
+            (part.reference.clone(), name.clone(), 0.5)
+        })
         .collect();
     if !controls.is_empty() {
         let which: Vec<String> = controls.iter().map(|control| control.0.clone()).collect();
         notes.push(format!(
-            "{} {} a control, set at its middle and called by its reference: a schematic \
-             says neither",
+            "{} {} a control, a potentiometer at its middle and a switch off, called by \
+             what its value says beside the figure or else by its reference",
             listed(&which),
             if which.len() == 1 { "is" } else { "are each" },
         ));
@@ -1385,6 +1476,30 @@ mod tests {
         ] {
             assert_eq!(valued(typed, unit).as_deref(), read, "{typed}");
         }
+    }
+
+    #[test]
+    fn a_potentiometers_marking_says_its_taper() {
+        for (typed, value, name) in [
+            ("A250k", "250k log", ""),
+            ("250kA", "250k log", ""),
+            ("B10K", "10k", ""),
+            ("C1M", "1M revlog", ""),
+            ("100k", "100k", ""),
+            ("500k log", "500k log", ""),
+            ("50k audio", "50k log", ""),
+            ("Fuzz B1k", "1k", "Fuzz"),
+            ("Volume A500k", "500k log", "Volume"),
+            ("Q2 bias 20k", "20k", "Q2 bias"),
+        ] {
+            assert_eq!(
+                tapered(typed),
+                Some((value.to_owned(), name.to_owned())),
+                "{typed}"
+            );
+        }
+        assert_eq!(tapered("POT"), None);
+        assert_eq!(tapered("Bass"), None);
     }
 
     #[test]

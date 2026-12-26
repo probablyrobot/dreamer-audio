@@ -18,12 +18,15 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | --- | --- | --- |
 | see the projects and which is selected | `projects_list` | `daudio projects list` |
 | select the project the window shows | `project_select` | `daudio projects select PATH` |
+| start a project, empty or from a circuit that comes with the app | | `daudio projects new NAME [--template NAME]`; `daudio projects templates` lists them |
 | read a circuit, or one part or net of it | `circuit_read` | `daudio circuit read [ITEM]` |
 | see what is wrong with it | `circuit_check` | `daudio circuit check` |
 | see what makes the drawing hard to read | `circuit_lint` | `daudio circuit lint` |
 | look at the drawing, whole or one stage, with a run's voltages, the parts' heat or the nets' classes laid over it if asked | `circuit_picture` | `daudio circuit render --png FILE [--stage NAME] [--overlay voltages\|heat\|classes]...` |
 | give the user a schematic to take away | | `daudio circuit render --pdf FILE` (or `--svg`) |
 | lay it out, or one stage of it | `circuit_edit` with `tidy` | `daudio circuit tidy [STAGE]` |
+| say where a circuit that is somebody else's came from, and whether it was read off a drawing | `circuit_edit` with `origin` | `daudio circuit origin SOURCE [--transcribed]` |
+| say what was held against the source and agreed, so a transcription is no longer unverified | `circuit_edit` with `checked` | `daudio circuit checked WHAT` |
 | draw the wires of parts that stay where they are | `circuit_edit` with `route` | `daudio circuit route` |
 | put a part beside another | `circuit_edit` with `place` | `daudio circuit place R4 right-of R3` |
 | read the netlist the simulator is given, or why there is none | `sim_netlist` | `daudio sim netlist` |

@@ -727,7 +727,18 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
         ops.push(CircuitOp::Control {
             reference: reference.clone(),
             name: Some(name.clone()),
-            setting: Some(Setting::Rotation(*setting)),
+            // A switch has positions and not a turn: it starts off.
+            setting: Some(
+                if draft
+                    .parts
+                    .iter()
+                    .any(|part| part.reference == *reference && part.kind == "switch_spst")
+                {
+                    Setting::Position("off".to_owned())
+                } else {
+                    Setting::Rotation(*setting)
+                },
+            ),
         });
     }
     let port = |name: &str, kind: &str, net: &str| CircuitOp::AddPort {

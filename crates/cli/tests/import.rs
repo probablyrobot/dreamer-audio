@@ -645,3 +645,112 @@ fn a_kicad_schematic_becomes_a_projects_circuit_with_its_sheets_and_its_parts() 
         .unwrap_err();
     assert!(again.contains("has a circuit"), "{again}");
 }
+
+#[test]
+fn a_pulled_circuit_says_where_it_came_from_and_a_transcription_is_unverified_until_checked() {
+    let home = Home::with(&["file", "drawn"]);
+    let circuit = |project: &str| -> Value {
+        serde_json::from_str(
+            &fs::read_to_string(home.project(project).join("circuit.json")).unwrap(),
+        )
+        .unwrap()
+    };
+    // An import records the origin itself: the address, or the file.
+    let booster = fixture("import/kicad/booster.kicad_sch");
+    home.run(&[
+        "import",
+        "kicad",
+        &booster,
+        "--project",
+        "file",
+        "--source",
+        "https://example.org/booster.kicad_sch",
+    ])
+    .unwrap();
+    assert_eq!(
+        circuit("file")["origin"],
+        json!({ "source": "https://example.org/booster.kicad_sch", "how": "file" })
+    );
+    let read = home.run(&["circuit", "read", "--project", "file"]).unwrap();
+    assert_eq!(
+        read.lines().nth(1),
+        Some("read from a file of https://example.org/booster.kicad_sch")
+    );
+
+    // A transcription says so at the head of the circuit until what was
+    // checked is said.
+    let nothing = home
+        .run(&["circuit", "checked", "the collector", "--project", "drawn"])
+        .unwrap_err();
+    assert!(
+        nothing.contains("has no origin to be checked against"),
+        "{nothing}"
+    );
+    let said = home
+        .run(&[
+            "circuit",
+            "origin",
+            "https://example.org/fuzz.png",
+            "--transcribed",
+            "--project",
+            "drawn",
+        ])
+        .unwrap();
+    assert!(
+        said.contains(
+            "unverified: transcribed from https://example.org/fuzz.png, and not yet checked \
+             against it"
+        ),
+        "{said}"
+    );
+    let read = home
+        .run(&["circuit", "read", "--project", "drawn"])
+        .unwrap();
+    assert!(
+        read.lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("unverified: ")),
+        "{read}"
+    );
+    // The tool is the command.
+    let answers = home.tools(&[(
+        "circuit_edit",
+        json!({ "project": "drawn", "ops": [
+            { "op": "checked", "what": "Q2's collector at 4.7 V against mid-supply" }
+        ] }),
+    )]);
+    let said = both(&answers[0]).unwrap();
+    assert!(
+        said.contains("checked: Q2's collector at 4.7 V against mid-supply"),
+        "{said}"
+    );
+    assert_eq!(
+        circuit("drawn")["origin"],
+        json!({
+            "source": "https://example.org/fuzz.png",
+            "how": "transcribed",
+            "checked": "Q2's collector at 4.7 V against mid-supply"
+        })
+    );
+
+    // What a new project can start from, and one started from it.
+    let listed = home.run(&["projects", "templates"]).unwrap();
+    let names: Vec<&str> = listed
+        .lines()
+        .filter_map(|line| line.split(':').next())
+        .collect();
+    assert_eq!(
+        names,
+        ["empty", "booster", "overdrive", "tube-amp", "power-amp"]
+    );
+    home.run(&["projects", "new", "mine", "--template", "overdrive"])
+        .unwrap();
+    let mine = circuit("mine");
+    assert_eq!(mine["components"].as_array().unwrap().len(), 36);
+    assert_eq!(mine.get("origin"), None);
+    assert!(
+        fs::read_to_string(home.project("mine").join("notes.md"))
+            .unwrap()
+            .contains("Started from the template `overdrive`")
+    );
+}

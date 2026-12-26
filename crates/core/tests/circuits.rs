@@ -1401,3 +1401,92 @@ fn route_draws_the_nets_that_have_no_wire_and_moves_nothing() {
     assert_eq!(again, after);
     assert_eq!(said, ["drew 0 nets as wires; 5 are named at their pins"]);
 }
+
+#[test]
+fn a_transcription_is_unverified_until_what_was_checked_is_said() {
+    let circuit =
+        Circuit::from_json(&fs::read_to_string(fixtures().join("booster.json")).unwrap()).unwrap();
+    assert_eq!(circuit.origin, None);
+    let op =
+        |text: &str| -> daudio_core::circuit::CircuitOp { serde_json::from_str(text).unwrap() };
+    // Nothing to check against yet.
+    let refused = circuit
+        .changed_by(&[op(r#"{"op": "checked", "what": "the collector at 4.5 V"}"#)])
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "the circuit has no origin to be checked against; say where it came from first, with \
+         `origin`"
+    );
+    let refused = circuit
+        .changed_by(&[op(
+            r#"{"op": "origin", "source": "a page", "how": "copied"}"#,
+        )])
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "`copied` is not a way a circuit comes here; it is file or transcribed"
+    );
+
+    let (transcribed, said) = circuit
+        .changed_by(&[op(
+            r#"{"op": "origin", "source": "https://example.org/booster", "how": "transcribed"}"#,
+        )])
+        .unwrap();
+    assert_eq!(
+        said,
+        [
+            "unverified: transcribed from https://example.org/booster, and not yet checked against it"
+        ]
+    );
+    assert!(transcribed.origin.as_ref().unwrap().unverified());
+    assert_eq!(transcribed.problems(), Vec::new());
+    assert!(
+        transcribed
+            .summary()
+            .lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("unverified: transcribed from")),
+        "{}",
+        transcribed.summary()
+    );
+    // The file says it, and reads back the same.
+    let text = transcribed.to_json();
+    assert!(
+        text.contains(
+            "\n  \"origin\": {\"source\": \"https://example.org/booster\", \"how\": \
+             \"transcribed\"},\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(Circuit::from_json(&text).unwrap(), transcribed);
+
+    let (checked, said) = transcribed
+        .changed_by(&[op(
+            r#"{"op": "checked", "what": "the collector rests at 4.4 V against 4.5 V"}"#,
+        )])
+        .unwrap();
+    assert_eq!(
+        said,
+        [
+            "transcribed from https://example.org/booster; checked: the collector rests at 4.4 V \
+          against 4.5 V"
+        ]
+    );
+    assert!(!checked.origin.as_ref().unwrap().unverified());
+    assert_eq!(Circuit::from_json(&checked.to_json()).unwrap(), checked);
+    // Said again, it is unverified again; a file is never unverified.
+    let (again, _) = checked
+        .changed_by(&[op(
+            r#"{"op": "origin", "source": "https://example.org/other", "how": "transcribed"}"#,
+        )])
+        .unwrap();
+    assert!(again.origin.as_ref().unwrap().unverified());
+    let (file, said) = checked
+        .changed_by(&[op(
+            r#"{"op": "origin", "source": "booster.cir", "how": "file"}"#,
+        )])
+        .unwrap();
+    assert_eq!(said, ["read from a file of booster.cir"]);
+    assert!(!file.origin.as_ref().unwrap().unverified());
+}

@@ -32,6 +32,7 @@ makes the projects repository, where your circuits live apart from the app: a di
 
 ```sh
 daudio projects new "fuzz face" --folder pedals
+daudio projects new "my overdrive" --template overdrive   # daudio projects templates lists them
 daudio projects list
 ```
 
