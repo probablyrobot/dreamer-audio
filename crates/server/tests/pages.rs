@@ -2481,7 +2481,16 @@ async fn the_bill_of_materials_pane_says_where_to_buy_for_a_region() {
     );
 
     // The picked line says each offer as the backend does, and what it
-    // lacks to be a real part.
+    // lacks to be a real part. The list is drawn again whenever the
+    // backend says something changed, and that may fall between the
+    // press and the release: here it is made to, and the click is not
+    // lost for it.
+    page.eval(
+        "document.addEventListener('mousedown', () => \
+           document.querySelector('[data-filter]').dispatchEvent(new Event('input')), \
+           { capture: true, once: true })",
+    )
+    .await;
     page.click("[data-lines] tr[data-id=\"line:Q1\"] td.qty")
         .await;
     page.wait_for("document.querySelector('[data-line] [data-offer=\"partsbarn\"]') !== null")
