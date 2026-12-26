@@ -40,7 +40,7 @@ const VOLTAGES: [f64; 12] = [
 ];
 
 /// The kinds of component that are in a circuit only to simulate it.
-const NOT_PARTS: [&str; 2] = ["voltage_source", "current_source"];
+pub const NOT_PARTS: [&str; 2] = ["voltage_source", "current_source"];
 
 /// An amount of money as text, in ten-thousandths: `0.12` is 1200.
 /// `None` if it is not an amount: digits, and up to four after a point.

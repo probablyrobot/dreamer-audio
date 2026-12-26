@@ -3,7 +3,8 @@
 //! ```text
 //! daudio.toml        marks the directory as a projects repository
 //! projects/          <folder>/.../<project>/ with circuit.json, notes.md,
-//!                    analysis.json, targets.json, audio/, refs/
+//!                    analysis.json, targets.json, board.json, audio/,
+//!                    refs/
 //! bench.sqlite       parts, references, the search index, measurements
 //! refs/              what was fetched for the parts' references
 //! sounds/            the sound library's files

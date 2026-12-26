@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "layers": 2,
+  "outline": [],
+  "footprints": [],
+  "parts": [
+    {"ref": "C1", "footprint": "BOX-5"},
+    {"ref": "C2", "footprint": "BOX-5"},
+    {"ref": "C3", "footprint": "DISC-2.5"},
+    {"ref": "Q1", "footprint": "TO-92"},
+    {"ref": "R1", "footprint": "AXIAL-10.16"},
+    {"ref": "R2", "footprint": "AXIAL-10.16"},
+    {"ref": "RV1", "footprint": "POT-16"},
+    {"ref": "SW1", "footprint": "TOGGLE-3"},
+    {"port": "9V", "footprint": "WIRE-1"},
+    {"port": "in", "footprint": "WIRE-1"},
+    {"port": "out", "footprint": "WIRE-1"},
+    {"pad": "gnd", "net": "gnd", "footprint": "WIRE-1"}
+  ],
+  "tracks": [],
+  "vias": [],
+  "zones": [],
+  "holes": [],
+  "texts": []
+}

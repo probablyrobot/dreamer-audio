@@ -1,0 +1,2 @@
+tracks[0]: `a b` is not a net's name
+tracks[0]: two points in a row are the same place

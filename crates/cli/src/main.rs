@@ -1,6 +1,7 @@
 //! `daudio`: the program the user and the agent run.
 
 mod audio;
+mod board;
 mod bom;
 mod circuit;
 mod doctor;
@@ -167,6 +168,17 @@ enum Command {
         #[command(subcommand)]
         command: Option<play::PlayCommand>,
     },
+    /// The board: a footprint and a place for every part of the
+    /// project's circuit, and what is left to do before it is that
+    /// circuit.
+    Board {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        target: board::Target,
+        #[command(subcommand)]
+        command: Option<board::BoardCommand>,
+    },
     /// The bill of materials: what to buy to build the project's
     /// circuit, with what each part must withstand.
     Bom {
@@ -322,6 +334,11 @@ fn main() -> ExitCode {
                 target,
                 command,
             } => play::run(command, target, place.projects()).await,
+            Command::Board {
+                place,
+                target,
+                command,
+            } => board::run(command, target, place.projects()).await,
             Command::Bom {
                 place,
                 target,

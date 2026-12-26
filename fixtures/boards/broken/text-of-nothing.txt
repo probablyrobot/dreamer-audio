@@ -1,0 +1,2 @@
+texts[0]: it says nothing, or more than 200 letters
+texts[0]: `inside` is not a side; `front` or `back`

@@ -38,6 +38,10 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/circuit/undo", post(undo_circuit))
         .route("/api/circuit/redo", post(redo_circuit))
         .route("/api/circuit/summary", get(circuit_summary))
+        .route("/api/board", get(board_view))
+        .route("/api/board/start", post(board_start))
+        .route("/api/board/edit", post(board_edit))
+        .route("/api/board/footprints", get(board_footprints))
         .route("/api/sim/run", post(sim_run))
         .route("/api/sim/cancel", post(sim_cancel))
         .route("/api/sim/generator", get(sim_generator))
@@ -1526,6 +1530,116 @@ struct Edit {
     /// Refuse a change that adds a problem.
     #[serde(default)]
     strict: bool,
+}
+
+fn board_error(error: &crate::boards::BoardError) -> Response {
+    use crate::boards::BoardError;
+    let status = match error {
+        BoardError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        BoardError::Missing => StatusCode::NOT_FOUND,
+        BoardError::Unreadable(_) | BoardError::Circuit(_) | BoardError::Exists => {
+            StatusCode::CONFLICT
+        }
+        BoardError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    refuse(status, error.code(), &error.to_string())
+}
+
+/// The project a board's route is about, its directory, and the parts
+/// catalogue its footprints are chosen from.
+fn board_of(
+    shared: &Shared,
+    project: Option<ProjectPath>,
+) -> Result<
+    (
+        ProjectPath,
+        std::path::PathBuf,
+        Vec<daudio_core::parts::Part>,
+    ),
+    Response,
+> {
+    let (project, file) = circuit_file(shared, project)?;
+    let directory = file.parent().expect("a file is in a directory").to_owned();
+    let catalogue = {
+        let database = shared.database.lock().expect("database lock");
+        crate::parts::all(&database).map_err(|error| part_error(&error))?
+    };
+    Ok((project, directory, catalogue))
+}
+
+/// A project's board, what is left to do on it, and where its pads and
+/// unmade connections are. `exists` is false, and nothing else is
+/// there, for a project that has no board yet.
+async fn board_view(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, directory, catalogue) = board_of(&shared, of.project)?;
+    match crate::boards::view(&directory, &catalogue) {
+        Ok(view) => {
+            let mut answer = serde_json::to_value(&view).expect("a view is plain data");
+            answer["project"] = json!(project);
+            answer["exists"] = json!(true);
+            Ok(Json(answer))
+        }
+        Err(crate::boards::BoardError::Missing) => {
+            Ok(Json(json!({ "project": project, "exists": false })))
+        }
+        Err(error) => Err(board_error(&error)),
+    }
+}
+
+fn board_edited(project: &ProjectPath, edited: &crate::boards::Edited) -> Json<Value> {
+    let mut answer = serde_json::to_value(edited).expect("an edit is plain data");
+    answer["project"] = json!(project);
+    Json(answer)
+}
+
+#[derive(Deserialize)]
+struct BoardStart {
+    #[serde(default)]
+    project: Option<ProjectPath>,
+    /// Across and down, in micrometres, for a rectangle as its edge.
+    #[serde(default)]
+    size: Option<daudio_core::board::Point>,
+}
+
+/// Starts a project's board from its circuit.
+async fn board_start(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<BoardStart>,
+) -> Result<Json<Value>, Response> {
+    let (project, directory, catalogue) = board_of(&shared, body.project)?;
+    // One change at a time, to a circuit or its board.
+    let _one = shared.history.lock().expect("history lock");
+    let made = crate::boards::start(&directory, &catalogue, body.size)
+        .map_err(|error| board_error(&error))?;
+    Ok(board_edited(&project, &made))
+}
+
+#[derive(Deserialize)]
+struct BoardEdit {
+    #[serde(default)]
+    project: Option<ProjectPath>,
+    ops: Vec<daudio_core::board::BoardOp>,
+}
+
+/// Changes a project's board: see `BoardOp`. All of the operations or
+/// none; the answer says what each did and what is now left to do.
+async fn board_edit(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<BoardEdit>,
+) -> Result<Json<Value>, Response> {
+    let (project, directory, catalogue) = board_of(&shared, body.project)?;
+    let _one = shared.history.lock().expect("history lock");
+    let made = crate::boards::edit(&directory, &catalogue, &body.ops)
+        .map_err(|error| board_error(&error))?;
+    Ok(board_edited(&project, &made))
+}
+
+/// The footprints that come with the app.
+async fn board_footprints() -> Json<Value> {
+    Json(json!({ "footprints": daudio_core::board::shipped() }))
 }
 
 /// Changes a project's circuit: see `CircuitOp`. All of the operations or

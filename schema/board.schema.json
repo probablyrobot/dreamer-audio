@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/probablyrobot/dreamer-audio/schema/board.schema.json",
+  "title": "dreamer-audio board",
+  "description": "board.json: where the parts of a project's circuit are on a board, and the copper between them. It holds only what the circuit does not; which parts there are and what is connected come from circuit.json. Lengths are whole micrometres, X to the right and Y downwards, seen from the front. The schema says what shape the file has; `daudio board check` also says whether it makes sense, and `daudio board left` what it has yet to do for its circuit.",
+  "type": "object",
+  "required": ["format"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": 1 },
+    "layers": { "description": "How many copper layers the board has.", "enum": [2, 4, 6] },
+    "outline": {
+      "description": "The board's edge, as the corners of one closed shape; empty while it has none.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/point" }
+    },
+    "footprints": {
+      "description": "Footprints of the board's own, beside the ones that come with the app.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/footprint" }
+    },
+    "parts": {
+      "description": "What is on the board: the circuit's parts, its ports, and pads for wires.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/placed" }
+    },
+    "tracks": { "type": "array", "items": { "$ref": "#/$defs/track" } },
+    "vias": { "type": "array", "items": { "$ref": "#/$defs/via" } },
+    "zones": { "type": "array", "items": { "$ref": "#/$defs/zone" } },
+    "holes": { "type": "array", "items": { "$ref": "#/$defs/hole" } },
+    "texts": { "type": "array", "items": { "$ref": "#/$defs/text" } }
+  },
+  "$defs": {
+    "point": {
+      "description": "A place, in micrometres: across, down.",
+      "type": "array",
+      "items": { "type": "integer" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "side": { "enum": ["front", "back"] },
+    "turn": { "description": "Degrees, counter-clockwise seen from its side.", "type": "integer", "minimum": 0, "maximum": 359 },
+    "placed": {
+      "description": "One thing with a footprint. Exactly one of `ref` (a part of the circuit, by its device's reference: U1 for U1a and U1b), `port` (one of the circuit's ports) and `pad` (a pad for a wire, with its `net`).",
+      "type": "object",
+      "required": ["footprint"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "pad": { "type": "string" },
+        "net": { "description": "The net a wire's pad is on.", "type": "string" },
+        "footprint": { "type": "string" },
+        "at": { "description": "Where the footprint's middle is; left out until it is placed.", "$ref": "#/$defs/point" },
+        "side": { "$ref": "#/$defs/side" },
+        "rot": { "$ref": "#/$defs/turn" },
+        "locked": { "description": "Not to be moved by a step that places everything.", "type": "boolean" }
+      }
+    },
+    "track": {
+      "description": "A run of copper on one layer, from point to point.",
+      "type": "object",
+      "required": ["net", "layer", "width", "points"],
+      "additionalProperties": false,
+      "properties": {
+        "net": { "type": "string" },
+        "layer": { "description": "front, back, or inner1 and so on for a board of more than two layers.", "type": "string" },
+        "width": { "type": "integer", "minimum": 1 },
+        "points": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 2 }
+      }
+    },
+    "via": {
+      "description": "A plated hole that joins every layer.",
+      "type": "object",
+      "required": ["net", "at", "drill", "size"],
+      "additionalProperties": false,
+      "properties": {
+        "net": { "type": "string" },
+        "at": { "$ref": "#/$defs/point" },
+        "drill": { "type": "integer", "minimum": 1 },
+        "size": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "zone": {
+      "description": "An area of one layer filled with copper of one net.",
+      "type": "object",
+      "required": ["net", "layer", "outline"],
+      "additionalProperties": false,
+      "properties": {
+        "net": { "type": "string" },
+        "layer": { "type": "string" },
+        "outline": { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 3 }
+      }
+    },
+    "hole": {
+      "description": "A hole with no copper, for a screw or a standoff.",
+      "type": "object",
+      "required": ["at", "drill"],
+      "additionalProperties": false,
+      "properties": {
+        "at": { "$ref": "#/$defs/point" },
+        "drill": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "text": {
+      "description": "Words printed on a side.",
+      "type": "object",
+      "required": ["text", "at", "size"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "at": { "$ref": "#/$defs/point" },
+        "side": { "$ref": "#/$defs/side" },
+        "size": { "description": "The height of a capital.", "type": "integer", "minimum": 1 },
+        "rot": { "$ref": "#/$defs/turn" }
+      }
+    },
+    "pad": {
+      "type": "object",
+      "required": ["name", "at", "shape", "size"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "description": "The package's own number or name for it.", "type": "string" },
+        "at": { "$ref": "#/$defs/point" },
+        "shape": { "enum": ["round", "rect", "oval"] },
+        "size": { "description": "Across and down.", "$ref": "#/$defs/point" },
+        "drill": { "description": "The hole's diameter; left out for a pad on the surface only.", "type": "integer", "minimum": 1 }
+      }
+    },
+    "footprint": {
+      "description": "What a part is on a board: its pads, the room it takes, and a few lines of its outline, about its own middle.",
+      "type": "object",
+      "required": ["name", "pads", "courtyard"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "about": { "type": "string" },
+        "pads": { "type": "array", "items": { "$ref": "#/$defs/pad" }, "minItems": 1 },
+        "courtyard": {
+          "description": "The room the part takes: left, top, right, bottom.",
+          "type": "array",
+          "items": { "type": "integer" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "lines": {
+          "description": "Each x1, y1, x2, y2.",
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 }
+        },
+        "circles": {
+          "description": "Each x, y, radius.",
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "integer" }, "minItems": 3, "maxItems": 3 }
+        },
+        "holes": {
+          "description": "Holes with no copper: each x, y, diameter.",
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "integer" }, "minItems": 3, "maxItems": 3 }
+        },
+        "source": { "description": "Where it came from.", "type": "string" },
+        "licence": { "description": "The licence it was given under, as its source states it.", "type": "string" }
+      }
+    }
+  }
+}

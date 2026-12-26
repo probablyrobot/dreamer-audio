@@ -13,6 +13,7 @@ Open the workbench with `daudio up`.
 | `projects/…/<project>/notes.md` | Notes on the project. |
 | `projects/…/<project>/analysis.json` | Which analyses to run, and their settings. |
 | `projects/…/<project>/targets.json` | What the circuit should measure as: gain, distortion, dissipation. `daudio measure check` holds the circuit to them. |
+| `projects/…/<project>/board.json` | The board for the circuit: each part's footprint and place, the outline, the copper. It holds only what the circuit does not; `daudio board left` says what it has yet to do. |
 | `projects/…/<project>/audio/` | Input clips to play through the circuit. |
 | `projects/…/<project>/refs/` | Datasheets, models and schematics fetched for the project. |
 | `sounds/` | The sound library every project shares: guitar, piano and other sounds to play through a circuit. Their records are in `bench.sqlite`. Large ones can be kept out of git or in Git LFS; a sound whose file is absent is fetched again with `daudio sounds get`. |

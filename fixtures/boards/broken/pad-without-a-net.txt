@@ -1,0 +1,1 @@
+pad gnd: a pad for a wire says its `net`

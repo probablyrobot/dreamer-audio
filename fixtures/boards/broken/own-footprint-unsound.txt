@@ -1,0 +1,5 @@
+footprints.MY PAD: `MY PAD` is not a name for a footprint: letters, digits, `_`, `-`, `.` and `+`, at most 64
+footprints.MY PAD: pad 1: `star` is not a shape; one of round, rect, oval
+footprints.MY PAD: pad 1: a hole of 1.6 mm leaves no copper around it in a pad of 1.6 mm
+footprints.MY PAD: its courtyard is not a rectangle: left, top, right, bottom, in that order
+footprints.EMPTY: it has no pads

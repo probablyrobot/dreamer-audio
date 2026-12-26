@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/probablyrobot/dreamer-audio/schema/board-op.schema.json",
+  "title": "dreamer-audio board operation",
+  "description": "One change to a project's board. Operations are applied in order, all or none. What an operation is about is named with exactly one of `ref` (a part, by its device's reference: U1 for U1a and U1b), `port` (one of the circuit's ports) and `pad` (a pad for a wire). Lengths are whole micrometres.",
+  "oneOf": [
+    {
+      "description": "Give whatever of the circuit is not on the board yet its usual footprint: each part, and a pad for each port's wire.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "fill" } }
+    },
+    {
+      "description": "Say which footprint a part, a port or a pad has. Its place stays.",
+      "type": "object",
+      "required": ["op", "footprint"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "footprint" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "pad": { "type": "string" },
+        "footprint": { "type": "string" }
+      }
+    },
+    {
+      "description": "The board's edge: the corners of one closed shape, in order; the last joins the first. Empty takes the outline away.",
+      "type": "object",
+      "required": ["op", "points"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "outline" },
+        "points": { "type": "array", "items": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 } }
+      }
+    },
+    {
+      "description": "How many copper layers the board has.",
+      "type": "object",
+      "required": ["op", "layers"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "layers" }, "layers": { "enum": [2, 4, 6] } }
+    },
+    {
+      "description": "A pad for a wire on one of the circuit's nets; WIRE-1 unless a footprint is said.",
+      "type": "object",
+      "required": ["op", "name", "net"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "pad" },
+        "name": { "type": "string" },
+        "net": { "type": "string" },
+        "footprint": { "type": "string" }
+      }
+    },
+    {
+      "description": "Take off the board a pad for a wire, or a part or port the circuit no longer has.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "forget" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "pad": { "type": "string" }
+      }
+    },
+    {
+      "description": "Take off the board everything the circuit no longer has, and the copper on nets it no longer has.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "prune" } }
+    },
+    {
+      "description": "Add a footprint of the board's own, or replace it: see `footprint` in board.schema.json.",
+      "type": "object",
+      "required": ["op", "footprint"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "import" }, "footprint": { "type": "object" } }
+    },
+    {
+      "description": "Take one of the board's own footprints away, if nothing uses it.",
+      "type": "object",
+      "required": ["op", "name"],
+      "additionalProperties": false,
+      "properties": { "op": { "const": "unimport" }, "name": { "type": "string" } }
+    }
+  ]
+}

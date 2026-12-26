@@ -1,0 +1,1 @@
+holes[0]: a hole of 0 micrometres there is not a hole

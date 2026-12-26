@@ -1,0 +1,1 @@
+outline: two corners in a row are the same place; the last joins the first by itself

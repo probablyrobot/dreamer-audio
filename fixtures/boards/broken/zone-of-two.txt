@@ -1,0 +1,2 @@
+zones[0]: `bottom` is not a layer of this board; it has front, back
+zones[0]: a shape has at least three corners

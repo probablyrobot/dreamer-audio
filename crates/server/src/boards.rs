@@ -1,0 +1,194 @@
+//! A project's board file: the one place it is written.
+//!
+//! `board.json` lies beside the circuit it is for. It is made by
+//! [`start`] and changed by [`edit`], which read the circuit and the
+//! parts catalogue each time, apply typed operations all or none, and
+//! replace the file in one step. Nothing here changes a circuit.
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use daudio_core::board::{self, Airwire, Board, BoardOp, Left, OpError, PadAt, Point, Problem};
+use daudio_core::circuit::Circuit;
+use daudio_core::parts::Part;
+use serde::Serialize;
+
+use crate::circuits::write_whole;
+
+#[derive(Debug)]
+pub enum BoardError {
+    Io(io::Error),
+    /// The board file is not one.
+    Unreadable(String),
+    /// The project's circuit cannot be read, and a board is of a circuit.
+    Circuit(String),
+    /// The project has no board yet.
+    Missing,
+    /// It has one already.
+    Exists,
+    Refused(OpError),
+}
+
+impl BoardError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Io(_) => "io",
+            Self::Unreadable(_) => "unreadable",
+            Self::Circuit(_) => "circuit",
+            Self::Missing => "no_board",
+            Self::Exists => "exists",
+            Self::Refused(_) => "refused",
+        }
+    }
+}
+
+impl fmt::Display for BoardError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "{error}"),
+            Self::Unreadable(why) => write!(f, "the board file cannot be read: {why}"),
+            Self::Circuit(why) => write!(
+                f,
+                "the project's circuit cannot be read, and a board is of its circuit: {why}"
+            ),
+            Self::Missing => write!(
+                f,
+                "the project has no board yet: `daudio board new` starts one from its circuit"
+            ),
+            Self::Exists => write!(
+                f,
+                "the project has a board already; `daudio board fill` gives new parts their \
+                 footprints"
+            ),
+            Self::Refused(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for BoardError {}
+
+impl From<io::Error> for BoardError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// A project's board with everything that is worked out of it and its
+/// circuit: for a page, a command and the agent alike.
+#[derive(Debug, Clone, Serialize)]
+pub struct View {
+    pub board: Board,
+    /// What is wrong with the file itself.
+    pub problems: Vec<Problem>,
+    /// What is left to do before the board is its circuit.
+    pub left: Vec<Left>,
+    /// Every pad of what has a place, with its net.
+    pub pads: Vec<PadAt>,
+    /// The connections still to make, as lines to draw.
+    pub airwires: Vec<Airwire>,
+    /// The board in words.
+    pub summary: String,
+}
+
+impl View {
+    pub fn of(board: Board, circuit: &Circuit, catalogue: &[Part]) -> Self {
+        Self {
+            problems: board.problems(),
+            left: board.left(circuit, catalogue),
+            pads: board.pads(circuit, catalogue),
+            airwires: board.airwires(circuit, catalogue),
+            summary: board.summary(circuit, catalogue),
+            board,
+        }
+    }
+}
+
+/// What a change did.
+#[derive(Debug, Clone, Serialize)]
+pub struct Edited {
+    /// What each operation changed, in words.
+    pub changes: Vec<String>,
+    /// Whether the file is other than it was.
+    pub changed: bool,
+    #[serde(flatten)]
+    pub view: View,
+}
+
+/// A project's circuit, for its board.
+pub fn circuit(directory: &Path) -> Result<Circuit, BoardError> {
+    let text = fs::read_to_string(directory.join(crate::projects::CIRCUIT_FILE))
+        .map_err(|error| BoardError::Circuit(error.to_string()))?;
+    Circuit::from_json(&text).map_err(|error| BoardError::Circuit(error.to_string()))
+}
+
+/// A project's board as its file has it, with the file's text; none if
+/// it has no board yet.
+pub fn read(directory: &Path) -> Result<Option<(String, Board)>, BoardError> {
+    let text = match fs::read_to_string(directory.join(board::FILE)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let board =
+        Board::from_json(&text).map_err(|error| BoardError::Unreadable(error.to_string()))?;
+    Ok(Some((text, board)))
+}
+
+/// A project's board and what is worked out of it.
+pub fn view(directory: &Path, catalogue: &[Part]) -> Result<View, BoardError> {
+    let (_, board) = read(directory)?.ok_or(BoardError::Missing)?;
+    Ok(View::of(board, &circuit(directory)?, catalogue))
+}
+
+/// Starts a project's board from its circuit: every part with its usual
+/// footprint, a pad for each port and for the ground, and a rectangle of
+/// `size` for its edge if one is given.
+pub fn start(
+    directory: &Path,
+    catalogue: &[Part],
+    size: Option<Point>,
+) -> Result<Edited, BoardError> {
+    if read(directory)?.is_some() {
+        return Err(BoardError::Exists);
+    }
+    let circuit = circuit(directory)?;
+    let (mut board, mut changes) =
+        Board::started(&circuit, catalogue).map_err(BoardError::Refused)?;
+    if let Some([width, height]) = size {
+        let outline = BoardOp::Outline {
+            points: vec![[0, 0], [width, 0], [width, height], [0, height]],
+        };
+        let (with, said) = board
+            .changed_by(&[outline], &circuit, catalogue)
+            .map_err(BoardError::Refused)?;
+        board = with;
+        changes.extend(said);
+    }
+    write_whole(&directory.join(board::FILE), &board.to_json())?;
+    Ok(Edited {
+        changes,
+        changed: true,
+        view: View::of(board, &circuit, catalogue),
+    })
+}
+
+/// Makes these changes to a project's board, all or none.
+pub fn edit(directory: &Path, catalogue: &[Part], ops: &[BoardOp]) -> Result<Edited, BoardError> {
+    let (before, board) = read(directory)?.ok_or(BoardError::Missing)?;
+    let circuit = circuit(directory)?;
+    let (changed, changes) = board
+        .changed_by(ops, &circuit, catalogue)
+        .map_err(BoardError::Refused)?;
+    let after = changed.to_json();
+    // A change that changes nothing writes nothing.
+    if after != before {
+        write_whole(&directory.join(board::FILE), &after)?;
+    }
+    Ok(Edited {
+        changes,
+        changed: after != before,
+        view: View::of(changed, &circuit, catalogue),
+    })
+}

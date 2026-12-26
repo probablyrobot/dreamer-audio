@@ -1,0 +1,1 @@
+{"format": 1, "footprints": [{"name": "dip-8", "pads": [{"name": "1", "at": [0, 0], "shape": "round", "size": [1600, 1600], "drill": 800}], "courtyard": [-1000, -1000, 1000, 1000]}]}
