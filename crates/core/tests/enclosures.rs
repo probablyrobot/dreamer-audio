@@ -981,3 +981,305 @@ fn the_schema_of_operations_names_every_operation() {
         .is_err()
     );
 }
+
+/// The pane's drawing of a box: its panels side by side, each seen from
+/// outside, and the box itself, turned.
+#[test]
+fn an_enclosure_is_drawn_as_its_panels_and_as_a_box_that_turns() {
+    use daudio_core::enclosure::scene::{STYLE, Seen, Sheet, drawing, picture};
+    use daudio_core::scene::{DARK, PAPER};
+    let circuit = circuit("overdrive.json");
+    let catalogue = parts::seed();
+    let boxed = Enclosure::from_json(
+        &fs::read_to_string(fixtures().join("enclosures/overdrive-125B.json")).unwrap(),
+    )
+    .unwrap();
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
+
+    // Flat: every panel, and everything through one.
+    let flat = drawing(&boxed, &circuit, &catalogue, Seen::default());
+    let panels: Vec<&str> = flat
+        .items
+        .iter()
+        .filter_map(|item| item.key.strip_prefix("panel:"))
+        .collect();
+    assert_eq!(panels, ["top", "bottom", "front", "back", "left", "right"]);
+    // A thing of the circuit is the piece the board calls it by; a thing
+    // of the box's own is its own.
+    for key in [
+        "part:RV1",
+        "part:RV2",
+        "part:RV3",
+        "port:in",
+        "port:out",
+        "port:9V",
+        "item:footswitch",
+    ] {
+        assert!(flat.item(key).is_some(), "no piece {key}");
+        assert!(flat.about.contains_key(key), "nothing said of {key}");
+    }
+    assert_eq!(flat.of.get("RV1").map(String::as_str), Some("part:RV1"));
+    assert!(
+        !flat.of.contains_key("R1"),
+        "a resistor comes through no panel"
+    );
+    // The top is where it is drawn from: a hole is at its own place.
+    let rv1 = boxed.items.iter().find(|item| item.what == "RV1").unwrap();
+    assert_eq!(rv1.panel, "top");
+    let (x, y) = (f64::from(rv1.at[0]) / 1000.0, f64::from(rv1.at[1]) / 1000.0);
+    let piece = flat.item("part:RV1").unwrap();
+    assert!(
+        piece.svg.contains("transform=\"matrix(1 0 0 1 0 0)\""),
+        "{}",
+        piece.svg
+    );
+    assert!(
+        near((piece.bounds[0] + piece.bounds[2]) / 2.0, x)
+            && near((piece.bounds[1] + piece.bounds[3]) / 2.0, y),
+        "{:?} for {x}, {y}",
+        piece.bounds
+    );
+    assert_eq!(
+        flat.about["part:RV1"][..4],
+        [
+            ["RV1".to_owned(), "control".to_owned()],
+            ["for".to_owned(), "the potentiometer RV1".to_owned()],
+            ["panel".to_owned(), "top".to_owned()],
+            ["at".to_owned(), format!("{x} mm, {y} mm")],
+        ]
+    );
+    assert_eq!(
+        flat.about["panel:top"][0],
+        ["top".to_owned(), "66 mm by 121 mm".to_owned()]
+    );
+    // The bottom is beside the top, a gap away.
+    let (top, bottom) = (
+        flat.item("panel:top").unwrap(),
+        flat.item("panel:bottom").unwrap(),
+    );
+    assert!(near(top.bounds[2], 66.0) && near(top.bounds[3], 121.0));
+    assert!(bottom.bounds[0] > top.bounds[2] + 10.0 && near(bottom.bounds[1], 0.0));
+
+    // The box, its front to the eye: only the top and the front, by hand.
+    // A 125B is 66 across, 121 from front to back and 39.5 high, tipped
+    // 30 degrees: what is a millimetre further back is half of one
+    // higher, and a millimetre up is cos 30 of one.
+    let solid = |turn: i32| drawing(&boxed, &circuit, &catalogue, Seen { solid: true, turn });
+    let seen_panels = |turn: i32| -> Vec<String> {
+        solid(turn)
+            .items
+            .iter()
+            .filter_map(|item| item.key.strip_prefix("panel:").map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(seen_panels(0), ["top", "front"]);
+    let rise = 39.5 * 30.0_f64.to_radians().cos();
+    let straight = solid(0);
+    let top = straight.item("panel:top").unwrap().bounds;
+    let front = straight.item("panel:front").unwrap().bounds;
+    for (got, expected) in top.iter().zip([-33.0, -30.25 - rise, 33.0, 30.25 - rise]) {
+        assert!(near(*got, expected), "{top:?}");
+    }
+    for (got, expected) in front.iter().zip([-33.0, 30.25 - rise, 33.0, 30.25]) {
+        assert!(near(*got, expected), "{front:?}");
+    }
+    // A control on the top: as far across as on its panel, and half as
+    // far down the sheet as it is from the back edge.
+    let knob = straight.item("part:RV1").unwrap().bounds;
+    assert!(near((knob[0] + knob[2]) / 2.0, x - 33.0), "{knob:?}");
+    assert!(
+        near((knob[1] + knob[3]) / 2.0, -30.25 - rise + y / 2.0),
+        "{knob:?}"
+    );
+    // Turned, other sides come round, and the ones that face away are
+    // not drawn, nor what is through them.
+    assert_eq!(seen_panels(45), ["top", "front", "left"]);
+    assert_eq!(seen_panels(90), ["top", "left"]);
+    assert_eq!(seen_panels(180), ["top", "back"]);
+    assert_eq!(seen_panels(-90), ["top", "right"]);
+    assert_eq!(seen_panels(360 + 45), seen_panels(45));
+    assert_eq!(solid(-90).turn, 270);
+    assert!(
+        solid(0).item("port:in").is_none(),
+        "the jacks are on the back"
+    );
+    // From behind, the back is as its panel has it: the input where the
+    // panel's own drawing puts it, from the left.
+    let jack = boxed.items.iter().find(|item| item.what == "in").unwrap();
+    let behind = solid(180);
+    let hole = behind.item("port:in").unwrap().bounds;
+    assert!(
+        near(
+            (hole[0] + hole[2]) / 2.0,
+            f64::from(jack.at[0]) / 1000.0 - 33.0
+        ),
+        "{hole:?}"
+    );
+    // The same things in either look, where they can be seen.
+    assert!(
+        behind
+            .items
+            .iter()
+            .all(|item| flat.item(&item.key).is_some())
+    );
+    assert!(behind.solid && !flat.solid);
+
+    // A picture is those pieces with the colours written out.
+    let sheet = |seen: Seen, palette| Sheet {
+        seen,
+        palette,
+        title: None,
+    };
+    let made = picture(
+        &boxed,
+        &circuit,
+        &catalogue,
+        &sheet(Seen::default(), PAPER),
+        &[],
+    );
+    assert!(!made.svg.contains("var(--"));
+    for item in &flat.items {
+        assert!(
+            made.svg.contains(&item.svg),
+            "{} is not in the picture",
+            item.key
+        );
+    }
+    assert!(STYLE.contains(".box.heat{display:none"));
+    assert!(!made.svg.contains(".box.heat{display:inline}"));
+    kept("pictures/overdrive-125B.svg", &made.svg);
+    let chassis = Enclosure::from_json(
+        &fs::read_to_string(fixtures().join("enclosures/tube-amp-chassis.json")).unwrap(),
+    )
+    .unwrap();
+    let amplifier = circuit_named("tube-amp.json");
+    let turned = Seen {
+        solid: true,
+        turn: 30,
+    };
+    let made = picture(&chassis, &amplifier, &catalogue, &sheet(turned, DARK), &[]);
+    assert!(!made.svg.contains("var(--"));
+    kept("pictures/tube-amp-chassis-solid.svg", &made.svg);
+    // A chassis folded from a sheet has no bottom to draw.
+    let folded = drawing(&chassis, &amplifier, &catalogue, Seen::default());
+    assert!(folded.item("panel:bottom").is_none() && folded.item("panel:top").is_some());
+    assert_eq!(folded.of.get("V1a").map(String::as_str), Some("part:V1"));
+    assert_eq!(folded.of.get("V1b").map(String::as_str), Some("part:V1"));
+
+    // No box of a known size: nothing to draw.
+    let none = drawing(&Enclosure::new(), &circuit, &catalogue, Seen::default());
+    assert!(none.items.is_empty() && none.of.is_empty());
+}
+
+fn circuit_named(name: &str) -> Circuit {
+    circuit(name)
+}
+
+/// The heat of the box, laid over its drawing.
+#[test]
+fn the_heat_of_a_box_is_laid_over_its_drawing() {
+    use daudio_core::enclosure::scene::{Seen, Sheet, heat, picture};
+    use daudio_core::heat::{Heat, Kept};
+    let circuit = circuit("overdrive.json");
+    let catalogue = parts::seed();
+    let boxed = Enclosure::from_json(
+        &fs::read_to_string(fixtures().join("enclosures/overdrive-125B.json")).unwrap(),
+    )
+    .unwrap();
+    let watts = |total: f64| Heat {
+        ambient: 25.0,
+        under_signal: false,
+        total,
+        parts: Vec::new(),
+        sinks: Vec::new(),
+        assumptions: Vec::new(),
+    };
+    let warm = |total: f64| {
+        daudio_core::thermal::derive(
+            &circuit,
+            &catalogue,
+            &watts(total),
+            &Kept::default(),
+            None,
+            Some(&boxed),
+        )
+        .unwrap()
+    };
+    // 2 W in a 125B: 31 °C outside and 44 °C inside, as the heat's own
+    // test works out.
+    let found = warm(2.0);
+    let flat = heat(&boxed, &found, Seen::default());
+    let keys: Vec<&str> = flat.iter().map(|item| item.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "heat:panel:top",
+            "heat:panel:bottom",
+            "heat:panel:front",
+            "heat:panel:back",
+            "heat:panel:left",
+            "heat:panel:right",
+            "heat:air"
+        ]
+    );
+    assert!(flat[0].svg.starts_with(
+        "<g class=\"box heat fine\" data-key=\"heat:panel:top\"><title>the outside is at 31 °C, \
+         of 55 °C at most where it is touched</title>"
+    ), "{}", flat[0].svg);
+    assert!(flat[0].svg.contains(">31 °C</text>"));
+    assert!(
+        flat[6]
+            .svg
+            .contains(">the air inside is at 44 °C; 2.00 W of heat ends up in the box</text>"),
+        "{}",
+        flat[6].svg
+    );
+    // As a box, only on the panels that are seen.
+    let turned = Seen {
+        solid: true,
+        turn: 0,
+    };
+    let solid = heat(&boxed, &found, turned);
+    let keys: Vec<&str> = solid.iter().map(|item| item.key.as_str()).collect();
+    assert_eq!(keys, ["heat:panel:top", "heat:panel:front", "heat:air"]);
+    // Too hot to touch is said in its colour's class.
+    let hot = heat(&boxed, &warm(12.0), Seen::default());
+    assert!(
+        hot[0].svg.starts_with("<g class=\"box heat over\""),
+        "{}",
+        hot[0].svg
+    );
+    // A picture shows them when they are laid over it.
+    let sheet = Sheet {
+        seen: turned,
+        palette: daudio_core::scene::PAPER,
+        title: None,
+    };
+    let made = picture(&boxed, &circuit, &catalogue, &sheet, &solid);
+    assert!(made.svg.contains(".box.heat{display:inline}"));
+    assert!(made.svg.contains("data-key=\"heat:air\""));
+    assert!(!made.svg.contains("var(--"));
+    // No material, no answer, nothing to lay.
+    let bare = made_from(&circuit, &catalogue, &boxed);
+    let none = daudio_core::thermal::derive(
+        &circuit,
+        &catalogue,
+        &watts(2.0),
+        &Kept::default(),
+        None,
+        Some(&bare),
+    )
+    .unwrap();
+    assert!(heat(&bare, &none, Seen::default()).is_empty());
+}
+
+/// The same box of no material.
+fn made_from(circuit: &Circuit, catalogue: &[Part], boxed: &Enclosure) -> Enclosure {
+    made(
+        circuit,
+        None,
+        catalogue,
+        boxed,
+        json!([{ "op": "material" }]),
+    )
+}

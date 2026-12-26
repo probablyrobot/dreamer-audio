@@ -69,7 +69,7 @@ const HEAD: i32 = 42_000;
 const INK: &str = "#16181b";
 
 /// How a panel is seen, for the note over its drawing.
-fn seen(panel: &str) -> &'static str {
+pub(super) fn seen(panel: &str) -> &'static str {
     match panel {
         "top" => "the top, seen from outside, its back edge up",
         "bottom" => "the bottom, seen from outside, its back edge up",

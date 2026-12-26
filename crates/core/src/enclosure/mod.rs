@@ -18,6 +18,7 @@
 //! jacks' end its back.
 
 mod draw;
+pub mod scene;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -293,7 +294,7 @@ impl Item {
 
     /// How wide it is in the panel's plane, across and down, with what
     /// is behind the panel.
-    fn footprint(&self) -> [i32; 2] {
+    pub fn footprint(&self) -> [i32; 2] {
         if self.kind == "vent" {
             return self.size.unwrap_or([0, 0]);
         }
@@ -304,7 +305,7 @@ impl Item {
         }
     }
 
-    fn behind(&self) -> i32 {
+    pub fn behind(&self) -> i32 {
         self.behind.unwrap_or(self.of_kind().behind)
     }
 

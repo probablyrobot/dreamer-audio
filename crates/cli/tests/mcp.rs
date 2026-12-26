@@ -182,7 +182,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         assert_eq!(
             names,
             [
-                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_picture", "sim_netlist", "sim_list", "sim_run", "sim_cancel", "audio_list", "audio_add", "audio_make", "sim_generator", "measure", "measure_history", "measure_compare", "measure_targets", "measure_target_set", "measure_target_remove", "measure_check", "sounds_list", "sounds_show", "sounds_add", "sounds_fetch", "sounds_get", "sounds_make", "sounds_copy", "sounds_remove", "play_list", "play_start", "play_stop", "play_status", "sim_set", "sim_remove", "models_list", "models_show", "models_import", "models_jfet", "models_remove", "parts_search", "parts_show", "parts_add", "parts_edit", "parts_remove", "bom_show", "bom_edit", "enclosure_show", "enclosure_edit", "enclosure_export", "heat_show", "heat_edit", "ref_add", "ref_list", "ref_show", "ref_remove", "circuit_kinds",
+                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_lint", "circuit_picture", "sim_netlist", "sim_list", "sim_run", "sim_cancel", "audio_list", "audio_add", "audio_make", "sim_generator", "measure", "measure_history", "measure_compare", "measure_targets", "measure_target_set", "measure_target_remove", "measure_check", "sounds_list", "sounds_show", "sounds_add", "sounds_fetch", "sounds_get", "sounds_make", "sounds_copy", "sounds_remove", "play_list", "play_start", "play_stop", "play_status", "sim_set", "sim_remove", "models_list", "models_show", "models_import", "models_jfet", "models_remove", "parts_search", "parts_show", "parts_add", "parts_edit", "parts_remove", "bom_show", "bom_edit", "enclosure_show", "enclosure_edit", "enclosure_picture", "enclosure_export", "heat_show", "heat_edit", "ref_add", "ref_list", "ref_show", "ref_remove", "circuit_kinds",
                 "circuit_edit", "circuit_undo", "circuit_redo", "circuit_show", "board_read", "board_left", "board_new", "board_edit", "board_footprints", "board_faults", "board_strips", "board_export", "board_rules", "board_enclosures", "board_picture", "board_import"
             ]
         );
@@ -274,6 +274,24 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         assert!(mcp.call("circuit_read", json!({ "item": "R2" })).unwrap().contains("  value: 10k\n"));
         assert_eq!(mcp.call("circuit_redo", json!({})).unwrap(), "pedals/buffer: made again\nR2: value is 4.7k\nno problems\n");
         assert_eq!(mcp.call("circuit_show", json!({ "target": "Q1" })).unwrap(), "pedals/buffer: showing component Q1\n");
+        // A view is asked for, alone or with a piece in it; the command
+        // says the same.
+        assert_eq!(mcp.call("circuit_show", json!({ "view": "board" })).unwrap(), "pedals/buffer: showing the board\n");
+        assert_eq!(
+            mcp.call("circuit_show", json!({ "target": "Q1", "view": "enclosure" })).unwrap(),
+            "pedals/buffer: showing component Q1 in the enclosure\n"
+        );
+        assert_eq!(
+            mcp.call("circuit_show", json!({ "view": "3d" })).unwrap_err(),
+            "there is no view `3d`; the views are schematic, board, enclosure"
+        );
+        assert_eq!(mcp.call("circuit_show", json!({})).unwrap_err(), "say what to show: a `target`, a `view`, or both");
+        assert_eq!(home.run(&["show", "--view", "schematic"]).unwrap(), "showing the schematic");
+        assert_eq!(home.run(&["show", "Q1", "--view", "board"]).unwrap(), "showing component Q1 in the board");
+        assert_eq!(
+            home.run(&["show", "--view", "3d"]).unwrap_err(),
+            "daudio: there is no view `3d`; the views are schematic, board, enclosure"
+        );
 
         // Nothing is placed yet, and the linter says so; one operation lays
         // the circuit out, and then it reads well.
@@ -369,6 +387,46 @@ fn without_the_window_the_tools_work_on_a_named_project() {
         )
         .unwrap_err(),
         "there is no stage `tone` in `buffer`; it has no stages"
+    );
+    assert_eq!(
+        mcp.call(
+            "circuit_picture",
+            json!({ "project": "buffer", "overlays": ["currents"] })
+        )
+        .unwrap_err(),
+        "there is no overlay `currents`; the overlays are voltages, heat, classes"
+    );
+    // The enclosure's picture, once the project has a box.
+    assert_eq!(
+        mcp.call("enclosure_picture", json!({ "project": "buffer" }))
+            .unwrap_err(),
+        "`buffer` has no box of a known size yet: `daudio enclosure box 125B` gives it one"
+    );
+    mcp.call(
+        "enclosure_edit",
+        json!({ "project": "buffer", "ops": [{ "op": "box", "name": "1590B" }] }),
+    )
+    .unwrap();
+    let answer = mcp.request(
+        "tools/call",
+        json!({ "name": "enclosure_picture",
+                "arguments": { "project": "buffer", "look": "solid", "turn": 200 } }),
+    );
+    let content = &answer["result"]["content"];
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    assert_eq!(content[0]["type"], "image");
+    let said = content[1]["text"].as_str().unwrap();
+    assert!(
+        said.starts_with("buffer: the box, turned 200 degrees, "),
+        "{said}"
+    );
+    assert_eq!(
+        mcp.call(
+            "enclosure_picture",
+            json!({ "project": "buffer", "overlays": ["classes"] })
+        )
+        .unwrap_err(),
+        "the enclosure has no `classes` to lay over it: it has heat"
     );
 
     // The netlist, under its hash; or why there is none.

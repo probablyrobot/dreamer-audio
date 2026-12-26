@@ -238,7 +238,7 @@ daudio heat sink main Q28 Q29 --part HS-0.6  # devices on one heatsink
 daudio heat fix U3                           # a device on a wall of the enclosure
 daudio heat                                  # each device's watts, temperature and state;
                                              # with a board or a box, the air inside and the outside
-daudio board render --heat --png warm.png    # where the board is warm
+daudio board render --overlay heat --png warm.png  # where the board is warm
 daudio heat show --try '{"op": "ambient", "celsius": 45}'
 ```
 
@@ -333,7 +333,12 @@ daudio circuit render --pdf booster.pdf            # a sheet with a title block
 daudio circuit render --svg booster.svg --dark     # the canvas's colours
 daudio circuit render --stage gain --png gain.png  # one stage
 daudio circuit render                              # the SVG, printed
+daudio circuit render --overlay voltages --png rest.png   # with what a run at rest found
+daudio board render --overlay classes --png nets.png      # the board, its nets by class
+daudio enclosure render --solid --turn 200 --png box.png  # the box, seen from behind
 ```
+
+Each view of a project is drawn the same way (`docs/views.md`): the schematic, the board, and the enclosure as its panels or as a box. `--overlay` lays over it what the pane can: `voltages`, `heat`, `classes`; the first two run the circuit.
 
 The picture is the canvas's drawing, piece for piece, made by `daudio` itself: no window, no browser, no backend running. A file is dark on white unless `--dark` is given. Its title block has the circuit's name, the project, the commit the projects repository is at (with "changed since" if the circuit file differs from it) and the day; `--no-title` leaves it out. A PNG has 20 pixels to a grid step (`--scale`), fewer if its longest side would pass 12000.
 
@@ -341,7 +346,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `heat_show`, `heat_edit`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo`, `circuit_show`, `board_read`, `board_left`, `board_new`, `board_edit`, `board_footprints`, `board_picture` and `board_import`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `enclosure_show`, `enclosure_edit`, `enclosure_picture`, `enclosure_export`, `heat_show`, `heat_edit`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo`, `circuit_show`, `board_read`, `board_left`, `board_new`, `board_edit`, `board_footprints`, `board_picture` and `board_import`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 
@@ -359,6 +364,7 @@ The circuit pane draws the selected project's circuit and redraws when its file 
 - Point at a component to see its value, model, stage and nets; click to keep that open, `Esc` to let go. A line picked in the bill of materials pane is outlined here.
 - After `daudio sim run` of an `op` analysis, what it found lies over the drawing: point at a net for its voltage, or press **Voltages** (`V`) for all of them; a component's panel says what it carries and dissipates; a sign marks a transistor that is saturated or cut off and an op-amp output at a rail. The top line says which run it is from, and calls it stale once the circuit is no longer the one measured.
 - `daudio show Q3` brings a component into view from anywhere; a stage (`daudio show "tone stack"`), a net, a port or a probe works the same way.
+- **Schematic**, **Board** and **Enclosure** (`S`, `B`, `E`) change what the project is looked at as (`docs/views.md`); `daudio show --view board` does it from anywhere. What is picked stays picked from view to view. **Voltages**, **Heat** and **Classes** (`V`, `H`, `C`) lay what a run found, and the nets' classes, over whichever view has them. The enclosure is its panels side by side or, with **As a box** (`O`), the box itself, turned with `[` and `]`. The pane remembers how each project was last looked at.
 
 A component with no position in the file is still drawn, in a plain grid by stage, and each of its pins names its net. Wires, dots where they meet, ground and supply symbols come from the file ([docs/circuit-file.md](docs/circuit-file.md)).
 

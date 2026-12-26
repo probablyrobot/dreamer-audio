@@ -39,6 +39,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/circuit/redo", post(redo_circuit))
         .route("/api/circuit/summary", get(circuit_summary))
         .route("/api/board", get(board_view))
+        .route("/api/enclosure", get(enclosure_view))
         .route("/api/board/start", post(board_start))
         .route("/api/board/edit", post(board_edit))
         .route("/api/board/footprints", get(board_footprints))
@@ -230,8 +231,9 @@ async fn circuit(
             "lint": daudio_core::layout::lint(&circuit),
             "scene": Scene::of(&circuit),
             "style": scene::STYLE,
-            "results": results(&shared, &project, &circuit),
+            "results": results(&shared, &project, &circuit, &Over::Schematic),
             "results_style": scene::OVERLAY_STYLE,
+            "classes_style": scene::CLASSES_STYLE,
         }),
         Err(error) => json!({ "project": project, "error": error }),
     }))
@@ -253,10 +255,23 @@ fn sheet(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
     })
 }
 
-/// What the last run at rest found of a project's circuit, laid over the
-/// circuit as it is now, or null when none has run. `stale` when the
-/// circuit is no longer the one that was measured.
-fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
+/// The view the results are laid over: each has pieces of its own.
+enum Over<'a> {
+    Schematic,
+    Board(
+        &'a daudio_core::board::Board,
+        daudio_core::board::scene::Seen<'a>,
+    ),
+    Enclosure(
+        &'a daudio_core::enclosure::Enclosure,
+        daudio_core::enclosure::scene::Seen,
+    ),
+}
+
+/// What the last run at rest found of a project's circuit, laid over a
+/// view of the circuit as it is now, or null when none has run. `stale`
+/// when the circuit is no longer the one that was measured.
+fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Over<'_>) -> Value {
     let Some(found) = shared
         .at_rest
         .lock()
@@ -266,37 +281,58 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
     else {
         return Value::Null;
     };
-    let mut items = scene::overlay(circuit, &found.point, &found.warnings);
     // The heat of its parts, from the same run, where the catalogue and
-    // what the project keeps about heat can be read.
+    // what the project keeps about heat can be read; and on its board
+    // and in its box, where it has either.
+    let directory = shared.store.directory(project);
     let catalogue = {
         let database = shared.database.lock().expect("database lock");
         crate::parts::all(&database).ok()
     };
-    let heat = catalogue.and_then(|catalogue| {
-        let kept = crate::heat::kept(&shared.store.directory(project)).ok()?;
-        Some(daudio_core::heat::derive(
-            circuit,
-            &catalogue,
-            &kept,
-            &found.point,
-            found.under.as_ref(),
-        ))
-    });
-    if let Some(heat) = &heat {
-        items.extend(scene::heat(circuit, heat));
-    }
-    // And on its board and in its box, where it has either.
-    let thermal = heat.as_ref().and_then(|heat| {
-        let directory = shared.store.directory(project);
-        let kept = crate::heat::kept(&directory).ok()?;
-        let catalogue = {
-            let database = shared.database.lock().expect("database lock");
-            crate::parts::all(&database).ok()?
-        };
-        crate::heat::thermal(&directory, circuit, &catalogue, &kept, heat)
-    });
+    let kept = crate::heat::kept(&directory).ok();
+    let heat = catalogue
+        .as_ref()
+        .zip(kept.as_ref())
+        .map(|(catalogue, kept)| {
+            daudio_core::heat::derive(circuit, catalogue, kept, &found.point, found.under.as_ref())
+        });
+    let thermal = match (&catalogue, &kept, &heat) {
+        (Some(catalogue), Some(kept), Some(heat)) => {
+            crate::heat::thermal(&directory, circuit, catalogue, kept, heat)
+        }
+        _ => None,
+    };
     let thermal_said = thermal.as_ref().map(daudio_core::thermal::Thermal::text);
+    let mut items = Vec::new();
+    match over {
+        Over::Schematic => {
+            items = scene::overlay(circuit, &found.point, &found.warnings);
+            if let Some(heat) = &heat {
+                items.extend(scene::heat(circuit, heat));
+            }
+        }
+        Over::Board(board, seen) => {
+            if let Some(catalogue) = &catalogue {
+                items = daudio_core::board::scene::readings(
+                    board,
+                    circuit,
+                    catalogue,
+                    &found.point,
+                    *seen,
+                );
+                if let Some(thermal) = &thermal {
+                    items.extend(daudio_core::board::scene::heat(
+                        board, circuit, catalogue, thermal, *seen,
+                    ));
+                }
+            }
+        }
+        Over::Enclosure(enclosure, seen) => {
+            if let Some(thermal) = &thermal {
+                items = daudio_core::enclosure::scene::heat(enclosure, thermal, *seen);
+            }
+        }
+    }
     json!({
         "name": found.name,
         "with": found.with,
@@ -324,40 +360,76 @@ fn stamp(shared: &Shared, circuit: &Circuit) -> Option<String> {
 struct Show {
     /// A component's reference, a stage's id or name, a net's, a port's or
     /// a probe's name.
-    target: String,
+    #[serde(default)]
+    target: Option<String>,
+    /// The view to change to: one of `daudio_core::view::VIEWS`.
+    #[serde(default)]
+    view: Option<String>,
 }
 
-/// Points every canvas at a piece of the selected project's circuit.
+/// Points every canvas at a piece of the selected project's circuit, or
+/// changes the view it is looked at as, or both.
 async fn show(
     State(shared): State<Arc<Shared>>,
     Json(body): Json<Show>,
 ) -> Result<Json<Value>, Response> {
     let (project, circuit) = read_circuit(&shared, None)?;
     let circuit = circuit.map_err(|error| refuse(StatusCode::CONFLICT, "unreadable", &error))?;
-    let target = body.target.trim();
-    let stage = circuit
-        .stages
-        .iter()
-        .find(|stage| stage.id == target || stage.name.eq_ignore_ascii_case(target));
-    let candidates = [
-        format!("component:{target}"),
-        stage
-            .map(|stage| format!("stage:{}", stage.id))
-            .unwrap_or_default(),
-        format!("net:{target}"),
-        format!("port:{target}"),
-        format!("probe:{target}"),
-    ];
-    let scene = Scene::of(&circuit);
-    let Some(key) = candidates.iter().find(|key| scene.item(key).is_some()) else {
+    if let Some(problem) = body
+        .view
+        .as_deref()
+        .and_then(daudio_core::view::view_problem)
+    {
         return Err(refuse(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            &format!("there is no component, stage, net, port or probe `{target}` in `{project}`"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            &problem,
         ));
+    }
+    let key = match body.target.as_deref().map(str::trim) {
+        None => None,
+        Some(target) => {
+            let stage = circuit
+                .stages
+                .iter()
+                .find(|stage| stage.id == target || stage.name.eq_ignore_ascii_case(target));
+            let candidates = [
+                format!("component:{target}"),
+                stage
+                    .map(|stage| format!("stage:{}", stage.id))
+                    .unwrap_or_default(),
+                format!("net:{target}"),
+                format!("port:{target}"),
+                format!("probe:{target}"),
+            ];
+            let scene = Scene::of(&circuit);
+            let Some(key) = candidates.iter().find(|key| scene.item(key).is_some()) else {
+                return Err(refuse(
+                    StatusCode::NOT_FOUND,
+                    "not_found",
+                    &format!(
+                        "there is no component, stage, net, port or probe `{}` in `{project}`",
+                        target.replace(|c: char| c.is_control(), " ")
+                    ),
+                ));
+            };
+            Some(key.clone())
+        }
     };
-    shared.emit(Event::Show { key: key.clone() });
-    Ok(Json(json!({ "project": project, "key": key })))
+    if key.is_none() && body.view.is_none() {
+        return Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            "say what to show: a `target`, a `view`, or both",
+        ));
+    }
+    shared.emit(Event::Show {
+        key: key.clone(),
+        view: body.view.clone(),
+    });
+    Ok(Json(
+        json!({ "project": project, "key": key, "view": body.view }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1675,6 +1747,9 @@ async fn board_view(
             answer["exists"] = json!(true);
             answer["scene"] = json!(drawing(&view.board, &circuit, &catalogue, seen));
             answer["style"] = json!(STYLE);
+            answer["classes_style"] = json!(daudio_core::board::scene::classes_style(&circuit));
+            answer["results"] =
+                results(&shared, &project, &circuit, &Over::Board(&view.board, seen));
             Ok(Json(answer))
         }
         Err(crate::boards::BoardError::Missing) => {
@@ -1682,6 +1757,70 @@ async fn board_view(
         }
         Err(error) => Err(board_error(&error)),
     }
+}
+
+#[derive(Deserialize)]
+struct OfEnclosure {
+    project: Option<ProjectPath>,
+    /// `flat` unless `solid`: the box, and not its panels side by side.
+    look: Option<String>,
+    /// How far the box is turned, in degrees.
+    turn: Option<i32>,
+}
+
+/// A project's enclosure as the pane draws it, with what is left to do
+/// and wrong with it. `exists` is false, and nothing else is there, for
+/// a project that has no box of a known size yet.
+async fn enclosure_view(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfEnclosure>,
+) -> Result<Json<Value>, Response> {
+    use daudio_core::enclosure::scene::{STYLE, Seen, drawing};
+    let solid = match of.look.as_deref() {
+        None | Some("flat") => false,
+        Some("solid") => true,
+        Some(_) => {
+            return Err(refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "refused",
+                "`look` is flat or solid",
+            ));
+        }
+    };
+    let turn = of.turn.unwrap_or(0);
+    if !(-3600..=3600).contains(&turn) {
+        return Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            "`turn` is degrees, a whole number",
+        ));
+    }
+    let (project, directory, catalogue) = board_of(&shared, of.project)?;
+    let unreadable = |error: &dyn std::fmt::Display| {
+        refuse(StatusCode::CONFLICT, "unreadable", &error.to_string())
+    };
+    let enclosure = crate::enclosure::kept(&directory).map_err(|error| unreadable(&error))?;
+    if enclosure
+        .shape
+        .as_ref()
+        .and_then(daudio_core::enclosure::Shape::size)
+        .is_none()
+    {
+        return Ok(Json(json!({ "project": project, "exists": false })));
+    }
+    let circuit = crate::boards::circuit(&directory).map_err(|error| board_error(&error))?;
+    let seen = Seen { solid, turn };
+    let check = crate::enclosure::check(&directory, &enclosure, &circuit, &catalogue);
+    Ok(Json(json!({
+        "project": project,
+        "exists": true,
+        "enclosure": enclosure,
+        "check": check,
+        "said": enclosure.text(&check),
+        "scene": drawing(&enclosure, &circuit, &catalogue, seen),
+        "style": STYLE,
+        "results": results(&shared, &project, &circuit, &Over::Enclosure(&enclosure, seen)),
+    })))
 }
 
 #[derive(Deserialize)]

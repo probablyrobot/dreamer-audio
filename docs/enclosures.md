@@ -116,6 +116,10 @@ A folded tray's blank is its top with a flange on each edge and the corners cut 
 
 There is no 3D model yet.
 
+## How it is looked at
+
+`daudio enclosure render` draws the box as the circuit pane shows it ([views](views.md)): its panels side by side, each seen from outside, or with `--solid` the box itself from in front and above, turned by `--turn` degrees. These are pictures to look at, with no ruler on them: what a drill follows is the template above.
+
 ## In the bill
 
 While there is a box, the bill of materials ([bom](bom.md)) has a line for it and for what is on its panels: `enclosure`, `knob`, `jack-socket`, `supply-socket`, `footswitch`, `lamp-bezel`, `tube-socket-noval`, `tube-socket-octal`, `mains-inlet`, `fuse-holder`, `earth-stud`. They are derived each time and not kept. To price one, keep a line of the same name (`daudio bom extra enclosure --description ... --price ...`): it goes before the derived one.

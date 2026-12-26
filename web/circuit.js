@@ -3,11 +3,14 @@
 // pieces that differ. What the last run at rest found lies over it, in
 // pieces the backend makes too.
 //
-// The pane shows one view of the project at a time: its schematic or its
-// board. A view is an entry of `VIEWS`: how it is asked for and what is
-// said of a piece. What is picked is kept as what it is (a component, a
-// net, a port) and not as a piece, so that it stays picked from one view
-// to the next.
+// The pane shows one view of the project at a time: its schematic, its
+// board or its enclosure. A view is an entry of `VIEWS`: how it is asked
+// for and what can be laid over it. What is picked is kept as what it is
+// (a component, a net, a port) and not as a piece, so that it stays
+// picked from one view to the next, through a view that has no piece of
+// it too. An overlay is an entry of `OVERLAYS`: the backend makes its
+// pieces and its style for the view that asks, and the pane only says
+// whether it is shown.
 import { events, hasToken, request } from "./lib/bench.js";
 import { fit, pan, pointAt, zoom } from "./lib/view.js";
 
@@ -18,6 +21,11 @@ const overlayGroup = root.querySelector("[data-overlay]");
 const resultsLine = root.querySelector("[data-results]");
 const voltages = root.querySelector("[data-voltages]");
 const heatButton = root.querySelector("[data-heat]");
+const classesButton = root.querySelector("[data-classes]");
+const classesStyle = document.querySelector("[data-classes-style]");
+const boxStyle = document.querySelector("[data-box-style]");
+const boxTools = root.querySelector("[data-box-tools]");
+const solidButton = root.querySelector("[data-solid]");
 const resultsStyle = document.querySelector("[data-results-style]");
 const projectName = root.querySelector("[data-project]");
 const problems = root.querySelector("[data-problems]");
@@ -46,9 +54,16 @@ let board = null;
 // layers by name, `silk`, `air`.
 let flipped = false;
 const hidden = new Set();
+// The enclosure as a box and not as its panels, and how far it is
+// turned, in degrees.
+let solid = false;
+let turn = 30;
+// The overlays that are on, by name, whichever view is shown.
+const overlays = new Set();
 // What was pinned in the view that was left, to pin in the one that is
-// coming.
+// coming; and what is pinned still, though this view has no piece of it.
 let carried = null;
+let unseen = null;
 // What each project was last looked at as, kept between runs.
 const REMEMBERED = "/api/ui/circuit-pane";
 let remembered = {};
@@ -95,7 +110,7 @@ function sayPointer(at) {
   saying = true;
   requestAnimationFrame(() => {
     saying = false;
-    const unit = viewName === "board" ? " mm" : "";
+    const unit = viewName === "schematic" ? "" : " mm";
     // The board's own X, whichever side it is seen from.
     const x = pointer && viewName === "board" && flipped ? -pointer.x : pointer?.x;
     pointerAt.textContent = pointer ? `x ${x.toFixed(1)}  y ${pointer.y.toFixed(1)}${unit}` : "";
@@ -163,7 +178,7 @@ function rule() {
   // A dot is in the middle of its tile: put a tile's middle on a step.
   sheetArea.style.backgroundPosition = `${-view.x * pixels - pitch / 2}px ${-view.y * pixels - pitch / 2}px`;
   canvas.classList.toggle("far", pixels < 4);
-  const unit = viewName === "board" ? "mm" : "step";
+  const unit = viewName === "schematic" ? "step" : "mm";
   const said = Number.isFinite(pixels) ? `${pixels.toFixed(1)} px/${unit}` : "";
   if (zoomLevel.textContent !== said) zoomLevel.textContent = said;
   zoomLevel.dataset.grid = String(every);
@@ -238,12 +253,19 @@ async function measure(frames = 180) {
   };
 }
 // For looking in from outside: a test, or the console.
-window.daudioCanvas = { measure, view: () => viewName };
+window.daudioCanvas = {
+  measure,
+  view: () => viewName,
+  overlays: () => [...overlays].sort(),
+  // What is pinned, as the thing it is: `{ ref: "RV1" }`.
+  pinned: () => subjectOf(pinned) ?? unseen,
+  look: () => ({ solid, turn }),
+};
 
 function limits() {
   const [left, top, right, bottom] = scene?.bounds ?? [0, 0, 100, 100];
   return {
-    min: viewName === "board" ? 4 : 8,
+    min: viewName === "schematic" ? 8 : 4,
     max: 4 * Math.max(right - left, bottom - top, 20),
   };
 }
@@ -312,11 +334,10 @@ function lay(found) {
   results = found ?? null;
   draw(results?.items ?? [], false, overlayGroup, laid);
   overlayGroup.classList.toggle("stale", results?.stale === true);
-  voltages.hidden = results === null;
+  showOverlays();
   // The heat of the parts comes with the run; the button says how many
   // are too hot, in words the backend's states are.
   const warm = results?.heat?.parts ?? [];
-  heatButton.hidden = warm.length === 0;
   const over = warm.filter((part) => part.state === "over").length;
   heatButton.textContent = over === 0 ? "Heat" : `Heat · ${over} over`;
   heatButton.title = [
@@ -380,6 +401,7 @@ function clear(message) {
   wipe();
   circuit = null;
   pinned = null;
+  unseen = null;
   picked = [];
   pickedAs = { devices: [], keys: [], net: null };
   describe(null);
@@ -393,7 +415,7 @@ function clear(message) {
 // reference, a net or a port by its name.
 function subjectOf(key) {
   if (!key) return null;
-  if (viewName === "board") {
+  if (viewName !== "schematic") {
     if (key.startsWith("part:")) {
       const reference = Object.keys(scene?.of ?? {}).find((one) => scene.of[one] === key);
       return reference ? { ref: reference } : null;
@@ -412,7 +434,7 @@ function subjectOf(key) {
 
 // The pieces of the view that is shown which a net is in.
 function keysOfNet(net) {
-  if (viewName !== "board") return drawn.has(`net:${net}`) ? [`net:${net}`] : [];
+  if (viewName === "schematic") return drawn.has(`net:${net}`) ? [`net:${net}`] : [];
   const keys = new Set();
   for (const node of sceneGroup.querySelectorAll("[data-net]")) {
     if (node.dataset.net === net) keys.add(node.closest("[data-key]").dataset.key);
@@ -425,10 +447,10 @@ function keyFor(subject) {
   if (!subject) return null;
   let key = null;
   if (subject.ref !== undefined) {
-    key = viewName === "board" ? scene?.of?.[subject.ref] : `component:${subject.ref}`;
+    key = viewName === "schematic" ? `component:${subject.ref}` : scene?.of?.[subject.ref];
   } else if (subject.port !== undefined) {
     key = `port:${subject.port}`;
-  } else if (viewName === "board") {
+  } else if (viewName !== "schematic") {
     // A net is many pieces of a board: what is still to connect of it,
     // or its copper, or the first thing it has a pad on.
     const keys = keysOfNet(subject.net);
@@ -440,9 +462,65 @@ function keyFor(subject) {
 }
 
 const VIEWS = {
-  schematic: { name: "Schematic", letter: "s", title: "The schematic (S)", load: loadSchematic },
-  board: { name: "Board", letter: "b", title: "The board (B)", load: loadBoard },
+  schematic: {
+    name: "Schematic",
+    letter: "s",
+    title: "The schematic (S)",
+    load: loadSchematic,
+    overlays: ["voltages", "heat", "classes"],
+  },
+  board: {
+    name: "Board",
+    letter: "b",
+    title: "The board (B)",
+    load: loadBoard,
+    overlays: ["voltages", "heat", "classes"],
+  },
+  // A box has no nets: only its heat is laid over it.
+  enclosure: {
+    name: "Enclosure",
+    letter: "e",
+    title: "The enclosure (E)",
+    load: loadEnclosure,
+    overlays: ["heat"],
+  },
 };
+
+// What can be laid over a view: its button, its key, and whether there
+// is anything of it to show now. The pieces and the styles are the
+// backend's; here it is only shown or not.
+const OVERLAYS = {
+  voltages: { button: voltages, letter: "v", has: () => results !== null },
+  heat: {
+    button: heatButton,
+    letter: "h",
+    has: () => (results?.heat?.parts ?? []).length > 0 || Boolean(results?.thermal),
+  },
+  classes: { button: classesButton, letter: "c", has: () => scene !== null },
+};
+
+// Shows the overlays that are on and that this view has, and the
+// buttons of the ones it could show.
+function showOverlays() {
+  const offered = VIEWS[viewName].overlays;
+  for (const [name, overlay] of Object.entries(OVERLAYS)) {
+    const here = offered.includes(name) && overlay.has();
+    overlay.button.hidden = !here;
+    overlay.button.setAttribute("aria-pressed", String(overlays.has(name)));
+  }
+  const on = (name) => overlays.has(name) && offered.includes(name);
+  overlayGroup.classList.toggle("all", on("voltages"));
+  overlayGroup.classList.toggle("heat", on("heat"));
+  sceneGroup.classList.toggle("classes", on("classes"));
+}
+
+function setOverlay(name, now) {
+  if (!OVERLAYS[name] || overlays.has(name) === now) return;
+  if (now) overlays.add(name);
+  else overlays.delete(name);
+  showOverlays();
+  remember();
+}
 
 for (const [name, view] of Object.entries(VIEWS)) {
   const button = document.createElement("button");
@@ -463,6 +541,9 @@ function showControls() {
   canvas.setAttribute("aria-label", VIEWS[viewName].name);
   canvas.dataset.view = viewName;
   boardTools.hidden = viewName !== "board";
+  boxTools.hidden = viewName !== "enclosure";
+  solidButton.setAttribute("aria-pressed", String(solid));
+  for (const button of boxTools.querySelectorAll("[data-turn]")) button.disabled = !solid;
   flip.setAttribute("aria-pressed", String(flipped));
   for (const button of layerButtons.children) {
     button.setAttribute("aria-pressed", String(!hidden.has(button.dataset.layer)));
@@ -471,6 +552,7 @@ function showControls() {
     sceneGroup.classList.remove(name);
   }
   if (viewName === "board") for (const name of hidden) sceneGroup.classList.add(`hide-${name}`);
+  showOverlays();
 }
 
 // What the board has that can be shown or not: its copper layers, what
@@ -504,7 +586,14 @@ function layerControls(layers) {
 // Keeps how this project is looked at, for the next time.
 function remember() {
   if (project === null) return;
-  remembered[project] = { view: viewName, flipped, hidden: [...hidden] };
+  remembered[project] = {
+    view: viewName,
+    flipped,
+    hidden: [...hidden],
+    overlays: [...overlays].sort(),
+    solid,
+    turn,
+  };
   const names = Object.keys(remembered);
   // The oldest go first: an object keeps the order things were put in.
   for (const name of names.slice(0, Math.max(0, names.length - 200))) delete remembered[name];
@@ -520,14 +609,20 @@ function recall() {
   for (const name of Array.isArray(kept?.hidden) ? kept.hidden : []) {
     if (typeof name === "string" && /^[a-z0-9]+$/.test(name)) hidden.add(name);
   }
+  overlays.clear();
+  for (const name of Array.isArray(kept?.overlays) ? kept.overlays : []) {
+    if (Object.hasOwn(OVERLAYS, name)) overlays.add(name);
+  }
+  solid = kept?.solid === true;
+  turn = Number.isInteger(kept?.turn) ? ((kept.turn % 360) + 360) % 360 : 30;
   showControls();
 }
 
 // Changes the view, with what is pinned still pinned where the new view
 // has it.
 function setView(name) {
-  if (!VIEWS[name] || name === viewName) return;
-  carried = subjectOf(pinned);
+  if (!VIEWS[name] || name === viewName) return undefined;
+  carried = subjectOf(pinned) ?? unseen;
   wipe();
   pinned = null;
   describe(null);
@@ -535,14 +630,30 @@ function setView(name) {
   moved = false;
   showControls();
   remember();
-  load(false);
+  return load(false);
 }
 
 function setFlipped(now) {
   if (viewName !== "board" || now === flipped) return;
-  carried = subjectOf(pinned);
+  carried = subjectOf(pinned) ?? unseen;
   flipped = now;
   moved = false;
+  showControls();
+  remember();
+  load(false);
+}
+
+// The enclosure as a box or as its panels, and the box turned: another
+// drawing of the same things, asked of the backend.
+function setLook(nowSolid, nowTurn) {
+  if (viewName !== "enclosure") return;
+  nowTurn = ((nowTurn % 360) + 360) % 360;
+  if (nowSolid === solid && nowTurn === turn) return;
+  carried = subjectOf(pinned) ?? unseen;
+  // A box turned stays where it is looked at; another look is fitted.
+  if (nowSolid !== solid) moved = false;
+  solid = nowSolid;
+  turn = nowTurn;
   showControls();
   remember();
   load(false);
@@ -553,6 +664,9 @@ function setFlipped(now) {
 function settle() {
   if (carried) {
     pinned = keyFor(carried);
+    // This view may have no piece of it: it is pinned all the same, and
+    // shows again in the next view that has.
+    unseen = pinned ? null : carried;
     carried = null;
   }
   if (pinned && !drawn.has(pinned) && !laid.has(pinned)) pinned = null;
@@ -594,9 +708,11 @@ async function loadBoard(announce) {
   board = answer;
   scene = answer.scene;
   if (boardStyle.textContent !== answer.style) boardStyle.textContent = answer.style;
+  if (classesStyle.textContent !== answer.classes_style) classesStyle.textContent = answer.classes_style;
   layerControls(scene.layers);
-  showControls();
   draw(scene.items, announce && !first);
+  lay(answer.results);
+  showControls();
   state.textContent = answer.board.parts.length === 0 ? "Nothing on this board yet." : "";
   // What is wrong with the file comes first; otherwise what is left.
   const wrong = answer.problems.length;
@@ -618,6 +734,64 @@ async function loadBoard(announce) {
   counts.textContent =
     `${things} thing${things === 1 ? "" : "s"}, ${wires} connection${wires === 1 ? "" : "s"} to make` +
     (flipped ? ", from the back" : "");
+  if (first || !moved) fitAll();
+  settle();
+}
+
+async function loadEnclosure(announce) {
+  const mine = ++asked;
+  if (project === null) {
+    projectName.textContent = "";
+    clear("No project selected.");
+    return;
+  }
+  let answer;
+  try {
+    const look = solid ? `&look=solid&turn=${turn}` : "";
+    answer = await request(`/api/enclosure?project=${encodeURIComponent(project)}${look}`);
+  } catch (error) {
+    if (mine === asked) clear(error.message);
+    return;
+  }
+  if (mine !== asked || viewName !== "enclosure") return;
+  projectName.textContent = project;
+  titleBlock(null);
+  if (!answer.exists) {
+    wipe();
+    describe((pinned = null));
+    counts.textContent = "";
+    problems.textContent = "";
+    state.textContent =
+      "This project has no enclosure yet. `daudio enclosure box 125B` gives it a box.";
+    return;
+  }
+  const first = scene === null;
+  scene = answer.scene;
+  if (boxStyle.textContent !== answer.style) boxStyle.textContent = answer.style;
+  classesStyle.textContent = "";
+  draw(scene.items, announce && !first);
+  lay(answer.results);
+  showControls();
+  state.textContent = "";
+  // What cannot stay as it is comes first; otherwise what is left.
+  const wrong = answer.check.faults.length;
+  const left = answer.check.left.length;
+  if (wrong > 0) {
+    problems.textContent = `${wrong} fault${wrong === 1 ? "" : "s"}`;
+    problems.dataset.lamp = "bad";
+    problems.title = answer.check.faults.join("\n");
+  } else if (left > 0) {
+    problems.textContent = `${left} left to do`;
+    problems.dataset.lamp = "warn";
+    problems.title = answer.check.left.join("\n");
+  } else {
+    problems.textContent = "";
+    problems.title = "";
+  }
+  const through = answer.enclosure.items?.length ?? 0;
+  counts.textContent =
+    `${through} thing${through === 1 ? "" : "s"} through its panels` +
+    (solid ? `, turned ${turn}°` : "");
   if (first || !moved) fitAll();
   settle();
 }
@@ -646,6 +820,7 @@ async function loadSchematic(announce) {
   circuit = answer.circuit;
   scene = answer.scene;
   if (sceneStyle.textContent !== answer.style) sceneStyle.textContent = answer.style;
+  if (classesStyle.textContent !== answer.classes_style) classesStyle.textContent = answer.classes_style;
   draw(scene.items, announce && !first);
   if (resultsStyle.textContent !== answer.results_style) {
     resultsStyle.textContent = answer.results_style;
@@ -762,7 +937,7 @@ function describe(key) {
   shown = key ?? null;
   for (const node of sceneGroup.querySelectorAll(".selected")) node.classList.remove("selected");
   for (const node of sceneGroup.querySelectorAll(".on-net")) node.classList.remove("on-net");
-  if (viewName === "board") {
+  if (viewName !== "schematic") {
     // What the backend says of the piece, lengths and all.
     const said = key ? scene?.about?.[key] : null;
     if (!said) {
@@ -832,14 +1007,14 @@ function pickOut(keys, bring) {
   picked = keys;
   for (const node of sceneGroup.querySelectorAll(".picked")) node.classList.remove("picked");
   // Of a net on a board, its pads and copper rather than whole parts.
-  if (viewName === "board" && pickedAs.net !== null) {
+  if (viewName !== "schematic" && pickedAs.net !== null) {
     for (const node of sceneGroup.querySelectorAll("[data-net]")) {
       if (node.dataset.net === pickedAs.net) node.classList.add("picked");
     }
   }
   const boxes = [];
   for (const key of picked) {
-    if (!(viewName === "board" && pickedAs.net !== null)) drawn.get(key)?.node.classList.add("picked");
+    if (!(viewName !== "schematic" && pickedAs.net !== null)) drawn.get(key)?.node.classList.add("picked");
     const item = scene?.items.find((candidate) => candidate.key === key);
     if (item) boxes.push(item.bounds);
   }
@@ -864,9 +1039,9 @@ function showPicked(bring) {
   const keys =
     pickedAs.net !== null
       ? keysOfNet(pickedAs.net)
-      : viewName === "board"
-        ? pickedAs.devices.map((device) => `part:${device}`)
-        : pickedAs.keys;
+      : viewName === "schematic"
+        ? pickedAs.keys
+        : pickedAs.devices.map((device) => `part:${device}`);
   pickOut(keys.filter((key) => drawn.has(key)), bring);
 }
 
@@ -886,21 +1061,11 @@ function tellPinned() {
   }).catch(() => {});
 }
 
-function showVoltages(all) {
-  overlayGroup.classList.toggle("all", all);
-  voltages.setAttribute("aria-pressed", String(all));
-}
-
-function showHeat(shown) {
-  overlayGroup.classList.toggle("heat", shown);
-  heatButton.setAttribute("aria-pressed", String(shown));
-}
-
 // Brings one piece into view and marks it for a moment. It is named as
 // the schematic names it; on the board it is the piece that is the same
 // thing.
 function pointAtPiece(key) {
-  if (viewName === "board") {
+  if (viewName !== "schematic") {
     const subject = key.startsWith("component:")
       ? { ref: key.slice("component:".length) }
       : key.startsWith("net:")
@@ -909,7 +1074,15 @@ function pointAtPiece(key) {
           ? { port: key.slice(5) }
           : null;
     key = keyFor(subject);
-    if (!key) return;
+    if (!key) {
+      // This view has no piece of it: it is pinned all the same, and
+      // shows in the next view that has.
+      if (subject?.ref !== undefined) {
+        unseen = subject;
+        describe((pinned = null));
+      }
+      return;
+    }
   }
   const item = scene?.items.find((candidate) => candidate.key === key);
   if (!item) return;
@@ -922,6 +1095,7 @@ function pointAtPiece(key) {
   if (piece) flash(piece.node);
   if (key.startsWith("component:") || key.startsWith("part:")) {
     pinned = key;
+    unseen = null;
     describe(key);
   }
 }
@@ -932,7 +1106,7 @@ function keyOf(target) {
 
 // What the panel can say something of.
 function described(key) {
-  if (viewName === "board") return key && scene?.about?.[key] ? key : null;
+  if (viewName !== "schematic") return key && scene?.about?.[key] ? key : null;
   return key && /^(component|warning|reading|net):/.test(key) ? key : null;
 }
 
@@ -969,6 +1143,7 @@ canvas.addEventListener("pointerup", (event) => {
     const key = described(drag.key);
     const before = pinned;
     pinned = key?.startsWith("warning:") ? `component:${key.slice("warning:".length)}` : key;
+    unseen = null;
     describe(pinned);
     if (pinned !== before) tellPinned();
   }
@@ -1005,13 +1180,18 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "f" || event.key === "0") fitAll();
   else if (event.key === "+" || event.key === "=") show(zoom(view, 1.25, centre, limits()));
   else if (event.key === "-") show(zoom(view, 0.8, centre, limits()));
-  else if (event.key === "v" && results) showVoltages(!overlayGroup.classList.contains("all"));
-  else if (event.key === "h" && !heatButton.hidden) showHeat(!overlayGroup.classList.contains("heat"));
-  else if (Object.values(VIEWS).some((view) => view.letter === event.key)) {
+  else if (Object.values(OVERLAYS).some((overlay) => overlay.letter === event.key)) {
+    const name = Object.keys(OVERLAYS).find((one) => OVERLAYS[one].letter === event.key);
+    if (!OVERLAYS[name].button.hidden) setOverlay(name, !overlays.has(name));
+  } else if (Object.values(VIEWS).some((view) => view.letter === event.key)) {
     setView(Object.keys(VIEWS).find((name) => VIEWS[name].letter === event.key));
   } else if (event.key === "x" && viewName === "board") setFlipped(!flipped);
-  else if (event.key === "Escape") {
-    const had = pinned !== null || picked.length > 0;
+  else if (event.key === "o" && viewName === "enclosure") setLook(!solid, turn);
+  else if ((event.key === "[" || event.key === "]") && viewName === "enclosure" && solid) {
+    setLook(solid, turn + (event.key === "[" ? -30 : 30));
+  } else if (event.key === "Escape") {
+    const had = pinned !== null || picked.length > 0 || unseen !== null;
+    unseen = null;
     describe((pinned = null));
     if (had) tellPinned();
   }
@@ -1023,10 +1203,13 @@ document.addEventListener("keydown", (event) => {
 
 fitButton.addEventListener("click", fitAll);
 flip.addEventListener("click", () => setFlipped(!flipped));
-voltages.addEventListener("click", () =>
-  showVoltages(!overlayGroup.classList.contains("all")),
-);
-heatButton.addEventListener("click", () => showHeat(!overlayGroup.classList.contains("heat")));
+for (const [name, overlay] of Object.entries(OVERLAYS)) {
+  overlay.button.addEventListener("click", () => setOverlay(name, !overlays.has(name)));
+}
+solidButton.addEventListener("click", () => setLook(!solid, turn));
+for (const button of boxTools.querySelectorAll("[data-turn]")) {
+  button.addEventListener("click", () => setLook(solid, turn + Number(button.dataset.turn)));
+}
 new ResizeObserver(() => {
   box = null;
   if (!scene) return;
@@ -1084,6 +1267,7 @@ function handle(event) {
     event.data.from !== "circuit"
   ) {
     // The other pane's pick takes the place of what was pinned here.
+    unseen = null;
     describe((pinned = null));
     pickedAs = {
       devices: event.data.devices ?? [],
@@ -1092,6 +1276,10 @@ function handle(event) {
     };
     showPicked(true);
   } else if (event.type === "circuit.show") {
-    pointAtPiece(event.data.key);
+    // To the view that is asked for, then to the piece in it.
+    const { key, view } = event.data;
+    Promise.resolve(view ? setView(view) : undefined).then(() => {
+      if (key) pointAtPiece(key);
+    });
   }
 }

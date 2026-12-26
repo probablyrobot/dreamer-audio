@@ -9,6 +9,8 @@
     <style data-scene-style></style>
     <style data-results-style></style>
     <style data-board-style></style>
+    <style data-box-style></style>
+    <style data-classes-style></style>
   </head>
   <body class="pane">
     <main id="page" class="canvas-pane">
@@ -35,11 +37,27 @@
         >
           Heat
         </button>
+        <button
+          type="button"
+          data-classes
+          aria-pressed="false"
+          title="Colour the nets by their class: supplies and the ground stand out (C)"
+          hidden
+        >
+          Classes
+        </button>
         <span class="board-tools" data-board-tools role="group" aria-label="What of the board is shown" hidden>
           <button type="button" data-flip aria-pressed="false" title="See the board from the back (X)">
             From the back
           </button>
           <span data-layers></span>
+        </span>
+        <span class="board-tools" data-box-tools role="group" aria-label="How the enclosure is shown" hidden>
+          <button type="button" data-solid aria-pressed="false" title="See the box itself, and not its panels side by side (O)">
+            As a box
+          </button>
+          <button type="button" data-turn="-30" title="Turn the box to the left ([)">Turn left</button>
+          <button type="button" data-turn="30" title="Turn the box to the right (])">Turn right</button>
         </span>
         <button type="button" data-fit title="Fit everything in the pane (F)">Fit</button>
       </div>
@@ -53,8 +71,8 @@
         <dl class="sheet" data-sheet hidden></dl>
       </div>
       <p class="status" data-status>
-        <span data-at title="Where the pointer is: grid steps on the schematic, millimetres on the board"></span>
-        <span data-zoom title="How many pixels a grid step, or a millimetre of the board, is"></span>
+        <span data-at title="Where the pointer is: grid steps on the schematic, millimetres on the board and the enclosure"></span>
+        <span data-zoom title="How many pixels a grid step, or a millimetre of the board or the enclosure, is"></span>
         <span data-measure></span>
         <span data-count></span>
       </p>

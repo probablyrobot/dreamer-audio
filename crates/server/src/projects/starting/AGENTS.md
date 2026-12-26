@@ -21,7 +21,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | read a circuit, or one part or net of it | `circuit_read` | `daudio circuit read [ITEM]` |
 | see what is wrong with it | `circuit_check` | `daudio circuit check` |
 | see what makes the drawing hard to read | `circuit_lint` | `daudio circuit lint` |
-| look at the drawing, whole or one stage | `circuit_picture` | `daudio circuit render --png FILE [--stage NAME]` |
+| look at the drawing, whole or one stage, with a run's voltages, the parts' heat or the nets' classes laid over it if asked | `circuit_picture` | `daudio circuit render --png FILE [--stage NAME] [--overlay voltages\|heat\|classes]...` |
 | give the user a schematic to take away | | `daudio circuit render --pdf FILE` (or `--svg`) |
 | lay it out, or one stage of it | `circuit_edit` with `tidy` | `daudio circuit tidy [STAGE]` |
 | put a part beside another | `circuit_edit` with `place` | `daudio circuit place R4 right-of R3` |
@@ -60,6 +60,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | keep the air's temperature, the signal that is full power, which devices are on which heatsink and whether it stands outside the box, and which are fixed to a wall of it | `heat_edit` | `daudio heat ambient [CELSIUS]`, `daudio heat signal AMPLITUDE [--frequency 1kHz] [--levels 1,0.64]`, `daudio heat signal --none`, `daudio heat sink NAME REF... [--part ID] [--rth K/W] [--interface K/W] [--outside]`, `daudio heat unsink NAME`, `daudio heat fix REF...`, `daudio heat unfix REF...` |
 | see the box the circuit lives in: its shape, material and weight, what is on each panel, and what is left to do and wrong; or try a material or a place without keeping it | `enclosure_show` | `daudio enclosure`, `daudio enclosure show [--try JSON]...` |
 | choose a standard box or size one, say its material and finish, place the circuit's controls, jacks and tubes on its panels, add vents, mounting holes, cut-outs and legends | `enclosure_edit` | `daudio enclosure box NAME`, `daudio enclosure shape folded|extrusion|cabinet WxDxH --thickness MM`, `daudio enclosure material [ID] [--finish F]`, `daudio enclosure mains yes|no|auto`, `daudio enclosure board X,Y [--under MM] [--tall MM]`, `daudio enclosure place-all`, `daudio enclosure place WHAT PANEL X,Y [--kind K] [--drill MM] [--size WxH] [--pitch MM] [--body MM] [--behind MM]`, `daudio enclosure remove WHAT`, `daudio enclosure legend PANEL X,Y TEXT [--height MM]`, `daudio enclosure unlegend PANEL TEXT` |
+| look at the enclosure: its panels side by side, each seen from outside, or the box itself, turned; with how warm it gets laid over it if asked | `enclosure_picture` | `daudio enclosure render --png FILE [--solid] [--turn DEGREES] [--overlay heat]` |
 | write the enclosure's drawings into a directory: each panel's drilling template at full size, the legends, and the flat pattern as SVG and DXF | `enclosure_export` | `daudio enclosure export DIRECTORY` |
 | search the web for a part, a datasheet, a model or a schematic, or read one page; only where a search provider has a key, otherwise these two tools are not there | `web_search`, `web_read` | `daudio search QUERY [--what datasheet] [--provider exa]`, `daudio search --read ADDRESS [--to FILE]` |
 | list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |
@@ -71,11 +72,11 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | build on stripboard instead: lay the circuit out at once, or make the board one and place by holes, cut strips and add links by hand; read the list to build from | `board_edit`, `board_strips` | `daudio board strip-all`, `daudio board strips 24x12 [--run down]`, `daudio board strips none`, `daudio board place R1 --hole 3,1 [--rot 90]`, `daudio board cut 5,3`, `daudio board uncut 5,3`, `daudio board link 2,3 2,7`, `daudio board unlink 2,3 2,7`, `daudio board strips` |
 | hold the board to its rules, each thing against them with its place; choose a maker's rule set and the optional rules | `board_faults`, `board_rules`, `board_edit` | `daudio board faults [--no-run]`, `daudio board rules`, `daudio board rules jlcpcb [--also star_ground] [--also separation]` |
 | write what a maker needs into a directory: Gerber, drill files, where each part goes, the bill of materials with footprints, a KiCad board file, the enclosure's drilling template at full size | `board_export` | `daudio board export DIRECTORY` |
-| look at the board, from either side, with every layer's copper or only some, or with where it is warm laid over it | `board_picture` | `daudio board render --png FILE [--back] [--layer NAME] [--heat]` |
+| look at the board, from either side, with every layer's copper or only some, and with each net's voltage, where it is warm or the nets' classes laid over it if asked | `board_picture` | `daudio board render --png FILE [--back] [--layer NAME] [--overlay voltages\|heat\|classes]...` |
 | see the footprints there are, or one's pads; bring one in from a KiCad file, with its source and licence | `board_footprints`, `board_import` | `daudio board footprints [WORDS]`, `daudio board import FILE --source WHERE --licence LICENCE`, `daudio board unimport NAME` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
 | take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |
-| show the user a part on the canvas | `circuit_show` | `daudio show Q1` |
+| show the user a part on the canvas, or change what the canvas shows the project as: its schematic, its board or its enclosure | `circuit_show` | `daudio show Q1`, `daudio show --view board`, `daudio show Q1 --view enclosure` |
 
 Everything acts on the selected project unless you name one, and says which project it acted on. A change that cannot be carried out changes nothing and says why. One that leaves the circuit unfinished is made, and the answer lists each `problem`.
 

@@ -5,6 +5,7 @@
 //! it can be undone and the pages follow; with no backend running it is
 //! made on disk directly, by the same code.
 
+use daudio_core::view::Overlays;
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -348,6 +349,12 @@ pub enum CircuitCommand {
         /// Leave out the title block (project, revision, date).
         #[arg(long)]
         no_title: bool,
+        /// Lay this over it: `voltages` (every net's at rest), `heat`
+        /// (what each part dissipates and how warm it gets) or `classes`
+        /// (signal nets fainter than supplies and the ground). May be
+        /// given more than once. Voltages and heat run the circuit.
+        #[arg(long, value_name = "NAME")]
+        overlay: Vec<String>,
         /// Pixels to a grid step in a PNG.
         #[arg(long, value_name = "PIXELS", default_value_t = 20.0)]
         scale: f64,
@@ -845,6 +852,8 @@ pub(crate) struct Wanted<'a> {
     pub stage: Option<&'a str>,
     pub dark: bool,
     pub title: bool,
+    /// What is laid over it; voltages and heat run the circuit.
+    pub overlays: Overlays,
 }
 
 /// The picture of a project's circuit: the project and the picture. It
@@ -856,7 +865,14 @@ pub(crate) async fn pictured(
     wanted: Wanted<'_>,
 ) -> Result<(ProjectPath, Picture), Failure> {
     let (store, project, circuit) = on_disk(projects, chosen).await?;
-    picture_of(&store, &project, &circuit, wanted)
+    let mut items = Vec::new();
+    if wanted.overlays.needs_a_run() {
+        let ran = crate::heat::ran(projects, Some(&project), false, &[]).await?;
+        let warnings = daudio_core::results::warnings(&circuit, &ran.rest);
+        items = scene::overlay(&circuit, &ran.rest, &warnings);
+        items.extend(scene::heat(&circuit, &ran.heat));
+    }
+    picture_of(&store, &project, &circuit, wanted, &items)
 }
 
 /// A project's circuit as its file has it, read here. A running backend
@@ -896,6 +912,7 @@ fn picture_of(
     project: &ProjectPath,
     circuit: &Circuit,
     wanted: Wanted<'_>,
+    items: &[scene::Item],
 ) -> Result<(ProjectPath, Picture), Failure> {
     let stage = match wanted.stage {
         None => None,
@@ -926,7 +943,7 @@ fn picture_of(
             stage.map(|stage| stage.name.as_str()),
         )
     });
-    let picture = scene::picture(
+    let picture = scene::picture_with(
         circuit,
         &Sheet {
             stage: stage.map(|stage| stage.id.as_str()),
@@ -936,6 +953,12 @@ fn picture_of(
                 scene::PAPER
             },
             title: block.as_ref(),
+        },
+        &scene::Over {
+            items,
+            voltages: wanted.overlays.voltages,
+            heat: wanted.overlays.heat,
+            classes: wanted.overlays.classes,
         },
     )?;
     Ok((project.clone(), picture))
@@ -1047,6 +1070,7 @@ pub async fn run(
             pdf,
             dark,
             no_title,
+            overlay,
             scale,
         } => {
             if !(1.0..=200.0).contains(&scale) {
@@ -1056,6 +1080,7 @@ pub async fn run(
                 stage: stage.as_deref(),
                 dark,
                 title: !no_title,
+                overlays: Overlays::named("schematic", &overlay)?,
             };
             let (project, picture) = pictured(&projects, chosen, wanted).await?;
             let mut wrote = Vec::new();

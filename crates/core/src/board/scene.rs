@@ -73,7 +73,93 @@ stroke-dasharray:0.3 0.5}\
 .pcb.heat circle{fill:currentColor;fill-opacity:0.22;stroke:currentColor;stroke-width:0.15}\
 .pcb.heat.unknown circle{fill:none;stroke-dasharray:0.5 0.4}\
 .pcb.heat text{font-size:1.5px;fill:currentColor;text-anchor:middle;paint-order:stroke;\
-stroke:var(--paper,#11151a);stroke-width:0.35px}";
+stroke:var(--paper,#11151a);stroke-width:0.35px}\
+.pcb.reading .volts{display:none;font-size:1.1px;fill:var(--mark,#5cc8ff);text-anchor:middle;\
+paint-order:stroke;stroke:var(--paper,#11151a);stroke-width:0.35px}";
+
+/// What colours a board's nets by their class when the scene is of the
+/// class `classes`: the copper, the vias and the connections still to
+/// make of a supply and of the ground in their colours, and a signal's
+/// in the ink. It names the circuit's nets, so it is made for a circuit.
+pub fn classes_style(circuit: &Circuit) -> String {
+    let mut style = String::from(
+        ".classes .pcb.copper,.classes .pcb.via,.classes .pcb.air{color:var(--ink,#dde3e9)}",
+    );
+    for net in &circuit.nets {
+        let colour = match net.class.as_str() {
+            "supply" => "var(--supply,#e8a23d)",
+            "ground" => "var(--ground,#6fae9b)",
+            _ => continue,
+        };
+        // A name in a quoted value: nothing of it ends the value.
+        let name: String = net
+            .name
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '"' | '\\' | '<' | '>' | '&'))
+            .collect();
+        if name != net.name {
+            continue;
+        }
+        let _ = write!(
+            style,
+            ".classes .pcb.copper[data-net=\"{name}\"],.classes .pcb.via[data-net=\"{name}\"],\
+             .classes .pcb.air[data-net=\"{name}\"]{{color:{colour}}}"
+        );
+    }
+    style
+}
+
+/// What a run at rest found, as pieces to lay over a board: each net's
+/// voltage beside the first pad that is on it. The ground has none: it
+/// is where the others are measured from. They are hidden until asked
+/// for.
+pub fn readings(
+    board: &Board,
+    circuit: &Circuit,
+    catalogue: &[Part],
+    point: &crate::results::OperatingPoint,
+    seen: Seen<'_>,
+) -> Vec<Item> {
+    let pen = Pen { back: seen.back };
+    let mut pads = board.pads(circuit, catalogue);
+    pads.sort_by(|a, b| {
+        crate::circuit::natural_order(&a.of, &b.of)
+            .then_with(|| crate::circuit::natural_order(&a.pad, &b.pad))
+    });
+    let mut items = Vec::new();
+    for (name, volts) in &point.nets {
+        let class = circuit
+            .nets
+            .iter()
+            .find(|net| &net.name == name)
+            .map_or("signal", |net| net.class.as_str());
+        if class == "ground" {
+            continue;
+        }
+        let Some(pad) = pads.iter().find(|pad| pad.net.as_deref() == Some(name)) else {
+            continue;
+        };
+        let at = pen.at(pad.at);
+        let said = crate::results::eng(*volts, "V");
+        let key = format!("reading:net:{name}");
+        items.push(Item {
+            svg: format!(
+                "<g class=\"pcb reading\" data-key=\"{}\" data-net=\"{}\"><title>{} at rest: {}\
+                 </title><text class=\"volts\" x=\"{}\" y=\"{}\">{}</text></g>",
+                attr(&key),
+                attr(name),
+                esc(name),
+                esc(&said),
+                n(at[0]),
+                n(at[1] - 1.4),
+                esc(&said)
+            ),
+            key,
+            bounds: [at[0] - 2.5, at[1] - 2.2, at[0] + 2.5, at[1] - 0.8],
+        });
+    }
+    items
+}
 
 /// How a board is looked at.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1085,22 +1171,28 @@ pub struct Sheet<'a> {
 /// The picture of a board: the canvas's pieces, text for text, with the
 /// colours written out. Its size is in millimetres.
 pub fn picture(board: &Board, circuit: &Circuit, catalogue: &[Part], sheet: &Sheet<'_>) -> Picture {
-    picture_with(board, circuit, catalogue, sheet, &[])
+    picture_with(board, circuit, catalogue, sheet, &[], false)
 }
 
-/// The same with pieces laid over it, which are then shown: the warm
-/// areas [`heat`] gives.
+/// The same with pieces laid over it, which are then shown (the warm
+/// areas [`heat`] gives, the voltages [`readings`] gives), and with the
+/// nets coloured by their class where `classes` is said.
 pub fn picture_with(
     board: &Board,
     circuit: &Circuit,
     catalogue: &[Part],
     sheet: &Sheet<'_>,
     over: &[Item],
+    classes: bool,
 ) -> Picture {
     let drawing = drawing(board, circuit, catalogue, sheet.seen);
     let mut style = STYLE.to_owned();
     if !over.is_empty() {
-        style.push_str(".pcb.heat{display:inline}");
+        style.push_str(".pcb.heat{display:inline}.pcb.reading .volts{display:inline}");
+    }
+    if classes {
+        // On a sheet nothing is of the class: the rules hold as they are.
+        style.push_str(&classes_style(circuit).replace(".classes ", ""));
     }
     on_sheet(
         drawing.bounds,

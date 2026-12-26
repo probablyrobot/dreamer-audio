@@ -1006,8 +1006,13 @@ impl Scene {
     }
 }
 
+/// What makes a circuit's signal nets fainter when the scene is of the
+/// class `classes`, so that its supplies and its ground stand out in
+/// their colours.
+pub const CLASSES_STYLE: &str = ".classes .net.signal{opacity:0.35}";
+
 /// How what a run found is styled over the drawing. Apart from `STYLE`,
-/// so that a picture file, which shows no results, does not carry it.
+/// so that a picture file carries it only when results are asked for.
 pub const OVERLAY_STYLE: &str = "\
 .scene .reading path.reach{fill:none;stroke:transparent;stroke-width:0.9;stroke-linecap:round;\
 pointer-events:stroke}\
@@ -1427,6 +1432,29 @@ pub(crate) fn style_in(style: &str, palette: &Palette) -> String {
 /// The picture of a circuit: all of it or one stage, with a title block
 /// if one is given. The pieces are the canvas's, text for text.
 pub fn picture(circuit: &Circuit, sheet: &Sheet<'_>) -> Result<Picture, String> {
+    picture_with(circuit, sheet, &Over::default())
+}
+
+/// What is laid over a circuit's picture when it is asked for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Over<'a> {
+    /// Pieces [`overlay`] and [`heat`] give.
+    pub items: &'a [Item],
+    /// Every net's voltage written out, and not only where a pointer is.
+    pub voltages: bool,
+    /// The heat of the parts.
+    pub heat: bool,
+    /// Signal nets fainter than supplies and the ground.
+    pub classes: bool,
+}
+
+/// The same with what a run found laid over it. A picture shows results
+/// only when they are asked for.
+pub fn picture_with(
+    circuit: &Circuit,
+    sheet: &Sheet<'_>,
+    over: &Over<'_>,
+) -> Result<Picture, String> {
     let scene = Scene::of(circuit);
     let mut only = None;
     let view = match sheet.stage {
@@ -1458,11 +1486,41 @@ pub fn picture(circuit: &Circuit, sheet: &Sheet<'_>) -> Result<Picture, String> 
                 .any(|c| c.reference == reference && c.stage.as_deref() == Some(only))
         })
     };
-    let style = style_in(STYLE, &sheet.palette);
+    let mut style = STYLE.to_owned();
+    if !over.items.is_empty() {
+        style.push_str(OVERLAY_STYLE);
+        // What the pane shows when its buttons are pressed.
+        style.push_str(if over.voltages {
+            ".scene .reading .volts{display:inline}"
+        } else {
+            ".scene .reading .volts{display:none}"
+        });
+        if over.heat {
+            style.push_str(".scene .heat{display:inline}");
+        }
+    }
+    if over.classes {
+        style.push_str(&CLASSES_STYLE.replace(".classes ", ".scene "));
+    }
+    let style = style_in(&style, &sheet.palette);
+    // Of the pieces laid over it: a part's only where the part is shown.
+    let laid = |item: &&Item| {
+        let Some(only) = only else { return true };
+        ["warning:", "heat:"]
+            .iter()
+            .find_map(|prefix| item.key.strip_prefix(prefix))
+            .is_none_or(|reference| {
+                circuit
+                    .components
+                    .iter()
+                    .any(|c| c.reference == reference && c.stage.as_deref() == Some(only))
+            })
+    };
     let pieces = scene
         .items
         .iter()
         .filter(|item| shown(item))
+        .chain(over.items.iter().filter(laid))
         .map(|item| item.svg.as_str());
     Ok(on_sheet(view, &style, &sheet.palette, sheet.title, pieces))
 }

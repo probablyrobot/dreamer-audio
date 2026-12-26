@@ -262,6 +262,13 @@ impl Page<'_> {
             "s" => ("KeyS", 83),
             "b" => ("KeyB", 66),
             "x" => ("KeyX", 88),
+            "c" => ("KeyC", 67),
+            "e" => ("KeyE", 69),
+            "h" => ("KeyH", 72),
+            "o" => ("KeyO", 79),
+            "v" => ("KeyV", 86),
+            "[" => ("BracketLeft", 219),
+            "]" => ("BracketRight", 221),
             other => panic!("no key `{other}` in the test keyboard"),
         };
         for kind in ["rawKeyDown", "keyUp"] {

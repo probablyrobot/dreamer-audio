@@ -10,6 +10,7 @@ use daudio_core::ProjectPath;
 use daudio_core::board::mm;
 use daudio_core::enclosure::{Check, Enclosure, EnclosureOp};
 use daudio_core::scene::Picture;
+use daudio_core::view::Overlays;
 use daudio_server::enclosure;
 use daudio_server::parts;
 use daudio_server::render;
@@ -166,6 +167,123 @@ pub enum EnclosureCommand {
         #[arg(value_name = "DIRECTORY")]
         directory: PathBuf,
     },
+    /// Draw the enclosure as the pane shows it, to a file: its panels
+    /// side by side, each as it is seen from outside, or the box itself.
+    /// With no file, the SVG is printed.
+    Render {
+        #[arg(long, value_name = "FILE")]
+        svg: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        png: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        pdf: Option<PathBuf>,
+        /// The box from in front and above, and not its panels laid flat.
+        #[arg(long)]
+        solid: bool,
+        /// How far the box is turned, in degrees: at 0 its front faces
+        /// you, at 90 its left side.
+        #[arg(
+            long,
+            value_name = "DEGREES",
+            default_value_t = 30,
+            allow_negative_numbers = true
+        )]
+        turn: i32,
+        /// Lay this over it: `heat` (how warm the outside and the air
+        /// inside get, as `daudio heat` finds it). This runs the circuit.
+        #[arg(long, value_name = "NAME")]
+        overlay: Vec<String>,
+        /// The canvas's colours instead of dark on white.
+        #[arg(long)]
+        dark: bool,
+        /// Leave out the title block (project, revision, date).
+        #[arg(long)]
+        no_title: bool,
+        /// Pixels to a millimetre in a PNG.
+        #[arg(long, value_name = "PIXELS", default_value_t = 8.0)]
+        scale: f64,
+    },
+}
+
+/// How a picture of an enclosure is wanted.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Wanted {
+    pub solid: bool,
+    pub turn: i32,
+    pub dark: bool,
+    pub title: bool,
+    pub overlays: Overlays,
+}
+
+/// The picture of a project's enclosure: the project and the picture.
+pub(crate) async fn pictured(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    wanted: Wanted,
+) -> Result<(ProjectPath, Picture), Failure> {
+    use daudio_core::enclosure::scene::{Seen, Sheet, heat, picture};
+    if !(-3600..=3600).contains(&wanted.turn) {
+        return Err("a turn is degrees, a whole number".into());
+    }
+    let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let found = enclosure::kept(&store.directory(&project))?;
+    if found
+        .shape
+        .as_ref()
+        .and_then(|shape| shape.size())
+        .is_none()
+    {
+        return Err(format!(
+            "`{project}` has no box of a known size yet: `daudio enclosure box 125B` gives it one"
+        )
+        .into());
+    }
+    let seen = Seen {
+        solid: wanted.solid,
+        turn: wanted.turn,
+    };
+    let block = wanted.title.then(|| {
+        let mut block = render::title_block(
+            &daudio_server::git::Git::new(),
+            &store,
+            &project,
+            &circuit,
+            None,
+        );
+        block.lines.insert(
+            1,
+            (
+                "enclosure".to_owned(),
+                if wanted.solid {
+                    format!("the box, turned {} degrees", wanted.turn.rem_euclid(360))
+                } else {
+                    "its panels, each seen from outside".to_owned()
+                },
+            ),
+        );
+        block
+    });
+    let mut over = Vec::new();
+    if wanted.overlays.heat {
+        let ran = crate::heat::ran(projects, Some(&project), false, &[]).await?;
+        if let Some(thermal) = &ran.thermal {
+            over = heat(&found, thermal, seen);
+        }
+    }
+    let sheet = Sheet {
+        seen,
+        palette: if wanted.dark {
+            daudio_core::scene::DARK
+        } else {
+            daudio_core::scene::PAPER
+        },
+        title: block.as_ref(),
+    };
+    Ok((
+        project,
+        picture(&found, &circuit, &catalogue, &sheet, &over),
+    ))
 }
 
 /// Lengths in millimetres with an `x` or a comma between them.
@@ -338,6 +456,55 @@ pub async fn run(
             } else {
                 ExitCode::from(1)
             });
+        }
+        EnclosureCommand::Render {
+            svg,
+            png,
+            pdf,
+            solid,
+            turn,
+            overlay,
+            dark,
+            no_title,
+            scale,
+        } => {
+            if !(1.0..=200.0).contains(&scale) {
+                return Err("--scale is pixels to a millimetre, from 1 to 200".into());
+            }
+            let wanted = Wanted {
+                solid,
+                turn,
+                dark,
+                title: !no_title,
+                overlays: Overlays::named("enclosure", &overlay)?,
+            };
+            let (project, picture) = pictured(&projects, chosen, wanted).await?;
+            let mut wrote = Vec::new();
+            let mut write = |file: &PathBuf, bytes: &[u8]| -> Result<(), Failure> {
+                std::fs::write(file, bytes)
+                    .map_err(|error| format!("{} cannot be written: {error}", file.display()))?;
+                wrote.push(file.display().to_string());
+                Ok(())
+            };
+            if let Some(file) = &svg {
+                write(file, picture.svg.as_bytes())?;
+            }
+            if let Some(file) = &png {
+                write(file, &render::png(&picture, scale, render::LONGEST)?.bytes)?;
+            }
+            if let Some(file) = &pdf {
+                write(file, &render::pdf(&picture)?)?;
+            }
+            if wrote.is_empty() {
+                print!("{}", picture.svg);
+            } else if target.json {
+                println!("{:#}", json!({ "project": project, "files": wrote }));
+            } else {
+                for file in &wrote {
+                    println!("{project}: wrote {file}");
+                }
+            }
+            return Ok(ExitCode::SUCCESS);
         }
         EnclosureCommand::Export { directory } => {
             let (project, wrote) = export(&projects, chosen, &directory).await?;

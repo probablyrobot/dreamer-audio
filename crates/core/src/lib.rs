@@ -22,6 +22,7 @@ mod server_info;
 pub mod sound;
 pub mod symbol;
 pub mod thermal;
+pub mod view;
 pub mod websearch;
 mod workspace;
 
