@@ -286,9 +286,10 @@ impl Report {
 
 /// A report the backend keeps for the analysis pane, until it stops or
 /// newer ones push it out.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Kept {
-    /// Counted from one since the backend started.
+    /// Counted from one; a project's go on from the ones it had when a
+    /// backend last ran.
     pub id: u64,
     /// When it ran, in milliseconds since 1970.
     pub at: u64,
@@ -303,6 +304,70 @@ pub struct Kept {
 
 /// How many reports are kept for a project.
 pub const KEPT: usize = 16;
+
+/// Where a project's kept reports are in the cache: a directory named
+/// by the hash of the project's path, a file for each report. They are
+/// what the analysis pane shows after the backend has started again;
+/// like everything in the cache they can be made again, and losing them
+/// loses nothing of a project.
+fn kept_dir(cache: &std::path::Path, project: &ProjectPath) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    let hash: String = Sha256::digest(project.to_string().as_bytes())
+        .iter()
+        .take(12)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    cache.join("runs").join(hash)
+}
+
+/// Writes one kept report into the cache and takes away those that are
+/// kept no longer. A cache that cannot be written is not an error: the
+/// report is still held in memory.
+pub fn keep(cache: &std::path::Path, project: &ProjectPath, one: &Kept, still: &[u64]) {
+    let directory = kept_dir(cache, project);
+    if std::fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    if let Ok(text) = serde_json::to_vec(one) {
+        let part = directory.join(format!("{}.part", one.id));
+        if std::fs::write(&part, text).is_ok() {
+            let _ = std::fs::rename(&part, directory.join(format!("{}.json", one.id)));
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(&directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let id = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+            .and_then(|id| id.parse::<u64>().ok());
+        if id.is_none_or(|id| !still.contains(&id)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The reports the cache has of a project, oldest first: at most
+/// [`KEPT`], and only those that read back as a report of this project.
+pub fn kept_of(cache: &std::path::Path, project: &ProjectPath) -> Vec<Kept> {
+    let Ok(entries) = std::fs::read_dir(kept_dir(cache, project)) else {
+        return Vec::new();
+    };
+    let mut kept: Vec<Kept> = entries
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|end| end == "json"))
+        .filter_map(|entry| std::fs::read(entry.path()).ok())
+        .filter_map(|bytes| serde_json::from_slice::<Kept>(&bytes).ok())
+        .filter(|kept| &kept.report.project == project)
+        .collect();
+    kept.sort_by_key(|kept| kept.id);
+    kept.dedup_by_key(|kept| kept.id);
+    let extra = kept.len().saturating_sub(KEPT);
+    kept.drain(..extra);
+    kept
+}
 
 /// What a run found of a project's circuit at rest, kept for the drawing
 /// until the backend stops or another run finds it again.
@@ -480,5 +545,67 @@ mod tests {
             long.text(3),
             "sweep: 3 of 101 rows\nin (V)\n0.0000e0\n5.0000e1\n1.0000e2\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    fn one(project: &ProjectPath, id: u64) -> Kept {
+        Kept {
+            id,
+            at: 1_000 + id,
+            stamp: Some("abc".to_owned()),
+            sine: Some((1000.0, 0.1)),
+            report: Report {
+                project: project.clone(),
+                name: format!("run-{id}"),
+                kind: Kind::Op,
+                summary: vec!["said".to_owned()],
+                notes: Vec::new(),
+                warnings: Vec::new(),
+                tables: Vec::new(),
+                audio: Vec::new(),
+                cached: false,
+                seconds: 0.5,
+            },
+        }
+    }
+
+    #[test]
+    fn what_is_kept_comes_back_and_what_is_kept_no_longer_goes() {
+        let cache = tempfile::TempDir::new().unwrap();
+        let project: ProjectPath = "amps/one".parse().unwrap();
+        let other: ProjectPath = "amps/two".parse().unwrap();
+        assert!(kept_of(cache.path(), &project).is_empty());
+        for id in 1..=3 {
+            let still: Vec<u64> = (1..=id).collect();
+            keep(cache.path(), &project, &one(&project, id), &still);
+        }
+        keep(cache.path(), &other, &one(&other, 9), &[9]);
+        let back = kept_of(cache.path(), &project);
+        assert_eq!(
+            back.iter().map(|kept| kept.id).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(back[2].report.name, "run-3");
+        assert_eq!(back[2].sine, Some((1000.0, 0.1)));
+        assert_eq!(back[2].stamp.as_deref(), Some("abc"));
+        // Each project has its own.
+        assert_eq!(kept_of(cache.path(), &other).len(), 1);
+        // One pushed out is taken away with the next that is kept.
+        keep(cache.path(), &project, &one(&project, 4), &[2, 3, 4]);
+        assert_eq!(
+            kept_of(cache.path(), &project)
+                .iter()
+                .map(|kept| kept.id)
+                .collect::<Vec<_>>(),
+            [2, 3, 4]
+        );
+        // A file that is no report is passed over.
+        let directory = kept_dir(cache.path(), &project);
+        std::fs::write(directory.join("5.json"), "not a report").unwrap();
+        assert_eq!(kept_of(cache.path(), &project).len(), 3);
     }
 }

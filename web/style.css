@@ -814,6 +814,168 @@ body.pane {
   display: none;
 }
 
+/* The source bar: what goes into the circuit and the one key that
+   plays it through, always there under the header. The key that does
+   the pane's main thing is the only one lit before it is pressed. */
+.bar .showing {
+  flex: none;
+  margin-left: auto;
+  color: var(--faint);
+}
+
+.bar .showing[hidden] {
+  display: none;
+}
+
+.analysis-pane .source {
+  margin-top: 0.4rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.analysis-pane .source[hidden],
+.analysis-pane .clips[hidden],
+.analysis-pane .library .asking[hidden],
+.analysis-pane .source [hidden] {
+  display: none;
+}
+
+.analysis-pane .source-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.7rem;
+  margin-top: 0.25rem;
+  color: var(--faint);
+}
+
+.analysis-pane .kinds,
+.analysis-pane .waves {
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+
+.analysis-pane .kinds button,
+.analysis-pane .waves button {
+  margin-left: -1px;
+  padding: 0.1rem 0.7rem;
+}
+
+.analysis-pane .waves {
+  margin-top: 0.3rem;
+}
+
+.analysis-pane .waves button {
+  padding: 0.05rem 0.5rem;
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+.analysis-pane .kinds button[aria-pressed="true"],
+.analysis-pane .waves button[aria-pressed="true"],
+.analysis-pane .source .sides button[aria-pressed="true"] {
+  position: relative;
+  border-color: var(--mark);
+  color: var(--ink);
+}
+
+.analysis-pane .source .chosen {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.94em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.analysis-pane .source .chosen.none {
+  color: var(--faint);
+  font-family: var(--sans);
+}
+
+.analysis-pane .source button.main {
+  padding: 0.2rem 0.9rem;
+  border-color: var(--mark);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.analysis-pane .source button.main:disabled {
+  border-color: var(--line);
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.analysis-pane .source .sides {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+}
+
+/* The level of what is heard: a bar for the root mean square and a
+   mark for the highest sample, over sixty decibels. */
+.analysis-pane .meter {
+  position: relative;
+  flex: 0 1 9rem;
+  min-width: 4rem;
+  height: 0.6rem;
+  border: 1px solid var(--line);
+  background: var(--well);
+}
+
+.analysis-pane .meter .rms {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: var(--ok);
+}
+
+.analysis-pane .meter .peak {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
+.analysis-pane .meter[data-over="true"] .peak {
+  background: var(--bad);
+}
+
+.analysis-pane .source .figure {
+  min-width: 17ch;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+.analysis-pane .source .readout,
+.analysis-pane .clips .readout {
+  margin: 0.25rem 0 0;
+}
+
+.analysis-pane .clips {
+  margin-top: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.analysis-pane .clips .settings,
+.analysis-pane .library .manage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.8rem;
+  margin-top: 0.3rem;
+  color: var(--faint);
+}
+
+.analysis-pane .library .asking {
+  color: var(--ink);
+}
+
 /* The signal generator: its settings in a row, as on an instrument's
    front, and a small display of what they make. */
 .analysis-pane .generator,
@@ -847,6 +1009,7 @@ body.pane {
 }
 
 .analysis-pane .generator input:not([type="checkbox"]),
+.analysis-pane .source input:not([type="checkbox"]),
 .analysis-pane .library input {
   padding: 0.05rem 0.3rem;
   border: 1px solid var(--line);

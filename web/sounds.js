@@ -12,8 +12,10 @@ import { Plot, traceColour } from "./lib/plot.js";
 const REMEMBERED = "/api/ui/sounds";
 
 // `root` is the panel's element; `project()` gives the project a run is
-// made on.
-export async function sounds(root, project) {
+// made on. `hooks` are the pane's: `onChange()` when another sound is
+// chosen, `preview(id)` to hear one as it is, `generated()` for the
+// generator's signal, and `copied()` when a clip was made of one.
+export async function sounds(root, project, hooks = {}) {
   const find = (name) => root.querySelector(`[data-${name}]`);
   const [lamp, search, instrument, list, fullScale, kind, resistance, inductance, capacitance, scope, render, says, licence] =
     [
@@ -43,6 +45,24 @@ export async function sounds(root, project) {
   ].map(find);
   const plot = new Plot(find("sound-picture"), { x: { unit: "s" }, y: { unit: "V" } });
 
+  const [preview, addFile, fileInput, make, fetchFrom, rename, copy, remove] = [
+    "sound-preview",
+    "sound-add",
+    "sound-file",
+    "sound-make",
+    "sound-fetch",
+    "sound-rename",
+    "sound-copy",
+    "sound-remove",
+  ].map(find);
+  const [ask, askSays, askText, askOk, askCancel, manageSays] = [
+    "ask",
+    "ask-says",
+    "ask-text",
+    "ask-ok",
+    "ask-cancel",
+    "manage-says",
+  ].map(find);
   let listing = { sounds: [], instruments: [], captures: [], licences: [] };
   let chosen = null;
   let dropped = null;
@@ -92,6 +112,8 @@ export async function sounds(root, project) {
       says.textContent = listing.sounds.length === 0 ? "No sound answers that." : "";
       licence.textContent = "";
       scope.disabled = render.disabled = true;
+      managed();
+      hooks.onChange?.();
       return state("ok", count());
     }
     if (chosen !== sound.name) {
@@ -106,6 +128,8 @@ export async function sounds(root, project) {
     }
     licence.textContent = `${sound.licence}${sound.by ? `, by ${sound.by}` : ""} · from ${sound.from}`;
     scope.disabled = render.disabled = project() === null || !sound.present;
+    managed();
+    hooks.onChange?.();
     try {
       const picture = await request(`/api/sounds/picture?name=${encodeURIComponent(sound.name)}&columns=600`);
       if (mine !== asked) return;
@@ -231,6 +255,113 @@ export async function sounds(root, project) {
     }
   });
 
+  // What can be done with the chosen sound. One that comes with the app
+  // has no file of its own: it keeps its name and stays.
+  function managed() {
+    const sound = record();
+    preview.disabled = !sound?.present;
+    copy.disabled = !sound?.present || project() === null;
+    const kept = (sound?.file ?? "") !== "";
+    rename.disabled = remove.disabled = !kept;
+    const fixed = sound && !kept ? "it comes with the app" : "";
+    rename.title = remove.title = fixed;
+  }
+
+  // One question at a time, under the buttons: what is asked, a text
+  // where one is wanted, and what to do with the answer.
+  let answer = null;
+  function asking(text, value, then) {
+    askSays.textContent = text;
+    askText.closest("label").hidden = value === null;
+    askText.value = value ?? "";
+    answer = then;
+    ask.hidden = false;
+    (value === null ? askOk : askText).focus();
+  }
+  const told = (text, bad = false) => {
+    manageSays.textContent = text;
+    manageSays.classList.toggle("bad", bad);
+  };
+  askCancel.addEventListener("click", () => {
+    ask.hidden = true;
+    answer = null;
+  });
+  async function answered() {
+    const then = answer;
+    if (!then) return;
+    ask.hidden = true;
+    answer = null;
+    try {
+      told(await then(askText.value.trim()));
+    } catch (error) {
+      told(error.message, true);
+    }
+  }
+  askOk.addEventListener("click", answered);
+  askText.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") answered();
+  });
+
+  preview.addEventListener("click", () => hooks.preview?.(`sound:${record().name}`));
+  addFile.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = "";
+    if (file) offer(file);
+  });
+  make.addEventListener("click", () => {
+    const made = hooks.generated?.();
+    if (!made) return told("The generator's settings make no signal yet.", true);
+    asking("keep the generator's signal in the library as", "", async (name) => {
+      const { kind: _, ...signal } = made.signal;
+      const added = await request("/api/sounds/make", { name, signal });
+      chosen = null;
+      search.value = "";
+      instrument.value = "";
+      await refresh();
+      list.value = added.sound.name;
+      await look();
+      return [`kept ${added.sound.name}`, ...(added.notes ?? [])].join(" · ");
+    });
+  });
+  // The backend and the pages fetch nothing: a sound is fetched by the
+  // command, in its own process, and then it is here.
+  fetchFrom.addEventListener("click", () =>
+    told(
+      "A pane asks the network for nothing. In a terminal: daudio sounds fetch ADDRESS --licence CC0-1.0 --by WHOEVER-MADE-IT " +
+        "(the licence is asked first, and without one that allows keeping a copy nothing is fetched). The sound is listed here once it is added.",
+    ),
+  );
+  rename.addEventListener("click", () => {
+    const was = record().name;
+    asking(`call ${was}`, was, async (to) => {
+      const answer = await request("/api/sounds/rename", { name: was, to });
+      chosen = null;
+      await refresh();
+      list.value = answer.renamed.name;
+      await look();
+      return `${was} is now ${answer.renamed.name}`;
+    });
+  });
+  copy.addEventListener("click", async () => {
+    try {
+      const answer = await request("/api/sounds/copy", { name: record().name, project: project() });
+      told(`copied to ${answer.project}: audio/${answer.file}`);
+      hooks.copied?.(answer.file);
+    } catch (error) {
+      told(error.message, true);
+    }
+  });
+  remove.addEventListener("click", () => {
+    const name = record().name;
+    asking(`Remove ${name}? Its record and its file go to the trash (.trash/sounds).`, null, async () => {
+      await request("/api/sounds/remove", { name });
+      chosen = null;
+      await refresh();
+      return `removed ${name}; it is in the trash`;
+    });
+  });
+
   const remembered = await request(REMEMBERED).catch(() => null);
   chosen = typeof remembered?.value?.name === "string" ? remembered.value.name : null;
   const first = chosen;
@@ -248,6 +379,9 @@ export async function sounds(root, project) {
     offer,
     settings,
     chosen: () => record(),
-    projectChanged: () => (scope.disabled = render.disabled = project() === null || !record()?.present),
+    projectChanged: () => {
+      scope.disabled = render.disabled = project() === null || !record()?.present;
+      managed();
+    },
   };
 }

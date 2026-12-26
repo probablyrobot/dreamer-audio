@@ -22,9 +22,11 @@ type Failure = Box<dyn std::error::Error>;
 
 /// What playing is, for the command's help and the tools'.
 pub(crate) const ABOUT: &str = "The sounds there are come from the analyses of kind `render` \
-    made since the window started: each gives what came out (`7:out`), what went in (`7:in`) \
+    whose reports are kept (the last sixteen of a project, an earlier window's too): each gives what came out (`7:out`), what went in (`7:in`) \
     and, with a cabinet, what came out before it (`7:dry`); a render made over a sweep gives \
-    them for each setting (`7.2:out`). `daudio play list` names them with their levels. One \
+    them for each setting (`7.2:out`). `daudio play list` names them with their levels. A sound \
+    of the library is heard as it is, through nothing, by `sound:NAME`, and a clip of the \
+    project by `clip:FILE`. One \
     sound is played, or two in time with each other to switch between (A and B): the input \
     against the output, two settings of a control, or the same render before and after a \
     change to the circuit. `--match` brings the louder of the two down to the other's root \
@@ -41,7 +43,8 @@ pub enum PlayCommand {
     /// Play a sound, or two to switch between, round and round until
     /// stopped. With no sound named: what the newest render gave.
     Start {
-        /// The sound to play (A), as the list names it: `7:out`.
+        /// The sound to play (A), as the list names it: `7:out`; or
+        /// `sound:NAME`, `clip:FILE` for one as it is.
         sound: Option<String>,
         /// A second sound (B), played in time with the first.
         #[arg(long, value_name = "SOUND")]

@@ -591,6 +591,28 @@ fn a_sound_is_added_fetched_with_its_licence_played_lost_and_fetched_again() {
             ])
             .unwrap();
         assert!(made.starts_with("added low-e  test, made"), "{made}");
+        // Called something else: its record and its file, by the command
+        // and by the tool.
+        assert_eq!(
+            home.run(&["sounds", "rename", "low-e", "low-e-pluck"])
+                .unwrap(),
+            "low-e is now low-e-pluck (sounds/low-e-pluck.wav)"
+        );
+        assert!(kept.join("low-e-pluck.wav").is_file());
+        assert!(!kept.join("low-e.wav").exists());
+        assert!(home.run(&["sounds", "show", "low-e"]).is_err());
+        let told = home.tools(&[(
+            "sounds_rename",
+            json!({ "name": "low-e-pluck", "to": "low-e" }),
+        )]);
+        assert_eq!(
+            told[0].as_deref().map(str::trim_end),
+            Ok("low-e-pluck is now low-e (sounds/low-e.wav)")
+        );
+        let refused = home
+            .run(&["sounds", "rename", "piano", "grand"])
+            .unwrap_err();
+        assert!(refused.contains("comes with the app"), "{refused}");
         let removed = home.run(&["sounds", "remove", "my-strat"]).unwrap();
         assert!(removed.starts_with("removed my-strat"), "{removed}");
         assert!(!kept.join("my-strat.wav").exists());

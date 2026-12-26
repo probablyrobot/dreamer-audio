@@ -76,6 +76,8 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/sounds/restore", post(sounds_restore))
         .route("/api/sounds/copy", post(sounds_copy))
         .route("/api/sounds/remove", post(sounds_remove))
+        .route("/api/sounds/rename", post(sounds_rename))
+        .route("/api/audio", get(audio_list))
         .route("/api/search", get(search))
         .route("/api/symbols", get(symbols))
         .route("/api/ui/{key}", get(ui_state).post(set_ui_state))
@@ -773,22 +775,49 @@ async fn sim_run(
     {
         found.under = Some(under);
     }
-    {
-        let mut reports = shared.reports.lock().expect("reports lock");
+    let (one, still) = {
+        let mut reports = kept(&shared, &project);
         let kept = reports.entry(project.clone()).or_default();
-        kept.push(crate::sim::Kept {
+        let one = crate::sim::Kept {
             id: shared.reported.fetch_add(1, Ordering::Relaxed) + 1,
             at,
             stamp,
             sine: sine_of(&analysis),
             report: report.clone(),
-        });
+        };
+        kept.push(one.clone());
         if kept.len() > crate::sim::KEPT {
             kept.remove(0);
         }
-    }
+        (one, kept.iter().map(|kept| kept.id).collect::<Vec<_>>())
+    };
+    // Into the cache, so that the next backend has it to show.
+    crate::sim::keep(
+        &shared.store.repository().cache_dir(),
+        &project,
+        &one,
+        &still,
+    );
     shared.emit(Event::ResultsChanged { project });
     Ok(Json(json!(report)))
+}
+
+/// The kept reports, with this project's read from the cache if this
+/// backend has not looked at it yet: what an earlier backend kept is
+/// there to show, and new ones are numbered after them.
+fn kept<'a>(
+    shared: &'a Shared,
+    project: &ProjectPath,
+) -> std::sync::MutexGuard<'a, std::collections::BTreeMap<ProjectPath, Vec<crate::sim::Kept>>> {
+    let mut reports = shared.reports.lock().expect("reports lock");
+    if !reports.contains_key(project) {
+        let had = crate::sim::kept_of(&shared.store.repository().cache_dir(), project);
+        if let Some(last) = had.last() {
+            shared.reported.fetch_max(last.id, Ordering::Relaxed);
+        }
+        reports.insert(project.clone(), had);
+    }
+    reports
 }
 
 /// The sine a transient run drives the circuit with, when it is one and
@@ -857,7 +886,7 @@ async fn sim_runs(
 ) -> Result<Json<Value>, Response> {
     let (project, circuit) = read_circuit(&shared, of.project)?;
     let now = circuit.ok().and_then(|circuit| stamp(&shared, &circuit));
-    let reports = shared.reports.lock().expect("reports lock");
+    let reports = kept(&shared, &project);
     let runs: Vec<Value> = reports
         .get(&project)
         .map(Vec::as_slice)
@@ -888,10 +917,7 @@ fn sounds_of(
     let (project, circuit) = read_circuit(shared, project)?;
     let now = circuit.ok().and_then(|circuit| stamp(shared, &circuit));
     // The files are read without the lock held.
-    let kept = shared
-        .reports
-        .lock()
-        .expect("reports lock")
+    let kept = kept(shared, &project)
         .get(&project)
         .map(|kept| {
             kept.iter()
@@ -945,7 +971,14 @@ async fn play_change(
     State(shared): State<Arc<Shared>>,
     Json(body): Json<PlayChange>,
 ) -> Result<Json<Value>, Response> {
-    let (project, listed) = sounds_of(&shared, body.project)?;
+    let (project, mut listed) = sounds_of(&shared, body.project)?;
+    if let daudio_core::playback::PlayOp::Start(asked) = &body.op {
+        for id in [&asked.a, &asked.b].into_iter().flatten() {
+            if let Some(one) = other_sound(&shared, &project, id)? {
+                listed.push(one);
+            }
+        }
+    }
     let next = {
         let mut playback = shared.playback.lock().expect("playback lock");
         let next = crate::playback::changed(&project, playback.as_ref(), &listed, &body.op)
@@ -968,6 +1001,30 @@ async fn play_heard(
     Json(json!({ "kept": kept }))
 }
 
+/// A sound of the library or a clip of the project, named to be heard
+/// as it is; none for a render's sound.
+fn other_sound(
+    shared: &Shared,
+    project: &ProjectPath,
+    id: &str,
+) -> Result<Option<crate::playback::Listed>, Response> {
+    use crate::playback::{OF_LIBRARY, OF_PROJECT};
+    if !(id.starts_with(OF_LIBRARY) || id.starts_with(OF_PROJECT)) {
+        return Ok(None);
+    }
+    let library = shared
+        .sounds()
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    crate::playback::other(
+        id,
+        &library,
+        &shared.store.directory(project),
+        &shared.store.repository().cache_dir(),
+    )
+    .transpose()
+    .map_err(|problem| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", &problem))
+}
+
 #[derive(Deserialize)]
 struct OfSound {
     project: Option<ProjectPath>,
@@ -979,12 +1036,18 @@ async fn play_sound(
     State(shared): State<Arc<Shared>>,
     Query(of): Query<OfSound>,
 ) -> Result<Response, Response> {
-    let (_, listed) = sounds_of(&shared, of.project)?;
-    let wanted = of
-        .id
-        .parse::<daudio_core::playback::SoundId>()
-        .map_err(|problem| refuse(StatusCode::BAD_REQUEST, "refused", &problem))?
-        .to_string();
+    let (project, mut listed) = sounds_of(&shared, of.project)?;
+    let wanted = match other_sound(&shared, &project, &of.id)? {
+        Some(one) => {
+            listed.push(one);
+            of.id.clone()
+        }
+        None => of
+            .id
+            .parse::<daudio_core::playback::SoundId>()
+            .map_err(|problem| refuse(StatusCode::BAD_REQUEST, "refused", &problem))?
+            .to_string(),
+    };
     let Some(one) = listed.iter().find(|one| one.sound.id == wanted) else {
         return Err(refuse(
             StatusCode::NOT_FOUND,
@@ -1020,7 +1083,7 @@ async fn sim_report(
 ) -> Result<Json<Value>, Response> {
     let (project, circuit) = read_circuit(&shared, of.project)?;
     let now = circuit.ok().and_then(|circuit| stamp(&shared, &circuit));
-    let reports = shared.reports.lock().expect("reports lock");
+    let reports = kept(&shared, &project);
     let kept = reports.get(&project).and_then(|kept| match of.id {
         Some(id) => kept.iter().find(|kept| kept.id == id),
         None => kept.last(),
@@ -1567,6 +1630,55 @@ async fn sounds_remove(
     };
     shared.emit(Event::SoundsChanged);
     Ok(Json(json!({ "removed": removed })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SoundRenamed {
+    name: String,
+    to: String,
+}
+
+/// Calls a sound of the library something else.
+async fn sounds_rename(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<SoundRenamed>,
+) -> Result<Json<Value>, Response> {
+    let renamed = {
+        let mut database = shared.database.lock().expect("database lock");
+        crate::sounds::rename(
+            &mut database,
+            shared.store.repository(),
+            &body.name,
+            &body.to,
+        )
+        .map_err(|error| sound_error(&error))?
+    };
+    shared.emit(Event::SoundsChanged);
+    Ok(Json(json!({ "renamed": renamed })))
+}
+
+/// The clips in a project's `audio/`, as `daudio audio list` has them:
+/// each with its line, and whether it can be played.
+async fn audio_list(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, _) = circuit_file(&shared, of.project)?;
+    let clips = crate::audio::clips(&shared.store.directory(&project))
+        .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &error.to_string()))?;
+    let clips: Vec<Value> = clips
+        .iter()
+        .map(|clip| {
+            json!({
+                "file": clip.file,
+                "line": clip.line(),
+                "plays": clip.sound.is_ok(),
+                "seconds": clip.sound.as_ref().ok().map(|found| found.0),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "project": project, "clips": clips })))
 }
 
 fn part_error(error: &crate::parts::PartError) -> Response {

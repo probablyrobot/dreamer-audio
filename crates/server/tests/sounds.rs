@@ -489,6 +489,82 @@ fn a_sound_is_copied_into_a_project_as_a_clip() {
     }
 }
 
+#[test]
+fn a_sound_is_called_something_else_and_played_as_it_is() {
+    use daudio_server::playback;
+    let mut shelf = Shelf::new();
+    shelf
+        .add(&guitar(shelf.file("riff.wav", &note(110.0, 0.5))))
+        .unwrap();
+    let repository = shelf.repository();
+    let before = shelf.library().find("my-strat").unwrap().clone();
+    let sounds_dir = shelf.bench.projects.path().join("sounds");
+
+    // Its record's name and its file's change, and nothing else of it.
+    let renamed =
+        sounds::rename(&mut shelf.database, &repository, "my-strat", "strat-riff").unwrap();
+    assert_eq!(renamed.file, "strat-riff.wav");
+    assert!(sounds_dir.join("strat-riff.wav").is_file());
+    assert!(!sounds_dir.join("my-strat.wav").exists());
+    let mut expected = before.clone();
+    expected.name = "strat-riff".to_owned();
+    expected.file = "strat-riff.wav".to_owned();
+    assert_eq!(shelf.library().find("strat-riff").unwrap(), &expected);
+    assert!(shelf.library().find("my-strat").is_err());
+
+    // What is refused: a name that is none, one that is taken, and a
+    // sound that comes with the app.
+    for (name, to, why) in [
+        ("strat-riff", "Strat Riff", "small letters"),
+        ("strat-riff", "piano", "already"),
+        ("piano", "grand", "comes with the app"),
+    ] {
+        let refused = sounds::rename(&mut shelf.database, &repository, name, to).unwrap_err();
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
+    assert!(sounds_dir.join("strat-riff.wav").is_file());
+
+    // Heard as it is, by `sound:NAME`: its own samples and levels, at
+    // the full scale its record says. A clip of a project by its file.
+    let library = shelf.library();
+    let project = shelf.files.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let cache = shelf.files.path().join("cache");
+    let heard = playback::other("sound:strat-riff", &library, &project, &cache)
+        .unwrap()
+        .unwrap();
+    assert_eq!(heard.sound.id, "sound:strat-riff");
+    assert_eq!(heard.sound.rate, 48_000);
+    assert!((heard.sound.peak - 0.5).abs() < 0.01, "{:?}", heard.sound);
+    let read = wav::read(&std::fs::read(&heard.file).unwrap()).unwrap();
+    assert_eq!(read.channels.len(), 1);
+    assert_eq!(read.mono(), library.audio(&expected).unwrap().mono());
+    // One that comes with the app is made, and heard the same way.
+    let made = playback::other("sound:test-tone", &library, &project, &cache)
+        .unwrap()
+        .unwrap();
+    assert!(made.sound.seconds > 4.9, "{:?}", made.sound);
+    sounds::copy(&library, "strat-riff", &project).unwrap();
+    let clip = playback::other("clip:strat-riff.wav", &library, &project, &cache)
+        .unwrap()
+        .unwrap();
+    assert_eq!(clip.sound.id, "clip:strat-riff.wav");
+    assert_eq!(clip.file, project.join("audio/strat-riff.wav"));
+    // What is not there says so, a path is not a clip's name, and
+    // another form of id is no business of this.
+    for (id, why) in [
+        ("sound:nothing", "there is no sound `nothing`"),
+        ("clip:absent.wav", "there is no clip `absent.wav`"),
+        ("clip:../circuit.json", "is not the name of a clip"),
+    ] {
+        let refused = playback::other(id, &library, &project, &cache)
+            .unwrap()
+            .unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+    }
+    assert!(playback::other("7:out", &library, &project, &cache).is_none());
+}
+
 fn fixture(name: &str) -> Circuit {
     let path = format!(
         "{}/../../fixtures/circuits/{name}.json",

@@ -62,9 +62,11 @@ A sound is kept only under a licence that allows keeping a copy. The licence is 
 - **Made:** `daudio sounds make NAME SIGNAL` keeps what the signal generator makes ([analyses.md](analyses.md#the-signal-generator)) as a sound for every project.
 - **Recorded here:** not built. Whether a pane can take sound from an input device is still open ([issue #5](https://github.com/probablyrobot/dreamer-audio/issues/5)); record with another program and add the file.
 
-`daudio sounds copy NAME` copies a sound into a project's `audio/` as a clip of its own, for a project that should carry it. `daudio sounds remove NAME` moves the record and the file to the repository's `.trash/sounds/`; nothing is unlinked.
+`daudio sounds copy NAME` copies a sound into a project's `audio/` as a clip of its own, for a project that should carry it. `daudio sounds rename NAME TO` calls a sound something else: its record's name and its file's, and nothing else of it; a sound that comes with the app keeps its name. `daudio sounds remove NAME` moves the record and the file to the repository's `.trash/sounds/`; nothing is unlinked.
 
-Adding, fetching, making and removing need the backend running, since it is the one writer of `bench.sqlite`. Listing, showing, copying and `get` do not.
+In the analysis pane the library is the panel under the source bar when the source is **Sound**: search and the instrument, the sound's picture and licence, **Preview** (the sound as it is, `daudio play start sound:NAME`), **Add a file…** (or a file dropped on the panel: what it is and its licence are asked first), **Keep the generator's signal…**, **Rename…**, **Copy to the project's clips** and **Remove…**. **Fetch from an address…** says the command to run: a pane asks the network for nothing, and a sound is fetched by `daudio sounds fetch` in its own process.
+
+Adding, fetching, making, renaming and removing need the backend running, since it is the one writer of `bench.sqlite`. Listing, showing, copying and `get` do not.
 
 ## The starter set
 
@@ -107,5 +109,5 @@ Sounds are ordinary files in `sounds/`, and the repository is under git, which k
 | The starter set | `crates/server/src/starter.rs` |
 | The one download | `crates/server/src/fetch.rs` |
 | Playing one through a circuit | `Signal::Sound` in `crates/core/src/analysis.rs`, read in `crates/server/src/sim/analyses.rs` and `analyses/render.rs` |
-| The command and the tools | `crates/cli/src/sounds.rs`, `crates/cli/src/mcp.rs` (`sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`) |
+| The command and the tools | `crates/cli/src/sounds.rs`, `crates/cli/src/mcp.rs` (`sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_rename`, `sounds_copy`, `sounds_remove`) |
 | The panel | `web/sounds.js` |

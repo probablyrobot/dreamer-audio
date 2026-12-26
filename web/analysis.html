@@ -12,7 +12,42 @@
       <div class="bar">
         <span class="project" data-project></span>
         <span class="run lamp" data-run></span>
+        <label class="showing" hidden>showing <select data-shown-run aria-label="Which run is shown"></select></label>
       </div>
+      <section class="source" data-source aria-label="Source" hidden>
+        <div class="source-line">
+          <span class="kinds" role="group" aria-label="The source">
+            <button type="button" data-kind="generator" aria-pressed="true">Generator</button>
+            <button type="button" data-kind="sound" aria-pressed="false">Sound</button>
+            <button type="button" data-kind="clip" aria-pressed="false">Clip</button>
+          </span>
+          <span class="chosen" data-source-says></span>
+          <label title="How much of the source is rendered, like 2s. Empty: all of a sound or a clip, and for the generator what its own setting says.">
+            for <input data-source-time size="5" spellcheck="false" placeholder="all" />
+          </label>
+        </div>
+        <div class="source-line">
+          <button type="button" class="main" data-play-through disabled>Play through the circuit</button>
+          <button type="button" data-play-alone disabled>Play the source alone</button>
+          <button type="button" data-source-stop disabled>Stop</button>
+          <button type="button" data-source-cancel hidden>Cancel</button>
+          <span class="sides" role="group" aria-label="Which is heard">
+            hear
+            <button type="button" data-source-hear="b" aria-pressed="false" disabled>in</button>
+            <button type="button" data-source-hear="a" aria-pressed="true" disabled>out</button>
+          </span>
+          <label><input type="checkbox" data-source-matched /> match levels</label>
+          <button type="button" data-source-loop-shown disabled>Loop what the scope shows</button>
+          <button type="button" data-source-loop-all disabled>Loop all</button>
+          <span class="from lamp" data-source-state></span>
+          <span class="meter" data-meter role="meter" aria-label="Level of what is heard" aria-valuemin="-60" aria-valuemax="0">
+            <span class="rms" data-meter-rms></span>
+            <span class="peak" data-meter-peak></span>
+          </span>
+          <span class="figure" data-meter-says></span>
+        </div>
+        <p class="readout" data-source-readout></p>
+      </section>
       <p class="state" data-state role="status"></p>
       <section class="generator" data-generator aria-label="Signal generator" hidden>
         <div class="view-top">
@@ -20,8 +55,9 @@
           <span class="from lamp" data-signal-state></span>
           <label><select data-preset aria-label="Preset"></select></label>
         </div>
+        <div class="waves" data-waves role="group" aria-label="Waveform"></div>
         <div class="settings">
-          <label>wave <select data-wave></select></label>
+          <label hidden>wave <select data-wave></select></label>
           <label>
             level
             <input data-level size="6" spellcheck="false" inputmode="decimal" />
@@ -29,10 +65,11 @@
           </label>
           <span class="fields" data-fields></span>
           <label>for <input data-time size="6" spellcheck="false" /></label>
-          <button type="button" data-run-signal disabled>Run</button>
+          <button type="button" data-run-signal disabled>Run a transient</button>
         </div>
         <canvas data-picture aria-label="The generator's signal"></canvas>
         <p class="readout" data-signal-says></p>
+        <p class="readout" data-signal-makes></p>
       </section>
       <section class="library" data-sounds aria-label="Sound library" hidden>
         <div class="view-top">
@@ -48,12 +85,29 @@
           <label>R <input data-source-resistance size="5" spellcheck="false" /></label>
           <label>L <input data-source-inductance size="5" spellcheck="false" /></label>
           <label>C <input data-source-capacitance size="5" spellcheck="false" /></label>
-          <button type="button" data-sound-scope disabled>Run</button>
-          <button type="button" data-sound-render disabled>Render</button>
+          <button type="button" data-sound-scope disabled>Run a transient</button>
+          <button type="button" data-sound-render disabled>Render without playing</button>
         </div>
         <canvas data-sound-picture aria-label="The sound"></canvas>
         <p class="readout" data-sound-says></p>
         <p class="readout licence" data-sound-licence></p>
+        <div class="settings manage" data-manage>
+          <button type="button" data-sound-preview disabled>Preview</button>
+          <button type="button" data-sound-add>Add a file…</button>
+          <input type="file" data-sound-file accept=".wav,.flac,audio/wav,audio/flac" hidden />
+          <button type="button" data-sound-make>Keep the generator's signal…</button>
+          <button type="button" data-sound-fetch>Fetch from an address…</button>
+          <button type="button" data-sound-rename disabled>Rename…</button>
+          <button type="button" data-sound-copy disabled>Copy to the project's clips</button>
+          <button type="button" data-sound-remove disabled>Remove…</button>
+        </div>
+        <div class="settings asking" data-ask hidden>
+          <span data-ask-says></span>
+          <label><input data-ask-text size="18" spellcheck="false" aria-label="Name" /></label>
+          <button type="button" data-ask-ok>OK</button>
+          <button type="button" data-ask-cancel>Cancel</button>
+        </div>
+        <p class="readout" data-manage-says></p>
         <div class="settings drop" data-drop hidden>
           <span>add <span class="file" data-drop-file></span> as</span>
           <label><input data-drop-name size="16" spellcheck="false" aria-label="Name" /></label>
@@ -65,9 +119,20 @@
           <button type="button" data-drop-cancel>Cancel</button>
         </div>
       </section>
-      <section class="player" data-player aria-label="Sound" hidden>
+      <section class="clips" data-clips aria-label="The project's clips" hidden>
         <div class="view-top">
-          <h2>Sound</h2>
+          <h2>Clips</h2>
+          <span class="from lamp" data-clips-state></span>
+        </div>
+        <div class="settings">
+          <label>clip <select data-clip-list></select></label>
+          <button type="button" data-clip-preview disabled>Preview</button>
+        </div>
+        <p class="readout" data-clip-says></p>
+      </section>
+      <section class="player" data-player aria-label="Compare two renders" hidden>
+        <div class="view-top">
+          <h2>Compare two renders</h2>
           <span class="from lamp" data-play-state></span>
         </div>
         <div class="settings">

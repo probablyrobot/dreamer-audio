@@ -591,6 +591,56 @@ pub fn remove(
     Ok(sound)
 }
 
+/// Calls a sound of the library something else: its record's name and
+/// its file's, which is the name with the file's ending. Nothing else
+/// of the record changes. Refused for a sound that comes with the app,
+/// for a name that is not one, and for one that is taken.
+pub fn rename(
+    database: &mut Database,
+    repository: &Repository,
+    name: &str,
+    to: &str,
+) -> Result<Sound, SoundError> {
+    let had = library(database, repository)?;
+    let sound = had.find(name)?.clone();
+    let Some(file) = had.file(&sound) else {
+        return Err(refused(format!(
+            "`{name}` comes with the app and is not kept in the library: it keeps its name"
+        )));
+    };
+    if let Some(problem) = daudio_core::sound::name_problem(to) {
+        return Err(refused(problem));
+    }
+    if to == name {
+        return Ok(sound);
+    }
+    if had.sounds.iter().any(|other| other.name == to) {
+        return Err(refused(format!(
+            "there is a sound `{to}` already; choose another name"
+        )));
+    }
+    let extension = sound
+        .file
+        .rsplit_once('.')
+        .map_or("wav", |(_, extension)| extension);
+    let mut renamed = sound.clone();
+    to.clone_into(&mut renamed.name);
+    renamed.file = format!("{to}.{extension}");
+    let moved = had.directory.join(&renamed.file);
+    if moved.exists() {
+        return Err(refused(format!(
+            "there is a file {DIRECTORY}/{} already that is no sound's; move it away first",
+            renamed.file
+        )));
+    }
+    if file.is_file() {
+        fs::rename(&file, &moved).map_err(|error| io(&file, &error))?;
+    }
+    database.remove_sound(name).map_err(db)?;
+    database.put_sound(&renamed).map_err(db)?;
+    Ok(renamed)
+}
+
 /// Puts back the file of a sound whose file is absent, from a file that
 /// was fetched or found again. Refused unless it is the same bytes the
 /// record was made from. No record changes.

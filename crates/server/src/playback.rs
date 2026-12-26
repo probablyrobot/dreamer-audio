@@ -93,7 +93,107 @@ pub fn sounds(kept: &[Kept], now: Option<&str>) -> Vec<Listed> {
     listed
 }
 
+/// How a sound of the library is named to be played as it is, and a
+/// clip of the project's `audio/`: `sound:guitar-riff`, `clip:take.wav`.
+pub const OF_LIBRARY: &str = "sound:";
+pub const OF_PROJECT: &str = "clip:";
+
+/// A sound that is no render's, to hear as it is before anything is
+/// run: one of the library by `sound:NAME`, or a clip of the project by
+/// `clip:FILE`. None for an id of another form. A library sound is
+/// written once into the cache as the WAV a pane reads, whatever form
+/// its file has.
+pub fn other(
+    id: &str,
+    library: &crate::sounds::Library,
+    project: &std::path::Path,
+    cache: &std::path::Path,
+) -> Option<Result<Listed, String>> {
+    let heard =
+        |id: &str, name: &str, what: &str, full_scale: f64, wav: &wav::Wav, file: PathBuf| {
+            let samples: Vec<f64> = wav.mono().iter().map(|&s| f64::from(s)).collect();
+            let found = level::level(&samples);
+            Listed {
+                sound: Sound {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    what: what.to_owned(),
+                    of: name.to_owned(),
+                    made: 0,
+                    stale: false,
+                    rate: wav.rate,
+                    seconds: wav.seconds(),
+                    full_scale,
+                    peak: found.peak(),
+                    rms: found.rms,
+                },
+                file,
+            }
+        };
+    if let Some(name) = id.strip_prefix(OF_LIBRARY) {
+        return Some((|| {
+            let record = library.find(name).map_err(|error| error.to_string())?;
+            let audio = library.audio(record).map_err(|error| error.to_string())?;
+            let full_scale = daudio_core::circuit::parse_quantity(
+                &record.full_scale,
+                daudio_core::circuit::Unit::Volt,
+            )
+            .unwrap_or(1.0);
+            let directory = cache.join("play");
+            std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+            let mark = if record.hash.is_empty() {
+                "made"
+            } else {
+                &record.hash[..record.hash.len().min(16)]
+            };
+            let file = directory.join(format!("{name}-{mark}.wav"));
+            let mono = wav::Wav {
+                rate: audio.rate,
+                channels: vec![audio.mono()],
+            };
+            if !file.is_file() {
+                let part = file.with_extension("part");
+                std::fs::write(&part, wav::write(&mono, wav::Format::Float32))
+                    .and_then(|()| std::fs::rename(&part, &file))
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(heard(
+                id,
+                name,
+                "the sound as it is, through nothing",
+                full_scale,
+                &mono,
+                file,
+            ))
+        })());
+    }
+    if let Some(name) = id.strip_prefix(OF_PROJECT) {
+        return Some((|| {
+            if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+                return Err(format!("`{name}` is not the name of a clip"));
+            }
+            let file = project.join("audio").join(name);
+            let bytes = std::fs::read(&file).map_err(|_| {
+                format!("there is no clip `{name}` in the project's audio/; `daudio audio list` names them")
+            })?;
+            let audio = wav::read(&bytes)?;
+            Ok(heard(
+                id,
+                name,
+                "the clip as it is, through nothing",
+                1.0,
+                &audio,
+                file,
+            ))
+        })());
+    }
+    None
+}
+
 fn found<'a>(listed: &'a [Listed], id: &str) -> Result<&'a Listed, String> {
+    if let Some(one) = listed.iter().find(|one| one.sound.id == id) {
+        return Ok(one);
+    }
     let wanted: SoundId = id.parse()?;
     let wanted = wanted.to_string();
     listed
@@ -101,8 +201,8 @@ fn found<'a>(listed: &'a [Listed], id: &str) -> Result<&'a Listed, String> {
         .find(|one| one.sound.id == wanted)
         .ok_or_else(|| {
             format!(
-                "there is no sound `{wanted}`: the sounds there are come from the renders made \
-                 since the backend started, and `daudio play list` names them"
+                "there is no sound `{wanted}`: the sounds there are come from the renders \
+                 whose reports are kept, and `daudio play list` names them"
             )
         })
 }

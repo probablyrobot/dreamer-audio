@@ -15,5 +15,5 @@ pub mod runner;
 
 pub use ngspice::{Analysis, Follow, Ngspice, PINNED, SimError, Tran, Trouble};
 pub use raw::{Plot, Vector};
-pub use report::{AtRest, Column, KEPT, Kept, Report, RunError, Table};
+pub use report::{AtRest, Column, KEPT, Kept, Report, RunError, Table, keep, kept_of};
 pub use runner::{Outcome, Request, Runner, State, Status};

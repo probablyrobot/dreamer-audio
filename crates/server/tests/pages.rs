@@ -2758,9 +2758,14 @@ async fn the_sound_library_is_searched_shown_added_to_and_played_through_the_cir
     let names = "[...document.querySelector('[data-sound-list]').options].map((o) => o.value)";
     let value = |name: &str| format!("document.querySelector('[data-{name}]').value");
     page.wait_for(&format!(
-        "window.daudioAnalysis?.library !== undefined && {state} === '12 sounds'"
+        "window.daudioAnalysis?.library !== undefined && {state} === '12 sounds' \
+         && window.daudioAnalysis?.source !== undefined"
     ))
     .await;
+    // The library is under the source bar when the source is a sound.
+    page.click("[data-kind='sound']").await;
+    page.wait_for("!document.querySelector('[data-sounds]').hidden")
+        .await;
     shares_the_tokens(&mut page).await;
 
     // The starter set, and the ones that answer a search.
@@ -3583,4 +3588,316 @@ async fn the_canvas_goes_from_schematic_to_board_to_enclosure_and_back_with_a_pa
         json!(["heat"])
     );
     again.wait_for(&seen("heat:panel:top")).await;
+}
+
+/// From a pane just opened, with no command typed: a sound of the
+/// library is picked and played through the circuit, then the
+/// generator's signal; a sound is added from a file with the button,
+/// renamed and removed. What sounds is read off the engine's tap, the
+/// browser being muted.
+#[tokio::test]
+async fn a_source_is_picked_and_played_through_the_circuit_from_the_pane() {
+    if !ngspice() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("overdrive.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 1000).await;
+    let doing = "document.querySelector('[data-source-state]').dataset.doing";
+    let chosen = "document.querySelector('[data-source-says]').textContent";
+    let disabled = |name: &str| format!("document.querySelector('[data-{name}]').disabled");
+    page.wait_for(
+        "window.daudioAnalysis?.source !== undefined && window.daudioAnalysis?.library !== undefined \
+         && window.daudioAnalysis?.generator !== undefined \
+         && Boolean(window.daudioAnalysis?.sound)",
+    )
+    .await;
+    // Nothing has run: the pane says what to press, not a command.
+    let empty = page
+        .eval("document.querySelector('[data-state]').textContent")
+        .await;
+    assert_eq!(
+        empty,
+        "Nothing has run yet. Choose a source above and press Play through the circuit to hear \
+         it, or Run a transient under it to see it."
+    );
+    shares_the_tokens(&mut page).await;
+    page.shot("source-empty").await;
+
+    // A sound of the library: the bar says which, and its panel is the
+    // one under the bar.
+    page.click("[data-kind='sound']").await;
+    page.wait_for("!document.querySelector('[data-sounds]').hidden")
+        .await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-generator]').hidden")
+            .await,
+        true
+    );
+    page.eval(
+        "(() => { const list = document.querySelector('[data-sound-list]'); list.value = 'test-tone'; \
+         list.dispatchEvent(new Event('change', { bubbles: true })); })()",
+    )
+    .await;
+    page.wait_for(&format!("{chosen}.startsWith('test-tone, test')"))
+        .await;
+    // Half a second of it, so that the run is short.
+    page.eval("(() => { document.querySelector('[data-source-time]').value = '0.5s'; })()")
+        .await;
+    page.wait_for(&format!("!{}", disabled("play-through")))
+        .await;
+
+    // What is sounding, by the engine's tap: the largest sample of the
+    // block that is going out.
+    let sounding = "(() => { const block = window.daudioAnalysis.sound.engine.block(); \
+                    return block ? Math.max(...block.map(Math.abs)) : 0; })()";
+    // One press renders and then plays, with what went in to switch to.
+    page.click("[data-play-through]").await;
+    page.wait_for(&format!("{doing} === 'rendering'")).await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-source-cancel]').hidden")
+            .await,
+        false
+    );
+    page.wait_for(&format!("{doing} === 'playing'")).await;
+    page.wait_for(&format!("{sounding} > 0.001")).await;
+    page.wait_for("Number(document.querySelector('[data-meter]').dataset.rms) > 0.0005")
+        .await;
+    let meter = page
+        .eval("document.querySelector('[data-meter-says]').textContent")
+        .await;
+    assert!(
+        meter.as_str().unwrap().contains("dBFS rms, peak"),
+        "{meter}"
+    );
+    let playing = client::get(&info, "/api/play").await.unwrap();
+    let a = playing["playback"]["a"]["id"].as_str().unwrap().to_owned();
+    let b = playing["playback"]["b"]["id"].as_str().unwrap().to_owned();
+    assert!(a.ends_with(":out") && b.ends_with(":in"), "{a} {b}");
+    assert_eq!(
+        playing["playback"]["a"]["of"], "the sound test-tone",
+        "{playing}"
+    );
+    assert_eq!(
+        playing["playback"]["heard"]["state"], "playing",
+        "{playing}"
+    );
+    // The run it made is the one the views show, and the pane says so.
+    let runs = client::get(&info, "/api/sim/runs?project=overdrive")
+        .await
+        .unwrap();
+    assert_eq!(runs["runs"][0]["name"], "play", "{runs}");
+    page.wait_for(
+        "document.querySelector('[data-view=\"scope\"] [data-from]').textContent.startsWith('from play')",
+    )
+    .await;
+    page.shot("source-playing").await;
+
+    // What went in, and back; then stopped.
+    page.click("[data-source-hear='b']").await;
+    page.wait_for(
+        "document.querySelector('[data-source-hear=\"b\"]').getAttribute('aria-pressed') === 'true'",
+    )
+    .await;
+    let heard = client::get(&info, "/api/play").await.unwrap();
+    assert_eq!(heard["playback"]["hear"], "b");
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{doing} === 'stopped'")).await;
+    page.wait_for(&format!("{sounding} === 0")).await;
+
+    // The sound alone needs no run: it is heard as it is.
+    page.click("[data-play-alone]").await;
+    page.wait_for(&format!("{doing} === 'playing'")).await;
+    let alone = client::get(&info, "/api/play").await.unwrap();
+    assert_eq!(alone["playback"]["a"]["id"], "sound:test-tone", "{alone}");
+    assert!(alone["playback"]["b"].is_null(), "{alone}");
+    page.wait_for(&format!("{sounding} > 0.001")).await;
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{doing} === 'stopped'")).await;
+
+    // The generator: a waveform is a key, and the same press plays it.
+    page.click("[data-kind='generator']").await;
+    page.wait_for("!document.querySelector('[data-generator]').hidden")
+        .await;
+    page.click("[data-wave-is='square']").await;
+    page.wait_for(
+        "document.querySelector('[data-wave-is=\"square\"]').getAttribute('aria-pressed') === 'true' \
+         && document.querySelector('[data-signal-state]').textContent === 'ready'",
+    )
+    .await;
+    page.wait_for(&format!("{chosen}.startsWith('square')"))
+        .await;
+    let makes = page
+        .eval("document.querySelector('[data-signal-makes]').textContent")
+        .await;
+    assert!(
+        makes
+            .as_str()
+            .unwrap()
+            .starts_with("Run a transient makes the analysis `generator`"),
+        "{makes}"
+    );
+    page.click("[data-play-through]").await;
+    page.wait_for(&format!("{doing} === 'playing'")).await;
+    page.wait_for(&format!("{sounding} > 0.001")).await;
+    let generated = client::get(&info, "/api/play").await.unwrap();
+    assert!(
+        generated["playback"]["a"]["of"]
+            .as_str()
+            .unwrap()
+            .contains("square"),
+        "{generated}"
+    );
+    page.shot("source-generator").await;
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{doing} === 'stopped'")).await;
+    // The two runs are there to bring back.
+    assert_eq!(
+        page.eval("document.querySelector('[data-shown-run]').options.length")
+            .await,
+        3
+    );
+
+    // A sound from a file, with the button: it opens the file chooser,
+    // and the file chosen is asked about as a dropped one is.
+    page.click("[data-kind='sound']").await;
+    page.wait_for("!document.querySelector('[data-sounds]').hidden")
+        .await;
+    page.eval(
+        "(() => { window.asked = 0; const input = document.querySelector('[data-sound-file]'); \
+         input.addEventListener('click', (event) => { window.asked += 1; event.preventDefault(); }); })()",
+    )
+    .await;
+    page.click("[data-sound-add]").await;
+    page.wait_for("window.asked === 1").await;
+    page.eval(
+        "(() => { const rate = 48000, count = rate / 2; \
+         const bytes = new DataView(new ArrayBuffer(44 + 2 * count)); \
+         const text = (at, word) => [...word].forEach((c, n) => bytes.setUint8(at + n, c.charCodeAt(0))); \
+         text(0, 'RIFF'); bytes.setUint32(4, 36 + 2 * count, true); text(8, 'WAVEfmt '); \
+         bytes.setUint32(16, 16, true); bytes.setUint16(20, 1, true); bytes.setUint16(22, 1, true); \
+         bytes.setUint32(24, rate, true); bytes.setUint32(28, 2 * rate, true); \
+         bytes.setUint16(32, 2, true); bytes.setUint16(34, 16, true); text(36, 'data'); \
+         bytes.setUint32(40, 2 * count, true); \
+         for (let n = 0; n < count; n += 1) \
+           bytes.setInt16(44 + 2 * n, 16384 * Math.sin((2 * Math.PI * 110 * n) / rate), true); \
+         const chosen = new DataTransfer(); chosen.items.add(new File([bytes], 'Low A.wav')); \
+         const input = document.querySelector('[data-sound-file]'); input.files = chosen.files; \
+         input.dispatchEvent(new Event('change', { bubbles: true })); })()",
+    )
+    .await;
+    page.wait_for("!document.querySelector('[data-drop]').hidden")
+        .await;
+    page.eval("(() => { document.querySelector('[data-drop-licence]').value = 'own'; })()")
+        .await;
+    page.click("[data-drop-add]").await;
+    let listed = "[...document.querySelector('[data-sound-list]').options].map((o) => o.value)";
+    page.wait_for(&format!("{listed}.includes('low-a')")).await;
+    page.wait_for("document.querySelector('[data-sound-list]').value === 'low-a'")
+        .await;
+    assert!(bench.projects.path().join("sounds/low-a.wav").is_file());
+
+    // Renamed, and then removed: each asks first.
+    page.wait_for(&format!("!{}", disabled("sound-rename")))
+        .await;
+    page.click("[data-sound-rename]").await;
+    page.wait_for("!document.querySelector('[data-ask]').hidden")
+        .await;
+    page.eval("(() => { document.querySelector('[data-ask-text]').value = 'low-a-110'; })()")
+        .await;
+    page.click("[data-ask-ok]").await;
+    page.wait_for(&format!("{listed}.includes('low-a-110')"))
+        .await;
+    assert!(bench.projects.path().join("sounds/low-a-110.wav").is_file());
+    assert!(!bench.projects.path().join("sounds/low-a.wav").exists());
+    page.wait_for("document.querySelector('[data-sound-list]').value === 'low-a-110'")
+        .await;
+    page.shot("source-library").await;
+    page.click("[data-sound-remove]").await;
+    page.wait_for("!document.querySelector('[data-ask]').hidden")
+        .await;
+    page.click("[data-ask-ok]").await;
+    page.wait_for(&format!("!{listed}.includes('low-a-110')"))
+        .await;
+    assert!(!bench.projects.path().join("sounds/low-a-110.wav").exists());
+    assert!(
+        bench
+            .projects
+            .path()
+            .join(".trash/sounds")
+            .read_dir()
+            .unwrap()
+            .count()
+            >= 2
+    );
+    // A sound that comes with the app keeps its name and stays.
+    assert_eq!(page.eval(&disabled("sound-remove")).await, true);
+
+    // Another backend on the same projects has the runs to show, and
+    // their sounds to play: they were kept in the cache.
+    server.shutdown().await.unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let again = client::get(&info, "/api/sim/runs?project=overdrive")
+        .await
+        .unwrap();
+    assert_eq!(again["runs"].as_array().unwrap().len(), 2, "{again}");
+    assert_eq!(
+        [&again["runs"][0]["id"], &again["runs"][1]["id"]],
+        [&json!(2), &json!(1)],
+        "{again}"
+    );
+    assert_eq!(again["runs"][1]["name"], "play", "{again}");
+    assert_eq!(again["runs"][1]["stale"], false, "{again}");
+    let sounds = client::get(&info, "/api/play?project=overdrive")
+        .await
+        .unwrap();
+    let ids: Vec<&str> = sounds["sounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|sound| sound["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["2:out", "2:in", "1:out", "1:in"]);
+    let report = client::get(&info, "/api/sim/report?project=overdrive&id=1")
+        .await
+        .unwrap();
+    assert_eq!(report["report"]["name"], "play", "{report}");
+    // A new run is numbered after them.
+    client::post(
+        &info,
+        "/api/sim/run",
+        &json!({ "project": "overdrive", "settings": { "name": "rest", "kind": "op" } }),
+    )
+    .await
+    .unwrap();
+    let after = client::get(&info, "/api/sim/runs?project=overdrive")
+        .await
+        .unwrap();
+    assert_eq!(after["runs"][0]["id"], 3, "{after}");
+    server.shutdown().await.unwrap();
 }
