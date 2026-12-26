@@ -4628,6 +4628,206 @@ async fn a_knob_turned_in_the_pane_is_tried_and_the_runs_follow() {
     server.shutdown().await.unwrap();
 }
 
+/// A press that starts a run moves nothing: over every frame from the
+/// press until what it started has ended, the pane keeps its
+/// arrangement (tabs or all at once), what stands above the views stays
+/// where it is and as tall as it is, no text changes its size or its
+/// face, the panels are all there, and the view that is shown changes
+/// at most once, when the run arrives. The pane is as wide as the
+/// bench's, where a longer word in a row is a line more.
+#[tokio::test]
+async fn the_analysis_pane_holds_still_while_a_press_starts_a_run() {
+    if !ngspice() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("overdrive.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    for settings in [
+        json!({ "name": "response", "kind": "ac" }),
+        json!({ "name": "wave", "kind": "tran", "time": "20ms" }),
+    ] {
+        client::post(&info, "/api/sim/run", &json!({ "settings": settings }))
+            .await
+            .unwrap();
+    }
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 650, 900).await;
+    let doing = "document.querySelector('[data-controls]').dataset.doing";
+    let source = "document.querySelector('[data-source-state]').dataset.doing";
+    page.wait_for(&format!(
+        "document.querySelectorAll('[data-knobs] .knob').length === 3 && {doing} === 'stored' \
+         && Boolean(window.daudioAnalysis?.sound) && window.daudioAnalysis.settled() \
+         && !document.querySelector('[data-play-through]').disabled \
+         && !document.querySelector('[data-tabs]').hidden \
+         && document.querySelectorAll('[data-tabs] button').length >= 2 \
+         && document.querySelectorAll('#page > [data-view]:not([hidden])').length === 1"
+    ))
+    .await;
+    // The pane has drawn what there was when it opened.
+    page.wait_for("new Promise((done) => setTimeout(() => done(true), 500))")
+        .await;
+    page.wait_for("window.daudioAnalysis.settled()").await;
+    // What a frame is held to. A thing above the views by where it is
+    // and how tall; a text by its size and face, under a name that is
+    // its own from frame to frame.
+    page.eval(
+        r#"(() => {
+          const root = document.querySelector('#page');
+          const frame = () => {
+            const above = {};
+            for (const part of root.children) {
+              if (part.dataset.view !== undefined || part.hidden) continue;
+              if (part.matches('.report, .readings')) continue;
+              const box = part.getBoundingClientRect();
+              above[part.className.split(' ')[0] || part.tagName] = `${Math.round(box.top)} ${Math.round(box.height)}`;
+            }
+            const fonts = {};
+            for (const one of root.querySelectorAll('h2, button, label, .lamp, .figure, .readout, li, th, td')) {
+              if (one.offsetParent === null) continue;
+              const style = getComputedStyle(one);
+              const name = `${one.parentElement.className} ${one.tagName} ${one.className} ${[...one.attributes].filter((a) => a.name.startsWith('data-')).map((a) => a.name).join(' ')}`;
+              (fonts[name] ??= new Set()).add(`${style.fontSize} ${style.fontFamily}`);
+            }
+            return {
+              stacked: root.classList.contains('stacked'),
+              rendering: document.querySelector('[data-source-state]').dataset.doing === 'rendering',
+              above,
+              fonts,
+              panels: root.querySelectorAll(':scope > [data-view]').length,
+              shown: [...root.querySelectorAll(':scope > [data-view]:not([hidden])')].map((view) => view.dataset.view).join(),
+            };
+          };
+          const watch = (window.watch = { frames: [], on: false });
+          const tick = () => {
+            if (!watch.on) return;
+            watch.frames.push(frame());
+            requestAnimationFrame(tick);
+          };
+          watch.start = () => {
+            watch.frames = [frame()];
+            watch.on = true;
+            requestAnimationFrame(tick);
+          };
+          // What changed over the frames, in words: nothing, when the
+          // pane held still.
+          // With `rendering`, only the frames until the render ended
+          // are held: what it made then arrives, the sounds to compare
+          // first, and has its room.
+          watch.stop = (rendering = false) => {
+            watch.on = false;
+            watch.frames.push(frame());
+            const arrived = watch.frames.findIndex((one) => one.above.player !== undefined);
+            const until = !rendering
+              ? watch.frames.length
+              : arrived < 0
+                ? watch.frames.findLastIndex((one) => one.rendering) + 1
+                : arrived;
+            const [first, ...rest] = watch.frames.slice(0, until);
+            const found = new Set();
+            const fonts = {};
+            let views = 0;
+            let last = first;
+            for (const one of [first, ...rest]) {
+              if (one.stacked !== first.stacked) found.add('the arrangement changed between tabs and all at once');
+              if (one.panels !== 5) found.add(`there were ${one.panels} views in the document`);
+              for (const name of new Set([...Object.keys(first.above), ...Object.keys(one.above)])) {
+                if (one.above[name] !== first.above[name]) found.add(`${name} was at ${first.above[name]} and then at ${one.above[name]}`);
+              }
+              for (const [name, set] of Object.entries(one.fonts)) {
+                fonts[name] ??= new Set();
+                for (const font of set) fonts[name].add(font);
+              }
+              if (one.shown !== last.shown) views += 1;
+              last = one;
+            }
+            for (const [name, set] of Object.entries(fonts)) {
+              if (set.size > 1) found.add(`the text of ${name} was ${[...set].join(' and ')}`);
+            }
+            if (views > 1) found.add(`the view shown changed ${views} times`);
+            return { frames: rest.length + 1, found: [...found] };
+          };
+        })()"#,
+    )
+    .await;
+    let pause = "new Promise((done) => setTimeout(() => done(true), 600))";
+    let ended = format!(
+        "['stored', 'tried'].includes({doing}) && {source} !== 'rendering' \
+         && window.daudioAnalysis.settled()"
+    );
+    // Each press, and what to wait for once it has been made.
+    let presses: [(&str, &str, &str); 6] = [
+        ("sweep of RV1", "[data-control='RV1'] .sweep", ""),
+        ("sweep of RV2", "[data-control='RV2'] .sweep", ""),
+        ("sweep of RV3", "[data-control='RV3'] .sweep", ""),
+        ("a knob turned", "[data-control='RV1'] .dial", "ArrowUp"),
+        ("back to stored", "[data-controls-back]", ""),
+        ("Run a transient", "[data-run-signal]", ""),
+    ];
+    for (what, selector, key) in presses {
+        if key.is_empty() {
+            page.eval("window.watch.start()").await;
+            page.click(selector).await;
+        } else {
+            // The click only takes the dial: the key is the press.
+            page.click(selector).await;
+            page.wait_for(&ended).await;
+            page.eval("window.watch.start()").await;
+            page.press(key).await;
+        }
+        // What the press started is going, or was over within a frame;
+        // then it and what follows it are over, the runs that come when
+        // a knob has rested too.
+        page.wait_for(pause).await;
+        page.wait_for(&ended).await;
+        page.wait_for("new Promise((done) => setTimeout(() => done(true), 1200))")
+            .await;
+        page.wait_for(&ended).await;
+        let seen = page.eval("window.watch.stop()").await;
+        // Fewer when the computer is busy, but never none.
+        assert!(seen["frames"].as_u64().unwrap() > 3, "{what}: {seen}");
+        assert_eq!(seen["found"], json!([]), "{what}: {seen}");
+        page.shot(&format!("still-{}", what.replace(' ', "-")))
+            .await;
+    }
+
+    // Play through the circuit: nothing moves while it renders. What
+    // the render made then arrives, the two sounds to compare and what
+    // is playing, and takes its room.
+    page.eval("(() => { document.querySelector('[data-source-time]').value = '0.5s'; })()")
+        .await;
+    page.eval("window.watch.start()").await;
+    page.click("[data-play-through]").await;
+    page.wait_for(&format!("{source} === 'rendering'")).await;
+    page.wait_for(&format!("{source} !== 'rendering'")).await;
+    let seen = page.eval("window.watch.stop(true)").await;
+    assert!(seen["frames"].as_u64().unwrap() > 3, "rendering: {seen}");
+    assert_eq!(seen["found"], json!([]), "rendering: {seen}");
+    page.shot("still-playing").await;
+}
+
 /// The controls page is the build's face: with a box, each knob is
 /// where its hole is on the box's top. A knob turned there is the same
 /// trial position the backend holds for every pane, and is stored only
