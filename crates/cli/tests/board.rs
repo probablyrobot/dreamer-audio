@@ -1,0 +1,461 @@
+//! `daudio board`: a board started from a project's circuit, its
+//! footprints set, and what is left to do following the circuit; the
+//! tools saying what the commands say.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct Home {
+    dir: TempDir,
+}
+
+impl Home {
+    /// A projects repository with one project, the booster.
+    fn new() -> Self {
+        let home = Self {
+            dir: TempDir::new().unwrap(),
+        };
+        home.run(&["projects", "init"]).unwrap();
+        home.run(&["projects", "new", "booster"]).unwrap();
+        let fixture = format!(
+            "{}/../../fixtures/circuits/booster.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        fs::copy(fixture, home.project().join("circuit.json")).unwrap();
+        home
+    }
+
+    fn repository(&self) -> PathBuf {
+        self.dir.path().join("Devel/dreamer-audio-projects")
+    }
+
+    fn project(&self) -> PathBuf {
+        self.repository().join("projects/booster")
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_daudio"));
+        command
+            .env("HOME", self.dir.path())
+            .env("DAUDIO_CONFIG_DIR", self.dir.path().join("config"))
+            .env("DAUDIO_RUNTIME_DIR", self.dir.path().join("run"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("DAUDIO_PROJECTS")
+            .env_remove("XDG_CONFIG_HOME");
+        command
+    }
+
+    /// Whether it ended well, and what it printed.
+    fn ran(&self, arguments: &[&str]) -> (bool, String, String) {
+        let output = self.command().args(arguments).output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+        (
+            output.status.success(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    }
+
+    fn run(&self, arguments: &[&str]) -> Result<String, String> {
+        let (fine, out, error) = self.ran(arguments);
+        if fine { Ok(out) } else { Err(error) }
+    }
+
+    /// `daudio board ...` on the booster.
+    fn board(&self, arguments: &[&str]) -> Result<String, String> {
+        self.run(&[&["board", "--project", "booster"], arguments].concat())
+    }
+
+    /// Calls tools of `daudio mcp`, one after the other.
+    fn tools(&self, calls: &[(&str, Value)]) -> Vec<Result<String, String>> {
+        let mut child = self
+            .command()
+            .arg("mcp")
+            .current_dir(self.repository())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut request = |id: usize, method: &str, params: Value| -> Value {
+            writeln!(
+                stdin,
+                "{}",
+                json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+            )
+            .unwrap();
+            stdin.flush().unwrap();
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line}"))
+        };
+        request(
+            0,
+            "initialize",
+            json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0" } }),
+        );
+        let answers = calls
+            .iter()
+            .enumerate()
+            .map(|(id, (name, arguments))| {
+                let answer = request(
+                    id + 1,
+                    "tools/call",
+                    json!({ "name": name, "arguments": arguments }),
+                );
+                let result = &answer["result"];
+                let text = result["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{answer}"))
+                    .to_owned();
+                if result["isError"] == true {
+                    Err(text)
+                } else {
+                    Ok(text)
+                }
+            })
+            .collect();
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        answers
+    }
+}
+
+/// A footprint written for this test, in KiCad's form.
+const JACK: &str = "(footprint \"Ours:Jack_6.35\" (descr \"a quarter-inch jack\")\n  \
+    (pad \"T\" thru_hole circle (at 0 0) (size 3 3) (drill 1.5) (layers \"*.Cu\"))\n  \
+    (pad \"S\" thru_hole circle (at 0 6.5) (size 3 3) (drill 1.5) (layers \"*.Cu\"))\n  \
+    (fp_rect (start -6 -3) (end 6 12) (layer \"F.CrtYd\") (width 0.05)))\n";
+
+#[test]
+fn a_board_is_started_from_the_circuit_and_follows_it() {
+    let home = Home::new();
+    let file = home.project().join("board.json");
+
+    // Before there is one, that is said, with what to do.
+    let none = home.board(&[]).unwrap_err();
+    assert_eq!(
+        none,
+        "daudio: the project has no board yet: `daudio board new` starts one from its circuit"
+    );
+    assert!(!file.exists());
+
+    // Started: a line for each footprint chosen, then what is left.
+    let made = home.board(&["new", "--size", "60x40"]).unwrap();
+    let lines: Vec<&str> = made.lines().collect();
+    assert_eq!(lines[0], "booster:");
+    assert_eq!(lines[1], "  C1 (capacitor, 100n) has the footprint BOX-5");
+    assert_eq!(lines[4], "  Q1 (npn, 2N5088) has the footprint TO-92");
+    assert_eq!(
+        lines[9],
+        "  port in (net in) has a pad for its wire, WIRE-1"
+    );
+    assert_eq!(lines[12], "  pad gnd is on net gnd, as WIRE-1");
+    assert_eq!(
+        lines[13],
+        "  the board's outline has 4 corners and fits in 60 by 40 mm"
+    );
+    assert_eq!(lines[14], "left to do (12):");
+    assert_eq!(
+        lines[15],
+        "  12 things have no place yet: C1, C2, C3, Q1, R1, R2, RV1, SW1, port 9V, port in, \
+         port out, pad gnd"
+    );
+    assert_eq!(lines.len(), 16);
+    // The file is the fixture's board, with its edge.
+    let fixture = fs::read_to_string(format!(
+        "{}/../../fixtures/boards/booster.json",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        fixture.replace(
+            "\"outline\": []",
+            "\"outline\": [[0, 0], [60000, 0], [60000, 40000], [0, 40000]]"
+        )
+    );
+    let again = home.board(&["new"]).unwrap_err();
+    assert!(again.contains("the project has a board already"), "{again}");
+
+    // Shown: the board in words, and the tool says the same.
+    let shown = home.board(&[]).unwrap();
+    assert!(
+        shown.starts_with(
+            "booster:\nboard: 60 by 40 mm, 2 copper layers; 12 things on it, 0 placed; 0 tracks, \
+             0 vias, 0 zones\n  C1 (capacitor, 100n): BOX-5, not placed\n"
+        ),
+        "{shown}"
+    );
+    assert_eq!(home.board(&["show"]).unwrap(), shown);
+    assert_eq!(
+        home.board(&["check"]).unwrap(),
+        "booster: the board file is sound"
+    );
+    let (fine, left, _) = home.ran(&["board", "--project", "booster", "left"]);
+    assert!(
+        !fine,
+        "something is left, and the command says so by how it ends"
+    );
+    assert_eq!(left, format!("booster:\n{}\n{}", lines[14], lines[15]));
+    let said = home.tools(&[
+        ("board_read", json!({ "project": "booster" })),
+        ("board_left", json!({ "project": "booster" })),
+        (
+            "board_footprints",
+            json!({ "project": "booster", "words": ["tube"] }),
+        ),
+    ]);
+    assert_eq!(said[0].as_deref().unwrap().trim_end(), shown);
+    assert_eq!(said[1].as_deref().unwrap().trim_end(), left);
+    assert_eq!(
+        said[2].as_deref().unwrap().trim_end(),
+        home.board(&["footprints", "tube"]).unwrap()
+    );
+
+    // Footprints are set by name, whatever its case; the same again
+    // changes nothing and does not touch the file.
+    let set = home.board(&["footprint", "Q1", "to-126"]).unwrap();
+    assert!(
+        set.starts_with("booster:\n  Q1 has the footprint TO-126 (it had TO-92)\n"),
+        "{set}"
+    );
+    let modified = fs::metadata(&file).unwrap().modified().unwrap();
+    let same = home.board(&["footprint", "Q1", "TO-126"]).unwrap();
+    assert!(
+        same.starts_with("booster:\n  nothing changed\nleft to do (12):"),
+        "{same}"
+    );
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), modified);
+    for (arguments, said) in [
+        (
+            &["footprint", "Q1", "TO-93"][..],
+            "there is no footprint `TO-93`",
+        ),
+        (
+            &["footprint", "Q9", "TO-92"],
+            "there is no Q9 in the circuit or on the board",
+        ),
+        (
+            &["layers", "3"],
+            "a board has 2, 4 or 6 copper layers, not 3",
+        ),
+        (&["outline", "60"], "`60` is not a size"),
+        (&["pad", "x", "nowhere"], "the circuit has no net `nowhere`"),
+        (
+            &["forget", "R1"],
+            "R1 is in the circuit, and a board has every part of its circuit",
+        ),
+        (
+            &["unimport", "DIP-8"],
+            "the board has no footprint of its own called `DIP-8`",
+        ),
+    ] {
+        let refused = home.board(arguments).unwrap_err();
+        assert!(refused.contains(said), "{arguments:?}: {refused}");
+    }
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), modified);
+
+    // The edge, the layers, a pad for another wire.
+    assert!(
+        home.board(&["outline", "0,0", "70,0", "70,45", "0,45"])
+            .unwrap()
+            .contains("the board's outline has 4 corners and fits in 70 by 45 mm")
+    );
+    assert!(
+        home.board(&["layers", "4"])
+            .unwrap()
+            .contains("the board has 4 copper layers")
+    );
+    assert!(
+        home.board(&["pad", "shield", "gnd"])
+            .unwrap()
+            .contains("pad shield is on net gnd, as WIRE-1")
+    );
+    assert!(
+        home.board(&["forget", "pad:shield"])
+            .unwrap()
+            .contains("pad shield is off the board")
+    );
+
+    // A footprint of the board's own, from a KiCad file, with where it
+    // is from and its licence; without them it is not read.
+    let jack = home.dir.path().join("jack.kicad_mod");
+    fs::write(&jack, JACK).unwrap();
+    let jack = jack.to_str().unwrap();
+    let unlicensed = home
+        .board(&[
+            "import",
+            jack,
+            "--source",
+            "made for the test",
+            "--licence",
+            " ",
+        ])
+        .unwrap_err();
+    assert!(
+        unlicensed.contains("say where the footprint is from and its licence"),
+        "{unlicensed}"
+    );
+    let imported = home
+        .board(&[
+            "import",
+            jack,
+            "--source",
+            "made for the test",
+            "--licence",
+            "CC0-1.0",
+        ])
+        .unwrap();
+    assert!(
+        imported.contains(
+            "the board has the footprint Jack_6.35: 2 pads, 12 by 15 mm; a quarter-inch jack"
+        ),
+        "{imported}"
+    );
+    assert!(
+        home.board(&["footprint", "port:out", "jack_6.35"])
+            .unwrap()
+            .contains("port out has the footprint Jack_6.35 (it had WIRE-1)")
+    );
+    let one = home.board(&["footprints", "Jack_6.35"]).unwrap();
+    assert!(
+        one.contains("  pad S: round 3 by 3 mm at 0, 6.5 mm, a hole of 1.5 mm"),
+        "{one}"
+    );
+    assert!(one.ends_with("  from made for the test, CC0-1.0"), "{one}");
+    assert!(
+        home.board(&["footprints", "jack"])
+            .unwrap()
+            .ends_with("(the board's own)")
+    );
+    let used = home.board(&["unimport", "Jack_6.35"]).unwrap_err();
+    assert!(
+        used.contains("Jack_6.35 is the footprint of port out"),
+        "{used}"
+    );
+    let not_one = home.dir.path().join("not.kicad_mod");
+    fs::write(&not_one, "(kicad_pcb)").unwrap();
+    let refused = home
+        .board(&[
+            "import",
+            not_one.to_str().unwrap(),
+            "--source",
+            "x",
+            "--licence",
+            "y",
+        ])
+        .unwrap_err();
+    assert!(refused.contains("it is not a KiCad footprint"), "{refused}");
+
+    // The circuit changes: the board says what it has to do, and the
+    // tools change it as the commands do.
+    home.run(&[
+        "circuit",
+        "--project",
+        "booster",
+        "add",
+        "R3",
+        "resistor",
+        "1k",
+        "1=out",
+        "2=gnd",
+    ])
+    .unwrap();
+    home.run(&["circuit", "--project", "booster", "remove", "C3"])
+        .unwrap();
+    let (_, left, _) = home.ran(&["board", "--project", "booster", "left"]);
+    assert!(
+        left.contains("  R3 (resistor, 1k) has no footprint: it is not on the board\n"),
+        "{left}"
+    );
+    assert!(
+        left.contains("  C3 is on the board, and the circuit no longer has it"),
+        "{left}"
+    );
+    let said = home.tools(&[
+        ("board_edit", json!({ "project": "booster", "ops": [{ "op": "fill" }, { "op": "prune" }] })),
+        ("board_edit", json!({ "project": "booster", "ops": [{ "op": "footprint", "ref": "R3", "footprint": "nothing" }] })),
+        ("board_edit", json!({ "project": "booster", "ops": [] })),
+        ("board_left", json!({ "project": "booster" })),
+    ]);
+    assert!(
+        said[0].as_deref().unwrap().starts_with(
+            "booster:\n  R3 (resistor, 1k) has the footprint AXIAL-10.16\n  C3 is off the board\n"
+        ),
+        "{:?}",
+        said[0]
+    );
+    assert!(
+        said[1]
+            .as_ref()
+            .unwrap_err()
+            .contains("there is no footprint `nothing`")
+    );
+    assert!(said[2].as_ref().unwrap_err().contains("`ops` is empty"));
+    let left = said[3].as_deref().unwrap();
+    assert!(
+        !left.contains("no footprint") && !left.contains("no longer has"),
+        "{left}"
+    );
+    // As JSON, for a program: the board, what is left, the pads.
+    let json: Value = serde_json::from_str(&home.board(&["--json"]).unwrap()).unwrap();
+    assert_eq!(json["project"], "booster");
+    assert_eq!(json["board"]["layers"], 4);
+    assert_eq!(json["board"]["footprints"][0]["licence"], "CC0-1.0");
+    assert!(json["left"].as_array().unwrap().len() >= 12);
+}
+
+#[test]
+fn a_new_board_and_its_tools_work_on_a_project_named_to_them() {
+    let home = Home::new();
+    let made = home.tools(&[
+        ("board_read", json!({ "project": "booster" })),
+        (
+            "board_new",
+            json!({ "project": "booster", "size": "50x30" }),
+        ),
+        ("board_new", json!({ "project": "booster" })),
+        ("board_footprints", json!({ "words": ["DIP-8"] })),
+        (
+            "board_import",
+            json!({ "project": "booster", "file": "/nowhere/x.kicad_mod",
+                                 "source": "x", "licence": "y" }),
+        ),
+        ("board_new", json!({ "project": "booster", "size": "50" })),
+    ]);
+    assert!(
+        made[0]
+            .as_ref()
+            .unwrap_err()
+            .contains("the project has no board yet")
+    );
+    let started = made[1].as_deref().unwrap();
+    assert!(
+        started.contains("the board's outline has 4 corners and fits in 50 by 30 mm"),
+        "{started}"
+    );
+    assert_eq!(started.trim_end().lines().count(), 16);
+    assert!(
+        made[2]
+            .as_ref()
+            .unwrap_err()
+            .contains("the project has a board already")
+    );
+    assert!(made[3].as_deref().unwrap().starts_with("DIP-8: 8 pads, "));
+    assert!(
+        made[4]
+            .as_ref()
+            .unwrap_err()
+            .contains("/nowhere/x.kicad_mod: ")
+    );
+    assert!(made[5].as_ref().unwrap_err().contains("`50` is not a size"));
+}

@@ -1,0 +1,1 @@
+footprints.dip-8: DIP-8 comes with the app; a board's own footprint has a name of its own

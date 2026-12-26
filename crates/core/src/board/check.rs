@@ -1,0 +1,267 @@
+//! What is wrong with a board file by itself, whatever its circuit is.
+//!
+//! These are things a file cannot mean: a part on no side, a track of no
+//! width, a footprint nobody has. What the board has yet to do for its
+//! circuit is not a problem but work, and is in `left.rs`.
+
+use std::collections::BTreeSet;
+
+use super::{Board, FORMAT, Key, LAYER_COUNTS, Point, Problem, SIDES, shipped_named};
+use crate::circuit::{is_name, split_reference};
+
+/// Two metres either way: farther than any board goes.
+const FARTHEST: i32 = 2_000_000;
+
+fn near(point: Point) -> bool {
+    point.iter().all(|value| value.abs() <= FARTHEST)
+}
+
+/// What is wrong with a closed shape, if anything.
+fn shape_problem(points: &[Point]) -> Option<&'static str> {
+    if points.len() < 3 {
+        return Some("a shape has at least three corners");
+    }
+    if points.len() > 2000 {
+        return Some("a shape has at most 2000 corners");
+    }
+    if !points.iter().all(|point| near(*point)) {
+        return Some("a corner is more than two metres from the origin");
+    }
+    let closes = points.first() == points.last();
+    if closes || points.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Some("two corners in a row are the same place; the last joins the first by itself");
+    }
+    None
+}
+
+impl Board {
+    /// What is wrong with the file, if anything.
+    pub fn problems(&self) -> Vec<Problem> {
+        let mut problems = Vec::new();
+        let mut report = |at: String, message: String| problems.push(Problem { at, message });
+        if self.format != FORMAT {
+            report(
+                "format".to_owned(),
+                format!(
+                    "{} is not a format this reads; it reads {FORMAT}",
+                    self.format
+                ),
+            );
+        }
+        if !LAYER_COUNTS.contains(&self.layers) {
+            report(
+                "layers".to_owned(),
+                format!("a board has 2, 4 or 6 copper layers, not {}", self.layers),
+            );
+        }
+        let layers = self.layer_names();
+        if !self.outline.is_empty()
+            && let Some(problem) = shape_problem(&self.outline)
+        {
+            report("outline".to_owned(), problem.to_owned());
+        }
+
+        let mut names = BTreeSet::new();
+        for footprint in &self.footprints {
+            let at = format!("footprints.{}", footprint.name);
+            for problem in footprint.problems() {
+                report(at.clone(), problem);
+            }
+            if !names.insert(footprint.name.to_lowercase()) {
+                report(
+                    at.clone(),
+                    "there are two footprints of this name".to_owned(),
+                );
+            }
+            if let Some(shipped) = shipped_named(&footprint.name) {
+                report(
+                    at,
+                    format!(
+                        "{} comes with the app; a board's own footprint has a name of its own",
+                        shipped.name
+                    ),
+                );
+            }
+        }
+
+        let mut seen = BTreeSet::new();
+        for (index, placed) in self.parts.iter().enumerate() {
+            let Some(key) = placed.key() else {
+                report(
+                    format!("parts[{index}]"),
+                    "say what it is with exactly one of `ref`, `port` and `pad`".to_owned(),
+                );
+                continue;
+            };
+            let at = key.to_string();
+            match key {
+                Key::Part(reference) => {
+                    if !matches!(split_reference(reference), Some((_, None))) {
+                        report(
+                            at.clone(),
+                            format!(
+                                "`{reference}` is not a part's reference: letters and a number, \
+                                 and no section's letter, since a case is placed whole"
+                            ),
+                        );
+                    }
+                }
+                Key::Port(name) | Key::Pad(name) => {
+                    if !is_name(name) {
+                        report(at.clone(), format!("`{name}` is not a name"));
+                    }
+                }
+            }
+            match (key, &placed.net) {
+                (Key::Pad(_), None) => {
+                    report(at.clone(), "a pad for a wire says its `net`".to_owned());
+                }
+                (Key::Pad(_), Some(net)) if !is_name(net) => {
+                    report(at.clone(), format!("`{net}` is not a net's name"));
+                }
+                (Key::Part(_) | Key::Port(_), Some(_)) => report(
+                    at.clone(),
+                    "its nets are the circuit's; only a pad for a wire says a `net`".to_owned(),
+                ),
+                _ => {}
+            }
+            if !seen.insert(at.clone()) {
+                report(at.clone(), "it is on the board twice".to_owned());
+            }
+            if self.footprint(&placed.footprint).is_none() {
+                report(
+                    format!("{at}.footprint"),
+                    format!(
+                        "there is no footprint `{}`: `daudio board footprints` lists them",
+                        placed.footprint
+                    ),
+                );
+            }
+            if !SIDES.contains(&placed.side.as_str()) {
+                report(
+                    format!("{at}.side"),
+                    format!("`{}` is not a side; `front` or `back`", placed.side),
+                );
+            }
+            if placed.rot >= 360 {
+                report(
+                    format!("{at}.rot"),
+                    format!("{} degrees is more than a turn; 0 to 359", placed.rot),
+                );
+            }
+            if placed.at.is_some_and(|point| !near(point)) {
+                report(
+                    format!("{at}.at"),
+                    "it is more than two metres from the origin".to_owned(),
+                );
+            }
+        }
+
+        let layer_problem = |layer: &str| {
+            (!layers.iter().any(|known| known == layer)).then(|| {
+                format!(
+                    "`{layer}` is not a layer of this board; it has {}",
+                    layers.join(", ")
+                )
+            })
+        };
+        for (index, track) in self.tracks.iter().enumerate() {
+            let at = format!("tracks[{index}]");
+            if !is_name(&track.net) {
+                report(at.clone(), format!("`{}` is not a net's name", track.net));
+            }
+            if let Some(problem) = layer_problem(&track.layer) {
+                report(at.clone(), problem);
+            }
+            if track.width <= 0 || track.width > 20_000 {
+                report(
+                    at.clone(),
+                    format!(
+                        "a width of {} micrometres is not a track's; up to 20 mm",
+                        track.width
+                    ),
+                );
+            }
+            if track.points.len() < 2 {
+                report(
+                    at.clone(),
+                    "a track goes between at least two points".to_owned(),
+                );
+            } else if track.points.len() > 2000 {
+                report(at.clone(), "a track has at most 2000 points".to_owned());
+            }
+            if track.points.windows(2).any(|pair| pair[0] == pair[1]) {
+                report(
+                    at.clone(),
+                    "two points in a row are the same place".to_owned(),
+                );
+            }
+            if !track.points.iter().all(|point| near(*point)) {
+                report(
+                    at,
+                    "a point is more than two metres from the origin".to_owned(),
+                );
+            }
+        }
+        for (index, via) in self.vias.iter().enumerate() {
+            let at = format!("vias[{index}]");
+            if !is_name(&via.net) {
+                report(at.clone(), format!("`{}` is not a net's name", via.net));
+            }
+            if via.drill <= 0 || via.size <= via.drill || via.size > 20_000 {
+                report(
+                    at.clone(),
+                    format!(
+                        "a hole of {} in copper of {} micrometres is not a via",
+                        via.drill, via.size
+                    ),
+                );
+            }
+            if !near(via.at) {
+                report(at, "it is more than two metres from the origin".to_owned());
+            }
+        }
+        for (index, zone) in self.zones.iter().enumerate() {
+            let at = format!("zones[{index}]");
+            if !is_name(&zone.net) {
+                report(at.clone(), format!("`{}` is not a net's name", zone.net));
+            }
+            if let Some(problem) = layer_problem(&zone.layer) {
+                report(at.clone(), problem);
+            }
+            if let Some(problem) = shape_problem(&zone.outline) {
+                report(at, problem.to_owned());
+            }
+        }
+        for (index, hole) in self.holes.iter().enumerate() {
+            if hole.drill <= 0 || hole.drill > 50_000 || !near(hole.at) {
+                report(
+                    format!("holes[{index}]"),
+                    format!("a hole of {} micrometres there is not a hole", hole.drill),
+                );
+            }
+        }
+        for (index, text) in self.texts.iter().enumerate() {
+            let at = format!("texts[{index}]");
+            if text.text.trim().is_empty() || text.text.len() > 200 {
+                report(
+                    at.clone(),
+                    "it says nothing, or more than 200 letters".to_owned(),
+                );
+            }
+            if text.text.chars().any(char::is_control) {
+                report(at.clone(), "it is one line of plain letters".to_owned());
+            }
+            if !SIDES.contains(&text.side.as_str()) {
+                report(
+                    at.clone(),
+                    format!("`{}` is not a side; `front` or `back`", text.side),
+                );
+            }
+            if text.size <= 0 || text.size > 50_000 || text.rot >= 360 || !near(text.at) {
+                report(at, "its size, turn or place is not one".to_owned());
+            }
+        }
+        problems
+    }
+}

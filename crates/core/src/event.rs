@@ -55,6 +55,11 @@ pub enum Event {
     /// price, an extra line. Ask for the bill of materials again.
     #[serde(rename = "bom.changed")]
     BomChanged { project: ProjectPath },
+    /// A project's board file changed: a footprint, a place, a track.
+    /// Ask for the board again. A change to the circuit changes what is
+    /// left to do on its board too, and is told as `circuit.changed`.
+    #[serde(rename = "board.changed")]
+    BoardChanged { project: ProjectPath },
     /// Components of a project's circuit were picked out, on the canvas
     /// or in the bill of materials, or none any more. Every pane marks
     /// them; `from` is the pane that picked them, which already has.

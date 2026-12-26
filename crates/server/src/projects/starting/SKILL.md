@@ -74,6 +74,14 @@ When the circuit works, `bom_show` gives what to buy: a line for each thing, wit
 
 Keep with `bom_edit` what the circuit does not say: a note on a component, one that is not to be fitted, and a line for each piece of hardware that is in no schematic (the enclosure, knobs, jacks, a battery clip, the tube sockets). Record a price only when you read it on a shop's page or the user gave it, with where and the day; never estimate one. The user sees the same list in the pane under yours, and a line they pick there is picked out on the canvas. When they want the list in the notes, `bom_show` with `format: "table"` gives it as a table to put there; it is a snapshot, so say the day.
 
+## A board
+
+When the user wants a board, `board_new` starts one from the circuit: every part gets a footprint, each port a pad for its wire, and the ground one. Read what it answers. The footprint of a part the catalogue has is its package's; the rest are the usual for the kind and the rating, and a default is only that: a power transistor or a large resistor with no part chosen gets a small footprint. Choose the part in the circuit (`circuit_edit`, `set` its `part`) or say the footprint (`board_edit`, `footprint`), and tell the user which were defaults.
+
+The board holds only what the circuit does not. Never copy a net or a part into it: change the circuit, then read `board_left`, which says what the board now has to do (a new part with no footprint, a part that is gone, a pin no pad is settled for, connections not routed). `fill` gives new parts their footprints and `prune` lets go of what the circuit no longer has. Which pad a transistor's pin is on comes from its part's `pinout`; with no part the commonest order is taken, so name the part before trusting it. A footprint from a KiCad file comes in with `board_import`, with where it is from and the licence its source states; do not guess one.
+
+Placing the parts, routing and the files a maker needs are not built yet: say so if asked, and do not write places or tracks into `board.json` by hand.
+
 ## Where things came from
 
 Write this down as you go, in the project's `notes.md`, under a heading `Sources`:

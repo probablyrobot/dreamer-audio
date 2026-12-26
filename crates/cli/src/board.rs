@@ -1,0 +1,491 @@
+//! `daudio board`: a project's board, tied to its circuit.
+//!
+//! The board holds what the circuit does not: each part's footprint and
+//! place, the outline, the copper. Which parts there are and what is
+//! connected come from the circuit each time, so every command answers
+//! with what is left to do before the board is its circuit.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Args, Subcommand};
+use daudio_core::ProjectPath;
+use daudio_core::board::{self, BoardOp, Footprint, Point, What, left_text, mm};
+use daudio_server::boards::{self, Edited, View};
+use daudio_server::parts;
+use serde_json::json;
+
+use crate::circuit;
+
+type Failure = Box<dyn std::error::Error>;
+
+/// What a board is here, for the command's help and the tools'.
+pub(crate) const ABOUT: &str = "A project's board (board.json) holds only what its circuit does \
+    not: the outline, each part's footprint, place, side and turn, tracks, vias, zones, holes \
+    and text. Which parts there are and what is connected to what come from the circuit, every \
+    time: a change to the circuit shows on the board as work left to do (a new part with no \
+    footprint, a part the circuit no longer has, copper on a net that is gone, connections not \
+    routed), never as a silent difference. A thing on the board is a part by its reference (R1; \
+    U1 for U1a and U1b, since a case is placed whole), a port of the circuit (port:in), or a \
+    pad for a wire on a net (pad:gnd). A new board gives every part the footprint of its \
+    part's package where the catalogue names one, else the usual for its kind and rating (a \
+    quarter-watt axial resistor, a film box or a can sized by the value and the supply's \
+    voltage, TO-92, DIP-8, a tube's socket), a pad for each port's wire and one for the \
+    ground. Those are defaults: a power transistor or a large resistor with no part chosen \
+    gets a small footprint until you say otherwise. Which pad a pin is on comes from the kind, \
+    the package and the part's `pinout` (EBC, or written out: p=1 g=2 k=3); with no part the \
+    commonest order is taken. Lengths are given in millimetres and kept in whole micrometres; \
+    X is to the right and Y downwards, seen from the front.";
+
+#[derive(Args)]
+pub struct Target {
+    /// The project [default: the selected one]
+    #[arg(long, global = true, value_name = "PATH")]
+    project: Option<ProjectPath>,
+    /// Print the answer as JSON.
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+pub enum BoardCommand {
+    /// The board briefly: its size, what is on it with its footprint and
+    /// place, and what is left to do. This is what `daudio board` does.
+    Show,
+    /// Only what is left to do before the board is its circuit. Exits 1
+    /// if anything is.
+    Left,
+    /// Say what is wrong with the board file itself. Exits 1 if anything is.
+    Check,
+    /// Start the project's board from its circuit: a footprint for every
+    /// part, a pad for each port's wire and for the ground.
+    New {
+        /// A rectangle for its edge, in millimetres: 60x40
+        #[arg(long, value_name = "WxH")]
+        size: Option<String>,
+    },
+    /// Give whatever the circuit has gained since its usual footprint.
+    Fill,
+    /// Say which footprint something has: `footprint Q5 TO-220`,
+    /// `footprint port:in WIRE-2`.
+    Footprint {
+        /// A part (R1), `port:NAME` or `pad:NAME`.
+        what: String,
+        /// One of `daudio board footprints`.
+        footprint: String,
+    },
+    /// The board's edge: `outline 60x40` for a rectangle, or its
+    /// corners in millimetres, `outline 0,0 60,0 60,30 40,40 0,40`.
+    /// With nothing, take the outline away.
+    Outline {
+        #[arg(value_name = "WxH | X,Y...")]
+        shape: Vec<String>,
+    },
+    /// How many copper layers the board has: 2, 4 or 6.
+    Layers { layers: u8 },
+    /// A pad for a wire on a net: `pad shield gnd`.
+    Pad {
+        name: String,
+        net: String,
+        /// [default: WIRE-1]
+        #[arg(long)]
+        footprint: Option<String>,
+    },
+    /// Take off the board a pad for a wire, or something the circuit no
+    /// longer has.
+    Forget {
+        /// A part (R1), `port:NAME` or `pad:NAME`.
+        what: String,
+    },
+    /// Take off the board everything the circuit no longer has, and the
+    /// copper on nets it no longer has.
+    Prune,
+    /// The footprints there are: the ones that come with the app and the
+    /// board's own. With words, those whose name or description has them
+    /// all; with one's exact name, its pads.
+    Footprints { words: Vec<String> },
+    /// Add a footprint of the board's own from a KiCad footprint file
+    /// (.kicad_mod). Say where it is from and under what licence.
+    Import {
+        file: PathBuf,
+        /// What to call it here [default: the file's own name for it]
+        #[arg(long)]
+        name: Option<String>,
+        /// Where it came from: a library's name, an address.
+        #[arg(long)]
+        source: String,
+        /// The licence its source gives it under, as it states it.
+        #[arg(long)]
+        licence: String,
+    },
+    /// Take one of the board's own footprints away, if nothing uses it.
+    Unimport { name: String },
+}
+
+/// A length in millimetres as a command gives it: `60`, `2.54`, `60mm`.
+fn length(text: &str) -> Result<i32, Failure> {
+    let number = text.trim().trim_end_matches("mm").trim();
+    match number.parse::<f64>() {
+        Ok(value) if value.is_finite() && value.abs() <= 2000.0 => Ok(mm(value)),
+        _ => Err(format!("`{text}` is not a length in millimetres, like 60 or 2.54").into()),
+    }
+}
+
+/// `60x40` as across and down.
+fn size(text: &str) -> Result<Point, Failure> {
+    let Some((width, height)) = text.split_once(['x', 'X']) else {
+        return Err(
+            format!("`{text}` is not a size: across and down in millimetres, 60x40").into(),
+        );
+    };
+    let (width, height) = (length(width)?, length(height)?);
+    if width <= 0 || height <= 0 {
+        return Err(format!("`{text}` is not a size: both sides are more than nothing").into());
+    }
+    Ok([width, height])
+}
+
+/// The corners of an outline as the command gives them.
+pub(crate) fn outline(shape: &[String]) -> Result<Vec<Point>, Failure> {
+    match shape {
+        [] => Ok(Vec::new()),
+        [one] if !one.contains(',') => {
+            let [width, height] = size(one)?;
+            Ok(vec![[0, 0], [width, 0], [width, height], [0, height]])
+        }
+        corners => corners
+            .iter()
+            .map(|corner| {
+                let Some((x, y)) = corner.split_once(',') else {
+                    return Err(format!(
+                        "`{corner}` is not a corner: across and down in millimetres, 60,40"
+                    )
+                    .into());
+                };
+                Ok([length(x)?, length(y)?])
+            })
+            .collect(),
+    }
+}
+
+/// A footprint of the board's own from a KiCad file, read here.
+pub(crate) fn imported(
+    file: &Path,
+    name: Option<&str>,
+    source: &str,
+    licence: &str,
+) -> Result<Footprint, Failure> {
+    let clean = |text: &str| -> String { text.chars().filter(|c| !c.is_control()).collect() };
+    let (source, licence) = (clean(source.trim()), clean(licence.trim()));
+    if licence.is_empty() || source.is_empty() {
+        return Err(
+            "say where the footprint is from and its licence, as its source states them: \
+             --source and --licence"
+                .into(),
+        );
+    }
+    let size = std::fs::metadata(file)
+        .map_err(|error| format!("{}: {error}", file.display()))?
+        .len();
+    if size > 2_000_000 {
+        return Err(format!(
+            "{} is larger than 2 MB: that is not one footprint",
+            file.display()
+        )
+        .into());
+    }
+    let text =
+        std::fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let mut footprint =
+        board::from_kicad(&text).map_err(|error| format!("{}: {error}", file.display()))?;
+    if let Some(name) = name {
+        footprint.name = name.to_owned();
+    }
+    footprint.source = source;
+    footprint.licence = licence;
+    Ok(footprint)
+}
+
+/// The project's board and what is worked out of it.
+pub(crate) async fn shown(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+) -> Result<(ProjectPath, View), Failure> {
+    let (store, project, _) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let view = boards::view(&store.directory(&project), &catalogue)?;
+    Ok((project, view))
+}
+
+/// Starts the project's board.
+pub(crate) async fn start(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    size: Option<Point>,
+) -> Result<(ProjectPath, Edited), Failure> {
+    let (store, project, _) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let made = boards::start(&store.directory(&project), &catalogue, size)?;
+    Ok((project, made))
+}
+
+/// Changes the project's board, all or none.
+pub(crate) async fn edit(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    ops: &[BoardOp],
+) -> Result<(ProjectPath, Edited), Failure> {
+    let (store, project, _) = circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    let made = boards::edit(&store.directory(&project), &catalogue, ops)?;
+    Ok((project, made))
+}
+
+/// What a change did, and what is left.
+pub(crate) fn edited_text(project: &ProjectPath, made: &Edited) -> String {
+    let mut text = format!("{project}:\n");
+    if made.changes.is_empty() {
+        text.push_str("  nothing changed\n");
+    }
+    for change in &made.changes {
+        text.push_str(&format!("  {change}\n"));
+    }
+    text.push_str(&left_text(&made.view.left));
+    text
+}
+
+/// The footprints there are for a project's board, or the ones that
+/// come with the app where there is no board to ask.
+pub(crate) fn footprints_text(own: &[Footprint], words: &[String]) -> Result<String, Failure> {
+    let all: Vec<(&Footprint, bool)> = own
+        .iter()
+        .map(|footprint| (footprint, true))
+        .chain(board::shipped().iter().map(|footprint| (footprint, false)))
+        .collect();
+    // One by its exact name: all of it.
+    if let [name] = words
+        && let Some((footprint, _)) = all
+            .iter()
+            .find(|(footprint, _)| footprint.name.eq_ignore_ascii_case(name))
+    {
+        let mut text = format!("{}\n", footprint.line());
+        for pad in &footprint.pads {
+            text.push_str(&format!(
+                "  pad {}: {} {} by {} at {}, {}{}\n",
+                pad.name,
+                pad.shape,
+                board::said(pad.size[0]).trim_end_matches(" mm"),
+                board::said(pad.size[1]),
+                board::said(pad.at[0]).trim_end_matches(" mm"),
+                board::said(pad.at[1]),
+                if pad.drill > 0 {
+                    format!(", a hole of {}", board::said(pad.drill))
+                } else {
+                    ", on the surface".to_owned()
+                }
+            ));
+        }
+        if !footprint.source.is_empty() || !footprint.licence.is_empty() {
+            text.push_str(&format!(
+                "  from {}, {}\n",
+                footprint.source, footprint.licence
+            ));
+        }
+        return Ok(text);
+    }
+    let wanted: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
+    let found: Vec<String> = all
+        .iter()
+        .filter(|(footprint, _)| {
+            let text = format!("{} {}", footprint.name, footprint.about).to_lowercase();
+            wanted.iter().all(|word| text.contains(word))
+        })
+        .map(|(footprint, own)| {
+            format!(
+                "{}{}\n",
+                footprint.line(),
+                if *own { " (the board's own)" } else { "" }
+            )
+        })
+        .collect();
+    if found.is_empty() {
+        return Err(format!("no footprint has `{}`", words.join(" ")).into());
+    }
+    Ok(found.concat())
+}
+
+pub async fn run(
+    command: Option<BoardCommand>,
+    target: Target,
+    projects: std::io::Result<PathBuf>,
+) -> Result<ExitCode, Failure> {
+    let projects = projects?;
+    let chosen = target.project.as_ref();
+    let op = match command.unwrap_or(BoardCommand::Show) {
+        BoardCommand::Show => {
+            let (project, view) = shown(&projects, chosen).await?;
+            if target.json {
+                let mut answer = serde_json::to_value(&view)?;
+                answer["project"] = json!(project);
+                println!("{answer:#}");
+            } else {
+                print!("{project}:\n{}{}", view.summary, left_text(&view.left));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BoardCommand::Left => {
+            let (project, view) = shown(&projects, chosen).await?;
+            if target.json {
+                println!("{:#}", json!({ "project": project, "left": view.left }));
+            } else {
+                print!("{project}:\n{}", left_text(&view.left));
+            }
+            return Ok(if view.left.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+        }
+        BoardCommand::Check => {
+            let (project, view) = shown(&projects, chosen).await?;
+            if target.json {
+                println!(
+                    "{:#}",
+                    json!({ "project": project, "problems": view.problems })
+                );
+            } else if view.problems.is_empty() {
+                println!("{project}: the board file is sound");
+            } else {
+                println!("{project}:");
+                for problem in &view.problems {
+                    println!("  {problem}");
+                }
+            }
+            return Ok(if view.problems.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+        }
+        BoardCommand::New { size: given } => {
+            let size = given.as_deref().map(size).transpose()?;
+            let (project, made) = start(&projects, chosen, size).await?;
+            if target.json {
+                let mut answer = serde_json::to_value(&made)?;
+                answer["project"] = json!(project);
+                println!("{answer:#}");
+            } else {
+                print!("{}", edited_text(&project, &made));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BoardCommand::Footprints { words } => {
+            // The board's own too, where the project has a board.
+            let own = match shown(&projects, chosen).await {
+                Ok((_, view)) => view.board.footprints,
+                Err(_) => Vec::new(),
+            };
+            if target.json {
+                println!("{:#}", json!({ "own": own, "shipped": board::shipped() }));
+            } else {
+                print!("{}", footprints_text(&own, &words)?);
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BoardCommand::Fill => BoardOp::Fill {},
+        BoardCommand::Footprint { what, footprint } => BoardOp::Footprint {
+            what: What::parse(&what),
+            footprint,
+        },
+        BoardCommand::Outline { shape } => BoardOp::Outline {
+            points: outline(&shape)?,
+        },
+        BoardCommand::Layers { layers } => BoardOp::Layers { layers },
+        BoardCommand::Pad {
+            name,
+            net,
+            footprint,
+        } => BoardOp::Pad {
+            name,
+            net,
+            footprint,
+        },
+        BoardCommand::Forget { what } => BoardOp::Forget {
+            what: What::parse(&what),
+        },
+        BoardCommand::Prune => BoardOp::Prune {},
+        BoardCommand::Import {
+            file,
+            name,
+            source,
+            licence,
+        } => BoardOp::Import {
+            footprint: imported(&file, name.as_deref(), &source, &licence)?,
+        },
+        BoardCommand::Unimport { name } => BoardOp::Unimport { name },
+    };
+    let (project, made) = edit(&projects, chosen, &[op]).await?;
+    if target.json {
+        let mut answer = serde_json::to_value(&made)?;
+        answer["project"] = json!(project);
+        println!("{answer:#}");
+    } else {
+        print!("{}", edited_text(&project, &made));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_and_corners_are_read_in_millimetres() {
+        let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_owned).collect() };
+        assert_eq!(
+            outline(&words("60x40")).unwrap(),
+            [[0, 0], [60_000, 0], [60_000, 40_000], [0, 40_000]]
+        );
+        assert_eq!(
+            outline(&words("0,0 25.4,0 25.4mm,12.7")).unwrap(),
+            [[0, 0], [25_400, 0], [25_400, 12_700]]
+        );
+        assert_eq!(outline(&[]).unwrap(), Vec::<Point>::new());
+        for (given, said) in [
+            ("60", "`60` is not a size"),
+            ("60x", "is not a length in millimetres"),
+            ("0x40", "both sides are more than nothing"),
+            ("0,0 60 60,40", "`60` is not a corner"),
+            ("0,0 60,far 60,40", "`far` is not a length"),
+        ] {
+            let refused = outline(&words(given)).unwrap_err().to_string();
+            assert!(refused.contains(said), "{given}: {refused}");
+        }
+    }
+
+    #[test]
+    fn footprints_are_listed_found_by_words_and_shown_by_name() {
+        let all = footprints_text(&[], &[]).unwrap();
+        assert!(all.lines().count() >= 50);
+        assert!(
+            all.contains(
+                "DIP-8: 8 pads, 9.72 by 10.66 mm; a dual in-line package, or its socket\n"
+            ),
+            "{all}"
+        );
+        let tubes = footprints_text(&[], &["tube".to_owned(), "socket".to_owned()]).unwrap();
+        assert_eq!(tubes.lines().count(), 2, "{tubes}");
+        let one = footprints_text(&[], &["to-92".to_owned()]).unwrap();
+        assert!(one.starts_with("TO-92: 3 pads, "), "{one}");
+        assert!(
+            one.contains("  pad 2: round 1.5 by 1.5 mm at 0, 0 mm, a hole of 0.8 mm\n"),
+            "{one}"
+        );
+        assert_eq!(
+            footprints_text(&[], &["flux".to_owned()])
+                .unwrap_err()
+                .to_string(),
+            "no footprint has `flux`"
+        );
+    }
+}

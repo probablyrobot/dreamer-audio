@@ -1,0 +1,2 @@
+R1.side: `top` is not a side; `front` or `back`
+R1.rot: 360 degrees is more than a turn; 0 to 359

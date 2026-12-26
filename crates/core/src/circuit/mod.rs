@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 pub use kind::{ControlKind, KINDS, Kind, ValueRule, closest_kind, kind_named, kinds};
 pub use op::{CircuitOp, Field, OP_NAMES, OpError};
 pub use validate::Problem;
+pub(crate) use validate::is_name;
 pub use value::{Taper, Unit, parse_pot, parse_quantity, parse_ratio, parse_transformer};
 
 /// The format this build reads and writes.

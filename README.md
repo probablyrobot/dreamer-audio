@@ -191,6 +191,18 @@ A part's reference is the catalogue's; a project's own is `refs.json` in its fol
 
 ## The bill of materials
 
+A project can hold a board for its circuit ([docs/board-file.md](docs/board-file.md), [docs/footprints.md](docs/footprints.md)):
+
+```sh
+daudio board new --size 60x40      # a footprint for every part, a pad for each port's wire and the ground
+daudio board                       # the board in words, and what is left to do
+daudio board footprint Q5 TO-220   # say which footprint something has
+daudio board footprints tube       # the footprints there are
+daudio board left                  # what the circuit has that the board has not yet
+```
+
+The board holds only what the circuit does not. A change to the circuit shows as work left on the board: a new part with no footprint, a part that is gone, connections not routed. Placing, routing and what a maker needs are still to come.
+
 What to buy is derived from the circuit, the catalogue and a run at rest (`docs/bom.md`), and never kept as a list.
 
 ```sh
@@ -285,7 +297,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo` and `circuit_show`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo`, `circuit_show`, `board_read`, `board_left`, `board_new`, `board_edit`, `board_footprints` and `board_import`, and `web_search` and `web_read` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 

@@ -1,0 +1,389 @@
+//! A board: where the parts of a circuit are, and the copper between them.
+//!
+//! `board.json` holds only what the circuit does not: the outline, each
+//! part's footprint, place, side and turn, the tracks, vias, zones, holes
+//! and text (`docs/board-file.md`). Which parts there are and what is
+//! connected to what come from the circuit, every time: [`Board::left`]
+//! says where the two disagree, as work still to do, and nothing here
+//! ever changes a circuit.
+//!
+//! Lengths are whole micrometres, X to the right and Y downwards, seen
+//! from the front of the board.
+
+mod check;
+mod footprint;
+mod kicad;
+mod left;
+mod op;
+mod summary;
+mod write;
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+pub use crate::circuit::Problem;
+pub use footprint::{
+    Footprint, PAD_SHAPES, Pad, PinPads, Section, Wanted, mm, name_problem, of_package, pads_of,
+    said, shipped, shipped_named, usual,
+};
+pub use kicad::from_kicad;
+pub use left::{Airwire, Device, Left, PadAt, devices};
+pub use op::{BoardOp, OP_NAMES, OpError, What};
+pub use summary::left_text;
+
+/// The name of a project's board file.
+pub const FILE: &str = "board.json";
+
+pub const FORMAT: u32 = 1;
+
+/// A place on the board, in micrometres.
+pub type Point = [i32; 2];
+
+/// The sides a part can be on, and the outer copper layers.
+pub const SIDES: [&str; 2] = ["front", "back"];
+
+/// How many copper layers a board may have.
+pub const LAYER_COUNTS: [u8; 3] = [2, 4, 6];
+
+/// The names of a board's copper layers, from the front to the back:
+/// `front`, `inner1`, `inner2`, `back`.
+pub fn layer_names(layers: u8) -> Vec<String> {
+    let mut names = vec!["front".to_owned()];
+    names.extend((1..layers.saturating_sub(1)).map(|inner| format!("inner{inner}")));
+    names.push("back".to_owned());
+    names
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Board {
+    pub format: u32,
+    /// How many copper layers it has.
+    #[serde(default = "two")]
+    pub layers: u8,
+    /// Its edge, as the corners of one closed shape; empty while it has
+    /// none.
+    #[serde(default)]
+    pub outline: Vec<Point>,
+    /// Footprints of its own, beside the ones that come with the app.
+    #[serde(default)]
+    pub footprints: Vec<Footprint>,
+    /// What is on it: the circuit's parts, its ports, and pads for wires.
+    #[serde(default)]
+    pub parts: Vec<Placed>,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub vias: Vec<Via>,
+    #[serde(default)]
+    pub zones: Vec<Zone>,
+    #[serde(default)]
+    pub holes: Vec<Hole>,
+    #[serde(default)]
+    pub texts: Vec<Text>,
+}
+
+fn two() -> u8 {
+    2
+}
+
+/// One thing on the board with a footprint. It is exactly one of: a part
+/// of the circuit (`ref`, the device's reference: `U1` for `U1a` and
+/// `U1b`), one of the circuit's ports (`port`), or a pad for a wire on a
+/// net (`pad` and `net`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placed {
+    #[serde(rename = "ref", default)]
+    pub reference: Option<String>,
+    #[serde(default)]
+    pub port: Option<String>,
+    #[serde(default)]
+    pub pad: Option<String>,
+    /// The net a wire's pad is on.
+    #[serde(default)]
+    pub net: Option<String>,
+    pub footprint: String,
+    /// Where its footprint's middle is; none until it is placed.
+    #[serde(default)]
+    pub at: Option<Point>,
+    /// `front` or `back`.
+    #[serde(default = "front")]
+    pub side: String,
+    /// Turned by so many degrees, counter-clockwise seen from its side.
+    #[serde(default)]
+    pub rot: u16,
+    /// Not to be moved by a step that places everything.
+    #[serde(default)]
+    pub locked: bool,
+}
+
+fn front() -> String {
+    "front".to_owned()
+}
+
+/// What a thing on the board is, by which it is named in a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Key<'a> {
+    Part(&'a str),
+    Port(&'a str),
+    Pad(&'a str),
+}
+
+impl fmt::Display for Key<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Part(reference) => write!(f, "{reference}"),
+            Self::Port(name) => write!(f, "port {name}"),
+            Self::Pad(name) => write!(f, "pad {name}"),
+        }
+    }
+}
+
+impl Placed {
+    /// What it is; none if the file says none or more than one.
+    pub fn key(&self) -> Option<Key<'_>> {
+        match (&self.reference, &self.port, &self.pad) {
+            (Some(reference), None, None) => Some(Key::Part(reference)),
+            (None, Some(port), None) => Some(Key::Port(port)),
+            (None, None, Some(pad)) => Some(Key::Pad(pad)),
+            _ => None,
+        }
+    }
+
+    /// Where a point of its footprint is on the board: mirrored if it is
+    /// on the back, turned, then moved. None while it has no place.
+    pub fn point(&self, local: Point) -> Option<Point> {
+        let at = self.at?;
+        let back = self.side == "back";
+        let x = if back { -local[0] } else { local[0] };
+        let y = local[1];
+        // Counter-clockwise on a screen whose Y grows downwards; seen
+        // from the back that is the other way.
+        let (sin, cos) = match self.rot % 360 {
+            0 => (0.0, 1.0),
+            90 => (1.0, 0.0),
+            180 => (0.0, -1.0),
+            270 => (-1.0, 0.0),
+            other => f64::from(other).to_radians().sin_cos(),
+        };
+        let sin = if back { -sin } else { sin };
+        let (x, y) = (f64::from(x), f64::from(y));
+        Some([
+            at[0] + (x * cos + y * sin).round() as i32,
+            at[1] + (-x * sin + y * cos).round() as i32,
+        ])
+    }
+}
+
+/// A run of copper on one layer, from point to point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Track {
+    pub net: String,
+    pub layer: String,
+    pub width: i32,
+    pub points: Vec<Point>,
+}
+
+/// A plated hole that joins every layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Via {
+    pub net: String,
+    pub at: Point,
+    /// The hole's diameter.
+    pub drill: i32,
+    /// The copper's diameter.
+    pub size: i32,
+}
+
+/// An area of one layer filled with copper of one net.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Zone {
+    pub net: String,
+    pub layer: String,
+    pub outline: Vec<Point>,
+}
+
+/// A hole with no copper: for a screw or a standoff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hole {
+    pub at: Point,
+    pub drill: i32,
+}
+
+/// Words printed on a side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Text {
+    pub text: String,
+    pub at: Point,
+    #[serde(default = "front")]
+    pub side: String,
+    /// The height of a capital.
+    pub size: i32,
+    #[serde(default)]
+    pub rot: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadError {
+    Shape(String),
+    Newer(u32),
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Shape(message) => write!(f, "{message}"),
+            Self::Newer(format) => write!(
+                f,
+                "the board is in format {format}, from a newer dreamer-audio; this one reads \
+                 format {FORMAT}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+impl Board {
+    /// A board with nothing on it and no edge.
+    pub fn empty() -> Self {
+        Self {
+            format: FORMAT,
+            layers: 2,
+            outline: Vec::new(),
+            footprints: Vec::new(),
+            parts: Vec::new(),
+            tracks: Vec::new(),
+            vias: Vec::new(),
+            zones: Vec::new(),
+            holes: Vec::new(),
+            texts: Vec::new(),
+        }
+    }
+
+    pub fn from_json(text: &str) -> Result<Self, ReadError> {
+        #[derive(Deserialize)]
+        struct Header {
+            format: Option<u32>,
+        }
+        let header: Header =
+            serde_json::from_str(text).map_err(|error| ReadError::Shape(error.to_string()))?;
+        match header.format {
+            None => {
+                return Err(ReadError::Shape(
+                    "missing field `format`; a board file starts with \"format\": 1".to_owned(),
+                ));
+            }
+            Some(0) => return Err(ReadError::Shape("format 0 is not a format".to_owned())),
+            Some(format) if format > FORMAT => return Err(ReadError::Newer(format)),
+            Some(_) => {}
+        }
+        serde_json::from_str(text).map_err(|error| ReadError::Shape(error.to_string()))
+    }
+
+    /// The footprint called `name`: one of the board's own, or one that
+    /// comes with the app.
+    pub fn footprint(&self, name: &str) -> Option<&Footprint> {
+        self.footprints
+            .iter()
+            .find(|footprint| footprint.name == name)
+            .or_else(|| shipped_named(name).filter(|footprint| footprint.name == name))
+    }
+
+    /// The thing on the board that is `key`.
+    pub fn placed(&self, key: Key<'_>) -> Option<&Placed> {
+        self.parts.iter().find(|placed| placed.key() == Some(key))
+    }
+
+    /// The names of its copper layers, front to back.
+    pub fn layer_names(&self) -> Vec<String> {
+        layer_names(self.layers)
+    }
+
+    /// The rectangle its outline fits in: left, top, right, bottom.
+    pub fn extent(&self) -> Option<[i32; 4]> {
+        let xs = || self.outline.iter().map(|point| point[0]);
+        let ys = || self.outline.iter().map(|point| point[1]);
+        Some([xs().min()?, ys().min()?, xs().max()?, ys().max()?])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn placed(side: &str, rot: u16) -> Placed {
+        Placed {
+            reference: Some("R1".to_owned()),
+            port: None,
+            pad: None,
+            net: None,
+            footprint: "AXIAL-10.16".to_owned(),
+            at: Some([10_000, 20_000]),
+            side: side.to_owned(),
+            rot,
+            locked: false,
+        }
+    }
+
+    #[test]
+    fn a_point_of_a_footprint_is_turned_and_mirrored_onto_the_board() {
+        // A pad 5 mm to the right of the middle.
+        let pad = [5_000, 0];
+        assert_eq!(placed("front", 0).point(pad), Some([15_000, 20_000]));
+        // Turned a quarter counter-clockwise it is above, where Y is less.
+        assert_eq!(placed("front", 90).point(pad), Some([10_000, 15_000]));
+        assert_eq!(placed("front", 180).point(pad), Some([5_000, 20_000]));
+        assert_eq!(placed("front", 270).point(pad), Some([10_000, 25_000]));
+        // On the back, seen from the front, it is to the left; and a turn
+        // that is counter-clockwise from its own side is clockwise here.
+        assert_eq!(placed("back", 0).point(pad), Some([5_000, 20_000]));
+        assert_eq!(placed("back", 90).point(pad), Some([10_000, 15_000]));
+        assert_eq!(placed("back", 0).point([0, 3_000]), Some([10_000, 23_000]));
+        // An eighth of a turn: 5 mm at 45 degrees.
+        assert_eq!(placed("front", 45).point(pad), Some([13_536, 16_464]));
+        let mut nowhere = placed("front", 0);
+        nowhere.at = None;
+        assert_eq!(nowhere.point(pad), None);
+    }
+
+    #[test]
+    fn layers_are_named_from_the_front_to_the_back() {
+        assert_eq!(layer_names(2), ["front", "back"]);
+        assert_eq!(layer_names(4), ["front", "inner1", "inner2", "back"]);
+        assert_eq!(Board::empty().layer_names(), ["front", "back"]);
+    }
+
+    #[test]
+    fn a_board_from_a_newer_version_is_said_to_be() {
+        assert_eq!(
+            Board::from_json(r#"{"format": 2}"#)
+                .unwrap_err()
+                .to_string(),
+            "the board is in format 2, from a newer dreamer-audio; this one reads format 1"
+        );
+        assert!(
+            Board::from_json("{}")
+                .unwrap_err()
+                .to_string()
+                .contains("missing field `format`")
+        );
+        assert!(
+            Board::from_json(r#"{"format": 1, "copper": []}"#)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field `copper`")
+        );
+        assert_eq!(
+            Board::from_json(r#"{"format": 1}"#).unwrap(),
+            Board::empty()
+        );
+    }
+}

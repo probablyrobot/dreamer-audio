@@ -1,0 +1,1 @@
+{"format": 1, "footprints": [{"name": "MY PAD", "pads": [{"name": "1", "at": [0, 0], "shape": "star", "size": [1600, 1600], "drill": 1600}], "courtyard": [1000, -1000, -1000, 1000]}, {"name": "EMPTY", "pads": [], "courtyard": [-1, -1, 1, 1]}]}

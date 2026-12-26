@@ -1,0 +1,1 @@
+layers: a board has 2, 4 or 6 copper layers, not 3

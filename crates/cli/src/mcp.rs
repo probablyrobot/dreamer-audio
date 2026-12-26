@@ -16,6 +16,7 @@ use daudio_server::render;
 use serde_json::{Value, json};
 
 use crate::audio;
+use crate::board;
 use crate::bom;
 use crate::circuit;
 use crate::measure;
@@ -410,6 +411,9 @@ pub fn tools() -> Value {
             .unwrap_or(all.len());
         all.splice(at..at, more);
     }
+    if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), board_tools(&project)) {
+        all.extend(more);
+    }
     if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), catalogue_tools()) {
         let at = all
             .iter()
@@ -474,6 +478,106 @@ fn web_tools() -> Value {
 }
 
 /// The tools that measure: a list of their own.
+/// The tools of the board: the `daudio board` commands.
+fn board_tools(project: &Value) -> Value {
+    let op: Value = serde_json::from_str(include_str!("../../../schema/board-op.schema.json"))
+        .expect("the schema of board operations is JSON");
+    json!([
+        {
+            "name": "board_read",
+            "description": format!("A project's board briefly: its size and layers, each \
+                thing on it with its footprint and place and which net each pad is on, and \
+                what is left to do before the board is its circuit. {}", board::ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "board_left",
+            "description": "Only what is left to do before a project's board is its circuit: \
+                parts with no footprint or no place, pins no pad is settled for, things the \
+                circuit no longer has, connections not routed, copper on nets that are gone. \
+                Read it after every change to the circuit.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "board_new",
+            "description": "Start a project's board from its circuit: every part gets the \
+                footprint of its part's package or the usual for its kind and rating, each \
+                port a pad for its wire, and the ground one. Answers with each footprint \
+                chosen: read them, and correct the ones that are only defaults.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "size": { "type": "string", "description":
+                        "A rectangle for its edge, across and down in millimetres: 60x40." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "board_edit",
+            "description": "Change a project's board with a list of operations, applied all \
+                or none. Answers with what each did and what is now left to do. Lengths are \
+                whole micrometres here: 60 mm is 60000.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "ops": { "type": "array", "minItems": 1, "items": {
+                        "description": op["description"],
+                        "oneOf": op["oneOf"],
+                    } },
+                },
+                "required": ["ops"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "board_footprints",
+            "description": "The footprints there are: the ones that come with the app and the \
+                project's board's own. With words, those whose name or description has them \
+                all; with one's exact name, its pads and where they are.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "words": { "type": "array", "items": { "type": "string" } },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "board_import",
+            "description": "Add a footprint of the board's own from a KiCad footprint file \
+                (.kicad_mod) on this computer. Say where it is from and the licence its \
+                source gives it under; a licence is never guessed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "file": { "type": "string", "description": "The file's path." },
+                    "name": { "type": "string", "description":
+                        "What to call it here, if not the file's own name for it." },
+                    "source": { "type": "string", "description":
+                        "Where it came from: a library's name, an address." },
+                    "licence": { "type": "string", "description":
+                        "The licence, as its source states it." },
+                },
+                "required": ["file", "source", "licence"],
+                "additionalProperties": false,
+            },
+        },
+    ])
+}
+
 fn measure_tools(project: &Value) -> Value {
     json!([
         {
@@ -1374,6 +1478,69 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let project = project_of(arguments)?;
                 let name = arguments["name"].as_str().ok_or("give `name`")?;
                 measure::remove_target(projects, project.as_ref(), name).await?
+            }
+            "board_read" | "board_left" => {
+                let project = project_of(arguments)?;
+                let (project, view) = board::shown(projects, project.as_ref()).await?;
+                let left = daudio_core::board::left_text(&view.left);
+                if name == "board_left" {
+                    format!("{project}:\n{left}")
+                } else {
+                    format!("{project}:\n{}{left}", view.summary)
+                }
+            }
+            "board_new" => {
+                let project = project_of(arguments)?;
+                let size = match arguments["size"].as_str() {
+                    None => None,
+                    Some(size) => match board::outline(&[size.to_owned()])?.as_slice() {
+                        [_, _, corner, _] => Some(*corner),
+                        _ => return Err("`size` is across and down in millimetres: 60x40".into()),
+                    },
+                };
+                let (project, made) = board::start(projects, project.as_ref(), size).await?;
+                board::edited_text(&project, &made)
+            }
+            "board_edit" => {
+                let project = project_of(arguments)?;
+                let ops: Vec<daudio_core::board::BoardOp> =
+                    serde_json::from_value(arguments["ops"].clone())
+                        .map_err(|error| format!("`ops` is not a list of operations: {error}"))?;
+                if ops.is_empty() {
+                    return Err("`ops` is empty; give at least one operation".into());
+                }
+                let (project, made) = board::edit(projects, project.as_ref(), &ops).await?;
+                board::edited_text(&project, &made)
+            }
+            "board_footprints" => {
+                let project = project_of(arguments)?;
+                let own = match board::shown(projects, project.as_ref()).await {
+                    Ok((_, view)) => view.board.footprints,
+                    Err(_) => Vec::new(),
+                };
+                let words: Vec<String> = arguments["words"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|word| word.as_str().map(str::to_owned))
+                    .collect();
+                board::footprints_text(&own, &words)?
+            }
+            "board_import" => {
+                let project = project_of(arguments)?;
+                let text = |key: &str| arguments[key].as_str().unwrap_or_default();
+                if text("file").is_empty() {
+                    return Err("`file` is the path of a KiCad footprint file".into());
+                }
+                let footprint = board::imported(
+                    Path::new(text("file")),
+                    arguments["name"].as_str(),
+                    text("source"),
+                    text("licence"),
+                )?;
+                let op = daudio_core::board::BoardOp::Import { footprint };
+                let (project, made) = board::edit(projects, project.as_ref(), &[op]).await?;
+                board::edited_text(&project, &made)
             }
             "measure_check" => {
                 let project = project_of(arguments)?;

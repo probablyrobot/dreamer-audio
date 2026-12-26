@@ -58,6 +58,10 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | keep a note on a component, that one is not fitted, a line's price, or a line for hardware | `bom_edit` | `daudio bom note TEXT REF...`, `daudio bom fit REF... [--no]`, `daudio bom price REF EACH --currency EUR --source WHERE`, `daudio bom extra ID --description TEXT`, `daudio bom remove-extra ID` |
 | search the web for a part, a datasheet, a model or a schematic, or read one page; only where a search provider has a key, otherwise these two tools are not there | `web_search`, `web_read` | `daudio search QUERY [--what datasheet] [--provider exa]`, `daudio search --read ADDRESS [--to FILE]` |
 | list the kinds of component and their pins | `circuit_kinds` | `daudio circuit kinds` |
+| start the project's board from its circuit: a footprint for every part, a pad for each port's wire and the ground | `board_new` | `daudio board new [--size 60x40]` |
+| read the board: what is on it with its footprint and place, which net each pad is on, and what is left to do | `board_read`, `board_left` | `daudio board`, `daudio board left` |
+| change the board: a part's footprint, the outline, the layers, a pad for a wire, footprints for new parts, letting go of what the circuit no longer has | `board_edit` | `daudio board footprint Q5 TO-220`, `daudio board outline 60x40`, `daudio board layers 4`, `daudio board pad shield gnd`, `daudio board fill`, `daudio board forget pad:shield`, `daudio board prune` |
+| see the footprints there are, or one's pads; bring one in from a KiCad file, with its source and licence | `board_footprints`, `board_import` | `daudio board footprints [WORDS]`, `daudio board import FILE --source WHERE --licence LICENCE`, `daudio board unimport NAME` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
 | take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |
 | show the user a part on the canvas | `circuit_show` | `daudio show Q1` |

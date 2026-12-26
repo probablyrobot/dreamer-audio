@@ -1,0 +1,1 @@
+R1: its nets are the circuit's; only a pad for a wire says a `net`

@@ -1,6 +1,7 @@
 //! Types shared by the backend, the CLI and the pages. This crate does no I/O.
 
 pub mod analysis;
+pub mod board;
 pub mod bom;
 pub mod circuit;
 mod event;
