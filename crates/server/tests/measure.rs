@@ -132,11 +132,31 @@ async fn a_circuit_is_measured_changed_and_measured_again_and_both_are_in_the_hi
     assert_eq!(settled.revision, committed);
     assert!(!settled.changed);
     assert_eq!(settled.day, first.day);
-    // And then stays as it is, whatever is committed after.
-    let before = fs::read(&database).unwrap();
-    fs::write(root.join("projects/stage/notes.md"), "A note.\n").unwrap();
+    // And then stays as it is, whatever is committed after. The note
+    // itself is a change to the database, and a rightful one: the
+    // backend sees the file a moment later and takes its words into the
+    // search index. That is waited for, so that what is compared is the
+    // database before and after the measurement and nothing else.
+    fs::write(
+        root.join("projects/stage/notes.md"),
+        "A note about quietness.\n",
+    )
+    .unwrap();
     git().run(root, &["add", "--all"]).unwrap();
     git().commit(root, "A note").unwrap();
+    let mut indexed = false;
+    for _ in 0..200 {
+        let found = client::get(&info, "/api/search?q=quietness").await.unwrap();
+        indexed = found["hits"]
+            .as_array()
+            .is_some_and(|hits| !hits.is_empty());
+        if indexed {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(indexed, "the note was never indexed");
+    let before = fs::read(&database).unwrap();
     assert_eq!(measure(&info, wanted.clone()).await.revision, committed);
     assert_eq!(fs::read(&database).unwrap(), before);
 
