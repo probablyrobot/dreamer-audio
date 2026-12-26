@@ -1040,3 +1040,240 @@ async fn the_power_amplifier_has_the_gain_of_its_feedback_network() {
     let op = bench.run(&amp, json!({ "name": "op", "kind": "op" })).await;
     within("the output at rest", net(&op, "spk"), 0.0, 0.02);
 }
+
+/// What `daudio measure` gives for a circuit under the usual conditions:
+/// each quantity's value, and what it could not give.
+async fn measured(bench: &Bench, circuit: &Circuit) -> (impl Fn(&str) -> f64, Vec<String>) {
+    let found = daudio_server::measure::measure(
+        &bench.runner,
+        Library::generic(),
+        circuit,
+        Path::new(bench.directory.path()),
+        &ProjectPath::root(),
+        &daudio_core::measure::Conditions::default(),
+        &[],
+    )
+    .await
+    .unwrap_or_else(|error| panic!("{error}"));
+    let values = found.values;
+    (
+        move |quantity: &str| {
+            values
+                .iter()
+                .find(|value| value.quantity == quantity)
+                .unwrap_or_else(|| panic!("no {quantity}: {values:?}"))
+                .value
+        },
+        found.missing,
+    )
+}
+
+#[tokio::test]
+async fn the_measurements_of_an_op_amp_stage_are_what_its_parts_give() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    let (feedback, ground, load) = (47e3, 10e3, 10e3);
+    let stage = opamp_stage(false, feedback, ground);
+    let (value, missing) = measured(&bench, &stage).await;
+    let times = 1.0 + feedback / ground;
+
+    // The gain of its resistors, as the response gives it: 0.01 dB, the
+    // model's open-loop gain of 100 dB leaving 6 parts in 100 000.
+    within("gain", value("gain"), 20.0 * times.log10(), 0.01);
+    // The 1M that holds the input's node, beside the model's own 5M
+    // between its inputs, which feedback holds 100 dB / 5.7 times
+    // larger: 1 %.
+    near("input impedance", value("input_impedance"), 1e6, 0.01);
+    // 100 mV peak comes out 5.7 times as large; by root mean square
+    // 403 mV, within 0.1 %: the level is read over whole cycles.
+    let out = 0.1 * times / 2f64.sqrt();
+    near("the sum by hand", out, 0.403, 0.001);
+    near("output level", value("output_level"), out, 0.001);
+    near(
+        "output power",
+        value("output_power"),
+        out * out / load,
+        0.002,
+    );
+    assert_eq!(value("input_level"), 0.1);
+    // With that much feedback there is nothing to measure but the
+    // simulation's own error: under a thousandth of a percent.
+    assert!(value("thd") < 0.001, "{}", value("thd"));
+
+    // It clips where the model's output stops, about 1.3 V short of its
+    // 15 V: 13.7 V at the output, which is 13.7 / 5.7 at the source.
+    // Within 3 %: the clamp is a diode, whose drop moves with what flows
+    // in it, and a distortion of 1 % is reached a little past the first
+    // touch of it.
+    let swing = 15.0 - 1.3;
+    near("clipping", value("clipping"), swing / times, 0.03);
+    near(
+        "largest output",
+        value("max_output"),
+        swing / 2f64.sqrt(),
+        0.03,
+    );
+    near(
+        "largest power",
+        value("max_power"),
+        swing * swing / 2.0 / load,
+        0.06,
+    );
+    // The headroom is the same two numbers again: the level under
+    // where it clips.
+    within(
+        "headroom",
+        value("headroom"),
+        20.0 * (value("clipping") / 0.1).log10(),
+        0.001,
+    );
+    // The model takes nothing from its supplies, and says so; what is
+    // left is the leak of the clamps, far under a microampere.
+    assert!(
+        value("supply_current") < 1e-6,
+        "{}",
+        value("supply_current")
+    );
+    assert!(
+        value("output_rest").abs() < 1e-9,
+        "{}",
+        value("output_rest")
+    );
+    // Asked for at a power: 1 mW into its 10k is 3.162 V, which takes
+    // 3.162 * sqrt(2) / 5.7 at the source. The level is searched for
+    // until the output is within 0.5 % of what was wanted, which is
+    // 1 % in power.
+    let at_power: daudio_core::measure::Conditions =
+        serde_json::from_value(json!({ "power": "1mW" })).unwrap();
+    let found = daudio_server::measure::measure(
+        &bench.runner,
+        Library::generic(),
+        &stage,
+        Path::new(bench.directory.path()),
+        &ProjectPath::root(),
+        &at_power,
+        &[
+            "output_power".to_owned(),
+            "input_level".to_owned(),
+            "thd".to_owned(),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.missing, Vec::<String>::new());
+    let of = |quantity: &str| {
+        found
+            .values
+            .iter()
+            .find(|value| value.quantity == quantity)
+            .unwrap()
+            .value
+    };
+    near("power asked for", of("output_power"), 1e-3, 0.01);
+    near(
+        "the level that gives it",
+        of("input_level"),
+        (1e-3 * load).sqrt() * 2f64.sqrt() / times,
+        0.005,
+    );
+    // And one it cannot give is not measured at another: 100 mW into
+    // 10k would be 31.6 V, twice its supply.
+    let too_much: daudio_core::measure::Conditions =
+        serde_json::from_value(json!({ "power": "100mW" })).unwrap();
+    let found = daudio_server::measure::measure(
+        &bench.runner,
+        Library::generic(),
+        &stage,
+        Path::new(bench.directory.path()),
+        &ProjectPath::root(),
+        &too_much,
+        &["thd".to_owned()],
+    )
+    .await
+    .unwrap();
+    assert!(found.values.is_empty(), "{found:?}");
+    assert!(
+        found.missing[0]
+            .starts_with("thd: the circuit does not give 100 mW into its load of 10.0 kΩ"),
+        "{:?}",
+        found.missing
+    );
+
+    // Coupled to nothing, it has no low corner to give, and the answer
+    // says so and does not invent one.
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    assert!(
+        missing[0]
+            .starts_with("low_corner: the response is within 3 dB of its largest down to 1 Hz")
+    );
+    assert!(missing[1].starts_with("bandwidth: "));
+}
+
+#[tokio::test]
+async fn the_measured_corners_of_rc_filters_are_where_the_formulas_put_them() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    // The low-pass and the high-pass of the tests above: 1011 Hz and
+    // 160.7 Hz are where they are at half power, 3.0103 dB down. A
+    // corner is measured 3 dB down, as it is read off a plot, which for
+    // one pole is at sqrt(10^0.3 - 1) = 0.9976 of that. It is read on a
+    // straight line between points a thirtieth of a decade apart, where
+    // the response bends by 23 dB a decade squared: 0.1 %.
+    let three = (10f64.powf(0.3) - 1.0).sqrt();
+    near("three decibels against half power", three, 0.9976, 0.0001);
+    let (res, cap, load) = (10e3, 15.9e-9, 1e6);
+    let (half, port) = loaded("out", load);
+    let low_pass = circuit(
+        vec![
+            resistor("R1", res, "in", "out"),
+            capacitor("C1", cap, "out", "gnd"),
+            half,
+        ],
+        vec![input("in"), port],
+    );
+    let (value, missing) = measured(&bench, &low_pass).await;
+    let corner = 1.0 / (TAU * (res * load / (res + load)) * cap);
+    near("high corner", value("high_corner"), corner * three, 0.001);
+    // At 1 kHz it is nearly at its corner: the divider's loss and the
+    // filter's own, within 0.01 dB.
+    let lower = zc(cap, 1000.0).beside(r(load));
+    within(
+        "gain at 1 kHz",
+        value("gain"),
+        20.0 * lower.div(r(res).add(lower)).size().log10(),
+        0.01,
+    );
+    assert!(
+        missing.iter().any(|line| line.starts_with("low_corner: ")),
+        "{missing:?}"
+    );
+    // A passive circuit does not clip, and that is said, not a number.
+    assert!(
+        missing.iter().any(|line| line.starts_with(
+            "clipping, headroom, max_output, max_power: the distortion stays under 1 %"
+        )),
+        "{missing:?}"
+    );
+
+    let (cap, res, load) = (100e-9, 10e3, 1e6);
+    let (half, port) = loaded("out", load);
+    let high_pass = circuit(
+        vec![
+            capacitor("C1", cap, "in", "out"),
+            resistor("R1", res, "out", "gnd"),
+            half,
+        ],
+        vec![input("in"), port],
+    );
+    let (value, missing) = measured(&bench, &high_pass).await;
+    let corner = 1.0 / (TAU * cap * (res * load / (res + load)));
+    near("low corner", value("low_corner"), corner / three, 0.001);
+    assert!(
+        missing.iter().any(|line| line.starts_with("high_corner: ")),
+        "{missing:?}"
+    );
+}

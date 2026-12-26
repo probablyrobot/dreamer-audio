@@ -6,6 +6,7 @@ mod circuit;
 mod doctor;
 mod dream;
 mod mcp;
+mod measure;
 mod models;
 mod parts;
 mod play;
@@ -118,6 +119,21 @@ enum Command {
         json: bool,
         #[command(subcommand)]
         command: parts::PartsCommand,
+    },
+    /// Measure the circuit: gain, distortion, clipping, noise and more,
+    /// kept with the circuit's hash and held against the project's targets
+    #[command(after_help = measure::ABOUT)]
+    Measure {
+        #[command(flatten)]
+        place: Where,
+        /// The project [default: the selected one]
+        #[arg(long, global = true, value_name = "PATH")]
+        project: Option<daudio_core::ProjectPath>,
+        /// Print the answer as JSON.
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        command: Option<measure::MeasureCommand>,
     },
     /// The sound library: guitar, piano and other sounds to play through
     /// any project's circuit
@@ -285,6 +301,12 @@ fn main() -> ExitCode {
                 json,
                 command,
             } => parts::run(command, place.projects(), json).await,
+            Command::Measure {
+                place,
+                project,
+                json,
+                command,
+            } => measure::run(command, project, place.projects(), json).await,
             Command::Sounds {
                 place,
                 json,

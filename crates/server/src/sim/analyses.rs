@@ -1395,6 +1395,11 @@ impl Bench<'_> {
         );
         part.headline = format!("{} rms {band}", eng(out_total, "V"));
         part.tables.push(Table {
+            name: "totals".to_owned(),
+            rows: vec!["output".to_owned(), "input".to_owned()],
+            columns: vec![Column::new("voltage", "V", vec![out_total, in_total])],
+        });
+        part.tables.push(Table {
             name: "noise".to_owned(),
             rows: Vec::new(),
             columns: vec![

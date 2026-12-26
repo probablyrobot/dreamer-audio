@@ -6,6 +6,7 @@ pub mod circuit;
 mod event;
 pub mod generator;
 pub mod layout;
+pub mod measure;
 pub mod models;
 pub mod netlist;
 pub mod parts;

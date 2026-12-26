@@ -7,6 +7,7 @@
 //! unchanged file.
 
 mod dump;
+mod measurements;
 mod models;
 mod parts;
 mod refs;
@@ -23,12 +24,13 @@ pub use search::{Hit, SearchSource};
 /// The migrations, in order. Migration `n` (from 1) takes the schema from
 /// version `n - 1` to `n`; the version is SQLite's `user_version`. Never
 /// change one that has shipped: add another.
-const MIGRATIONS: [&str; 5] = [
+const MIGRATIONS: [&str; 6] = [
     include_str!("migrations/0001-search.sql"),
     include_str!("migrations/0002-models.sql"),
     include_str!("migrations/0003-parts.sql"),
     include_str!("migrations/0004-references.sql"),
     include_str!("migrations/0005-sounds.sql"),
+    include_str!("migrations/0006-measurements.sql"),
 ];
 
 /// The schema version that brought the parts catalogue. A database that

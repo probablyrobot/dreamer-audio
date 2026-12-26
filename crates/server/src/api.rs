@@ -58,6 +58,8 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/refs", get(refs_linked))
         .route("/api/refs/add", post(refs_add))
         .route("/api/refs/remove", post(refs_remove))
+        .route("/api/measure", post(measure_run))
+        .route("/api/measure/history", get(measure_history))
         .route("/api/sounds", get(sounds_list))
         .route("/api/sounds/picture", get(sounds_picture))
         .route("/api/sounds/add", post(sounds_add))
@@ -1031,6 +1033,117 @@ async fn refs_remove(
     };
     shared.emit(Event::RefsChanged { project: None });
     Ok(Json(json!({ "removed": removed })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeasureRun {
+    #[serde(default)]
+    project: Option<ProjectPath>,
+    #[serde(default)]
+    conditions: daudio_core::measure::Conditions,
+    /// The quantities wanted; every one if none is named.
+    #[serde(default)]
+    quantities: Vec<String>,
+    /// The circuit as a commit of the projects repository has it, in
+    /// place of the one that is there now.
+    #[serde(default)]
+    commit: Option<String>,
+}
+
+/// Measures a project's circuit and keeps what was measured, with the
+/// circuit's hash and the commit it stands at.
+async fn measure_run(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<MeasureRun>,
+) -> Result<Json<Value>, Response> {
+    use crate::sim::RunError;
+    let refused = |error: &RunError| {
+        let status = match error {
+            RunError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            _ => StatusCode::UNPROCESSABLE_ENTITY,
+        };
+        refuse(status, error.code(), &error.to_string())
+    };
+    let unprocessable =
+        |problem: &str| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", problem);
+    let (project, circuit) = read_circuit(&shared, body.project)?;
+    let git = shared.versions.runner();
+    let repository = shared.store.repository();
+    let (circuit, revision, changed) = match &body.commit {
+        Some(commit) => {
+            let (hash, circuit) = crate::measure::circuit_at(git, repository, &project, commit)
+                .map_err(|problem| unprocessable(&problem))?;
+            (circuit, hash, false)
+        }
+        None => {
+            let circuit = circuit.map_err(|problem| {
+                refused(&RunError::Io(format!(
+                    "the circuit cannot be read: {problem}"
+                )))
+            })?;
+            let (revision, changed) = crate::measure::revision(git, repository, &project);
+            (circuit, revision, changed)
+        }
+    };
+    let library = shared
+        .library()
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    let hash = crate::measure::circuit_hash(&circuit, &library).map_err(|error| refused(&error))?;
+    let directory = shared.store.directory(&project);
+    let found = crate::measure::measure(
+        &shared.runner,
+        &library,
+        &circuit,
+        &directory,
+        &project,
+        &body.conditions,
+        &body.quantities,
+    )
+    .await
+    .map_err(|error| refused(&error))?;
+    let mut measurement = daudio_core::measure::Measurement {
+        project,
+        serial: None,
+        circuit: hash,
+        revision,
+        changed,
+        day: today(),
+        conditions: body.conditions,
+        values: found.values,
+        missing: found.missing,
+    };
+    let kept = {
+        let mut database = shared.database.lock().expect("database lock");
+        let serial = crate::measure::record(&mut database, &measurement)
+            .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+        // As it is kept: the day and the commit are those of the first
+        // time, where it was measured before.
+        crate::measure::history(&database, &measurement.project)
+            .ok()
+            .and_then(|all| all.into_iter().find(|kept| kept.serial == Some(serial)))
+    };
+    if let Some(kept) = kept {
+        measurement.serial = kept.serial;
+        measurement.day = kept.day;
+        measurement.revision = kept.revision;
+        measurement.changed = kept.changed;
+    }
+    Ok(Json(json!(measurement)))
+}
+
+/// What was measured of a project, the oldest first.
+async fn measure_history(
+    State(shared): State<Arc<Shared>>,
+    Query(wanted): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, _) = read_circuit(&shared, wanted.project)?;
+    let database = shared.database.lock().expect("database lock");
+    let measurements = crate::measure::history(&database, &project)
+        .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
+    Ok(Json(
+        json!({ "project": project, "measurements": measurements }),
+    ))
 }
 
 /// The largest file dropped on a pane that is taken: 256 MB.

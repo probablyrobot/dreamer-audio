@@ -15,6 +15,7 @@ pub mod fetch;
 pub mod generator;
 pub mod git;
 mod guard;
+pub mod measure;
 pub mod models;
 pub mod parts;
 pub mod playback;
@@ -190,6 +191,13 @@ impl Shared {
             (Some(selected), Effect::Removed(path)) if selected.starts_with(path) => None,
             _ => selected.clone(),
         };
+        // What was measured of a project goes where the project went.
+        if let Effect::Relocated(from, to) = effect {
+            let mut database = self.database.lock().expect("database lock");
+            if let Err(error) = database.move_measurements(from, to) {
+                eprintln!("daudio: the measurements did not follow {from} to {to}: {error}");
+            }
+        }
         self.reindex();
         self.emit(Event::ProjectsChanged);
         self.select(follows);

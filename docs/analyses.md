@@ -4,6 +4,8 @@ What a designer asks of a circuit, as `daudio sim run NAME` and the tool `sim_ru
 
 ## The kinds
 
+For one number (a gain, a corner, where it clips) without reading a report, and for keeping numbers across changes, see [measurements.md](measurements.md): it is made from these analyses.
+
 | Kind | What it gives | Its settings, and what they are if not said |
 | --- | --- | --- |
 | `op` | The operating point: the voltage of every net, the current each supply gives, the current through and the dissipation of every part. Warnings for what at rest is likely a mistake: a transistor saturated (under 0.2 V from collector to emitter with its base driven) or cut off (under 1 µA), an op-amp whose output is at a rail (its inputs more than 20 mV apart). | |
