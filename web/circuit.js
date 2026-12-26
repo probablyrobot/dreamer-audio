@@ -52,12 +52,22 @@ const boardStyle = document.querySelector("[data-board-style]");
 const flip = root.querySelector("[data-flip]");
 const layerButtons = root.querySelector("[data-layers]");
 const fitButton = root.querySelector("[data-fit]");
+const singleButton = root.querySelector("[data-single]");
+// At `/sheet` the page is the single sheet alone: the schematic in that
+// arrangement and no other view, to stand beside the staged drawing.
+const ONLY_SHEET = location.pathname.replace(/\/+$/, "") === "/sheet";
+// Which pane this is to the others, so that it does not act on its own
+// pick coming back.
+const PANE = ONLY_SHEET ? "sheet" : "circuit";
+if (ONLY_SHEET) document.title = "Single sheet";
 
 let project = null;
 let circuit = null;
 let scene = null;
 // Which view is shown, and the board as the backend last gave it.
 let viewName = "schematic";
+// Whether the schematic is shown as one sheet, and not by stage.
+let single = ONLY_SHEET;
 let board = null;
 // The board seen from the back, and what of it is not shown: copper
 // layers by name, `silk`, `air`.
@@ -285,6 +295,8 @@ async function measure(frames = 180) {
 window.daudioCanvas = {
   measure,
   view: () => viewName,
+  // How the schematic is arranged: `staged` or `single`.
+  sheet: () => (single ? "single" : "staged"),
   overlays: () => [...overlays].sort(),
   // What is pinned, as the thing it is: `{ ref: "RV1" }`.
   pinned: () => subjectOf(pinned) ?? unseen,
@@ -581,6 +593,10 @@ function showControls() {
   }
   canvas.setAttribute("aria-label", VIEWS[viewName].name);
   canvas.dataset.view = viewName;
+  canvas.dataset.arranged = single ? "single" : "staged";
+  viewButtons.hidden = ONLY_SHEET;
+  singleButton.hidden = ONLY_SHEET || viewName !== "schematic";
+  singleButton.setAttribute("aria-pressed", String(single));
   boardTools.hidden = viewName !== "board";
   boxTools.hidden = viewName !== "enclosure";
   solidButton.setAttribute("aria-pressed", String(solid));
@@ -639,9 +655,12 @@ function layerControls(layers) {
 
 // Keeps how this project is looked at, for the next time.
 function remember() {
-  if (project === null) return;
+  // The single sheet's own page is always that: it has nothing to keep,
+  // and does not change how the circuit's pane was left.
+  if (project === null || ONLY_SHEET) return;
   remembered[project] = {
     view: viewName,
+    single,
     flipped,
     hidden: [...hidden],
     overlays: [...overlays].sort(),
@@ -658,7 +677,8 @@ function remember() {
 // Looks at a project as it was last looked at.
 function recall() {
   const kept = project === null ? null : remembered[project];
-  viewName = kept && VIEWS[kept.view] ? kept.view : "schematic";
+  viewName = !ONLY_SHEET && kept && VIEWS[kept.view] ? kept.view : "schematic";
+  single = ONLY_SHEET || kept?.single === true;
   flipped = kept?.flipped === true;
   hidden.clear();
   for (const name of Array.isArray(kept?.hidden) ? kept.hidden : []) {
@@ -774,7 +794,7 @@ function changeLook(change) {
 // Changes the view, with what is pinned still pinned where the new view
 // has it.
 function setView(name) {
-  if (!VIEWS[name] || name === viewName) return undefined;
+  if (ONLY_SHEET || !VIEWS[name] || name === viewName) return undefined;
   carried = subjectOf(pinned) ?? unseen;
   wipe();
   pinned = null;
@@ -784,6 +804,18 @@ function setView(name) {
   showControls();
   remember();
   return load(false);
+}
+
+// The schematic as one sheet or by stage: another drawing of the same
+// circuit, asked of the backend, with what is pinned still pinned.
+function setSingle(now) {
+  if (ONLY_SHEET || now === single) return undefined;
+  carried = subjectOf(pinned) ?? unseen;
+  single = now;
+  moved = false;
+  showControls();
+  remember();
+  return viewName === "schematic" ? load(false) : undefined;
 }
 
 function setFlipped(now) {
@@ -960,12 +992,15 @@ async function loadSchematic(announce) {
   }
   let answer;
   try {
-    answer = await request(`/api/circuit?project=${encodeURIComponent(project)}`);
+    const sheet = single ? "&sheet=single" : "";
+    answer = await request(`/api/circuit?project=${encodeURIComponent(project)}${sheet}`);
   } catch (error) {
     if (mine === asked) clear(error.message);
     return;
   }
   if (mine !== asked || viewName !== "schematic") return;
+  // The arrangement was changed while this was on its way.
+  if ((answer.arrangement === "single") !== single) return;
   projectName.textContent = project;
   if (answer.error) {
     clear(`The circuit cannot be read: ${answer.error}`);
@@ -1213,7 +1248,7 @@ function tellPinned() {
     project,
     refs: subject?.ref === undefined ? [] : [subject.ref],
     ...(subject?.net === undefined ? {} : { net: subject.net }),
-    from: "circuit",
+    from: PANE,
   }).catch(() => {});
 }
 
@@ -1362,7 +1397,8 @@ document.addEventListener("keydown", (event) => {
     if (!OVERLAYS[name].button.hidden) setOverlay(name, !overlays.has(name));
   } else if (Object.values(VIEWS).some((view) => view.letter === event.key)) {
     setView(Object.keys(VIEWS).find((name) => VIEWS[name].letter === event.key));
-  } else if (event.key === "x" && viewName === "board") setFlipped(!flipped);
+  } else if (event.key === "1" && viewName === "schematic") setSingle(!single);
+  else if (event.key === "x" && viewName === "board") setFlipped(!flipped);
   else if (event.key === "o" && viewName === "enclosure") setLook(!solid, turn);
   else if ((event.key === "[" || event.key === "]") && viewName === "enclosure" && solid) {
     setLook(solid, turn + (event.key === "[" ? -30 : 30));
@@ -1379,6 +1415,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 fitButton.addEventListener("click", fitAll);
+singleButton.addEventListener("click", () => setSingle(!single));
 flip.addEventListener("click", () => setFlipped(!flipped));
 for (const [name, overlay] of Object.entries(OVERLAYS)) {
   overlay.button.addEventListener("click", () => setOverlay(name, !overlays.has(name)));
@@ -1466,7 +1503,7 @@ function handle(event) {
   } else if (
     event.type === "circuit.highlight" &&
     event.data.project === project &&
-    event.data.from !== "circuit"
+    event.data.from !== PANE
   ) {
     // The other pane's pick takes the place of what was pinned here.
     unseen = null;
@@ -1480,9 +1517,12 @@ function handle(event) {
     shadePicked();
   } else if (event.type === "circuit.show") {
     // To the view that is asked for, then to the piece in it.
-    const { key, view } = event.data;
-    Promise.resolve(view ? setView(view) : undefined).then(() => {
-      if (key) pointAtPiece(key);
-    });
+    const { key, view, sheet } = event.data;
+    // An arrangement is the schematic's: asked for alone, it is shown there.
+    Promise.resolve(setView(view ?? (sheet ? "schematic" : viewName)))
+      .then(() => (sheet ? setSingle(sheet === "single") : undefined))
+      .then(() => {
+        if (key) pointAtPiece(key);
+      });
   }
 }

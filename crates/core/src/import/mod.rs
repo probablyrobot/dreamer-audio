@@ -795,9 +795,12 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
         ops.push(op);
     }
     if placed {
-        ops.push(CircuitOp::Route {});
+        ops.push(CircuitOp::Route { sheet: None });
     } else if !draft.parts.is_empty() {
-        ops.push(CircuitOp::Tidy { stage: None });
+        ops.push(CircuitOp::Tidy {
+            stage: None,
+            sheet: None,
+        });
     }
     let said: Vec<String> = cuts
         .iter()

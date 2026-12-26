@@ -8,6 +8,7 @@
 
 mod kind;
 mod op;
+mod sheet;
 mod summary;
 mod validate;
 mod value;
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub use kind::{ControlKind, KINDS, Kind, ValueRule, closest_kind, kind_named, kinds};
 pub use op::{CircuitOp, Field, OP_NAMES, OpError};
+pub use sheet::{ARRANGEMENTS, Arrangement, Drawn, Placed, Places, Put};
 pub use validate::Problem;
 pub(crate) use validate::is_name;
 pub use value::{Taper, Unit, parse_pot, parse_quantity, parse_ratio, parse_transformer};
@@ -68,6 +70,11 @@ pub struct Circuit {
     pub ports: Vec<Port>,
     #[serde(default)]
     pub probes: Vec<Probe>,
+    /// The places of the single-sheet arrangement, once there are any:
+    /// see [`Arrangement`]. The places in the lines above are the
+    /// staged one's.
+    #[serde(default)]
+    pub single: Option<Places>,
 }
 
 /// How a circuit that is somebody else's got here: read from a `file`
@@ -314,6 +321,7 @@ impl Circuit {
             controls: Vec::new(),
             ports: Vec::new(),
             probes: Vec::new(),
+            single: None,
         }
     }
 

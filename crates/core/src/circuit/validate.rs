@@ -713,6 +713,80 @@ impl Circuit {
         check.controls();
         check.ports();
         check.probes();
+        check.single();
         check.problems
+    }
+}
+
+impl Check<'_> {
+    /// The single sheet's places: each of something the circuit has,
+    /// once, and turned a way a thing can be.
+    fn single(&mut self) {
+        let circuit = self.circuit;
+        let Some(places) = &circuit.single else {
+            return;
+        };
+        let mut seen: Vec<String> = Vec::new();
+        let mut once = |check: &mut Self, at: String| {
+            if seen.contains(&at) {
+                check.report(at.clone(), "is placed twice on the single sheet");
+            }
+            seen.push(at);
+        };
+        for placed in &places.components {
+            let at = format!("single.{}", placed.reference);
+            if !circuit
+                .components
+                .iter()
+                .any(|component| component.reference == placed.reference)
+            {
+                self.report(at.clone(), "there is no such component to place");
+            }
+            if !is_rotation(placed.rot) {
+                self.report(
+                    format!("{at}.rot"),
+                    format!("{} is not a rotation; use 0, 90, 180 or 270", placed.rot),
+                );
+            }
+            once(self, at);
+        }
+        for drawn in &places.nets {
+            let at = format!("single.nets.{}", drawn.name);
+            if !circuit.nets.iter().any(|net| net.name == drawn.name) {
+                self.report(at.clone(), "there is no such net to draw");
+            }
+            for (index, flag) in drawn.flags.iter().enumerate() {
+                if !is_rotation(flag.rot) {
+                    self.report(
+                        format!("{at}.flags[{index}].rot"),
+                        format!("{} is not a rotation; use 0, 90, 180 or 270", flag.rot),
+                    );
+                }
+            }
+            once(self, at);
+        }
+        for put in &places.ports {
+            let at = format!("single.ports.{}", put.name);
+            if !circuit.ports.iter().any(|port| port.name == put.name) {
+                self.report(at.clone(), "there is no such port to place");
+            }
+            if !is_rotation(put.rot) {
+                self.report(
+                    format!("{at}.rot"),
+                    format!("{} is not a rotation; use 0, 90, 180 or 270", put.rot),
+                );
+            }
+            once(self, at);
+        }
+        for put in &places.probes {
+            let at = format!("single.probes.{}", put.name);
+            if !circuit.probes.iter().any(|probe| probe.name == put.name) {
+                self.report(at.clone(), "there is no such probe to place");
+            }
+            if put.rot != 0 {
+                self.report(format!("{at}.rot"), "a probe is not turned");
+            }
+            once(self, at);
+        }
     }
 }

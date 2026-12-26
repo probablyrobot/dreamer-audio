@@ -145,6 +145,10 @@ pub(crate) struct Shared {
     /// How each project's solid enclosure was last asked to be looked
     /// at by a command, in memory only: a pane turns it as it likes.
     pub looks: Mutex<BTreeMap<ProjectPath, daudio_core::enclosure::shade::Look>>,
+    /// The last circuit laid out as a single sheet for looking at, with
+    /// the text of the circuit it was made from: laying a large one out
+    /// takes a moment, and a pane asks again with every change of view.
+    pub laid_single: Mutex<Option<(String, daudio_core::circuit::Circuit)>>,
     /// What is asked to be played, and what the pane that plays it last
     /// said. In memory only.
     pub playback: Mutex<Option<daudio_core::playback::Playback>>,
@@ -179,6 +183,30 @@ impl Shared {
             Some(positions) => daudio_core::trial::tried(circuit, positions),
             None => circuit.clone(),
         }
+    }
+
+    /// A circuit as it is drawn in an arrangement: see
+    /// `Circuit::arranged`. One that keeps no single sheet is laid out
+    /// for it here, once for each state of the circuit.
+    pub fn arranged(
+        &self,
+        circuit: &daudio_core::circuit::Circuit,
+        arrangement: daudio_core::circuit::Arrangement,
+    ) -> daudio_core::circuit::Circuit {
+        use daudio_core::circuit::Arrangement;
+        if arrangement == Arrangement::Staged || circuit.single.is_some() {
+            return circuit.arranged(arrangement);
+        }
+        let text = circuit.to_json();
+        let mut laid = self.laid_single.lock().expect("layout lock");
+        if let Some((of, drawn)) = laid.as_ref()
+            && *of == text
+        {
+            return drawn.clone();
+        }
+        let drawn = circuit.arranged(arrangement);
+        *laid = Some((text, drawn.clone()));
+        drawn
     }
 
     /// Sends an event to every connection. Nobody listening is not an error.
@@ -336,6 +364,7 @@ impl Server {
             looks: Mutex::new(BTreeMap::new()),
             reported: std::sync::atomic::AtomicU64::new(0),
             at_rest: Mutex::new(BTreeMap::new()),
+            laid_single: Mutex::new(None),
             playback: Mutex::new(None),
             stop,
             connections: AtomicUsize::new(0),

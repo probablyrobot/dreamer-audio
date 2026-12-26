@@ -117,7 +117,8 @@ add-port in input in --source pickup --resistance 6k --inductance 2.5 --capacita
 add-port out output out --load resistive --resistance 1M --at 45,20
 add-port 9V supply vcc --voltage 9 --at 16,8
 add-probe out --net out --at 36,20
-add-probe ic --through R2";
+add-probe ic --through R2
+tidy --sheet single";
 
 /// Builds the booster in the selected project with commands only. Words
 /// with a space in them are written with `_` above.

@@ -961,7 +961,11 @@ impl Scene {
         builder.probes();
         let probes = std::mem::take(&mut builder.items);
 
-        let mut items = builder.stages(&drawn);
+        // The single sheet has no frames: its stages are joined.
+        let mut items = match circuit.shows() {
+            crate::circuit::Arrangement::Staged => builder.stages(&drawn),
+            crate::circuit::Arrangement::Single => Vec::new(),
+        };
         items.extend(nets);
         items.extend(components);
         items.extend(ports);

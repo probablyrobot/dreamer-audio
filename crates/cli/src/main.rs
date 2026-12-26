@@ -68,14 +68,19 @@ enum Command {
     Show {
         #[command(flatten)]
         place: Where,
-        #[arg(required_unless_present = "view")]
+        #[arg(required_unless_present_any = ["view", "sheet"])]
         target: Option<String>,
         /// The view to change to: schematic, board or enclosure.
         #[arg(long, value_name = "NAME")]
         view: Option<String>,
+        /// The arrangement of the schematic to change to: staged (by
+        /// stage) or single (the whole circuit on one sheet).
+        #[arg(long, value_name = "NAME")]
+        sheet: Option<String>,
     },
     /// Print the address of one of the backend's pages, with its token:
-    /// `projects`, `circuit`, `symbols`.
+    /// `projects`, `circuit`, `sheet` (the schematic as a single sheet,
+    /// alone), `controls`, `symbols`.
     Url {
         #[command(flatten)]
         place: Where,
@@ -428,7 +433,8 @@ fn main() -> ExitCode {
                 place,
                 target,
                 view,
-            } => shown(&place, target.as_deref(), view.as_deref()).await,
+                sheet,
+            } => shown(&place, target.as_deref(), view.as_deref(), sheet.as_deref()).await,
             Command::Url { place, page } => show(&place, None, &page).await,
             Command::Projects { place, command } => match place.projects() {
                 Ok(directory) => projects::run(command, &directory)
@@ -522,18 +528,30 @@ async fn interrupted() {
 /// What the canvas was asked to show, as a command and a tool say it.
 pub(crate) fn showing(shown: &serde_json::Value) -> String {
     let key = shown["key"].as_str().map(|key| key.replacen(':', " ", 1));
-    match (key, shown["view"].as_str()) {
+    let said = match (key, shown["view"].as_str()) {
         (Some(key), Some(view)) => format!("showing {key} in the {view}"),
         (Some(key), None) => format!("showing {key}"),
         (None, Some(view)) => format!("showing the {view}"),
+        (None, None) if shown["sheet"].is_string() => "showing the schematic".to_owned(),
         (None, None) => "showing nothing new".to_owned(),
+    };
+    match shown["sheet"].as_str() {
+        Some("single") => format!("{said}, on a single sheet"),
+        Some(_) => format!("{said}, by stage"),
+        None => said,
     }
 }
 
-async fn shown(place: &Where, target: Option<&str>, view: Option<&str>) -> Outcome {
+async fn shown(
+    place: &Where,
+    target: Option<&str>,
+    view: Option<&str>,
+    sheet: Option<&str>,
+) -> Outcome {
     if let Some(problem) = view.and_then(daudio_core::view::view_problem) {
         return Err(problem.into());
     }
+    daudio_core::circuit::Arrangement::named(sheet)?;
     let projects = place.projects()?;
     let Status::Running(info) = client::status(&runtime::default_runtime_dir()?, &projects).await?
     else {
@@ -542,7 +560,7 @@ async fn shown(place: &Where, target: Option<&str>, view: Option<&str>) -> Outco
     let shown = client::post(
         &info,
         "/api/circuit/show",
-        &json!({ "target": target, "view": view }),
+        &json!({ "target": target, "view": view, "sheet": sheet }),
     )
     .await
     .map_err(|error| {

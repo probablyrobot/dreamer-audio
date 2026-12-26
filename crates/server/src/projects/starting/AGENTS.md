@@ -21,10 +21,11 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | start a project, empty or from a circuit that comes with the app | | `daudio projects new NAME [--template NAME]`; `daudio projects templates` lists them |
 | read a circuit, or one part or net of it | `circuit_read` | `daudio circuit read [ITEM]` |
 | see what is wrong with it | `circuit_check` | `daudio circuit check` |
-| see what makes the drawing hard to read | `circuit_lint` | `daudio circuit lint` |
-| look at the drawing, whole or one stage, with a run's voltages, the parts' heat or the nets' classes laid over it if asked | `circuit_picture` | `daudio circuit render --png FILE [--stage NAME] [--overlay voltages\|heat\|classes]...` |
+| see what makes the drawing hard to read, by stage or on the single sheet | `circuit_lint` | `daudio circuit lint [--sheet single]` |
+| look at the drawing, whole or one stage, or as a single sheet, with a run's voltages, the parts' heat or the nets' classes laid over it if asked | `circuit_picture` | `daudio circuit render --png FILE [--stage NAME] [--sheet single] [--overlay voltages\|heat\|classes]...` |
 | give the user a schematic to take away | | `daudio circuit render --pdf FILE` (or `--svg`) |
 | lay it out, or one stage of it | `circuit_edit` with `tidy` | `daudio circuit tidy [STAGE]` |
+| lay out, or change, its other drawing: the whole circuit on a single sheet, the stages joined by wires | `circuit_edit` with `"sheet": "single"` on `tidy`, `move`, `rotate`, `mirror`, `wire`, `unwire`, `flag`, `unflag`, `place` or `route` | the same commands with `--sheet single` |
 | say where a circuit that is somebody else's came from, and whether it was read off a drawing | `circuit_edit` with `origin` | `daudio circuit origin SOURCE [--transcribed]` |
 | say what was held against the source and agreed, so a transcription is no longer unverified | `circuit_edit` with `checked` | `daudio circuit checked WHAT` |
 | draw the wires of parts that stay where they are | `circuit_edit` with `route` | `daudio circuit route` |
@@ -90,7 +91,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | see the footprints there are, or one's pads; bring one in from a KiCad file, with its source and licence | `board_footprints`, `board_import` | `daudio board footprints [WORDS]`, `daudio board import FILE --source WHERE --licence LICENCE`, `daudio board unimport NAME` |
 | change it, several changes as one | `circuit_edit` | `daudio circuit apply FILE`, or a command for each change |
 | take the last change back, or make it again | `circuit_undo`, `circuit_redo` | `daudio circuit undo`, `redo` |
-| show the user a part on the canvas, or change what the canvas shows the project as: its schematic, its board or its enclosure | `circuit_show` | `daudio show Q1`, `daudio show --view board`, `daudio show Q1 --view enclosure` |
+| show the user a part on the canvas, or change what the canvas shows the project as: its schematic (by stage or on a single sheet), its board or its enclosure | `circuit_show` | `daudio show Q1`, `daudio show --view board`, `daudio show Q1 --view enclosure`, `daudio show --sheet single` |
 
 Everything acts on the selected project unless you name one, and says which project it acted on. A change that cannot be carried out changes nothing and says why. One that leaves the circuit unfinished is made, and the answer lists each `problem`.
 

@@ -406,6 +406,259 @@ fn fixture(name: &str) -> String {
     fs::read_to_string(format!("{file}{name}")).unwrap()
 }
 
+/// The schematic is switched between its two arrangements with a part
+/// picked, which stays picked: by the button, by its key and by a
+/// command. The single sheet is the stored picture piece for piece, has
+/// no frames, and is what the pane shows the project as the next time.
+/// `/sheet` is that sheet alone, and a pick there reaches the others.
+#[tokio::test]
+async fn the_schematic_is_switched_to_a_single_sheet_with_a_part_picked() {
+    use daudio_core::circuit::Arrangement;
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    for (name, text) in [
+        ("overdrive", fixture("overdrive.json")),
+        // One that keeps no single sheet: it has that drawing all the
+        // same, and nothing is written for it.
+        ("bare", {
+            let mut bare = Circuit::from_json(&fixture("booster.json")).unwrap();
+            bare.single = None;
+            bare.to_json()
+        }),
+    ] {
+        let made = store
+            .create(&ProjectPath::root(), name, &Start::Empty)
+            .unwrap();
+        fs::write(store.directory(&made).join("circuit.json"), text).unwrap();
+    }
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let mut socket = connect(&server).await;
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let selected = "document.querySelector(\"[data-scene] > [data-key='component:R4']\")?.classList\
+                    .contains('selected') === true";
+    let frames = "document.querySelectorAll(\"[data-scene] > [data-key^='stage:']\").length";
+    let pressed = "document.querySelector('[data-single]').getAttribute('aria-pressed')";
+    {
+        let mut page = browser.open(&url, 1200, 800).await;
+        page.wait_for("document.querySelector(\"[data-key='component:R4']\") !== null")
+            .await;
+        assert_eq!(page.eval("window.daudioCanvas.sheet()").await, "staged");
+        assert_eq!(page.eval(pressed).await, "false");
+        assert_eq!(page.eval(frames).await, 5);
+        page.click("[data-key='component:R4'] .hit").await;
+        page.wait_for(selected).await;
+        let staged = pieces(&mut page, None).await;
+
+        // The button: the single sheet, piece for piece the stored one.
+        page.click("[data-single]").await;
+        let stored = fixture("pictures/overdrive-single.svg");
+        let count = stored.matches("data-key=").count();
+        page.wait_for(&format!(
+            "window.daudioCanvas.sheet() === 'single' && {frames} === 0 && \
+             document.querySelectorAll('[data-scene] > [data-key]').length === {count}"
+        ))
+        .await;
+        page.wait_for(selected).await;
+        assert_eq!(
+            page.eval("window.daudioCanvas.pinned()").await,
+            json!({ "ref": "R4" })
+        );
+        assert_eq!(page.eval(pressed).await, "true");
+        assert_eq!(
+            page.eval("document.querySelector('[data-canvas]').dataset.arranged")
+                .await,
+            "single"
+        );
+        let drawn = pieces(&mut page, None).await;
+        let wanted = pieces(&mut page, Some(&stored)).await;
+        for (key, piece) in wanted.as_object().unwrap() {
+            // What is picked carries its mark in the page.
+            if key != "component:R4" {
+                assert_eq!(drawn[key], *piece, "{key}");
+            }
+        }
+        // The same parts, in other places, with the nets between the
+        // stages drawn.
+        assert_ne!(drawn["component:C9"], staged["component:C9"]);
+        assert!(
+            drawn["net:o1"].as_str().unwrap().contains("<line")
+                || drawn["net:o1"].as_str().unwrap().contains("<path")
+        );
+        page.shot("single-sheet").await;
+
+        // Its key puts it back, with the part still picked.
+        page.press("1").await;
+        page.wait_for(&format!(
+            "window.daudioCanvas.sheet() === 'staged' && {frames} === 5"
+        ))
+        .await;
+        page.wait_for(selected).await;
+        let again = pieces(&mut page, None).await;
+        assert_eq!(again["component:C9"], staged["component:C9"]);
+
+        // A command asks for the sheet, from another view too, and for
+        // a piece in it.
+        page.press("b").await;
+        page.wait_for("window.daudioCanvas.view() === 'board'")
+            .await;
+        assert_eq!(
+            page.eval("document.querySelector('[data-single]').hidden")
+                .await,
+            true
+        );
+        let shown = client::post(
+            &info,
+            "/api/circuit/show",
+            &json!({ "sheet": "single", "target": "Q2" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(shown["sheet"], "single");
+        page.wait_for(&format!(
+            "window.daudioCanvas.view() === 'schematic' && \
+             window.daudioCanvas.sheet() === 'single' && {frames} === 0 && \
+             document.querySelector(\"[data-key='component:Q2']\") !== null"
+        ))
+        .await;
+        assert!(
+            client::post(&info, "/api/circuit/show", &json!({ "sheet": "folded" }))
+                .await
+                .is_err()
+        );
+    }
+
+    // The next time, the project is looked at as it was left.
+    {
+        let mut page = browser.open(&url, 1200, 800).await;
+        page.wait_for(&format!(
+            "window.daudioCanvas.sheet() === 'single' && {frames} === 0 && \
+             document.querySelector(\"[data-key='component:R4']\") !== null"
+        ))
+        .await;
+    }
+
+    // The sheet's own page: that drawing and no other view, and what is
+    // picked there is told to the other panes as its own.
+    {
+        let sheet = format!("http://127.0.0.1:{}/sheet#token={}", info.port, info.token);
+        let mut page = browser.open(&sheet, 900, 600).await;
+        page.wait_for(&format!(
+            "window.daudioCanvas.sheet() === 'single' && {frames} === 0 && \
+             document.querySelector(\"[data-key='component:R4']\") !== null"
+        ))
+        .await;
+        assert_eq!(page.eval("document.title").await, "Single sheet");
+        assert_eq!(
+            page.eval(
+                "[document.querySelector('[data-views]').hidden, \
+                 document.querySelector('[data-single]').hidden]"
+            )
+            .await,
+            json!([true, true])
+        );
+        page.press("b").await;
+        page.press("1").await;
+        client::post(
+            &info,
+            "/api/circuit/show",
+            &json!({ "view": "board", "sheet": "staged" }),
+        )
+        .await
+        .unwrap();
+        page.click("[data-key='component:R4'] .hit").await;
+        page.wait_for(selected).await;
+        assert_eq!(
+            page.eval("[window.daudioCanvas.view(), window.daudioCanvas.sheet()]")
+                .await,
+            json!(["schematic", "single"])
+        );
+        let told = event_where(
+            &mut socket,
+            |event| matches!(event, Event::Highlight { from, .. } if from == "sheet"),
+        )
+        .await;
+        assert!(
+            matches!(&told, Event::Highlight { devices, .. } if devices == &["R4".to_owned()]),
+            "{told:?}"
+        );
+        // A pick from the circuit's pane is shown here.
+        client::post(
+            &info,
+            "/api/circuit/highlight",
+            &json!({ "project": "overdrive", "refs": ["Q1"], "from": "circuit" }),
+        )
+        .await
+        .unwrap();
+        page.wait_for(
+            "document.querySelector(\"[data-key='component:Q1']\")?.classList.contains('picked') === true",
+        )
+        .await;
+    }
+
+    // A circuit that keeps no single sheet is drawn as one all the same,
+    // reads well, and is not written until that drawing is changed.
+    let file = store
+        .directory(&"bare".parse::<ProjectPath>().unwrap())
+        .join("circuit.json");
+    let before = fs::read_to_string(&file).unwrap();
+    let answer = client::get(&info, "/api/circuit?project=bare&sheet=single")
+        .await
+        .unwrap();
+    assert_eq!(answer["arrangement"], "single");
+    assert_eq!(answer["kept"], false);
+    assert_eq!(answer["lint"], json!([]));
+    let bare = Circuit::from_json(&before).unwrap();
+    assert_eq!(
+        answer["scene"],
+        serde_json::to_value(daudio_core::scene::Scene::of(
+            &bare.arranged(Arrangement::Single)
+        ))
+        .unwrap()
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    assert!(
+        client::get(&info, "/api/circuit?project=bare&sheet=folded")
+            .await
+            .is_err()
+    );
+    let moved = client::post(
+        &info,
+        "/api/circuit/edit",
+        &json!({ "project": "bare", "ops": [{ "op": "rotate", "item": "R1", "rot": 90, "sheet": "single" }] }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        moved["changes"],
+        json!(["R1 is turned 90, on the single sheet"])
+    );
+    let after = Circuit::from_json(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(after.single.is_some());
+    // The staged drawing is as it was, and the single one is the one
+    // that was shown, with that part turned.
+    let mut staged = after.clone();
+    staged.single = None;
+    assert_eq!(staged.to_json(), before);
+    let kept = client::get(&info, "/api/circuit?project=bare&sheet=single")
+        .await
+        .unwrap();
+    assert_eq!(kept["kept"], true);
+}
+
 /// The pieces of a drawing by key, as the browser serializes them: of the
 /// page's canvas, or of a stored picture given as text.
 async fn pieces(page: &mut common::browser::Page<'_>, stored: Option<&str>) -> serde_json::Value {
@@ -598,6 +851,15 @@ async fn the_canvas_redraws_only_what_changed_and_shows_what_it_is_pointed_at() 
         .iter_mut()
         .find(|c| c["ref"] == "SW1");
     switch.unwrap()["pins"]["2"] = json!("out");
+    // Its other drawing has no place for what is gone either.
+    circuit["single"]["components"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|c| c["ref"] != "C3");
+    circuit["single"]["nets"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|n| n["name"] != "sw");
     fs::write(&file, circuit.to_string()).unwrap();
     page.wait_for("document.querySelector(\"[data-key='component:C3']\") === null")
         .await;

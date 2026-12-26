@@ -50,7 +50,7 @@ async fn a_circuit_is_built_changed_and_undone_through_the_backend() {
     .await
     .unwrap();
     assert_eq!(made["project"], "booster");
-    assert_eq!(made["changes"].as_array().unwrap().len(), 28);
+    assert_eq!(made["changes"].as_array().unwrap().len(), 29);
     assert_eq!(made["problems"], json!([]));
     assert_eq!(made["changed"], true);
     assert_eq!(fs::read_to_string(&file).unwrap(), fixture("booster.json"));

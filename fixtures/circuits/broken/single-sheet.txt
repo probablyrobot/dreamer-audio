@@ -1,0 +1,3 @@
+single.R1.rot: 30 is not a rotation; use 0, 90, 180 or 270
+single.R9: there is no such component to place
+single.nets.nowhere: there is no such net to draw

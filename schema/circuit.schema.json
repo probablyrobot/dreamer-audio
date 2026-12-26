@@ -46,9 +46,70 @@
       "description": "Named points to measure.",
       "type": "array",
       "items": { "$ref": "#/$defs/probe" }
+    },
+    "single": {
+      "description": "The places of the single-sheet arrangement: the whole circuit as one drawing, the stages joined by wires. The places in the lists above are the staged arrangement's. Absent until that sheet is laid out or changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["ref", "at"],
+            "additionalProperties": false,
+            "properties": {
+              "ref": { "type": "string" },
+              "at": { "$ref": "#/$defs/point" },
+              "rot": { "$ref": "#/$defs/rotation" },
+              "mirror": { "type": "boolean" }
+            }
+          }
+        },
+        "nets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "$ref": "#/$defs/name" },
+              "wires": {
+                "type": "array",
+                "items": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 }
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["at"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": { "$ref": "#/$defs/point" },
+                    "rot": { "$ref": "#/$defs/rotation" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ports": { "type": "array", "items": { "$ref": "#/$defs/put" } },
+        "probes": { "type": "array", "items": { "$ref": "#/$defs/put" } }
+      }
     }
   },
   "$defs": {
+    "put": {
+      "description": "Where a port or a probe is on the single sheet.",
+      "type": "object",
+      "required": ["name", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "at": { "$ref": "#/$defs/point" },
+        "rot": { "$ref": "#/$defs/rotation" }
+      }
+    },
     "name": {
       "description": "A name for a net, stage, port or probe.",
       "type": "string",
