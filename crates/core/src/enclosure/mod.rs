@@ -567,6 +567,10 @@ pub enum EnclosureOp {
     /// Places everything of the circuit that is not placed yet, the same
     /// every time for the same box and circuit.
     PlaceAll,
+    /// Puts the board and everything place all places back where place
+    /// all puts them for the box as it is now, and leaves the rest: for
+    /// an enclosure made before its box's figures were its maker's.
+    Refit,
     /// Takes something off its panel.
     Remove { what: String },
     /// Words on a panel, new or in place of the same words there.
@@ -582,7 +586,7 @@ pub enum EnclosureOp {
 }
 
 /// The names of the operations, as they are written.
-pub const OP_NAMES: [&str; 10] = [
+pub const OP_NAMES: [&str; 11] = [
     "box",
     "shape",
     "material",
@@ -590,6 +594,7 @@ pub const OP_NAMES: [&str; 10] = [
     "board",
     "place",
     "place_all",
+    "refit",
     "remove",
     "legend",
     "unlegend",
@@ -1278,6 +1283,46 @@ impl Enclosure {
                     format!("placed {}", placed.join(", "))
                 }
             }
+            EnclosureOp::Refit => {
+                let mut fresh = Enclosure {
+                    items: Vec::new(),
+                    board: None,
+                    ..next.clone()
+                };
+                fresh.place_all(circuit, board, catalogue)?;
+                let mut moved = Vec::new();
+                for placed in &fresh.items {
+                    match next.items.iter_mut().find(|item| item.what == placed.what) {
+                        Some(item) => {
+                            if item.panel != placed.panel || item.at != placed.at {
+                                item.panel.clone_from(&placed.panel);
+                                item.at = placed.at;
+                                moved.push(placed.what.clone());
+                            }
+                        }
+                        None => {
+                            next.items.push(placed.clone());
+                            moved.push(placed.what.clone());
+                        }
+                    }
+                }
+                if let Some(place) = fresh.board
+                    && next.board.map(|had| had.at) != Some(place.at)
+                {
+                    let had = next.board;
+                    next.board = Some(BoardPlace {
+                        at: place.at,
+                        under: had.map_or(place.under, |had| had.under),
+                        tall: had.map_or(place.tall, |had| had.tall),
+                    });
+                    moved.push("the board".to_owned());
+                }
+                if moved.is_empty() {
+                    "everything is where place all puts it already".to_owned()
+                } else {
+                    format!("put {} where place all puts them now", moved.join(", "))
+                }
+            }
             EnclosureOp::Remove { what } => {
                 let before = next.items.len();
                 next.items.retain(|item| &item.what != what);
@@ -1820,7 +1865,52 @@ impl Enclosure {
                             && solid[1][1] <= y - inside
                     }
                 };
-                if !fits {
+                // Small enough for the room and only in the wrong place:
+                // said as that, with where it would fit.
+                let room = match record {
+                    Some(record) => {
+                        let [long_in, wide_in] = record.inside_at(solid[2][0] - record.floor);
+                        [
+                            (x - wide_in) / 2 + CLEARANCE,
+                            (x + wide_in) / 2 - CLEARANCE,
+                            (y - long_in) / 2 + CLEARANCE,
+                            (y + long_in) / 2 - CLEARANCE,
+                        ]
+                    }
+                    None => [inside, x - inside, inside, y - inside],
+                };
+                let misplaced = !fits && wide <= room[1] - room[0] && long <= room[3] - room[2];
+                if misplaced {
+                    let near = [
+                        ("left", room[0] - solid[0][0]),
+                        ("right", solid[0][1] - room[1]),
+                        ("back", room[2] - solid[1][0]),
+                        ("front", solid[1][1] - room[3]),
+                    ];
+                    let walls: Vec<String> = near
+                        .iter()
+                        .filter(|(_, over)| *over > 0)
+                        .map(|(wall, over)| format!("{} too near the {wall} wall", said(*over)))
+                        .collect();
+                    let to = [
+                        place.at[0].clamp(room[0], room[1] - wide),
+                        place.at[1].clamp(room[2], room[3] - long),
+                    ];
+                    check.faults.push(format!(
+                        "the board, {} by {}, fits the box but not where it is put, {} from the \
+                         left and {} from the back: it is {}, with {} to spare. It fits at {} and \
+                         {}; `refit` puts it and what place all placed where they go in this box",
+                        said(wide),
+                        said(long),
+                        said(place.at[0]),
+                        said(place.at[1]),
+                        walls.join(" and "),
+                        said(CLEARANCE),
+                        said(to[0]),
+                        said(to[1])
+                    ));
+                }
+                if !fits && !misplaced {
                     check.faults.push(match record {
                         Some(record) => {
                             let [long_in, wide_in] = record.inside_at(solid[2][0] - record.floor);
