@@ -5,6 +5,7 @@
 //! operations that make it. Nothing here does I/O, and nothing writes a
 //! circuit: what comes out is a list of `CircuitOp`, for the one writer.
 
+pub mod ltspice;
 pub mod spice;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -62,13 +63,18 @@ pub struct Read {
 }
 
 /// A component to be, before it has its stage.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Part {
     pub reference: String,
     pub kind: String,
     pub value: Option<String>,
     pub model: Option<String>,
     pub pins: BTreeMap<String, Option<String>>,
+    /// The things of the file it was made of, by their names there.
+    pub from: Vec<String>,
+    /// Where the file has it, for a file that says: the place, the turn
+    /// and whether it is mirrored.
+    pub place: Option<([i32; 2], u16, bool)>,
 }
 
 /// A circuit as a reader found it.
@@ -84,6 +90,9 @@ pub(crate) struct Draft {
     pub input: Option<String>,
     pub output: Option<String>,
     pub ground: String,
+    /// Where the file has a port, by the port's net, for a file that
+    /// says.
+    pub ports: BTreeMap<String, [i32; 2]>,
 }
 
 /// A number as a value is written in a circuit file: `4.7k`, `47u`,
@@ -143,6 +152,8 @@ const ACTIVE: [&str; 10] = [
 /// A capacitor of at least this much from a net to the ground holds it
 /// still: fed from a supply through a resistor or a choke, it is a rail.
 const HOLDS: f64 = 1e-6;
+/// The most a resistor is that stands for a capacitor's own loss.
+const LOSS: f64 = 100.0;
 /// A net with more pins than this joins too much to say that two devices
 /// on it are one stage.
 const FEW: usize = 8;
@@ -181,6 +192,11 @@ fn rails(draft: &Draft) -> BTreeSet<String> {
             || (pins_on.get(net.as_str()) == Some(&2)
                 && draft.parts.iter().any(|part| {
                     part.kind == "resistor"
+                        && part
+                            .value
+                            .as_deref()
+                            .and_then(|value| parse_quantity(value, Unit::Ohm))
+                            .is_some_and(|ohms| ohms <= LOSS)
                         && two(part).is_some_and(|(a, b)| {
                             (a == *net && b == draft.ground) || (b == *net && a == draft.ground)
                         })
@@ -534,7 +550,21 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
     quiet.insert(draft.ground.clone());
     quiet.extend(draft.supplies.iter().map(|supply| supply.1.clone()));
     quiet.extend(between(draft, &quiet));
-    let cuts = stages(draft, &quiet);
+    // A file that says where its parts are is left as it was drawn: a
+    // stage is a frame about its parts, and the frames of stages cut
+    // along the signal's way would lie across a drawing made another way.
+    let placed = draft.parts.iter().any(|part| part.place.is_some());
+    let cuts = if placed {
+        notes.push(
+            "the parts are where the file has them, on this grid, and the wires are drawn \
+             again; no stages are cut, since the file has none: make them as you come to know \
+             the circuit"
+                .to_owned(),
+        );
+        Vec::new()
+    } else {
+        stages(draft, &quiet)
+    };
     let mut stage_of: BTreeMap<usize, &str> = BTreeMap::new();
     for cut in &cuts {
         for part in &cut.parts {
@@ -562,9 +592,9 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
             part: None,
             pins: part.pins.clone(),
             stage: stage_of.get(&index).map(|id| (*id).to_owned()),
-            at: None,
-            rot: 0,
-            mirror: false,
+            at: part.place.map(|place| place.0),
+            rot: part.place.map_or(0, |place| place.1),
+            mirror: part.place.is_some_and(|place| place.2),
         });
     }
     ops.push(CircuitOp::NetClass {
@@ -594,7 +624,7 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
         load: None,
         voltage: None,
         resistance: None,
-        at: None,
+        at: draft.ports.get(net).copied(),
         rot: 0,
     };
     if let Some(net) = &draft.input {
@@ -639,7 +669,9 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
         }
         ops.push(op);
     }
-    if !draft.parts.is_empty() {
+    if placed {
+        ops.push(CircuitOp::Route {});
+    } else if !draft.parts.is_empty() {
         ops.push(CircuitOp::Tidy { stage: None });
     }
     let said: Vec<String> = cuts

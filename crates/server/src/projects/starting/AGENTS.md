@@ -24,6 +24,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | look at the drawing, whole or one stage, with a run's voltages, the parts' heat or the nets' classes laid over it if asked | `circuit_picture` | `daudio circuit render --png FILE [--stage NAME] [--overlay voltages\|heat\|classes]...` |
 | give the user a schematic to take away | | `daudio circuit render --pdf FILE` (or `--svg`) |
 | lay it out, or one stage of it | `circuit_edit` with `tidy` | `daudio circuit tidy [STAGE]` |
+| draw the wires of parts that stay where they are | `circuit_edit` with `route` | `daudio circuit route` |
 | put a part beside another | `circuit_edit` with `place` | `daudio circuit place R4 right-of R3` |
 | read the netlist the simulator is given, or why there is none | `sim_netlist` | `daudio sim netlist` |
 | see the analyses there are, and the controls they can hold or sweep | `sim_list` | `daudio sim list` |
@@ -52,6 +53,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | take an imported model out | `models_remove` | `daudio models remove NAME` |
 | find a real part by words, kind, or what its parameters are; or see one | `parts_search`, `parts_show` | `daudio parts search [WORDS] [--kind KIND] [--where 'voltage>=400'] [--value 4.7k]`, `daudio parts show ID` |
 | add a part to the catalogue, change one, or take one out | `parts_add`, `parts_edit`, `parts_remove` | `daudio parts add ID --kind KIND --param NAME=VALUE ...`, `daudio parts edit ID ...`, `daudio parts remove ID` |
+| bring a circuit in from an LTspice schematic (`.asc`), into a project that has none: read as its netlist, with each part where the file has it and the wires drawn again; a symbol that is not LTspice's own needs its `.asy` file | `import_ltspice` | `daudio import ltspice FILE [--symbol FILE.asy]... [--dry-run] [--input NET] [--output NET] [--as MODEL=KIND]... [--name NAME] [--source ADDRESS]` |
 | bring a circuit in from a SPICE netlist, into a project that has none: its parts, nets, controls and ports, cut into stages and laid out, with what could not be taken said | `import_spice` | `daudio import spice FILE [--dry-run] [--input NODE] [--output NODE] [--as MODEL=KIND]... [--source ADDRESS]` |
 | record where a part's ratings, a model or a circuit came from | `ref_add` | `daudio ref add ADDRESS --what datasheet --title TITLE [--part ID] [--file FILE] [--taken WHAT]` |
 | see what is recorded for a part, or for the project and the parts its circuit uses; read one; take one out | `ref_list`, `ref_show`, `ref_remove` | `daudio ref list [--part ID]`, `daudio ref show ID`, `daudio ref remove ID` |

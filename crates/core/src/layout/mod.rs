@@ -12,7 +12,7 @@ mod tidy;
 
 pub use lint::{Finding, lint};
 pub(crate) use place::place_beside;
-pub(crate) use tidy::tidy;
+pub(crate) use tidy::{draw, tidy};
 
 pub(crate) type Box4 = [f64; 4];
 

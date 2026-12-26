@@ -124,6 +124,7 @@ Nobody works out coordinates.
 ```sh
 daudio circuit tidy            # lay out the whole circuit
 daudio circuit tidy gain       # or one stage, where it is
+daudio circuit route           # only draw the wires of the nets that have none, moving nothing
 daudio circuit lint            # what still reads badly, and what to do about it
 daudio circuit place R4 right-of R3
 daudio circuit place Q2 below Q1 --pin c --faces up
@@ -185,6 +186,15 @@ daudio import spice ts808.cir --project screamer --source https://example.org/ts
 ```
 
 A SPICE netlist becomes a project's circuit (`docs/import.md`): its parts and nets, two resistors a parameter moves against each other as a potentiometer, closely coupled inductors as a transformer, a source to the ground as a supply or the input, cut into stages along the signal's way and laid out. What it cannot take it says by name and line; a model the file defines goes into the library (which needs the backend and ngspice), one it only names is looked for there, and one that is nowhere is listed to be found. The file is kept in the project's `refs/`.
+
+An LTspice schematic comes in the same way, with its parts where the file has them:
+
+```sh
+daudio import ltspice fuzz.asc --project fuzz --dry-run
+daudio import ltspice fuzz.asc --project fuzz --symbol TL072.asy   # a symbol that is not LTspice's own
+```
+
+It is read as the netlist LTspice would make of it, so everything above holds; each part is put where the schematic has it, on this grid, and the wires are drawn again. LTspice's own symbols for the parts an audio circuit is drawn with are known; any other needs its `.asy` file, or what is drawn with it is left out and said.
 
 ## References
 

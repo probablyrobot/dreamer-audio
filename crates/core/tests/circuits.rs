@@ -1353,3 +1353,51 @@ fn the_canvas_palette_is_the_stylesheets_tokens() {
         }
     }
 }
+
+#[test]
+fn route_draws_the_nets_that_have_no_wire_and_moves_nothing() {
+    let (_, overdrive) = read("overdrive.json");
+    // A net that is drawn as wires alone, with its wires taken away.
+    let bare = overdrive
+        .nets
+        .iter()
+        .find(|net| !net.wires.is_empty() && net.flags.is_empty())
+        .expect("a net drawn as wires");
+    let unwire: daudio_core::circuit::CircuitOp = serde_json::from_value(
+        serde_json::json!({ "op": "unwire", "net": bare.name, "wires": bare.wires }),
+    )
+    .unwrap();
+    let route: daudio_core::circuit::CircuitOp = serde_json::from_str(r#"{"op":"route"}"#).unwrap();
+    let (without, _) = overdrive.changed_by(std::slice::from_ref(&unwire)).unwrap();
+    let net = |circuit: &Circuit, name: &str| {
+        circuit
+            .nets
+            .iter()
+            .find(|net| net.name == name)
+            .unwrap()
+            .clone()
+    };
+    assert!(net(&without, &bare.name).wires.is_empty());
+
+    let (after, said) = without.changed_by(std::slice::from_ref(&route)).unwrap();
+    // It draws that one, and the others that `tidy` had left named
+    // because they run from one stage to another.
+    assert_eq!(said, ["drew 6 nets as wires; 2 are named at their pins"]);
+    assert!(!net(&after, &bare.name).wires.is_empty());
+    // Nothing moved, and what was drawn is as it was.
+    for (was, is) in overdrive.components.iter().zip(&after.components) {
+        assert_eq!((was.at, was.rot, was.mirror), (is.at, is.rot, is.mirror));
+    }
+    for was in without
+        .nets
+        .iter()
+        .filter(|net| !net.wires.is_empty() || !net.flags.is_empty())
+    {
+        assert_eq!(*was, net(&after, &was.name), "{}", was.name);
+    }
+
+    // With nothing left to draw it draws nothing and changes nothing.
+    let (again, said) = after.changed_by(&[route]).unwrap();
+    assert_eq!(again, after);
+    assert_eq!(said, ["drew 0 nets as wires; 2 are named at their pins"]);
+}

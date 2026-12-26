@@ -127,6 +127,16 @@ When the circuit the user wants is already a SPICE netlist, do not type it in: f
 - The stages are named after their devices (`About Q1`). Rename them for what they do (`rename_stage`), then look at each with `circuit_picture` and tidy as you would a circuit you built. The output's load is a placeholder of 1 GΩ: set what the circuit really drives.
 - It is somebody else's design: say so in the circuit's description, and that it came from a netlist.
 
+## A circuit that exists as an LTspice schematic
+
+An `.asc` file is brought in with `import_ltspice`, and everything said of a netlist above holds: it is read as the netlist LTspice would make of it. What differs:
+
+- The parts are where the file has them, on this grid, with their wires drawn again, and no stages are cut. Look at it with `circuit_picture` before changing anything: the user knows this drawing. Add stages as you come to understand it (`add_stage`, then `set` each part's `stage`); `tidy` would lay it out anew and lose the drawing, so do not run it on the whole circuit unless the user asks.
+- A symbol that is not one of LTspice's own (`left out` says `whose pins are not known here`) needs its `.asy` file: it usually comes with the schematic. Fetch it and give it in `symbols`. Without it, what is drawn with that symbol is not in the circuit: say so.
+- What only LTspice has is under `taken` or `left out`: a part's series resistance (`Rser=`), a behavioural source, a switch, a device with no model chosen (`NPN`, `D`). For the last, set the component's `model` to one the library has.
+- LTspice's own models (`UniversalOpamp2`'s `level2`, `opamp`) are not here: `to find` lists them. Set the component's `model` to a library opamp that is like what the designer meant, and say which.
+- The directives for analyses (`.tran`, `.ac`, `.step`) are not taken. If the user wants what the file ran, say it with `sim_set`.
+
 ## Where things came from
 
 Write this down as you go, in the project's `notes.md`, under a heading `Sources`:

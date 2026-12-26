@@ -327,6 +327,9 @@ pub enum CircuitCommand {
         #[arg(value_name = "STAGE")]
         stage: Option<String>,
     },
+    /// Draw as wires the nets that have none, where that can be done
+    /// well. Moves nothing.
+    Route,
     /// Say what makes the drawing hard to read: overlaps, wires through
     /// symbols, too many crossings. Exits 1 if anything does.
     Lint,
@@ -675,6 +678,7 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
             faces,
         }],
         CircuitCommand::Tidy { stage } => vec![CircuitOp::Tidy { stage }],
+        CircuitCommand::Route => vec![CircuitOp::Route {}],
         CircuitCommand::Apply { file } => {
             let text = match file.as_deref() {
                 Some(file) if file != Path::new("-") => std::fs::read_to_string(file)

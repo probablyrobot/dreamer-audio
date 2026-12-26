@@ -237,6 +237,67 @@ fn count(n: usize, one: &str) -> String {
     }
 }
 
+/// Draws as wires the signal nets that have none and join few pins,
+/// where that can be done well. Nothing is moved, and a net that is drawn
+/// already stays as it is.
+pub(crate) fn draw(circuit: &mut Circuit) -> Result<String, String> {
+    let placed = |name: &str| {
+        circuit
+            .components
+            .iter()
+            .any(|component| component.reference == name && component.at.is_some())
+    };
+    let mut wanted = Vec::new();
+    let mut named = 0;
+    for net in circuit.used_nets() {
+        if class_of(circuit, &net) != "signal" {
+            continue;
+        }
+        let bare = circuit
+            .nets
+            .iter()
+            .find(|line| line.name == net)
+            .is_none_or(|line| line.wires.is_empty() && line.flags.is_empty());
+        if !bare {
+            continue;
+        }
+        let pins: Vec<&Component> = circuit
+            .components
+            .iter()
+            .filter(|component| component.pins.values().flatten().any(|to| *to == net))
+            .collect();
+        let ends: usize = pins
+            .iter()
+            .map(|component| {
+                component
+                    .pins
+                    .values()
+                    .flatten()
+                    .filter(|to| **to == net)
+                    .count()
+            })
+            .sum();
+        if (2..=FEW).contains(&ends) && pins.iter().all(|component| placed(&component.reference)) {
+            wanted.push(net);
+        } else {
+            named += 1;
+        }
+    }
+    let asked = wanted.len();
+    let drawn = route(circuit, &wanted);
+    let left = named + asked - drawn.len();
+    Ok(format!(
+        "drew {} as wires; {} named at {} pins",
+        count(drawn.len(), "net"),
+        if left == 1 {
+            "1 is".to_owned()
+        } else {
+            format!("{left} are")
+        },
+        if left == 1 { "its" } else { "their" },
+    ))
+}
+
 /// Lays out the whole circuit, or with `stage` only that stage, where it
 /// is. Positions, wires and flags it replaces are gone; nothing else of
 /// the circuit changes.

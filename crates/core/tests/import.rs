@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use daudio_core::circuit::Circuit;
+use daudio_core::import::ltspice::{self, Symbols};
 use daudio_core::import::{Asked, Read, spice};
 use daudio_core::layout::lint;
 use daudio_core::models::Library;
@@ -429,4 +430,356 @@ fn what_is_no_netlist_is_refused_with_its_reason() {
         .unwrap(),
         "Imported circuit"
     );
+}
+
+// LTspice schematics: three of ours in `fixtures/import/ltspice/`, each
+// with the netlist it stands for beside it.
+
+fn sample(name: &str) -> String {
+    fs::read_to_string(fixtures().join("import/ltspice").join(name)).unwrap()
+}
+
+fn drawn(text: &str, given: &Symbols, asked: &Asked) -> Read {
+    ltspice::read(text, given, Library::generic(), asked).unwrap()
+}
+
+fn net(circuit: &Circuit, reference: &str, pin: &str) -> String {
+    circuit
+        .components
+        .iter()
+        .find(|part| part.reference == reference)
+        .unwrap_or_else(|| panic!("no {reference}"))
+        .pins[pin]
+        .clone()
+        .unwrap()
+}
+
+fn place(circuit: &Circuit, reference: &str) -> ([i32; 2], u16, bool) {
+    let part = circuit
+        .components
+        .iter()
+        .find(|part| part.reference == reference)
+        .unwrap_or_else(|| panic!("no {reference}"));
+    (part.at.unwrap(), part.rot, part.mirror)
+}
+
+fn op_names(read: &Read) -> Vec<String> {
+    read.ops
+        .iter()
+        .map(|op| {
+            serde_json::to_value(op).unwrap()["op"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn a_schematic_comes_in_with_its_parts_where_the_file_has_them() {
+    let read = drawn(
+        &sample("booster.asc"),
+        &Symbols::default(),
+        &Asked::default(),
+    );
+    assert_eq!(read.left, Vec::<String>::new());
+    assert_eq!(read.needs, Vec::<String>::new());
+    has(
+        &read.notes,
+        "Vin drives in: that is the input, and its signal (SINE) is not taken: the signal is \
+         said with an analysis",
+    );
+    has(&read.notes, "the output is taken to be out, by its name");
+    let circuit = made(&read);
+    assert_eq!(circuit.components.len(), 9);
+    assert_eq!(circuit.problems(), Vec::new());
+    assert_eq!(lint(&circuit), Vec::new());
+    assert!(
+        circuit
+            .description
+            .ends_with("Read from an LTspice schematic."),
+        "{}",
+        circuit.description
+    );
+
+    // What is joined: by a wire, by a flag on a pin, by a flag on a wire.
+    for (reference, pin, on) in [
+        ("Q1", "c", "c"),
+        ("Q1", "b", "b"),
+        ("Q1", "e", "e"),
+        ("R3", "1", "vcc"),
+        ("R3", "2", "c"),
+        ("R4", "1", "e"),
+        ("R4", "2", "gnd"),
+        ("C3", "1", "e"),
+        ("R1", "2", "b"),
+        ("R2", "1", "b"),
+        ("C1", "1", "b"),
+        ("C1", "2", "in"),
+        ("C2", "1", "out"),
+        ("C2", "2", "c"),
+        ("R5", "1", "out"),
+    ] {
+        assert_eq!(net(&circuit, reference, pin), on, "{reference}.{pin}");
+    }
+    assert_eq!(
+        circuit
+            .components
+            .iter()
+            .find(|c| c.reference == "C3")
+            .unwrap()
+            .value
+            .as_deref(),
+        Some("22u"),
+        "a micro sign is the u it stands for"
+    );
+
+    // Where: eight of LTspice's units to one of the grid. The transistor
+    // has its collector at 256,144, its base at 192,192 and its emitter
+    // at 256,240: the middle of the three is 29.3,24, and ours has the
+    // middle of its pins at its own place. R3 stands from 256,48 down to
+    // 256,128, its first pin up; C1 lies from 96,192 back to 32,192.
+    assert_eq!(place(&circuit, "Q1"), ([29, 24], 0, false));
+    assert_eq!(place(&circuit, "R3"), ([32, 11], 270, false));
+    assert_eq!(place(&circuit, "C1"), ([8, 24], 180, false));
+    // The supply is where its source was, the input and the output
+    // beside the drawing.
+    let port = |name: &str| {
+        circuit
+            .ports
+            .iter()
+            .find(|port| port.name == name)
+            .unwrap()
+            .at
+            .unwrap()
+    };
+    assert_eq!(port("vcc"), [-24, 6]);
+    let xs: Vec<i32> = circuit
+        .components
+        .iter()
+        .map(|c| c.at.unwrap()[0])
+        .collect();
+    assert!(port("in")[0] < *xs.iter().min().unwrap().min(&-24));
+    assert!(port("out")[0] > *xs.iter().max().unwrap());
+    assert_eq!(port("in")[1], 26, "as high as the source's pin, at 208");
+    assert_eq!(port("out")[1], 18, "as high as the net, at 144");
+
+    // No stage is cut and nothing is laid out: the wires are drawn again.
+    let ops = op_names(&read);
+    assert_eq!(ops.last().map(String::as_str), Some("route"));
+    assert!(!ops.iter().any(|op| op == "tidy" || op == "add_stage"));
+    assert!(circuit.stages.is_empty());
+    for name in ["b", "c", "e"] {
+        let net = circuit.nets.iter().find(|net| net.name == name).unwrap();
+        assert!(!net.wires.is_empty(), "{name} is not drawn");
+    }
+}
+
+#[test]
+fn a_schematic_is_read_as_the_netlist_it_stands_for() {
+    let read = drawn(
+        &sample("clipper.asc"),
+        &Symbols::default(),
+        &Asked::default(),
+    );
+    assert_eq!(read.left, Vec::<String>::new());
+    assert_eq!(read.needs, Vec::<String>::new());
+    has(
+        &read.notes,
+        "Rvol_a and Rvol_b are the potentiometer RV1, 100k: the parameter vol moves them \
+         against each other, and is its setting, 0.5",
+    );
+    let circuit = made(&read);
+    assert_eq!(circuit.components.len(), 14);
+    assert_eq!(circuit.problems(), Vec::new());
+    assert_eq!(lint(&circuit), Vec::new());
+    let part = |reference: &str| {
+        circuit
+            .components
+            .iter()
+            .find(|c| c.reference == reference)
+            .unwrap()
+    };
+    // The symbol's pins in the netlist's order are the model's.
+    assert_eq!(part("U1").kind, "opamp");
+    assert_eq!(part("U1").model.as_deref(), Some("OPAMP_AUDIO"));
+    for (pin, on) in [
+        ("+", "p"),
+        ("-", "n"),
+        ("v+", "vp"),
+        ("v-", "vn"),
+        ("out", "o"),
+    ] {
+        assert_eq!(net(&circuit, "U1", pin), on, "U1.{pin}");
+    }
+    // Turned and mirrored symbols, and a pin that lies on another's.
+    for (reference, pin, on) in [
+        ("R3", "1", "o"),
+        ("R3", "2", "n"),
+        ("R4", "1", "n"),
+        ("R4", "2", "m"),
+        ("C2", "1", "m"),
+        ("D1", "a", "d"),
+        ("D1", "k", "gnd"),
+        ("D2", "a", "gnd"),
+        ("D2", "k", "d"),
+        ("RV1", "1", "gnd"),
+        ("RV1", "2", "out"),
+        ("RV1", "3", "o2"),
+        ("R2", "2", "ref"),
+    ] {
+        assert_eq!(net(&circuit, reference, pin), on, "{reference}.{pin}");
+    }
+    assert_eq!(part("R4").value.as_deref(), Some("4.7k"), "4k7");
+    assert_eq!(part("R1").value.as_deref(), Some("1M"), "1Meg");
+    // The two supplies: one with its positive end on the ground.
+    let volts: Vec<(&str, Option<&str>)> = circuit
+        .ports
+        .iter()
+        .filter(|port| port.kind == "supply")
+        .map(|port| (port.name.as_str(), port.voltage.as_deref()))
+        .collect();
+    assert_eq!(volts, [("vp", Some("12")), ("vn", Some("-5"))]);
+    // The diodes stand, one up and one down.
+    assert_eq!(place(&circuit, "D1").1, 270);
+    assert_eq!(place(&circuit, "D2").1, 90);
+}
+
+#[test]
+fn what_a_schematic_holds_that_is_not_taken_is_said() {
+    let text = sample("leftovers.asc");
+    let read = drawn(&text, &Symbols::default(), &Asked::default());
+    assert_eq!(
+        read.left,
+        [
+            "U9 is drawn with the symbol Pedals\\fuzz, whose pins are not known here: give \
+             its symbol file, fuzz.asy; it is left out",
+            "the text at 0,240: `.include models.lib` is not followed: one file is read, and \
+             a model it only names is looked for in the library",
+            "the text at 0,272: `.lib opamp.sub` is not followed: one file is read, and a \
+             model it only names is looked for in the library",
+            "B1 (at 256,0) is a behavioural source, which a circuit here has no part for: it \
+             is left out",
+        ]
+    );
+    has(
+        &read.notes,
+        "what LTspice lets be said of a part beside its value is not taken, a series \
+         resistance among it: C1 (Rser=0.05)",
+    );
+    let circuit = made(&read);
+    assert_eq!(circuit.components.len(), 4);
+    assert_eq!(circuit.problems(), Vec::new());
+    assert_eq!(lint(&circuit), Vec::new());
+
+    // With its symbol's file the box is read, and what is then missing is
+    // what its model is a model of.
+    let mut given = Symbols::default();
+    given.add("fuzz", &sample("fuzz.asy")).unwrap();
+    let read = drawn(&text, &given, &Asked::default());
+    assert!(
+        !read
+            .left
+            .iter()
+            .any(|line| line.contains("whose pins are not known"))
+    );
+    assert!(
+        read.left.iter().any(|line| line.starts_with(
+            "XU9 (at 400,0) names the model FUZZ, which is neither in the file nor in the \
+             library, and nothing says what kind of component that is a model of"
+        )),
+        "{:?}",
+        read.left
+    );
+}
+
+#[test]
+fn a_pin_on_a_wire_is_joined_and_wires_that_only_cross_are_not() {
+    // R2's upper pin, at 112,16, lies on the wire from R1 to the flag a.
+    // The wire down to R3 crosses that wire at 64,16 and ends nowhere on
+    // it.
+    let text = "Version 4\nSHEET 1 880 680\nWIRE 16 16 208 16\nWIRE 64 -32 64 64\n\
+        WIRE 64 64 64 80\nFLAG 16 96 0\nFLAG 112 96 0\nFLAG 64 160 0\nFLAG 208 16 a\n\
+        FLAG 64 -32 x\nSYMBOL res 0 0 R0\nSYMATTR InstName R1\nSYMATTR Value 1k\n\
+        SYMBOL res 96 0 R0\nSYMATTR InstName R2\nSYMATTR Value 1k\nSYMBOL res 48 64 R0\n\
+        SYMATTR InstName R3\nSYMATTR Value 1k\n";
+    let asked = Asked {
+        input: Some("a".to_owned()),
+        output: Some("x".to_owned()),
+        ..Asked::default()
+    };
+    let circuit = made(&drawn(text, &Symbols::default(), &asked));
+    assert_eq!(net(&circuit, "R1", "1"), "a");
+    assert_eq!(net(&circuit, "R2", "1"), "a");
+    assert_eq!(net(&circuit, "R3", "1"), "x");
+    assert_eq!(net(&circuit, "R3", "2"), "gnd");
+}
+
+#[test]
+fn a_symbol_says_what_its_model_is_a_model_of_and_a_device_with_none_is_said() {
+    // A p-channel transistor by its symbol, with a model that is nowhere;
+    // and a transistor for which the file chooses none.
+    let text = "Version 4\nSHEET 1 880 680\nFLAG 48 0 out\nFLAG 0 80 in\nFLAG 48 96 0\n\
+        FLAG 240 0 out\nFLAG 176 48 in\nFLAG 240 96 0\nSYMBOL pmos 0 0 R0\n\
+        SYMATTR InstName M1\nSYMATTR Value IRF9540\nSYMBOL npn 176 0 R0\n\
+        SYMATTR InstName Q1\n";
+    let read = drawn(text, &Symbols::default(), &Asked::default());
+    assert_eq!(read.left, Vec::<String>::new());
+    has(
+        &read.notes,
+        "Q1 has no model chosen in the file, where LTspice takes a device of its own: choose \
+         one",
+    );
+    assert_eq!(
+        read.needs,
+        [
+            "IRF9540 is named and is neither in the file nor in the library: find its model \
+             and bring it in",
+            "NPN is named and is neither in the file nor in the library: find its model and \
+             bring it in",
+        ]
+    );
+    let circuit = made(&read);
+    let m1 = circuit
+        .components
+        .iter()
+        .find(|c| c.reference == "M1" || c.model.as_deref() == Some("IRF9540"))
+        .unwrap();
+    assert_eq!(m1.kind, "mosfet_p");
+}
+
+#[test]
+fn what_is_no_schematic_is_refused() {
+    let read = |text: &str| {
+        ltspice::read(
+            text,
+            &Symbols::default(),
+            Library::generic(),
+            &Asked::default(),
+        )
+        .unwrap_err()
+    };
+    assert_eq!(
+        read("* a netlist\nR1 a 0 1k\n"),
+        "this does not begin as an LTspice schematic does, with its `Version` line"
+    );
+    assert_eq!(
+        read("Version 4\nSHEET 1 880 680\nSHEET 2 880 680\n"),
+        "the file has more than one sheet, and one sheet is read"
+    );
+    assert_eq!(
+        read("Version 4\nSHEET 1 880 680\nSYMBOL res 0 0 R45\nSYMATTR InstName R1\n"),
+        "the symbol at 0,0 is turned `R45`, which is no way a symbol is turned"
+    );
+    assert_eq!(
+        read("Version 4\nSHEET 1 880 680\nWIRE 0 0 16\n"),
+        "line 3 is not whole: `WIRE 0 0 16`"
+    );
+    assert_eq!(
+        read("Version 4\nSHEET 1 880 680\nSYMBOL Mine\\\\box 0 0 R0\nSYMATTR InstName U1\n"),
+        "nothing in this schematic can be taken: it has no symbol whose pins are known here \
+         (U1 is drawn with the symbol Mine\\box, whose pins are not known here: give its \
+         symbol file, box.asy; it is left out)"
+    );
+    assert_eq!(read("Version 4\0"), "this is not text: a schematic is");
 }

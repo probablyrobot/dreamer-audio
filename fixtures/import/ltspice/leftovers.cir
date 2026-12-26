@@ -1,0 +1,6 @@
+* Leftovers: what of leftovers.asc is taken.
+V1 vcc 0 9
+R1 vcc out 10k
+R2 out 0 10k
+C1 out in 100n
+C2 vcc 0 10u
