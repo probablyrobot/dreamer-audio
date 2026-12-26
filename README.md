@@ -174,6 +174,8 @@ daudio parts show TL072
 daudio parts add BC337-40 --kind npn --param voltage=45 --model QN_GP --source "the maker's datasheet"
 daudio parts edit BC337-40 --param gain_max=630
 daudio parts remove BC337-40                                     # its record goes to .trash/parts
+daudio parts seed                                                # what this version's seed has that the catalogue lacks
+daudio parts seed --add                                          # give it those; no value that is there is changed
 ```
 
 Parts are rows of the projects repository's `bench.sqlite`, a line of its diff for each thing said of one. The ratings in the seed are the usual ones for each number and were not fetched from the datasheets: check one that matters.

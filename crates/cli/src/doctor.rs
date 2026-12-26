@@ -97,6 +97,7 @@ pub fn examine(projects: &Path, harness: &str) -> Report {
         harness_on_path(harness),
         git.clone(),
         projects_repository(projects, git.state == State::Ok),
+        parts_seed(projects),
         wasm_target(),
         wasm_bindgen(),
         web_search(),
@@ -304,6 +305,33 @@ fn projects_repository(projects: &Path, have_git: bool) -> Check {
             ..Check::missing(name, format!("git -C {shown} init"))
         }
     }
+}
+
+/// Whether the catalogue has what the seed of this build has. A
+/// catalogue is given the seed once, when it is made, so one made by an
+/// older build lacks what was added since: never fatal, and one command
+/// away.
+fn parts_seed(projects: &Path) -> Check {
+    let name = "parts catalogue";
+    let Ok(have) = crate::parts::all(projects) else {
+        return Check::ok(name, "not read".to_owned());
+    };
+    let gain = daudio_core::parts::seed_gain(&have);
+    if gain.is_empty() {
+        return Check::ok(name, format!("{} parts, with all the seed has", have.len()));
+    }
+    // Not a fault: the catalogue is its owner's, and takes this only when
+    // asked.
+    Check::ok(
+        name,
+        format!(
+            "{} parts; the seed of this build has more for {} of them or beside them: `daudio \
+             parts seed` says what, `daudio parts seed --add` gives it",
+            have.len(),
+            gain.len()
+        ),
+    )
+    .optional()
 }
 
 /// Which search providers `daudio search` can ask: by whether a key is in

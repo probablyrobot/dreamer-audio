@@ -411,6 +411,7 @@ pub fn drawing(
         all = Some(all.map_or(bounds, |all| join(all, bounds)));
         items.push(Item { key, svg, bounds });
     }
+    let labels = enclosure.labels(false);
     for item in &enclosure.items {
         let Some(face) = faces.iter().find(|face| face.name == item.panel) else {
             continue;
@@ -465,13 +466,18 @@ pub fn drawing(
             esc(&title),
             face.place.matrix()
         );
-        if !seen.solid {
+        // Its name, where the enclosure says it is clear of the rest.
+        let label = labels
+            .iter()
+            .find(|label| label.what == item.what && label.panel == item.panel);
+        if let (false, Some(label)) = (seen.solid, label) {
+            let [x, y] = face.place.at([mm(label.at[0]), mm(label.at[1])]);
             let _ = write!(
                 svg,
                 "<text class=\"what\" x=\"{}\" y=\"{}\">{}</text>",
-                n((bounds[0] + bounds[2]) / 2.0),
-                n(bounds[3] + 2.6),
-                esc(&item.what)
+                n(x),
+                n(y),
+                esc(&label.text)
             );
         }
         svg.push_str("</g>");

@@ -1283,3 +1283,111 @@ fn made_from(circuit: &Circuit, catalogue: &[Part], boxed: &Enclosure) -> Enclos
         json!([{ "op": "material" }]),
     )
 }
+
+#[test]
+fn every_name_is_clear_of_every_hole_and_the_lamp_of_every_control() {
+    let (circuit, catalogue, found) = overdrive_box();
+    let boxed = |list: Value| made(&circuit, None, &catalogue, &found, list);
+    let meets = |a: [i32; 4], b: [i32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+    // As `place_all` leaves it: nothing wrong, every name on its panel
+    // and under nothing, and the lamp a millimetre and more from every
+    // control.
+    assert_eq!(
+        found.check(&circuit, None, &catalogue).faults,
+        Vec::<String>::new()
+    );
+    let labels = found.labels(false);
+    assert_eq!(labels.len(), found.items.len());
+    for label in &labels {
+        assert!(label.clear, "{label:?}");
+        for item in found.items.iter().filter(|item| item.panel == label.panel) {
+            if item.what != label.what {
+                assert!(
+                    !meets(label.about, item.outline()),
+                    "{label:?} under {}",
+                    item.what
+                );
+            }
+        }
+        for other in labels.iter().filter(|other| other.panel == label.panel) {
+            if other.what != label.what {
+                assert!(!meets(label.about, other.about), "{label:?} on {other:?}");
+            }
+        }
+    }
+    let lamp = found.items.iter().find(|item| item.kind == "lamp").unwrap();
+    for control in found.items.iter().filter(|item| item.kind == "control") {
+        let (a, b) = (lamp.outline(), control.outline());
+        let apart = (a[1] - b[3])
+            .max(b[1] - a[3])
+            .max(a[0] - b[2])
+            .max(b[0] - a[2]);
+        assert!(apart >= 1_000, "{} is {apart} from the lamp", control.what);
+    }
+    // Each control's name is under it.
+    let rv2 = labels.iter().find(|label| label.what == "RV2").unwrap();
+    assert_eq!(rv2.at[0], 33_000);
+    assert!(rv2.about[1] > 33_000 + 8_500);
+
+    // The lamp where it used to be, right under RV2: the check says the
+    // outlines all but touch, and RV2's name goes above it, clear.
+    let old =
+        boxed(json!([{ "op": "place", "what": "lamp", "panel": "top", "at": [33000, 46500] }]));
+    assert_eq!(
+        old.check(&circuit, None, &catalogue).faults,
+        ["RV2 and lamp are nearer than 1 mm on the top: their outlines all but touch"]
+    );
+    let rv2 = old
+        .labels(false)
+        .into_iter()
+        .find(|label| label.what == "RV2")
+        .unwrap();
+    assert!(rv2.clear);
+    assert!(rv2.about[3] < 33_000 - 8_500, "{rv2:?}");
+    // The drilling template writes the name there too, with the size.
+    let sheet = old
+        .sheets()
+        .into_iter()
+        .find(|sheet| sheet.name == "top")
+        .unwrap();
+    let with_size = old
+        .labels(true)
+        .into_iter()
+        .find(|label| label.what == "RV2")
+        .unwrap();
+    assert_eq!(with_size.text, "RV2 7.2");
+    assert!(sheet.svg.contains(">RV2 7.2</text>"), "{}", sheet.svg);
+
+    // Hemmed in on every side, a name has no clear place, and that is
+    // said.
+    let hemmed = boxed(json!([
+        { "op": "place", "what": "a", "kind": "hole", "panel": "top", "at": [33000, 45000] },
+        { "op": "place", "what": "b", "kind": "hole", "panel": "top", "at": [33000, 21000] },
+        { "op": "place", "what": "c", "kind": "cutout", "panel": "top", "at": [44500, 33000],
+          "size": [3000, 3000] },
+        { "op": "place", "what": "d", "kind": "cutout", "panel": "top", "at": [21500, 33000],
+          "size": [3000, 3000] },
+        { "op": "remove", "what": "lamp" }
+    ]));
+    let faults = hemmed.check(&circuit, None, &catalogue).faults;
+    assert!(
+        faults.iter().any(|fault| fault
+            == "the name of RV2 has no clear place beside it on the top: every side is under \
+                another thing or over the edge; move it or its neighbour"),
+        "{faults:?}"
+    );
+
+    // A word over a hole would be printed where the panel is cut.
+    let worded = boxed(json!([
+        { "op": "legend", "panel": "top", "at": [33000, 34000], "text": "TONE" }
+    ]));
+    let faults = worded.check(&circuit, None, &catalogue).faults;
+    assert_eq!(
+        faults,
+        [
+            "the word \"TONE\" on the top is over the hole of RV2: it would be printed where the \
+          panel is cut"
+        ]
+    );
+}
