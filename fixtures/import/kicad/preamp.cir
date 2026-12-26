@@ -1,0 +1,16 @@
+* Preamplifier: the netlist that preamp.kicad_sch and its sheet stand for.
+V1 vcc 0 9
+R1 vcc vref 10k
+R2 vref 0 10k
+C1 vref 0 10u
+C2 in p 100n
+R4 p vref 1Meg
+XU1a p n vcc 0 o OPAMP_AUDIO
+R5 n o 47k
+R6 n m 4.7k
+C4 m 0 1u
+Rva o w 50k
+Rvb w 0 50k
+XU1b w o2 vcc 0 o2 OPAMP_AUDIO
+C3 o2 out 1u
+R3 out 0 100k

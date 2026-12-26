@@ -1380,9 +1380,9 @@ fn route_draws_the_nets_that_have_no_wire_and_moves_nothing() {
     assert!(net(&without, &bare.name).wires.is_empty());
 
     let (after, said) = without.changed_by(std::slice::from_ref(&route)).unwrap();
-    // It draws that one, and the others that `tidy` had left named
-    // because they run from one stage to another.
-    assert_eq!(said, ["drew 6 nets as wires; 2 are named at their pins"]);
+    // It draws that one and the nets of the ports, which `tidy` leaves
+    // named; what runs from one stage to another stays named.
+    assert_eq!(said, ["drew 3 nets as wires; 5 are named at their pins"]);
     assert!(!net(&after, &bare.name).wires.is_empty());
     // Nothing moved, and what was drawn is as it was.
     for (was, is) in overdrive.components.iter().zip(&after.components) {
@@ -1399,5 +1399,5 @@ fn route_draws_the_nets_that_have_no_wire_and_moves_nothing() {
     // With nothing left to draw it draws nothing and changes nothing.
     let (again, said) = after.changed_by(&[route]).unwrap();
     assert_eq!(again, after);
-    assert_eq!(said, ["drew 0 nets as wires; 2 are named at their pins"]);
+    assert_eq!(said, ["drew 0 nets as wires; 5 are named at their pins"]);
 }

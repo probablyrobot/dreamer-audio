@@ -1,6 +1,6 @@
 # Bringing a circuit in
 
-A circuit that exists as somebody else's file becomes a project's circuit: drawn, editable, simulated like any other. Today that is a SPICE netlist or an LTspice schematic.
+A circuit that exists as somebody else's file becomes a project's circuit: drawn, editable, simulated like any other. Today that is a SPICE netlist, an LTspice schematic or a KiCad schematic.
 
 ```sh
 daudio projects new screamer
@@ -9,7 +9,7 @@ daudio import spice ~/Downloads/ts808.cir --project screamer --source https://ex
 daudio import spice amp.cir --input vin --output load --as TL072=opamp --as 2N5457=jfet_n
 ```
 
-The tools are `import_spice` and `import_ltspice`. A file is brought into a project that has no circuit yet.
+The tools are `import_spice`, `import_ltspice` and `import_kicad`. A file is brought into a project that has no circuit yet.
 
 The reading is `crates/core/src/import/`, with no I/O: it gives a list of circuit operations, and they are applied by the one writer of a `circuit.json`. The models a file defines go in through the library's own import, which runs each first ([models](models.md)); the file itself is kept as a reference of the project ([references](references.md)).
 
@@ -23,6 +23,7 @@ The answer has what was read, and then, each only if there is something:
 | `left out` | what could not be taken, by name and line, with why and what to say to have it taken |
 | `to find` | the models that are named and are neither in the file nor in the library |
 | `models` | what the library said of each model the file defines, or why it was not brought in |
+| `parts` | what the catalogue said of each part the file names by its maker's number |
 | `called here` | what an element of the file is called in the circuit, where its name changed |
 
 Then where the file is kept, and the circuit's problems if what was left out leaves it unfinished: that is exit status 1, and an error to an agent, with everything above still said.
@@ -115,8 +116,55 @@ The wires are drawn again by `route`, an operation of the circuit (`daudio circu
 
 No stages are cut: a stage is a frame about its parts, and the frames of stages cut along the signal's way would lie across a drawing made another way. Whoever comes to know the circuit makes them.
 
+## A KiCad schematic
+
+```sh
+daudio import kicad preamp.kicad_sch --project preamp --dry-run
+daudio import kicad preamp.kicad_sch --project preamp --as J201=jfet_n --source https://example.org/preamp.kicad_sch
+```
+
+The tool is `import_kicad`.
+
+A schematic (`.kicad_sch`) holds the symbols it is drawn with, pins and all, so nothing of KiCad's libraries is needed, and none of them is in this repository: a pin is where the file itself says. The reader is `crates/core/src/import/kicad.rs`; it shares the reading of the brackets (`crates/core/src/sexpr.rs`) with the reader of footprints, and nothing in the file is followed. The form was learned from files written by KiCad 9 (format `20250114`), on 2026-12-26.
+
+| In the file | Read as |
+| --- | --- |
+| `wire` | its ends are one net, and so is any pin, label, junction or wire's end that lies on it. Wires that only cross are not joined. |
+| `label` | the net's name on its sheet: two of one name on a sheet are one net. |
+| `global_label`, and a power symbol (a symbol its library marks `power`) by its value | one net on every sheet. `GND` (or `0`, `GNDREF`, `GNDA`, `GNDD`, `Earth`, the first there is) is the ground. A power net whose name says a voltage (`+9V`, `-15V`, `+3V3`) is a supply port of that voltage; one whose name does not (`VCC`) is said, and needs its port. A `PWR_FLAG` says nothing. |
+| `sheet`, with its `Sheetfile` | another file, read from beside the first and from nowhere else; its pins are joined to the `hierarchical_label`s of their names inside. Each sheet is a stage, put beside the one before. A sheet used twice is read once, and that is said. |
+| a symbol with `(at x y angle)`, `(mirror x)` or `(mirror y)`, and `(unit n)` | a part, or a section of one: its pins are the pins of its unit and of the units shared by all. |
+| `Reference`, `Value` | the reference, and the value however it was typed: `10K`, `100nF`, `4k7`, `2.2µF/25V`, `1Meg`. A symbol with no number (`R?`) gets the next free one. |
+| `Manufacturer` and `MPN` (or `Mfr`, `Manufacturer_Part_Number`, `Part Number` and the like), `Datasheet` | a record of the catalogue ([parts](parts.md)) with the maker, the number, the datasheet's address and the file as its source, and the component's `part`. A record of that number that is there already is used as it is. Needs the backend. |
+| a source of a simulation (reference `V…`, two pins, one on the ground) | a supply port if its value is a steady voltage, else the input. |
+| buses, texts, drawings, no-connects, the title block | not taken; buses are said. |
+
+### What a symbol is
+
+A symbol is a drawing and not a kind of component, so the kind is worked out from what the symbol has, in this order:
+
+| The symbol has | Kind |
+| --- | --- |
+| three pins `1` `2` `3` and is called `R_Potentiometer…`, `POT…`, or its reference is `RV…` | `potentiometer` (`trimmer` if its name says), `2` the wiper; a control at its middle, called by its reference |
+| two pins named `A` and `K` | `diode`; `zener` or `led` if its name says |
+| two pins `1` `2` and is called `C_Polarized…` or `CP…` | `capacitor_polarized`, `1` the positive |
+| two pins `1` `2` and a reference `R…`, `C…`, `L…` | `resistor`, `capacitor`, `inductor` |
+| pins named `B`, `C`, `E` | `npn` or `pnp`, by what its name, keywords or description say; if they say neither, it is left out until the kind is said (`--as BC550=npn`, by the part's value) |
+| pins named `G`, `D`, `S` | `jfet_n`, `jfet_p`, `mosfet_n`, `mosfet_p`, the same way |
+| a unit with pins named `+` and `-` and one more | `opamp`, one for each such unit (`U1a`, `U1b`), each with the supply pins of the symbol (`V+`, `V-` and their other names) |
+| a unit with pins named `A` (or `P`), `G`, `K` | `triode`, one for each such unit; with `G1` and `G2`, a `pentode` |
+| anything else: a connector, a switch, a regulator, a logic gate | left out, listed by what its library calls it, with the nets it was on |
+
+A part that has a model takes its value as the model's name: one the library has is used, any other is listed to be found, and a value that is only the symbol's own name is no choice and is said.
+
+### Where the parts go
+
+As for an LTspice schematic: each part where the middle of its pins is in the file, turned and mirrored as its pins lie, and the wires drawn again by `route`. One unit of this grid is 0.8 mm of KiCad's sheet: its small resistor is 5.08 from pin to pin and ours 6 units, so what did not touch there does not touch here. With several sheets each is a stage, and a net that runs from one to another is named at its pins and not drawn across the frames.
+
 ## Held to
 
 `crates/server/tests/import.rs` brings in the three netlists of `fixtures/spice/` and runs each beside its original with ngspice: every net rests within a thousandth, or a millivolt, of where it rests in the original, the circuit has no problems and its drawing no findings. `fixtures/import/mixed.cir` is ours, written to hold one of each thing that is taken and a few that are not.
 
 `fixtures/import/ltspice/` holds three schematics of ours, each with the netlist it stands for written by hand beside it (`booster`, `clipper`, `leftovers`), and a symbol file (`fuzz.asy`). The same test brings each schematic in and runs it beside its netlist: every net rests where the netlist's does, and one net of each that does not rest at nothing is held to where it should be. `crates/core/tests/import.rs` holds what is joined, where each part is put and how it is turned, and what is left out, word for word. No file of LTspice's is in the repository.
+
+`fixtures/import/kicad/` holds two schematics of ours, drawn with symbols of our own (a box or a line and their pins; nothing of KiCad's libraries), each with its netlist written by hand beside it: `booster`, and `preamp` on two sheets with a dual operational amplifier and a potentiometer. The same test runs each beside its netlist, and `crates/core/tests/import.rs` holds what is taken, what is said and what is refused. A part's fields going into the catalogue is held by `crates/cli/tests/import.rs`, with a backend.

@@ -14,9 +14,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::spice::{self, LONGEST};
-use super::{Asked, Read, listed};
+use super::{Asked, Read, fitted, listed, net_name};
 use crate::models::Library;
-use crate::symbol::{rotated, symbol_for};
 
 /// How many of LTspice's units one unit of our grid stands for. Its
 /// resistor is 80 long and ours 6, its transistor 96 tall and ours 4:
@@ -372,26 +371,6 @@ fn word(name: &str) -> String {
             }
         })
         .collect()
-}
-
-/// A net's name as a circuit here has it, so that the netlist's reader
-/// leaves it as it is.
-fn net_name(flag: &str) -> String {
-    let mut name: String = flag
-        .to_lowercase()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if name.bytes().all(|c| c.is_ascii_digit()) {
-        name = format!("n{name}");
-    }
-    name
 }
 
 /// A symbol of the schematic, with what is said of it.
@@ -964,72 +943,7 @@ pub fn read(text: &str, given: &Symbols, library: &Library, asked: &Asked) -> Re
             .filter_map(|name| anchors.get(&name.to_lowercase()))
             .flatten()
             .collect();
-        if mine.is_empty() {
-            continue;
-        }
-        let middle = |points: &[[f64; 2]]| -> [f64; 2] {
-            let n = points.len().max(1) as f64;
-            [
-                points.iter().map(|p| p[0]).sum::<f64>() / n,
-                points.iter().map(|p| p[1]).sum::<f64>() / n,
-            ]
-        };
-        let everything: Vec<[f64; 2]> = mine.iter().map(|anchor| anchor.0).collect();
-        let Some(symbol) = symbol_for(&part.kind) else {
-            let [x, y] = middle(&everything);
-            part.place = Some(([x.round() as i32, y.round() as i32], 0, false));
-            continue;
-        };
-        // Each pin of ours with where the file has its net at this part.
-        let mut pairs: Vec<([f64; 2], [f64; 2])> = Vec::new();
-        for pin in &symbol.pins {
-            let Some(Some(net)) = part.pins.get(pin.name) else {
-                continue;
-            };
-            let there: Vec<[f64; 2]> = mine
-                .iter()
-                .filter(|anchor| anchor.1 == *net)
-                .map(|anchor| anchor.0)
-                .collect();
-            if !there.is_empty() {
-                pairs.push(([f64::from(pin.x), f64::from(pin.y)], middle(&there)));
-            }
-        }
-        if pairs.is_empty() {
-            let [x, y] = middle(&everything);
-            part.place = Some(([x.round() as i32, y.round() as i32], 0, false));
-            continue;
-        }
-        let theirs: Vec<[f64; 2]> = pairs.iter().map(|pair| pair.1).collect();
-        let centre = middle(&theirs);
-        let mut best: Option<(f64, [i32; 2], u16, bool)> = None;
-        for mirror in [false, true] {
-            for rot in crate::symbol::ROTATIONS {
-                let ours: Vec<[f64; 2]> = pairs
-                    .iter()
-                    .map(|pair| {
-                        let [x, y] = pair.0;
-                        rotated(if mirror { [-x, y] } else { [x, y] }, rot)
-                    })
-                    .collect();
-                let own = middle(&ours);
-                let alike: f64 = ours
-                    .iter()
-                    .zip(&theirs)
-                    .map(|(a, b)| {
-                        (a[0] - own[0]) * (b[0] - centre[0]) + (a[1] - own[1]) * (b[1] - centre[1])
-                    })
-                    .sum();
-                if best.is_none_or(|known| alike > known.0 + 1e-9) {
-                    let at = [
-                        (centre[0] - own[0]).round() as i32,
-                        (centre[1] - own[1]).round() as i32,
-                    ];
-                    best = Some((alike, at, rot, mirror));
-                }
-            }
-        }
-        part.place = best.map(|(_, at, rot, mirror)| (at, rot, mirror));
+        part.place = fitted(part, &mine);
     }
     let whole = |at: [f64; 2]| [at[0].round() as i32, at[1].round() as i32];
     // A supply goes where its source was. The input and the output go

@@ -1367,6 +1367,36 @@ fn catalogue_tools() -> Value {
             },
         },
         {
+            "name": "import_kicad",
+            "description": format!("Bring a circuit in from a KiCad schematic. {}",
+                import::ABOUT_KICAD),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "file": { "type": "string", "description":
+                        "The schematic (.kicad_sch), the first sheet if it has several: its \
+                         whole path, or one from the projects repository. The sheets inside \
+                         it are read from beside it." },
+                    "input": { "type": "string", "description":
+                        "The net the signal comes in on, where the file does not show it." },
+                    "output": { "type": "string", "description":
+                        "The net it goes out on." },
+                    "kinds": { "type": "object", "additionalProperties": { "type": "string" },
+                        "description": "The kind of component a part is, by its value, where \
+                         its symbol does not say: {\"J201\": \"jfet_n\"}." },
+                    "name": { "type": "string", "description":
+                        "What to call the circuit, if not by the file's name." },
+                    "source": { "type": "string", "description":
+                        "The address the file was fetched from: https://..." },
+                    "dry_run": { "type": "boolean", "description":
+                        "Say what would be made, and make nothing." },
+                },
+                "required": ["file"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "ref_add",
             "description": format!("Record a reference: where a part's ratings, a model or a \
                 circuit came from. {}", refs::ABOUT),
@@ -2301,7 +2331,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let to = arguments["to"].as_str().map(|file| projects.join(file));
                 search::fetched(address, ask, to).await?.text()
             }
-            "import_spice" | "import_ltspice" => {
+            "import_spice" | "import_ltspice" | "import_kicad" => {
                 let project = project_of(arguments)?;
                 let symbols: Vec<std::path::PathBuf> = match arguments.get("symbols") {
                     None | Some(Value::Null) => Vec::new(),
@@ -2317,6 +2347,8 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 };
                 let form = if name == "import_ltspice" {
                     import::Form::Ltspice { symbols: &symbols }
+                } else if name == "import_kicad" {
+                    import::Form::Kicad
                 } else {
                     import::Form::Spice
                 };
