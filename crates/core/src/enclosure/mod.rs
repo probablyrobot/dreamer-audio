@@ -17,6 +17,7 @@
 //! its top left corner as it is seen. A pedal's face is its top, and its
 //! jacks' end its back.
 
+pub mod art;
 mod draw;
 pub mod scene;
 pub mod shade;
@@ -510,6 +511,9 @@ pub struct Enclosure {
     pub items: Vec<Item>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub legends: Vec<Legend>,
+    /// What is printed on its panels.
+    #[serde(default, skip_serializing_if = "art::Artwork::is_empty")]
+    pub artwork: art::Artwork,
 }
 
 /// One change.
@@ -581,10 +585,42 @@ pub enum EnclosureOp {
     },
     /// Takes words off a panel.
     Unlegend { panel: String, text: String },
+    /// A mark of the artwork on a panel, new or in place of the one of
+    /// that name: words, a scale round a control, a line, a rectangle,
+    /// a circle or a graphic.
+    Art {
+        id: String,
+        panel: String,
+        #[serde(default)]
+        colour: Option<String>,
+        mark: art::Drawn,
+    },
+    /// Takes marks off, by name.
+    Unart { ids: Vec<String> },
+    /// Moves marks by so much.
+    ArtMove { ids: Vec<String>, by: [i32; 2] },
+    /// Lines marks up with each other: their `left`, `centre` or `right`
+    /// sides, or their `top`, `middle` or `bottom`.
+    ArtAlign { ids: Vec<String>, edge: String },
+    /// The colour of the box under the artwork and the ink of a mark
+    /// that says none; one not given is as it was, and `none` is the
+    /// finish's own or the usual ink again.
+    ArtColours {
+        #[serde(default)]
+        colour: Option<String>,
+        #[serde(default)]
+        ink: Option<String>,
+    },
+    /// A first design from what is on the panels: a scale round each
+    /// control with its name over it, and a title where there is room.
+    ArtFirst {
+        #[serde(default)]
+        title: Option<String>,
+    },
 }
 
 /// The names of the operations, as they are written.
-pub const OP_NAMES: [&str; 10] = [
+pub const OP_NAMES: [&str; 16] = [
     "box",
     "shape",
     "material",
@@ -595,6 +631,12 @@ pub const OP_NAMES: [&str; 10] = [
     "remove",
     "legend",
     "unlegend",
+    "art",
+    "unart",
+    "art_move",
+    "art_align",
+    "art_colours",
+    "art_first",
 ];
 
 /// Something of the circuit that comes through a panel.
@@ -786,6 +828,24 @@ impl Enclosure {
             .sort_by(|a, b| (&a.panel, a.at, &a.text).cmp(&(&b.panel, b.at, &b.text)));
     }
 
+    /// Refuses a list of marks that names none, or one that is not there.
+    fn marks_named(&self, ids: &[String]) -> Result<(), String> {
+        if ids.is_empty() {
+            return Err("say which marks, by their names".to_owned());
+        }
+        for id in ids {
+            if !self.artwork.marks.iter().any(|mark| &mark.id == id) {
+                let known: Vec<&str> = self.artwork.marks.iter().map(|m| m.id.as_str()).collect();
+                return Err(if known.is_empty() {
+                    format!("there is no mark `{id}`: the box has no artwork")
+                } else {
+                    format!("there is no mark `{id}`; there are: {}", known.join(", "))
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// What cannot be kept, in words: what an operation refuses.
     pub fn problems(&self) -> Vec<String> {
         let mut found = Vec::new();
@@ -901,6 +961,7 @@ impl Enclosure {
         {
             found.push("the board is under the top, and its parts stand from it".to_owned());
         }
+        found.extend(self.art_problems());
         found
     }
 
@@ -1319,6 +1380,157 @@ impl Enclosure {
                     return Err(format!("`{text}` is not written on the {panel}"));
                 }
                 format!("`{text}` is off the {panel}")
+            }
+            EnclosureOp::Art {
+                id,
+                panel,
+                colour,
+                mark,
+            } => {
+                let shape = next.shape.as_ref().ok_or("there is no box yet")?;
+                shape.panel_or_refuse(panel)?;
+                if let art::Drawn::Scale { what, .. } = mark
+                    && !next
+                        .items
+                        .iter()
+                        .any(|item| &item.what == what && &item.panel == panel)
+                {
+                    return Err(format!(
+                        "a scale goes round something on its panel, and {what} is not on the \
+                         {panel}"
+                    ));
+                }
+                let made = art::Mark {
+                    id: id.clone(),
+                    panel: panel.clone(),
+                    colour: colour.clone(),
+                    mark: mark.clone(),
+                };
+                let kind = mark.kind();
+                // In place of the one of that name, where it was among
+                // the others; or over them all.
+                match next.artwork.marks.iter_mut().find(|known| &known.id == id) {
+                    Some(known) => {
+                        *known = made;
+                        format!("the {kind} `{id}` on the {panel} is changed")
+                    }
+                    None => {
+                        next.artwork.marks.push(made);
+                        format!("the {kind} `{id}` is on the {panel}")
+                    }
+                }
+            }
+            EnclosureOp::Unart { ids } => {
+                next.marks_named(ids)?;
+                next.artwork.marks.retain(|mark| !ids.contains(&mark.id));
+                format!("off the box: {}", ids.join(", "))
+            }
+            EnclosureOp::ArtMove { ids, by } => {
+                next.marks_named(ids)?;
+                for mark in &mut next.artwork.marks {
+                    if ids.contains(&mark.id) {
+                        mark.moved(*by)?;
+                    }
+                }
+                format!(
+                    "moved {} across and {} down: {}",
+                    said(by[0]),
+                    said(by[1]),
+                    ids.join(", ")
+                )
+            }
+            EnclosureOp::ArtAlign { ids, edge } => {
+                next.marks_named(ids)?;
+                let Some(which) = art::EDGES.iter().position(|known| known == edge) else {
+                    return Err(format!(
+                        "marks are lined up by: {}; not `{edge}`",
+                        art::EDGES.join(", ")
+                    ));
+                };
+                if ids.len() < 2 {
+                    return Err("lining up takes two marks or more".to_owned());
+                }
+                let mut bounds = Vec::new();
+                for id in ids {
+                    let mark = next
+                        .artwork
+                        .marks
+                        .iter()
+                        .find(|mark| &mark.id == id)
+                        .expect("named");
+                    let found = next
+                        .mark_bounds(mark)
+                        .ok_or_else(|| format!("the scale `{id}` is round nothing on its panel"))?;
+                    bounds.push(found);
+                }
+                // Where each one's side is, and where they all go: to
+                // the outermost for a side, the middle of them all for
+                // the middle.
+                let of = |b: &[i32; 4]| match which {
+                    0 => b[0],
+                    1 => (b[0] + b[2]) / 2,
+                    2 => b[2],
+                    3 => b[1],
+                    4 => (b[1] + b[3]) / 2,
+                    _ => b[3],
+                };
+                let all: Vec<i32> = bounds.iter().map(of).collect();
+                let (least, most) = (
+                    *all.iter().min().expect("two or more"),
+                    *all.iter().max().expect("two or more"),
+                );
+                let to = match which {
+                    0 | 3 => least,
+                    2 | 5 => most,
+                    _ => (least + most) / 2,
+                };
+                for (id, was) in ids.iter().zip(&all) {
+                    let by = if which < 3 {
+                        [to - was, 0]
+                    } else {
+                        [0, to - was]
+                    };
+                    let mark = next
+                        .artwork
+                        .marks
+                        .iter_mut()
+                        .find(|mark| &mark.id == id)
+                        .expect("named");
+                    if by != [0, 0] {
+                        mark.moved(by)?;
+                    }
+                }
+                format!("lined up by their {edge}: {}", ids.join(", "))
+            }
+            EnclosureOp::ArtColours { colour, ink } => {
+                if colour.is_none() && ink.is_none() {
+                    return Err("say the box's `colour`, the `ink`, or both".to_owned());
+                }
+                let mut told = Vec::new();
+                for (name, given, kept) in [
+                    ("the box", colour, &mut next.artwork.colour),
+                    ("the ink", ink, &mut next.artwork.ink),
+                ] {
+                    match given.as_deref() {
+                        None => {}
+                        Some("none") => {
+                            *kept = None;
+                            told.push(format!("{name} is its usual colour"));
+                        }
+                        Some(given) => {
+                            *kept = Some(given.to_ascii_lowercase());
+                            told.push(format!("{name} is {}", given.to_ascii_lowercase()));
+                        }
+                    }
+                }
+                told.join(", ")
+            }
+            EnclosureOp::ArtFirst { title } => {
+                let made = next.art_first(title.as_deref())?;
+                let names: Vec<String> = made.iter().map(|mark| mark.id.clone()).collect();
+                next.artwork.marks.retain(|mark| !names.contains(&mark.id));
+                next.artwork.marks.extend(made);
+                format!("a first design: {}", names.join(", "))
             }
         };
         next.put_in_order();
@@ -2029,6 +2241,7 @@ impl Enclosure {
                     .to_owned(),
             );
         }
+        self.art_check(&mut check.faults, &mut check.notes);
         check
     }
 
@@ -2198,6 +2411,14 @@ impl Enclosure {
         }
         for legend in &self.legends {
             let _ = writeln!(text, "legend on the {}: {}", legend.panel, legend.text);
+        }
+        if !self.artwork.marks.is_empty() {
+            let _ = writeln!(
+                text,
+                "artwork: {} marks on the {}",
+                self.artwork.marks.len(),
+                self.art_panels().join(", ")
+            );
         }
         for (title, lines) in [
             ("left to do", &check.left),

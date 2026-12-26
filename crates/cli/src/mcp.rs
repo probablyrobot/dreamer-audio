@@ -1257,7 +1257,13 @@ fn catalogue_tools() -> Value {
                 or none. Lengths are micrometres; a place on a panel is from its top left \
                 corner as it is seen from outside. Start with `box` or `shape`, then \
                 `material`, then `place_all`, and move what the check says is wrong with \
-                `place`. Then read enclosure_show for what is left.",
+                `place`. Then read enclosure_show for what is left. The artwork printed on the \
+                box is changed here too: `art_first` makes a first design (a scale round each \
+                control, its name over it, a title), `art` puts a mark on a panel or changes \
+                the one of that `id` (a `text`, a `scale` round a control, a `line`, a `rect`, \
+                a `circle`), `art_move` and `art_align` move marks, `art_colours` says the \
+                box's colour and the ink, `unart` takes marks off. A graphic from an SVG file \
+                is enclosure_art_graphic. Look with enclosure_picture, shaded, from the top.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1286,7 +1292,21 @@ fn catalogue_tools() -> Value {
                 "type": "object",
                 "properties": {
                     "project": project,
-                    "look": { "enum": ["flat", "solid"], "description": "Flat unless said." },
+                    "look": { "enum": ["flat", "solid", "shaded"], "description":
+                        "Flat unless said. `shaded` is the box as a shaded model with what is \
+                         on it and in it, its walls as thick as they are: the look for seeing \
+                         how it will be. `orbit`, `apart`, `section` and `ghost` are its." },
+                    "orbit": { "type": "string", "description":
+                        "For the shaded look, where it is seen from: three-quarter, top, \
+                         bottom, front, back, left, right, or degrees round the box and up \
+                         over it, as `-35,35`. Three-quarter unless said." },
+                    "apart": { "type": "number", "description":
+                        "For the shaded look, how far the lid is lifted off, in millimetres." },
+                    "section": { "type": "string", "description":
+                        "For the shaded look, a cut: what is further along x (across), y \
+                         (from the back) or z (down from the face) is left out, as `x=30`." },
+                    "ghost": { "type": "boolean", "description":
+                        "For the shaded look, see through the walls to the board." },
                     "turn": { "type": "integer", "description":
                         "For the solid look, how far the box is turned in degrees: at 0 its \
                          front faces you, at 90 its left side, at 180 its back. 30 unless \
@@ -1294,6 +1314,68 @@ fn catalogue_tools() -> Value {
                     "overlays": overlays_schema("enclosure",
                         "What to lay over it: `heat` (how warm the outside and the air inside \
                          get, as heat_show finds it), which runs the circuit."),
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_art",
+            "description": "The artwork printed on a project's box: its colour and ink, and \
+                each mark with its name, its panel and what it is. Change it with \
+                enclosure_edit; what is wrong with it (a mark under a knob or a nut, over an \
+                edge, too small to print, too like the box to read) is in enclosure_show.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_art_graphic",
+            "description": "Put the shapes of an SVG file on a panel as a mark of the artwork, \
+                in one colour: a logo or a drawing. Only the file's paths are taken (draw its \
+                shapes as paths first), nothing in it is followed, and what was not taken is \
+                said. New, or in place of the mark of that `id`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "id": { "type": "string", "description": "The mark's own name." },
+                    "panel": { "enum": ["top", "bottom", "front", "back", "left", "right"] },
+                    "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2,
+                        "maxItems": 2, "description":
+                        "Its middle, in micrometres from the panel's top left corner." },
+                    "width": { "type": "integer", "description": "How wide, in micrometres." },
+                    "height": { "type": "integer", "description":
+                        "How tall, in micrometres; as the file's proportions make it unless \
+                         said." },
+                    "file": { "type": "string", "description":
+                        "The SVG file on this computer, by its whole path." },
+                    "colour": { "type": "string", "description":
+                        "Its colour as #rrggbb; the artwork's ink unless said." },
+                },
+                "required": ["id", "panel", "at", "width", "file"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_view",
+            "description": "Turn the enclosure in the user's pane: it shows the box as a \
+                shaded solid seen the way you say, going to the enclosure view if it shows \
+                something else. Use it to show the user something; to look yourself, use \
+                enclosure_picture with the shaded look. Needs the backend running.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "orbit": { "type": "string", "description":
+                        "three-quarter, top, bottom, front, back, left, right, or degrees \
+                         round the box and up over it, as `-35,35`. Three-quarter unless said." },
+                    "apart": { "type": "number", "description":
+                        "How far the lid is lifted off, in millimetres." },
+                    "section": { "type": "string", "description":
+                        "A cut, as `x=30`: what is further along that axis is left out." },
+                    "ghost": { "type": "boolean", "description": "See through the walls." },
                 },
                 "additionalProperties": false,
             },
@@ -1317,8 +1399,11 @@ fn catalogue_tools() -> Value {
             "name": "enclosure_export",
             "description": "Write the drawings a project's enclosure is made from into a \
                 directory on this computer: each panel's drilling template as a PDF at full \
-                size, the legends as artwork, and for a box cut from sheet or board its flat \
-                pattern as SVG and DXF (cuts on the layer CUT, bends on BEND). Read \
+                size, the legends, the artwork of each panel that has any (an SVG in named \
+                layers with the holes to lay it by, and a proof to print on paper), for a box \
+                cut from sheet or board its flat pattern as SVG and DXF (cuts on the layer CUT, \
+                bends on BEND), and the box itself as solids with every hole through them (STL \
+                of the body and the lid, and STEP). Read \
                 enclosure_show first: the drawings are the box as it is, right or wrong.",
             "inputSchema": {
                 "type": "object",
@@ -1326,6 +1411,10 @@ fn catalogue_tools() -> Value {
                     "project": project,
                     "directory": { "type": "string", "description":
                         "Where the files go, by its whole path; it is made if it is not there." },
+                    "art": { "enum": ["uv", "waterslide", "waterslide-mirrored", "etch"],
+                        "description": "How the artwork is put on the box, which decides the \
+                            layers of its files: `uv` (a white layer under the colour) unless \
+                            said." },
                 },
                 "required": ["directory"],
                 "additionalProperties": false,
@@ -1663,14 +1752,51 @@ fn overlays_schema(view: &str, about: &str) -> Value {
     })
 }
 
+/// How a shaded enclosure is looked at, from a tool's arguments.
+fn look_of(arguments: &Value) -> Result<daudio_core::enclosure::shade::Look, Failure> {
+    let text = |name: &str| match &arguments[name] {
+        Value::Null => Ok(None),
+        Value::String(text) => Ok(Some(text.as_str())),
+        _ => Err(format!("`{name}` is text")),
+    };
+    let apart = match &arguments["apart"] {
+        Value::Null => None,
+        Value::Number(apart) => apart.as_f64(),
+        _ => return Err("`apart` is millimetres, a number".into()),
+    };
+    enclosure::look_of(
+        text("orbit")?,
+        apart,
+        text("section")?,
+        arguments["ghost"].as_bool() == Some(true),
+    )
+}
+
 /// A picture of a project's enclosure, for `enclosure_picture`.
 async fn enclosure_picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
     let project = project_of(arguments)?;
+    if arguments["look"] == "shaded" {
+        let look = look_of(arguments)?;
+        let (project, png) =
+            enclosure::shaded_picture(projects, project.as_ref(), &look, [1200, 900], false)
+                .await?;
+        return Ok(json!([
+            {
+                "type": "image",
+                "data": base64::engine::general_purpose::STANDARD.encode(&png.bytes),
+                "mimeType": "image/png",
+            },
+            { "type": "text", "text": format!(
+                "{project}: the enclosure as a solid, {}, {} by {} pixels\n",
+                look.said(), png.width, png.height
+            ) },
+        ]));
+    }
     let solid = match &arguments["look"] {
         Value::Null => false,
         Value::String(look) if look == "flat" => false,
         Value::String(look) if look == "solid" => true,
-        _ => return Err("`look` is flat or solid".into()),
+        _ => return Err("`look` is flat, solid or shaded".into()),
     };
     let turn = match &arguments["turn"] {
         Value::Null => 30,
@@ -1851,6 +1977,49 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 } else {
                     format!("{project}:\n{}\n", problems.join("\n"))
                 }
+            }
+            "enclosure_art" => {
+                let project = project_of(arguments)?;
+                let (project, found, _, _) =
+                    enclosure::shown(projects, project.as_ref(), &[]).await?;
+                enclosure::art_text(&project, &found)
+            }
+            "enclosure_art_graphic" => {
+                let project = project_of(arguments)?;
+                let text = |name: &str| {
+                    arguments[name]
+                        .as_str()
+                        .filter(|text| !text.is_empty())
+                        .ok_or_else(|| format!("`{name}` is needed"))
+                };
+                let whole = |value: &Value| value.as_i64().and_then(|n| i32::try_from(n).ok());
+                let at = [whole(&arguments["at"][0]), whole(&arguments["at"][1])];
+                let [Some(x), Some(y)] = at else {
+                    return Err("`at` is two whole numbers of micrometres".into());
+                };
+                let mm = |um: i32| f64::from(um) / 1000.0;
+                let wide = whole(&arguments["width"]).ok_or("`width` is micrometres")?;
+                let size = match whole(&arguments["height"]) {
+                    Some(high) => format!("{}x{}", mm(wide), mm(high)),
+                    None => mm(wide).to_string(),
+                };
+                let (op, left) = enclosure::graphic(
+                    text("id")?,
+                    text("panel")?,
+                    [x, y],
+                    &size,
+                    Path::new(text("file")?),
+                    arguments["colour"].as_str().map(str::to_owned),
+                )?;
+                let (project, mut said) =
+                    enclosure::edit(projects, project.as_ref(), &[op]).await?;
+                said.extend(left);
+                format!("{project}: {}\n", said.join("; "))
+            }
+            "enclosure_view" => {
+                let project = project_of(arguments)?;
+                let look = look_of(arguments)?;
+                enclosure::view_text(&enclosure::view(projects, project.as_ref(), &look).await?)
             }
             "circuit_controls" => {
                 use daudio_core::trial::TrialOp;
@@ -2376,8 +2545,10 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 if directory.is_empty() {
                     return Err("`directory` is where the files go; give its whole path".into());
                 }
+                let art = arguments["art"].as_str().unwrap_or("uv");
                 let (project, wrote) =
-                    enclosure::export(projects, project.as_ref(), Path::new(directory)).await?;
+                    enclosure::export(projects, project.as_ref(), Path::new(directory), art)
+                        .await?;
                 enclosure::exported_text(&project, &wrote)
             }
             "heat_show" => {

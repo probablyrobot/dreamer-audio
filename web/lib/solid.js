@@ -50,6 +50,30 @@ void main() {
   gl_FragColor = vec4(tint * lit, solidity);
 }`;
 
+// The artwork: a picture laid on a panel, clear where nothing is drawn.
+const ART_VERTEX = `
+attribute vec3 place;
+attribute vec2 across;
+uniform mat4 eye;
+varying vec2 at;
+varying vec3 where;
+void main() {
+  at = across;
+  where = place;
+  gl_Position = eye * vec4(place, 1.0);
+}`;
+const ART_FRAGMENT = `
+precision mediump float;
+varying vec2 at;
+varying vec3 where;
+uniform sampler2D picture;
+uniform vec4 cut;
+uniform float cutting;
+void main() {
+  if (cutting > 0.5 && dot(where, cut.xyz) > cut.w) discard;
+  gl_FragColor = texture2D(picture, at);
+}`;
+
 // The shadow under the box: soft at its edges, and only a darkening.
 const SHADOW_VERTEX = `
 attribute vec2 corner;
@@ -115,6 +139,11 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
   if (!gl) return null;
   const shading = program(gl, VERTEX, FRAGMENT);
   const shadow = program(gl, SHADOW_VERTEX, SHADOW_FRAGMENT);
+  const printing = program(gl, ART_VERTEX, ART_FRAGMENT);
+  // The artwork: for each panel that has any, where it lies and its
+  // picture, once the picture is made.
+  let art = [];
+  let made = 0;
   const corners = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, corners);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), gl.STATIC_DRAW);
@@ -158,8 +187,53 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
       gl.deleteBuffer(one.lines);
     }
     drawn = [];
+    for (const one of art) {
+      gl.deleteBuffer(one.quad);
+      if (one.picture) gl.deleteTexture(one.picture);
+    }
+    art = [];
+    made += 1;
     if (!model) return;
     const { size } = model;
+    const mine = made;
+    for (const patch of model.art ?? []) {
+      // Two triangles, clockwise as the panel is seen from outside.
+      const [a, b, c, d] = patch.corners.map((corner) => world(size, ...corner));
+      const one = {
+        panel: patch.panel,
+        quad: buffer(
+          new Float32Array([...a, 0, 0, ...d, 0, 1, ...c, 1, 1, ...a, 0, 0, ...c, 1, 1, ...b, 1, 0]),
+        ),
+        picture: null,
+      };
+      art.push(one);
+      // The picture is drawn from its SVG, sixteen points to a
+      // millimetre, and laid on when it is ready.
+      const image = new Image();
+      const address = URL.createObjectURL(new Blob([patch.svg], { type: "image/svg+xml" }));
+      image.onload = () => {
+        URL.revokeObjectURL(address);
+        if (mine !== made) return;
+        const limit = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 4096);
+        const fine = Math.min(16, limit / patch.size[0], limit / patch.size[1]);
+        const sheet = document.createElement("canvas");
+        sheet.width = Math.max(1, Math.round(patch.size[0] * fine));
+        sheet.height = Math.max(1, Math.round(patch.size[1] * fine));
+        sheet.getContext("2d").drawImage(image, 0, 0, sheet.width, sheet.height);
+        one.picture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, one.picture);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        ask();
+      };
+      image.onerror = () => URL.revokeObjectURL(address);
+      image.src = address;
+    }
     for (const solid of model.solids) {
       const at = (index) =>
         world(size, solid.points[index * 3], solid.points[index * 3 + 1], solid.points[index * 3 + 2]);
@@ -333,6 +407,40 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
       faces(one);
       edges(one);
     }
+    // The artwork on its panels, over them and under what stands on them.
+    const pictures = art.filter((one) => one.picture);
+    if (pictures.length > 0) {
+      for (const attribute of attributes) gl.disableVertexAttribArray(attribute);
+      gl.useProgram(printing);
+      gl.uniformMatrix4fv(gl.getUniformLocation(printing, "eye"), false, eye);
+      gl.uniform4f(gl.getUniformLocation(printing, "cut"), ...cut);
+      gl.uniform1f(gl.getUniformLocation(printing, "cutting"), section ? 1 : 0);
+      gl.uniform1i(gl.getUniformLocation(printing, "picture"), 0);
+      const place = gl.getAttribLocation(printing, "place");
+      const across = gl.getAttribLocation(printing, "across");
+      gl.enableVertexAttribArray(place);
+      gl.enableVertexAttribArray(across);
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.activeTexture(gl.TEXTURE0);
+      for (const one of pictures) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, one.quad);
+        gl.vertexAttribPointer(place, 3, gl.FLOAT, false, 20, 0);
+        gl.vertexAttribPointer(across, 2, gl.FLOAT, false, 20, 12);
+        gl.bindTexture(gl.TEXTURE_2D, one.picture);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      gl.disableVertexAttribArray(place);
+      gl.disableVertexAttribArray(across);
+      gl.useProgram(shading);
+      for (const attribute of attributes) gl.enableVertexAttribArray(attribute);
+      if (section) gl.disable(gl.CULL_FACE);
+    }
     if (look.ghost) {
       // The walls as a wash over what is inside them.
       gl.enable(gl.BLEND);
@@ -495,6 +603,8 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
       frames,
       api: typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext ? "webgl2" : "webgl",
       picked: [...chosen],
+      // The panels whose artwork is laid on.
+      art: art.filter((one) => one.picture).map((one) => one.panel),
     }),
     // The colour drawn at a place of the canvas, for a test.
     colourAt(clientX, clientY) {

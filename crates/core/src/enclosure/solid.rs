@@ -45,7 +45,27 @@ pub struct Model {
     pub solids: Vec<Solid>,
     /// Holes that could not be cut, each with its reason.
     pub left_out: Vec<String>,
+    /// The colour of the box, where its artwork says one.
+    pub colour: Option<[u8; 3]>,
+    /// The artwork, a picture for each panel that has any.
+    pub art: Vec<Patch>,
 }
+
+/// A panel's artwork where it lies on the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patch {
+    pub panel: String,
+    /// The panel's corners as it is seen from outside: top left, top
+    /// right, bottom right, bottom left.
+    pub corners: [Point; 4],
+    /// The panel's size, across and down.
+    pub size: [i32; 2],
+    /// The picture, the size of the panel, clear where nothing is drawn.
+    pub svg: String,
+}
+
+/// How far over its panel a picture lies, to be the nearer of the two.
+const OVER: i32 = 40;
 
 struct Mesh {
     points: Vec<Point>,
@@ -753,10 +773,37 @@ impl Enclosure {
                 solids.push(made.done(&item.what, role, Some(&item.what), Some(&item.panel), true));
             }
         }
+        let art = self
+            .art_panels()
+            .into_iter()
+            .filter_map(|panel| {
+                let [w, h] = shape.panel(panel)?;
+                // The lid's goes with the lid.
+                let out = OVER
+                    + if lidded && panel == "bottom" {
+                        apart
+                    } else {
+                        0
+                    };
+                Some(Patch {
+                    panel: panel.to_owned(),
+                    corners: [[0, 0], [w, 0], [w, h], [0, h]]
+                        .map(|[u, v]| on_panel(panel, size, u, v, out)),
+                    size: [w, h],
+                    svg: self.art_layer(panel)?,
+                })
+            })
+            .collect();
+        let colour = self.artwork.colour.as_deref().and_then(|colour| {
+            let part = |from: usize| u8::from_str_radix(colour.get(from..from + 2)?, 16).ok();
+            Some([part(1)?, part(3)?, part(5)?])
+        });
         Some(Model {
             size,
             solids,
             left_out,
+            colour,
+            art,
         })
     }
 }
@@ -779,7 +826,7 @@ fn looks(item: &Item, wall: i32) -> Vec<(&'static str, Vec<[i32; 2]>, i32, i32)>
         "control" => {
             parts.extend(body("metal", round(at, w, 24)));
             parts.push(nut(12_000));
-            parts.push(("knob", round(at, 19_000, 32), 3_000, 18_000));
+            parts.push(("knob", round(at, super::art::KNOB, 32), 3_000, 18_000));
         }
         "switch" => {
             parts.extend(body("metal", square(at, [w, h])));

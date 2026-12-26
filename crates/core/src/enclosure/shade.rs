@@ -213,15 +213,26 @@ pub fn seen(point: Point, size: [i32; 3], orbit: [i32; 2]) -> [f64; 3] {
 /// A colour for each kind of solid: red, green, blue.
 pub type Colours<'a> = &'a dyn Fn(&Solid) -> [u8; 3];
 
+/// A picture to lay on a panel: points of red, green, blue and how
+/// solid, row by row from the top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Raster {
+    pub width: u32,
+    pub height: u32,
+    pub points: Vec<u8>,
+}
+
 /// A shaded picture: `width` by `height` points of red, green, blue and
 /// how solid, row by row from the top. The same model and look give the
-/// same picture.
+/// same picture. `art` is the model's artwork as pictures, one for each
+/// of its patches in their order; with none, the box is bare.
 pub fn shade(
     model: &Model,
     look: &Look,
     [width, height]: [u32; 2],
     colours: Colours<'_>,
     ground: [u8; 3],
+    art: &[Raster],
 ) -> Vec<u8> {
     // Drawn twice as large and brought down, so that edges are smooth.
     const FINE: u32 = 2;
@@ -356,6 +367,82 @@ pub fn shade(
         }
     }
 
+    // The artwork, on the panels that face the eye: each point of the
+    // picture is asked which point of its panel it is.
+    for (patch, raster) in model.art.iter().zip(art) {
+        if raster.width == 0
+            || raster.height == 0
+            || raster.points.len() != (raster.width * raster.height * 4) as usize
+        {
+            continue;
+        }
+        let corners = patch
+            .corners
+            .map(|corner| to_screen(seen(corner, model.size, look.orbit)));
+        let [a, b, _, d] = corners;
+        // Across and down the panel, on the screen.
+        let (u, v) = ([b[0] - a[0], b[1] - a[1]], [d[0] - a[0], d[1] - a[1]]);
+        let area = u[0] * v[1] - u[1] * v[0];
+        // Seen from outside it runs clockwise on a screen whose y runs
+        // down; from behind, or edge on, it is not seen.
+        if area < 1e-6 {
+            continue;
+        }
+        let xs = corners.map(|corner| corner[0]);
+        let ys = corners.map(|corner| corner[1]);
+        let span = |values: [f64; 4], most: usize| {
+            (
+                values
+                    .iter()
+                    .copied()
+                    .fold(f64::MAX, f64::min)
+                    .floor()
+                    .max(0.0) as usize,
+                (values
+                    .iter()
+                    .copied()
+                    .fold(f64::MIN, f64::max)
+                    .ceil()
+                    .max(0.0) as usize)
+                    .min(most.saturating_sub(1)),
+            )
+        };
+        let ((left, right), (top, bottom)) = (span(xs, w), span(ys, h));
+        for row in top..=bottom {
+            for column in left..=right {
+                let (px, py) = (column as f64 + 0.5 - a[0], row as f64 + 0.5 - a[1]);
+                let s = (px * v[1] - py * v[0]) / area;
+                let t = (u[0] * py - u[1] * px) / area;
+                if !(0.0..1.0).contains(&s) || !(0.0..1.0).contains(&t) {
+                    continue;
+                }
+                if let Some((axis, at)) = cut {
+                    let [p, q, _, r] = patch.corners.map(|corner| f64::from(corner[axis]));
+                    if p + (q - p) * s + (r - p) * t > at {
+                        continue;
+                    }
+                }
+                let near = (a[2] + (b[2] - a[2]) * s + (d[2] - a[2]) * t) as f32;
+                let slot = row * w + column;
+                if near < depth[slot] {
+                    continue;
+                }
+                let from = ((t * f64::from(raster.height)) as usize * raster.width as usize
+                    + (s * f64::from(raster.width)) as usize)
+                    * 4;
+                let solid = f32::from(raster.points[from + 3]) / 255.0;
+                if solid <= 0.0 {
+                    continue;
+                }
+                // The picture's points are already weighed by how solid
+                // they are.
+                for (part, under) in colour[slot].iter_mut().enumerate() {
+                    *under = *under * (1.0 - solid) + f32::from(raster.points[from + part]);
+                }
+            }
+        }
+    }
+
     // The edges that show, a little nearer than their faces.
     for solid in &model.solids {
         if look.ghost && matches!(solid.role, "wall" | "lid") {
@@ -412,9 +499,10 @@ pub fn shade(
 
 /// The colour a solid is drawn in: what it is made of, as it looks. A
 /// wall is its finish's; the rest are the things' usual ones.
-pub fn colour_of(solid: &Solid, finish: Option<&str>) -> [u8; 3] {
+pub fn colour_of(solid: &Solid, finish: Option<&str>, painted: Option<[u8; 3]>) -> [u8; 3] {
     match solid.role {
         "wall" | "lid" | "boss" => match finish {
+            _ if painted.is_some() => painted.unwrap_or_default(),
             Some("painted") => [0x3c, 0x5a, 0x78],
             Some("powder") => [0x2f, 0x33, 0x38],
             Some("anodised") => [0x6e, 0x76, 0x80],
@@ -445,10 +533,16 @@ impl Model {
                 "role": solid.role,
                 "what": solid.what,
                 "panel": solid.panel,
-                "colour": colour_of(solid, finish),
+                "colour": colour_of(solid, finish, self.colour),
                 "points": solid.points.iter().flatten().map(|length| mm(*length)).collect::<Vec<f64>>(),
                 "triangles": solid.triangles.iter().flatten().collect::<Vec<&u32>>(),
                 "edges": solid.edges().into_iter().flatten().collect::<Vec<u32>>(),
+            })).collect::<Vec<_>>(),
+            "art": self.art.iter().map(|patch| serde_json::json!({
+                "panel": patch.panel,
+                "corners": patch.corners.map(|corner| corner.map(mm)),
+                "size": patch.size.map(mm),
+                "svg": patch.svg,
             })).collect::<Vec<_>>(),
         })
     }

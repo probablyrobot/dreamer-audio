@@ -129,14 +129,43 @@ pub fn shaded(
     finish: Option<&str>,
     ground: [u8; 3],
 ) -> Result<Png, String> {
-    use daudio_core::enclosure::shade::{colour_of, shade};
+    use daudio_core::enclosure::shade::{Raster, colour_of, shade};
     if !(16..=LONGEST).contains(&width) || !(16..=LONGEST).contains(&height) {
         return Err(format!(
             "a picture is 16 to {LONGEST} pixels a side, and not {width} by {height}"
         ));
     }
-    let colours = |solid: &daudio_core::enclosure::solid::Solid| colour_of(solid, finish);
-    let points = shade(model, look, [width, height], &colours, ground);
+    let colours =
+        |solid: &daudio_core::enclosure::solid::Solid| colour_of(solid, finish, model.colour);
+    // The artwork of each panel, as a picture fine enough for the size
+    // it is seen at.
+    let longest = model.size.iter().copied().max().unwrap_or(1).max(1);
+    let per_mm =
+        (f64::from(width.max(height)) * 2.0 / (f64::from(longest) / 1000.0)).clamp(4.0, 40.0);
+    let mut art = Vec::new();
+    for patch in &model.art {
+        let tree = tree(&patch.svg)?;
+        let side =
+            |length: i32| ((f64::from(length) / 1000.0 * per_mm).round() as u32).clamp(1, 4096);
+        let (wide, high) = (side(patch.size[0]), side(patch.size[1]));
+        let mut pixels = tiny_skia::Pixmap::new(wide, high)
+            .ok_or_else(|| format!("a picture of {wide} by {high} pixels cannot be made"))?;
+        let from = tree.size();
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(
+                wide as f32 / from.width(),
+                high as f32 / from.height(),
+            ),
+            &mut pixels.as_mut(),
+        );
+        art.push(Raster {
+            width: wide,
+            height: high,
+            points: pixels.take(),
+        });
+    }
+    let points = shade(model, look, [width, height], &colours, ground, &art);
     let size = tiny_skia::IntSize::from_wh(width, height)
         .ok_or_else(|| format!("a picture of {width} by {height} pixels cannot be made"))?;
     let pixels = tiny_skia::Pixmap::from_vec(points, size)

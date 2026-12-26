@@ -93,9 +93,129 @@
       "panel": "top",
       "at": [
         33000,
-        24000
+        10000
       ],
       "text": "OVERDRIVE"
     }
-  ]
+  ],
+  "artwork": {
+    "colour": "#2f3338",
+    "ink": "#f2f2f2",
+    "marks": [
+      {
+        "id": "scale-RV1",
+        "panel": "top",
+        "mark": {
+          "kind": "scale",
+          "what": "RV1",
+          "radius": 8500,
+          "ticks": 11,
+          "from": "0",
+          "to": "10"
+        }
+      },
+      {
+        "id": "name-RV1",
+        "panel": "top",
+        "mark": {
+          "kind": "text",
+          "at": [
+            52100,
+            22300
+          ],
+          "text": "RV1",
+          "height": 2500
+        }
+      },
+      {
+        "id": "scale-RV2",
+        "panel": "top",
+        "mark": {
+          "kind": "scale",
+          "what": "RV2",
+          "radius": 8450,
+          "ticks": 11,
+          "from": "0",
+          "to": "10"
+        }
+      },
+      {
+        "id": "name-RV2",
+        "panel": "top",
+        "mark": {
+          "kind": "text",
+          "at": [
+            32700,
+            22350
+          ],
+          "text": "RV2",
+          "height": 2500
+        }
+      },
+      {
+        "id": "scale-RV3",
+        "panel": "top",
+        "mark": {
+          "kind": "scale",
+          "what": "RV3",
+          "radius": 8450,
+          "ticks": 11,
+          "from": "0",
+          "to": "10"
+        }
+      },
+      {
+        "id": "name-RV3",
+        "panel": "top",
+        "mark": {
+          "kind": "text",
+          "at": [
+            13400,
+            22350
+          ],
+          "text": "RV3",
+          "height": 2500
+        }
+      },
+      {
+        "id": "title",
+        "panel": "top",
+        "mark": {
+          "kind": "text",
+          "at": [
+            32750,
+            79050
+          ],
+          "text": "OVERDRIVE",
+          "height": 7000
+        }
+      },
+      {
+        "id": "bolt",
+        "panel": "top",
+        "colour": "#e8a23d",
+        "mark": {
+          "kind": "graphic",
+          "at": [
+            32750,
+            86000
+          ],
+          "size": [
+            7000,
+            10500
+          ],
+          "view": [
+            0,
+            0,
+            24000,
+            36000
+          ],
+          "paths": [
+            "M14 0 L2 20 H11 L8 36 L22 14 H13 Z"
+          ],
+          "source": "bolt.svg"
+        }
+      }
+    ]
+  }
 }

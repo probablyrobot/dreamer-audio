@@ -4331,6 +4331,12 @@ async fn the_enclosure_is_a_shaded_solid_turned_by_the_pointer_and_by_a_command(
                .getBoundingClientRect(); return window.daudioCanvas.solid().colourAt(r.x + 6, r.y + 6); })()")
         .await;
     assert_ne!(at_middle, corner, "nothing is drawn");
+    // Its artwork is laid on the top, once its picture is made; the
+    // box is the colour its artwork says.
+    assert_eq!(solid["model"]["art"][0]["panel"], "top");
+    assert_eq!(solids[0]["colour"], json!([0x2f, 0x33, 0x38]));
+    page.wait_for("window.daudioCanvas.shaded().art.join() === 'top'")
+        .await;
     page.shot("solid-first").await;
 
     // The pointer turns it: 100 to the right is 40 degrees round, 50 up
@@ -4418,6 +4424,19 @@ async fn the_enclosure_is_a_shaded_solid_turned_by_the_pointer_and_by_a_command(
     // The drawing it was is still to be had.
     page.press("3").await;
     page.wait_for("window.daudioCanvas.shaded() === null").await;
+    // And it has the artwork too, each mark a piece that says what it is.
+    page.wait_for("document.querySelector(\"[data-scene] > [data-key='art:title']\") !== null")
+        .await;
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll(\"[data-scene] > [data-key^='art:']\")].map((piece) => \
+             piece.dataset.key).join(' ')"
+        )
+        .await,
+        "art:scale-RV1 art:name-RV1 art:scale-RV2 art:name-RV2 art:scale-RV3 art:name-RV3 \
+         art:title art:bolt"
+    );
+    page.shot("solid-flat").await;
     assert_eq!(
         page.eval(
             "[document.querySelector('[data-solid-canvas]').hidden, \

@@ -32,6 +32,12 @@ The pieces of an overlay and its style are made by the backend for the view that
 
 The pane keeps, for each project, the view it was last looked at as, the overlays that were on, the side and the layers of the board, and the enclosure's look and turn. It is the pane's own state (`/api/ui/circuit-pane`), in the backend's state directory and never in a project.
 
+## The enclosure as a solid
+
+Where the page can draw in three dimensions (WebGL), the enclosure opens as a shaded solid (`3`, or the 3D button, changes between it and the drawing below): the box with its walls as thick as they are and its holes through them, its lid with its screws, the board inside, what stands on its panels, and its artwork. Drag to turn it both ways, drag with shift or the second button to move it, the wheel to come nearer; the arrows turn it by 15 degrees. `L` lifts the lid off, `G` sees through the walls, `K` cuts it down the middle, `R` puts the eye back, and the list beside them has the standing looks: three-quarter, top, bottom, front, back, left, right. Nothing moves by itself. A thing clicked is picked as on any view, for every pane.
+
+The triangles are the core's (`crates/core/src/enclosure/solid.rs`, from `enclosure.json`, the board and the box's record), the same that are written as STL and STEP and that `daudio enclosure render --shaded` shades into a picture (`enclosure/shade.rs`): the page draws them and makes none. `daudio enclosure view --orbit front --explode --ghost --section x=30` turns the box in the pane from a command (`enclosure_view`), which goes to the enclosure if it shows something else. The eye has no perspective: parallel edges stay parallel, as on a drawing. Overlays are not laid on the solid: `heat` is on the two looks below.
+
 ## The enclosure's two looks
 
 Flat, the panels are side by side in two columns: the top beside the bottom, the front beside the back, the left side beside the right, each as [the enclosure file](enclosures.md) has it, seen from outside. A hole is where its panel has it, with what it is for under it and, dashed, what it takes behind the panel.
@@ -47,6 +53,8 @@ daudio circuit render --overlay voltages --overlay heat --png rest.png
 daudio board render --overlay heat --overlay classes --png warm.png
 daudio enclosure render --png panels.png
 daudio enclosure render --solid --turn 200 --overlay heat --png box.png
+daudio enclosure render --shaded --orbit -120,25 --apart 30 --png open.png
+daudio enclosure view --orbit top        # the pane turns the solid
 ```
 
 `daudio show` needs the running window. A render needs none: it is made by `daudio` itself, the pane's pieces text for text with the colours written out, and with `voltages` or `heat` it runs the circuit first. An overlay a view has not is refused. The tools are `circuit_show` (with `view`), and `circuit_picture`, `board_picture` and `enclosure_picture` (each with `overlays`).

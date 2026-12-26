@@ -314,6 +314,437 @@
      "type": "string"
     }
    }
+  },
+  {
+   "description": "A mark of the artwork on a panel, new or in place of the one of that name: words, a scale round a control, a line, a rectangle, a circle or a graphic.",
+   "type": "object",
+   "required": [
+    "op",
+    "id",
+    "panel",
+    "mark"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{1,40}$",
+     "description": "The mark's own name."
+    },
+    "panel": {
+     "enum": [
+      "top",
+      "bottom",
+      "front",
+      "back",
+      "left",
+      "right"
+     ]
+    },
+    "colour": {
+     "type": "string",
+     "pattern": "^#[0-9a-fA-F]{6}$",
+     "description": "Its ink, where it is not the artwork's."
+    },
+    "mark": {
+     "description": "What a mark is. Lengths are micrometres on its panel, from the top left corner as the panel is seen from outside.",
+     "oneOf": [
+      {
+       "description": "Words.",
+       "type": "object",
+       "required": [
+        "kind",
+        "at",
+        "text",
+        "height"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "const": "text"
+        },
+        "at": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "The foot of the line, at its `align`."
+        },
+        "text": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 60
+        },
+        "height": {
+         "type": "integer",
+         "minimum": 100,
+         "maximum": 100000,
+         "description": "How tall its letters are."
+        },
+        "align": {
+         "enum": [
+          "left",
+          "middle",
+          "right"
+         ],
+         "description": "Middle if not said."
+        },
+        "turn": {
+         "type": "integer",
+         "minimum": -360,
+         "maximum": 360,
+         "description": "Turned clockwise, in degrees."
+        }
+       }
+      },
+      {
+       "description": "Ticks round a control from one end of its travel to the other, 300 degrees, with what is written at each end.",
+       "type": "object",
+       "required": [
+        "kind",
+        "what",
+        "radius",
+        "ticks"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "const": "scale"
+        },
+        "what": {
+         "type": "string",
+         "minLength": 1,
+         "description": "The control it is round, on the same panel."
+        },
+        "radius": {
+         "type": "integer",
+         "minimum": 1000,
+         "maximum": 100000,
+         "description": "Where its ticks begin, from the control's middle."
+        },
+        "ticks": {
+         "type": "integer",
+         "minimum": 2,
+         "maximum": 101,
+         "description": "How many, both ends counted."
+        },
+        "from": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 60
+        },
+        "to": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 60
+        }
+       }
+      },
+      {
+       "description": "A line.",
+       "type": "object",
+       "required": [
+        "kind",
+        "from",
+        "to",
+        "width"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "const": "line"
+        },
+        "from": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "Where it begins."
+        },
+        "to": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "Where it ends."
+        },
+        "width": {
+         "type": "integer",
+         "minimum": 10,
+         "maximum": 50000
+        }
+       }
+      },
+      {
+       "description": "A rectangle.",
+       "type": "object",
+       "required": [
+        "kind",
+        "at",
+        "size"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "const": "rect"
+        },
+        "at": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "Its middle."
+        },
+        "size": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "Across and down."
+        },
+        "width": {
+         "type": "integer",
+         "minimum": 10,
+         "maximum": 50000,
+         "description": "An outline so wide; filled if not said."
+        }
+       }
+      },
+      {
+       "description": "A circle.",
+       "type": "object",
+       "required": [
+        "kind",
+        "at",
+        "radius"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "const": "circle"
+        },
+        "at": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "Its middle."
+        },
+        "radius": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 1000000
+        },
+        "width": {
+         "type": "integer",
+         "minimum": 10,
+         "maximum": 50000,
+         "description": "An outline so wide; filled if not said."
+        }
+       }
+      },
+      {
+       "description": "Shapes read from an SVG file, filled with the ink.",
+       "type": "object",
+       "required": [
+        "kind",
+        "at",
+        "size",
+        "view",
+        "paths",
+        "source"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "const": "graphic"
+        },
+        "at": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "Its middle."
+        },
+        "size": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "Across and down."
+        },
+        "view": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 4,
+         "maxItems": 4,
+         "description": "The part of the file's own space its shapes are in: left, top, width, height, in thousandths of its units."
+        },
+        "paths": {
+         "type": "array",
+         "minItems": 1,
+         "maxItems": 400,
+         "items": {
+          "type": "string",
+          "pattern": "^[0-9 \\t\\r\\n,.+\\-eEMmLlHhVvCcSsQqTtAaZz]+$"
+         },
+         "description": "Its paths' data, as the file wrote them."
+        },
+        "source": {
+         "type": "string",
+         "maxLength": 120,
+         "description": "The file it was read from, by its name."
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "description": "Take marks off.",
+   "type": "object",
+   "required": [
+    "op",
+    "ids"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "unart"
+    },
+    "ids": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string"
+     },
+     "description": "Marks, by their names."
+    }
+   }
+  },
+  {
+   "description": "Move marks by so much, across and down. A scale stays round its control.",
+   "type": "object",
+   "required": [
+    "op",
+    "ids",
+    "by"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_move"
+    },
+    "ids": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string"
+     },
+     "description": "Marks, by their names."
+    },
+    "by": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "Across and down, in micrometres."
+    }
+   }
+  },
+  {
+   "description": "Line marks up with each other.",
+   "type": "object",
+   "required": [
+    "op",
+    "ids",
+    "edge"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_align"
+    },
+    "ids": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string"
+     },
+     "description": "Marks, by their names."
+    },
+    "edge": {
+     "enum": [
+      "left",
+      "centre",
+      "right",
+      "top",
+      "middle",
+      "bottom"
+     ]
+    }
+   }
+  },
+  {
+   "description": "The colour of the box under the artwork and the ink of a mark that says none, as #rrggbb; `none` is the usual one again, and one not given stays.",
+   "type": "object",
+   "required": [
+    "op"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_colours"
+    },
+    "colour": {
+     "type": "string"
+    },
+    "ink": {
+     "type": "string"
+    }
+   }
+  },
+  {
+   "description": "A first design from what is on the panels: a scale round each control with its name over it, and the title where there is room. Marks it made before are made again; the others stay.",
+   "type": "object",
+   "required": [
+    "op"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_first"
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 60
+    }
+   }
   }
  ]
 }
