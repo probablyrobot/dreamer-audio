@@ -36,3 +36,15 @@ all = { level = "warn", priority = -1 }
 # plays as a release does. Its checks stay.
 [profile.dev.package.daudio-live]
 opt-level = 3
+
+# What draws a picture's pixels: a painted panel is drawn each time the
+# box is checked, to measure its colours, and unoptimized that takes
+# seconds.
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+
+[profile.dev.package.resvg]
+opt-level = 3

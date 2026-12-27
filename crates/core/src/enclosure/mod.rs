@@ -22,6 +22,7 @@ pub mod chassis;
 mod draw;
 pub mod hardware;
 pub mod letters;
+pub mod paint;
 pub mod scene;
 pub mod shade;
 pub mod solid;
@@ -1072,6 +1073,11 @@ pub struct Enclosure {
     /// taken again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variants: BTreeMap<String, art::Artwork>,
+    /// The pictures its artwork places, by their names in the project's
+    /// `art/`: given by whoever read the project, and never written
+    /// into the file.
+    #[serde(skip)]
+    pub images: BTreeMap<String, std::sync::Arc<Vec<u8>>>,
 }
 
 /// One change.
@@ -1222,6 +1228,51 @@ pub enum EnclosureOp {
     ArtTake { name: String },
     /// Forgets a kept artwork.
     ArtDrop { name: String },
+    /// One painting over several panels of the box at once, unfolded
+    /// about its top: a painting on each panel named in `over`, called
+    /// `ID-PANEL`, each showing its own part of the one sheet.
+    ArtWrap {
+        id: String,
+        over: Vec<String>,
+        view: [i32; 4],
+        shapes: Vec<paint::Shape>,
+        source: String,
+    },
+    /// Works on one part of a painting, and on that part of every
+    /// painting of the same wrap: moved `by` so much on the panel,
+    /// its colours changed (`recolour`: pairs of a colour it has and
+    /// the one it gets, or `all` for whatever it has), drawn again from
+    /// `shapes`, put in front of or behind the other parts (`to`), or
+    /// taken out (`remove`). A part that is not there is made by
+    /// `shapes`.
+    ArtPart {
+        id: String,
+        part: String,
+        #[serde(default)]
+        by: Option<[i32; 2]>,
+        #[serde(default)]
+        recolour: Option<Vec<[String; 2]>>,
+        #[serde(default)]
+        shapes: Option<Vec<paint::Shape>>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        remove: Option<bool>,
+    },
+    /// What was asked for, kept with the design: their own words, the
+    /// subject, the mood, and the family of colour that is to take most
+    /// of the painted area. One not given is as it was; `none` forgets
+    /// it.
+    ArtBrief {
+        #[serde(default)]
+        said: Option<String>,
+        #[serde(default)]
+        subject: Option<String>,
+        #[serde(default)]
+        mood: Option<String>,
+        #[serde(default)]
+        dominant: Option<String>,
+    },
 }
 
 /// An enclosure after a change, put in order and refused if it is then
@@ -1235,7 +1286,7 @@ fn finish(mut next: Enclosure, said: String) -> Result<(Enclosure, String), Stri
 }
 
 /// The names of the operations, as they are written.
-pub const OP_NAMES: [&str; 24] = [
+pub const OP_NAMES: [&str; 27] = [
     "box",
     "shape",
     "material",
@@ -1260,6 +1311,9 @@ pub const OP_NAMES: [&str; 24] = [
     "art_keep",
     "art_take",
     "art_drop",
+    "art_wrap",
+    "art_part",
+    "art_brief",
 ];
 
 /// Something of the circuit that comes through a panel.
@@ -2218,6 +2272,14 @@ impl Enclosure {
                 if let art::Drawn::Gradient { to, .. } = &mut mark {
                     *to = next.artwork.hue(to)?;
                 }
+                if let art::Drawn::Image { file, .. } = &mark
+                    && !next.images.contains_key(file)
+                {
+                    return Err(format!(
+                        "the picture {file} is not in the project's `art/`: an image is \
+                         brought in with `daudio enclosure art image`"
+                    ));
+                }
                 let made = art::Mark {
                     id: id.clone(),
                     panel: panel.clone(),
@@ -2229,7 +2291,7 @@ impl Enclosure {
                 // and a gradient, which lets nothing through, under the
                 // other grounds too.
                 if mark.is_ground() && !next.artwork.marks.iter().any(|known| &known.id == id) {
-                    let under = if matches!(mark, art::Drawn::Gradient { .. }) {
+                    let under = if mark.covers() {
                         0
                     } else {
                         next.artwork
@@ -2479,6 +2541,340 @@ impl Enclosure {
                 next.variant(name)?;
                 next.variants.remove(name);
                 format!("the artwork kept as `{name}` is forgotten")
+            }
+            EnclosureOp::ArtWrap {
+                id,
+                over,
+                view,
+                shapes,
+                source,
+            } => {
+                let placed = next.wrap(*view, over)?;
+                let mut names = Vec::new();
+                for (index, (panel, window, turn)) in placed.into_iter().enumerate() {
+                    let name = format!("{id}-{panel}");
+                    next.artwork.marks.retain(|mark| mark.id != name);
+                    next.artwork.marks.insert(
+                        index,
+                        art::Mark {
+                            id: name.clone(),
+                            panel,
+                            colour: None,
+                            mark: art::Drawn::Painting {
+                                view: *view,
+                                window: Some(window),
+                                turn: Some(turn).filter(|turn| *turn != 0),
+                                shapes: shapes.clone(),
+                                source: source.clone(),
+                            },
+                        },
+                    );
+                    names.push(name);
+                }
+                format!(
+                    "one painting of {} shapes wraps the box, under the rest: {}",
+                    shapes.len(),
+                    names.join(", ")
+                )
+            }
+            EnclosureOp::ArtPart {
+                id,
+                part,
+                by,
+                recolour,
+                shapes,
+                to,
+                remove,
+            } => {
+                if !paint::is_part(part) {
+                    return Err(format!(
+                        "a part's name is letters, digits, `-` and `_`, at most 40: not `{part}`"
+                    ));
+                }
+                // The painting of that name, or every side of the wrap
+                // of that name.
+                let sides: Vec<String> = next
+                    .artwork
+                    .marks
+                    .iter()
+                    .filter(|mark| matches!(mark.mark, art::Drawn::Painting { .. }))
+                    .filter(|mark| {
+                        &mark.id == id
+                            || mark
+                                .id
+                                .strip_prefix(id.as_str())
+                                .and_then(|rest| rest.strip_prefix('-'))
+                                .is_some_and(|panel| panel == mark.panel)
+                    })
+                    .map(|mark| mark.id.clone())
+                    .collect();
+                if sides.is_empty() {
+                    let known: Vec<&str> = next
+                        .artwork
+                        .marks
+                        .iter()
+                        .filter(|mark| matches!(mark.mark, art::Drawn::Painting { .. }))
+                        .map(|mark| mark.id.as_str())
+                        .collect();
+                    return Err(if known.is_empty() {
+                        format!("there is no painting `{id}`: the box has none")
+                    } else {
+                        format!(
+                            "there is no painting `{id}`; there are: {}",
+                            known.join(", ")
+                        )
+                    });
+                }
+                if let Some(to) = to
+                    && !matches!(to.as_str(), "front" | "back")
+                {
+                    return Err(format!(
+                        "a part goes to the `front` of the others or to the `back`: not `{to}`"
+                    ));
+                }
+                let pairs: Vec<(Option<String>, String)> = match recolour {
+                    None => Vec::new(),
+                    Some(pairs) => pairs
+                        .iter()
+                        .map(|[from, to]| {
+                            let from = if from == "all" {
+                                None
+                            } else {
+                                Some(next.artwork.hue(from)?)
+                            };
+                            let to = next.artwork.hue(to)?;
+                            if to == "none" {
+                                return Err(
+                                    "a part is recoloured to a colour: not `none`".to_owned()
+                                );
+                            }
+                            Ok((from, to))
+                        })
+                        .collect::<Result<_, String>>()?,
+                };
+                if by.is_none()
+                    && pairs.is_empty()
+                    && shapes.is_none()
+                    && to.is_none()
+                    && *remove != Some(true)
+                {
+                    return Err(
+                        "say what to do with the part: `by`, `recolour`, `shapes`, `to` or \
+                         `remove`"
+                            .to_owned(),
+                    );
+                }
+                let mut told: Vec<String> = Vec::new();
+                for (index, side) in sides.iter().enumerate() {
+                    let size = next
+                        .artwork
+                        .marks
+                        .iter()
+                        .find(|mark| &mark.id == side)
+                        .and_then(|mark| next.shape.as_ref()?.panel(&mark.panel))
+                        .ok_or("there is no box yet")?;
+                    let mark = next
+                        .artwork
+                        .marks
+                        .iter_mut()
+                        .find(|mark| &mark.id == side)
+                        .expect("found above");
+                    let art::Drawn::Painting {
+                        view,
+                        window,
+                        turn,
+                        shapes: kept,
+                        ..
+                    } = &mut mark.mark
+                    else {
+                        unreachable!("only paintings are sides")
+                    };
+                    let of_part =
+                        |shape: &paint::Shape| shape.part.as_deref() == Some(part.as_str());
+                    let had = kept.iter().filter(|shape| of_part(shape)).count();
+                    if had == 0 && shapes.is_none() {
+                        let mut names: Vec<&str> = Vec::new();
+                        for shape in kept.iter() {
+                            if let Some(name) = shape.part.as_deref()
+                                && !names.contains(&name)
+                            {
+                                names.push(name);
+                            }
+                        }
+                        return Err(if names.is_empty() {
+                            format!(
+                                "the painting `{side}` has no parts: its file had no group with an `id`"
+                            )
+                        } else {
+                            format!(
+                                "the painting `{side}` has no part `{part}`; it has: {}",
+                                names.join(", ")
+                            )
+                        });
+                    }
+                    let first = index == 0;
+                    if *remove == Some(true) {
+                        kept.retain(|shape| !of_part(shape));
+                        if kept.is_empty() {
+                            return Err(format!(
+                                "`{part}` is all there is of the painting `{side}`: take the \
+                                 painting off with `unart`"
+                            ));
+                        }
+                        if first {
+                            told.push(format!("the part `{part}` is taken out, {had} shapes"));
+                        }
+                        continue;
+                    }
+                    if let Some(drawn) = shapes {
+                        if drawn.is_empty() {
+                            return Err(
+                                "a part is drawn again from shapes: there are none".to_owned()
+                            );
+                        }
+                        let at = kept.iter().position(&of_part).unwrap_or(kept.len());
+                        kept.retain(|shape| !of_part(shape));
+                        let at = at.min(kept.len());
+                        let named = drawn.iter().map(|shape| paint::Shape {
+                            part: Some(part.clone()),
+                            ..shape.clone()
+                        });
+                        kept.splice(at..at, named);
+                        if first {
+                            told.push(if had == 0 {
+                                format!(
+                                    "the part `{part}` is new, {} shapes, in front",
+                                    drawn.len()
+                                )
+                            } else {
+                                format!(
+                                    "the part `{part}` is drawn again: {} shapes where there \
+                                     were {had}",
+                                    drawn.len()
+                                )
+                            });
+                        }
+                    }
+                    if let Some(by) = by {
+                        // So far on the panel is so far on the sheet,
+                        // turned back as the side is turned.
+                        let seen = window.unwrap_or(*view);
+                        let quarter = turn.unwrap_or(0).rem_euclid(360);
+                        let [across, down] = if quarter % 180 == 0 {
+                            size
+                        } else {
+                            [size[1], size[0]]
+                        };
+                        let per = (f64::from(seen[2]) / f64::from(across))
+                            .min(f64::from(seen[3]) / f64::from(down))
+                            / 1000.0;
+                        let [x, y] = by.map(f64::from);
+                        let on_sheet = match quarter {
+                            90 => [y, -x],
+                            180 => [-x, -y],
+                            270 => [-y, x],
+                            _ => [x, y],
+                        }
+                        .map(|length| length * per);
+                        for shape in kept.iter_mut().filter(|shape| of_part(shape)) {
+                            shape.d = paint::moved(&shape.d, on_sheet)?;
+                        }
+                        if first {
+                            told.push(format!(
+                                "the part `{part}` is moved {} across and {} down",
+                                said(by[0]),
+                                said(by[1])
+                            ));
+                        }
+                    }
+                    if !pairs.is_empty() {
+                        let mut changed = 0;
+                        for shape in kept.iter_mut().filter(|shape| of_part(shape)) {
+                            for slot in [&mut shape.fill, &mut shape.stroke].into_iter().flatten() {
+                                if let Some((_, to)) = pairs
+                                    .iter()
+                                    .find(|(from, _)| from.as_ref().is_none_or(|from| from == slot))
+                                    && slot != to
+                                {
+                                    slot.clone_from(to);
+                                    changed += 1;
+                                }
+                            }
+                        }
+                        if first {
+                            told.push(format!(
+                                "{changed} of the colours of the part `{part}` are changed"
+                            ));
+                        }
+                    }
+                    if let Some(to) = to {
+                        let (mut part_shapes, rest): (Vec<_>, Vec<_>) = std::mem::take(kept)
+                            .into_iter()
+                            .partition(|shape| of_part(shape));
+                        *kept = if to == "front" {
+                            let mut all = rest;
+                            all.append(&mut part_shapes);
+                            all
+                        } else {
+                            part_shapes.extend(rest);
+                            part_shapes
+                        };
+                        if first {
+                            told.push(format!(
+                                "the part `{part}` is {} the other parts",
+                                if to == "front" {
+                                    "in front of"
+                                } else {
+                                    "behind"
+                                }
+                            ));
+                        }
+                    }
+                }
+                format!(
+                    "in {}: {}",
+                    if sides.len() == 1 {
+                        format!("the painting `{}`", sides[0])
+                    } else {
+                        format!("the {} sides of the painting `{id}`", sides.len())
+                    },
+                    told.join("; ")
+                )
+            }
+            EnclosureOp::ArtBrief {
+                said: words,
+                subject,
+                mood,
+                dominant,
+            } => {
+                let mut brief = next.artwork.brief.clone().unwrap_or_default();
+                let mut told = Vec::new();
+                for (name, given, kept) in [
+                    ("what was said", words, &mut brief.said),
+                    ("the subject", subject, &mut brief.subject),
+                    ("the mood", mood, &mut brief.mood),
+                    ("the dominant colour", dominant, &mut brief.dominant),
+                ] {
+                    match given.as_deref() {
+                        None => {}
+                        Some("none") => {
+                            *kept = None;
+                            told.push(format!("{name} is forgotten"));
+                        }
+                        Some(given) => {
+                            *kept = Some(given.trim().to_owned());
+                            told.push(format!("{name}: {}", given.trim()));
+                        }
+                    }
+                }
+                if told.is_empty() {
+                    return Err(
+                        "say what was asked for: `said`, `subject`, `mood` or `dominant`"
+                            .to_owned(),
+                    );
+                }
+                next.artwork.brief = Some(brief).filter(|brief| !brief.is_empty());
+                format!("the brief: {}", told.join("; "))
             }
         };
         finish(next, said)

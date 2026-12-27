@@ -181,6 +181,72 @@ A graphic's file is data. Only the `d` of each of its paths and its `viewBox` ar
 
 The artwork is one drawing wherever it is seen: on the flat panels, on the shaded solid with nothing where a hole is, and in the files written for whoever prints it. A control is taken to wear a knob 15 mm across and whatever is held by a nut to be covered 2.5 mm round its hole; letters of 1.2 mm and lines of 0.15 mm are taken to be the least a printer holds. Those are round figures of ours, said with the check: ask whoever prints it. There is no picture for a background and no area kept clear by hand. Words in `sans` are drawn by whatever program opens the SVG, in its own letters: for a printer, turn them to outlines there, or write them in `deco`.
 
+### A painting
+
+Patterns and lettering are the floor. A face, or the whole box, takes a full illustration made from a sentence: "a psychedelic box inspired by Hendrix's head, with plugs, dominant red". Whoever designs it draws the picture as SVG, puts it on by a command, looks at what came of it, and corrects it:
+
+```sh
+daudio enclosure art brief --said "a psychedelic box ... dominant red" --subject "a head with a great mane, plugs in its ears" --mood psychedelic --dominant red
+daudio enclosure art painting head top head.svg          # over the whole top, under everything else
+daudio enclosure art wrap head box.svg                   # or one drawing over the top and the four sides
+daudio enclosure art look top --png top.png              # the panel with what is on it drawn over: look at it
+daudio enclosure art measure                             # how much of what is seen is which colour
+daudio enclosure art part head                           # its parts, from the back
+daudio enclosure art part head mouth --move 0,-1.4       # one part moved,
+daudio enclosure art part head band --recolour '#22c7c0=#ffd23f'   # recoloured,
+daudio enclosure art part head curls --redraw curls.svg  # drawn again from a file,
+daudio enclosure art part head plugs --to front          # put in front, or taken out with --remove
+daudio enclosure render --shaded --png box.png           # the box as it will stand
+```
+
+![The overdrive in its 125B, painted from that sentence](look/painted-overdrive.png)
+
+That box was made so: `fixtures/enclosures/painted/red-mane.svg` is the drawing, ours and made for it, and a test goes through the commands (`the_overdrive_is_painted_from_a_description_by_commands_alone`).
+
+**A painting** is a mark like any other (`kind: painting`), over its whole panel and under every other mark on it. What is taken of the drawing is its shapes: `path`, `circle`, `ellipse`, `rect`, `line`, `polygon` and `polyline`, each with its `fill`, its `stroke` and `stroke-width`, its `opacity` and whatever `transform` it stands under, written into the project's file as outlines of moves, lines and curves. Sixteen colours have their names; any other is `#rrggbb` or `#rgb`. Nothing in the file is followed or run: no script, style sheet, link, picture or reference; an entity is not opened; a fill that is a gradient or a pattern of the file's is not taken; what stands in `defs` is not drawn; and what was not taken is said by name. Letters are drawn as paths, or written with a text mark over the painting. A drawing is at most 2 MB and 4000 shapes. The file's `viewBox` is its sheet, and the sheet is made as large as covers the panel, about its middle: draw in millimetres of the panel (its size is in `daudio enclosure`) and what is drawn round a knob is round the knob. Whose a drawing is, and whom it is of or after, is the user's to know: nothing here asks.
+
+**A part** is a group of the drawing with an `id` (the outermost, where groups are nested); a shape in no such group is of no part. A part is moved by so much on the panel, recoloured (one colour for another, or `all` it has), drawn again from a file's shapes on the painting's own sheet, put in front of the other parts or behind them, or taken out. A part that is not there is made by drawing it. Given again under its name, a painting is replaced whole.
+
+**A wrap** is one drawing over several panels: the box unfolded about its top, the front below the top, the back above it, the left and the right beside it, each joined to the top by its own upper edge and as deep as the box is high. A 125B (65.5 by 121.2 by 39.8 mm) unfolds to a sheet of 145.1 by 200.8 mm with the top's corner at 39.8, 39.8. `art wrap ID FILE` puts a painting on each panel, called `ID-PANEL`, each showing its own part of the one sheet, so that a line drawn over an edge goes on down the side; `--over` says which panels. A part of a wrapped painting is worked on by the name the wrap was given, on every side at once. A test draws each side and holds the pixels on both sides of each edge of the top to each other (`crates/server/tests/enclosure.rs`).
+
+**It works round the real box.** The painting goes under the knobs, the jacks, the footswitch and the lamp, and is not there where a hole is. The check says what each painting goes under and how much of its panel is not seen for that; the things on a panel and their places are in `daudio enclosure`, and `art look` draws each as the circle it covers, so a knob can be made an eye and a lamp a jewel. Every other mark is still held to what it was: a word under a knob or over a hole is wrong, as before.
+
+**The designer sees what it made.** `daudio enclosure art look PANEL --png FILE` is the panel at ten pixels to a millimetre: the box's colour, the artwork, and over it what is on the panel. `daudio enclosure render --shaded` is the box as it will stand. The agent's tools give the picture back with every change to a painting (`enclosure_art_painting`, `enclosure_art_part`, `enclosure_art_image`, `enclosure_art_look`), with the measure beside it.
+
+**The brief** is what was asked for, kept with the design (`brief` in the artwork): the words as they were said, the subject, the mood, and the family of colour that is to take most. It goes with a kept artwork into `variants`.
+
+**The measure.** `daudio enclosure art measure` draws each panel that has artwork, at four pixels to a millimetre on the box's colour, leaves out what is a hole or under the thing on it, and counts each pixel into a family of colour. It says how much of what is seen each family takes, panel by panel and over all of them, and whether the brief's dominant one is the one that takes most; where it is not, that is wrong, with both figures. The families and their rule are ours (`daudio enclosure art families`):
+
+| Family | A colour is of it when |
+| --- | --- |
+| `black` | it has under a fifth of full light |
+| `white`, `grey` | it has under a sixth of full colour: white over four fifths of full light, grey under |
+| `red` | its hue is within 15° of 0° (345° to 15°) |
+| `orange` | 15° to 45° |
+| `yellow` | 45° to 70° |
+| `green` | 70° to 165° |
+| `cyan` | 165° to 200° |
+| `blue` | 200° to 260° |
+| `purple` | 260° to 300° |
+| `pink` | 300° to 345° |
+
+So a dark red is red and a maroon is red; a pale pink that is nearly white is white. A printer's inks are not a screen's colours: the measure is of the drawing.
+
+**Words on a painting** are held to what is under them where they lie, not to the box's colour: the painting is drawn without the marks over it, and where more than a quarter of what is under a word, a scale's figures or a line is too like its ink (a contrast under 2.5 to 1), that mark is wrong. A word that lies wholly on a filled rectangle or circle is held to that plate's colour instead.
+
+**A picture of pixels** is a layer too (`kind: image`): a PNG or a JPEG, painted or generated by whatever made it, over the whole panel or with its middle and its size.
+
+```sh
+daudio enclosure art image photo top face.png                     # over the whole top
+daudio enclosure art image sun bottom sun.png --at 32.75,60 --size 20x10
+```
+
+The file is copied into the project's `art/` under the first sixteen digits of its SHA-256 and `.png` or `.jpg`, written only by the backend's `enclosure.rs`, and `enclosure.json` names it there with its size in pixels; a file that is not what its name says is not read, one over 20 MB is not kept, and nothing of a picture is followed. The check says how many pixels to an inch a picture comes to at the size it is printed: under 150 is wrong, under 300 is said, and a picture whose file is gone is wrong. Those two figures are ours, to ask a shop about. **No image model is called by this program**: there is no command that asks one and no key it reads for one. A picture comes from whoever has it; if a model is ever asked, it will be only where its key is in the environment and the user asks, as the web is searched.
+
+**What a way of making it holds.** A painting and a picture are colour all over: they go into what is printed (`uv`, `waterslide`) and are left out of what is etched or screened, and `daudio enclosure art suits` says so.
+
+**What is stored.** A painting's shapes are in `enclosure.json` as they were taken, and a wrapped one's on each side it is on: the painted overdrive's file is 200 kB.
+
 ## The material
 
 A material is a part of the catalogue of kind `material` ([parts](parts.md)), which no circuit has. The ones that come with the app are classes, not products: `AL-DIECAST`, `AL-SHEET`, `AL-EXTRUDED`, `STEEL-SHEET`, `STAINLESS-SHEET`, `PLYWOOD-BIRCH`, `PINE`, `ACRYLIC`, `PLASTIC-PRINTED`, with the usual figures for each.
@@ -266,6 +332,12 @@ The pane refuses no place: a thing over an edge, in another's way or under a mar
 | a pattern drawn under 0.15 mm wide, or leaving less than that between its lines | wrong |
 | a pattern of more than 20000 lines or dots on its panel | wrong |
 | a pattern or a gradient that lies over a mark that is no ground | wrong |
+| what a painting or a picture over its whole panel goes under, and how much of the panel is not seen for it | to know |
+| a word, a scale's figures or a line over a painting or a picture, where more than a quarter of what is under it is too like its ink (a contrast under 2.5 to 1); one that lies wholly on a filled plate is held to the plate | wrong |
+| the brief's dominant family of colour not the one that takes most of what is seen of the artwork: both figures | wrong |
+| the brief's dominant family the one that takes most, and how much; or no artwork yet to hold it to | to know |
+| a picture that comes to under 150 pixels to an inch at the size it is printed, or whose file is not in the project's `art/` | wrong |
+| a picture that comes to under 300 pixels to an inch | to know |
 | `deco` lettering whose strokes are under 0.15 mm wide (nine hundredths of its height: letters under 1.7 mm) | wrong |
 | a scale round a control that is not on its panel | wrong |
 | a thing in the board's way, unless it is soldered to the board | wrong |
@@ -337,7 +409,7 @@ While there is a box, the bill of materials ([bom](bom.md)) has a line for it an
 }
 ```
 
-It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains`, `gloss`, `variants` and a thing's `finish`, `knob` and `shaft` are there only where they were said; the artwork's marks are in the order they lie, the first lowest; the box's colour is the artwork's `colour`. A file that does not read says why (`fixtures/enclosures/broken/`).
+It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains`, `gloss`, `variants` and a thing's `finish`, `knob` and `shaft` are there only where they were said; the artwork's marks are in the order they lie, the first lowest; the box's colour is the artwork's `colour`, and what was asked for its `brief`. A painting's shapes are in the file; a picture of pixels is a file of the project's `art/` beside it, which the mark names. A file that does not read says why (`fixtures/enclosures/broken/`).
 
 ## The changes
 
@@ -365,6 +437,9 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `art_palette` | a colour by a `name`; given again, everything that was the old colour is the new; `none` forgets the name |
 | `art_order` | a mark `to` the `front`, the `back`, `up` or `down` |
 | `art_keep`, `art_take`, `art_drop` | keeps the artwork under a `name`; makes a kept one the box's; forgets one |
+| `art_wrap` | one painting `over` several panels, the box unfolded about its top: a painting on each, called `ID-PANEL` |
+| `art_part` | one `part` of a painting, on every side of a wrapped one: moved `by` so much, its colours changed (`recolour`), drawn again (`shapes`), put `to` the `front` or the `back`, or taken out (`remove`) |
+| `art_brief` | what was asked for: `said`, `subject`, `mood`, `dominant`; one not given is as it was, and `none` forgets it |
 
 An operation refuses only what cannot be: a box there is none of, a panel the box has not, a material the catalogue has not, a finish for a thing of which nothing stands out, a knob for what is no control or one that does not go on its shaft.
 

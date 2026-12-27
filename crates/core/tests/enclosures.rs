@@ -1038,6 +1038,27 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "art_drop", "name": "first" },
         { "op": "unlegend", "panel": "top", "text": "GAIN" },
     ]);
+    // The painting's, in a list of their own: one list of them all is
+    // more than the macro takes.
+    let painted = json!([
+        { "op": "art", "id": "j", "panel": "top", "mark":
+          { "kind": "painting", "view": [0, 0, 65500, 121200], "source": "head.svg", "shapes": [
+            { "part": "sky", "d": "M0 0L65.5 0L65.5 121.2L0 121.2Z", "fill": "#c8102e",
+              "stroke": "#170a12", "width": 700, "opacity": 90 } ] } },
+        { "op": "art_wrap", "id": "k", "over": ["top", "front"], "view": [0, 0, 65500, 161000],
+          "source": "wrap.svg", "shapes": [ { "d": "M0 0L65.5 161L0 161Z", "fill": "#c8102e" } ] },
+        { "op": "art_part", "id": "j", "part": "sky", "by": [1000, 0],
+          "recolour": [["all", "#ec2b1f"]], "to": "back", "remove": false,
+          "shapes": [ { "d": "M0 0L65.5 0L0 121.2Z", "fill": "#c8102e" } ] },
+        { "op": "art_brief", "said": "a red box", "subject": "a head", "mood": "psychedelic",
+          "dominant": "red" },
+    ]);
+    let examples = Value::Array(
+        [examples, painted]
+            .iter()
+            .flat_map(|list| list.as_array().unwrap().clone())
+            .collect(),
+    );
     let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for example in examples.as_array().unwrap() {
         let op: EnclosureOp = serde_json::from_value(example.clone())
@@ -3572,4 +3593,289 @@ fn artwork_from_a_description_is_laid_out_clear_of_every_hole() {
         .unwrap_err(),
         "the `deco` lettering has no `ö`, `ß`: `word` cannot be written in it"
     );
+}
+
+/// A painting: a drawing over a whole panel under everything else, its
+/// parts worked on by name, one sheet wrapped over the sides, and the
+/// brief kept with it.
+#[test]
+fn a_painting_covers_a_panel_and_is_worked_on_in_parts() {
+    use daudio_core::enclosure::art::Drawn;
+    use daudio_core::enclosure::paint;
+    let (circuit, catalogue, found) = overdrive_box();
+    let change = |from: &Enclosure, op: Value| {
+        let op: EnclosureOp = serde_json::from_value(op).unwrap();
+        from.changed_by(&circuit, None, &catalogue, &op)
+    };
+    let read = paint::read(
+        r##"<svg viewBox="0 0 65.5 121.2">
+          <g id="sky"><rect width="65.5" height="121.2" fill="#c8102e"/></g>
+          <g id="face"><circle cx="32.75" cy="70" r="14" fill="#ff8a1c" stroke="#170a12"
+            stroke-width="0.8"/><path d="M28 80L37 80" stroke="#170a12" stroke-width="0.6"/></g>
+        </svg>"##,
+    )
+    .unwrap();
+    assert!(read.left.is_empty());
+    let shapes = serde_json::to_value(&read.shapes).unwrap();
+    let painting = json!({ "op": "art", "id": "head", "panel": "top", "mark": {
+        "kind": "painting", "view": read.view, "shapes": shapes, "source": "head.svg" } });
+    let (painted, said) = change(&found, painting.clone()).unwrap();
+    assert_eq!(said, "the painting `head` is on the top, under the rest");
+    // Under what was there, the box's words among it.
+    assert_eq!(painted.artwork.marks[0].id, "head");
+    assert!(painted.artwork.marks.len() > 1);
+    assert_eq!(
+        painted.parts_of("head"),
+        [("sky".to_owned(), 1), ("face".to_owned(), 2)]
+    );
+    // What is written reads back as the same.
+    assert_eq!(Enclosure::from_json(&painted.to_json()).unwrap(), painted);
+    // It is drawn with its own colours, the whole sheet on the panel.
+    let layer = painted.art_layer("top").unwrap();
+    assert!(layer.contains("viewBox=\"0 0 65.5 121.2\""), "{layer}");
+    assert!(layer.contains("fill=\"#ff8a1c\" stroke=\"#170a12\" stroke-width=\"0.8\""));
+    // The check says what of it is under the things on the panel.
+    let check = painted.check(&circuit, None, &catalogue);
+    let under = check
+        .notes
+        .iter()
+        .find(|note| note.starts_with("the painting `head` goes under"))
+        .unwrap_or_else(|| panic!("{:?}", check.notes));
+    assert!(under.contains("RV1, RV2, RV3, footswitch, lamp"), "{under}");
+    assert!(under.contains("% of the top is not seen"), "{under}");
+    // Given again, it is replaced whole and stays where it was.
+    let (again, _) = change(&painted, painting).unwrap();
+    assert_eq!(again, painted);
+
+    // A part moved: so far on the panel is so far on the sheet.
+    let (moved, said) = change(
+        &painted,
+        json!({ "op": "art_part", "id": "head", "part": "face", "by": [2000, -1000] }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "in the painting `head`: the part `face` is moved 2 mm across and -1 mm down"
+    );
+    let shape_of = |from: &Enclosure, part: &str| -> Vec<paint::Shape> {
+        let Drawn::Painting { shapes, .. } = &from.artwork.marks[0].mark else {
+            panic!("not a painting")
+        };
+        shapes
+            .iter()
+            .filter(|shape| shape.part.as_deref() == Some(part))
+            .cloned()
+            .collect()
+    };
+    let (before, after) = (shape_of(&painted, "face"), shape_of(&moved, "face"));
+    assert_eq!(after[1].d, "M30 79L39 79");
+    let (was, is) = (
+        paint::bounds(&before[0].d).unwrap(),
+        paint::bounds(&after[0].d).unwrap(),
+    );
+    assert!((is[0] - was[0] - 2.0).abs() < 0.011 && (is[1] - was[1] + 1.0).abs() < 0.011);
+    assert_eq!(shape_of(&moved, "sky"), shape_of(&painted, "sky"));
+
+    // Its colours changed: one for another, or all of them.
+    let (recoloured, said) = change(
+        &painted,
+        json!({ "op": "art_part", "id": "head", "part": "face",
+                "recolour": [["#ff8a1c", "#5b1e8c"]] }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "in the painting `head`: 1 of the colours of the part `face` are changed"
+    );
+    let face = shape_of(&recoloured, "face");
+    assert_eq!(face[0].fill.as_deref(), Some("#5b1e8c"));
+    assert_eq!(face[0].stroke.as_deref(), Some("#170a12"));
+    let (all, _) = change(
+        &painted,
+        json!({ "op": "art_part", "id": "head", "part": "face", "recolour": [["all", "#ffffff"]] }),
+    )
+    .unwrap();
+    assert!(shape_of(&all, "face").iter().all(|shape| {
+        shape.fill.as_deref().is_none_or(|fill| fill == "#ffffff")
+            && shape
+                .stroke
+                .as_deref()
+                .is_none_or(|stroke| stroke == "#ffffff")
+    }));
+
+    // Drawn again, in its own place among the parts; a new part goes in
+    // front; and a part is put behind the others, or taken out.
+    let (redrawn, said) = change(
+        &painted,
+        json!({ "op": "art_part", "id": "head", "part": "sky", "shapes": [
+            { "d": "M0 0L65.5 0L65.5 121.2L0 121.2Z", "fill": "#ec2b1f" },
+            { "d": "M0 0L65.5 121.2", "stroke": "#c8102e", "width": 900 } ] }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "in the painting `head`: the part `sky` is drawn again: 2 shapes where there were 1"
+    );
+    assert_eq!(
+        redrawn.parts_of("head"),
+        [("sky".to_owned(), 2), ("face".to_owned(), 2)]
+    );
+    let (more, said) = change(
+        &painted,
+        json!({ "op": "art_part", "id": "head", "part": "plug", "shapes": [
+            { "d": "M5 70L18 76", "stroke": "#22c7c0", "width": 2000 } ] }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "in the painting `head`: the part `plug` is new, 1 shapes, in front"
+    );
+    assert_eq!(more.parts_of("head").last().unwrap().0, "plug");
+    let (behind, _) = change(
+        &more,
+        json!({ "op": "art_part", "id": "head", "part": "plug", "to": "back" }),
+    )
+    .unwrap();
+    assert_eq!(behind.parts_of("head")[0].0, "plug");
+    let (less, said) = change(
+        &more,
+        json!({ "op": "art_part", "id": "head", "part": "plug", "remove": true }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "in the painting `head`: the part `plug` is taken out, 1 shapes"
+    );
+    assert_eq!(less, painted);
+
+    for (op, why) in [
+        (
+            json!({ "op": "art_part", "id": "head", "part": "nose", "by": [1000, 0] }),
+            "the painting `head` has no part `nose`; it has: sky, face",
+        ),
+        (
+            json!({ "op": "art_part", "id": "tail", "part": "face", "by": [1000, 0] }),
+            "there is no painting `tail`; there are: head",
+        ),
+        (
+            json!({ "op": "art_part", "id": "head", "part": "face" }),
+            "say what to do with the part: `by`, `recolour`, `shapes`, `to` or `remove`",
+        ),
+        (
+            json!({ "op": "art_part", "id": "head", "part": "face", "to": "middle" }),
+            "a part goes to the `front` of the others or to the `back`: not `middle`",
+        ),
+        (
+            json!({ "op": "art_part", "id": "head", "part": "face", "shapes": [
+                { "d": "M0 0L1", "fill": "#ffffff" } ] }),
+            "in the painting `head`: a shape's outline is not one",
+        ),
+        // A picture is brought in by the backend, which keeps its file.
+        (
+            json!({ "op": "art", "id": "photo", "panel": "top", "mark": { "kind": "image",
+                "file": "0123456789abcdef.png", "pixels": [800, 1480], "source": "photo.png" } }),
+            "the picture 0123456789abcdef.png is not in the project's `art/`: an image is \
+             brought in with `daudio enclosure art image`",
+        ),
+        (
+            json!({ "op": "art_brief", "dominant": "mauve" }),
+            "`mauve` is no family of colour; there are: red, orange, yellow, green, cyan, \
+             blue, purple, pink, black, white, grey",
+        ),
+        (
+            json!({ "op": "art_brief" }),
+            "say what was asked for: `said`, `subject`, `mood` or `dominant`",
+        ),
+    ] {
+        assert_eq!(change(&painted, op.clone()).unwrap_err(), why, "{op}");
+    }
+
+    // The brief is kept with the design, piece by piece, and forgotten
+    // the same way.
+    let (briefed, said) = change(
+        &painted,
+        json!({ "op": "art_brief", "said": "a psychedelic box, dominant red", "dominant": "red" }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "the brief: what was said: a psychedelic box, dominant red; the dominant colour: red"
+    );
+    let (briefed, _) = change(
+        &briefed,
+        json!({ "op": "art_brief", "mood": "psychedelic" }),
+    )
+    .unwrap();
+    let brief = briefed.artwork.brief.clone().unwrap();
+    assert_eq!(brief.dominant.as_deref(), Some("red"));
+    assert_eq!(brief.mood.as_deref(), Some("psychedelic"));
+    assert_eq!(Enclosure::from_json(&briefed.to_json()).unwrap(), briefed);
+    let (none, _) = change(
+        &briefed,
+        json!({ "op": "art_brief", "said": "none", "mood": "none", "dominant": "none" }),
+    )
+    .unwrap();
+    assert_eq!(none.artwork.brief, None);
+
+    // One sheet over the box unfolded about its top: 65.5 by 121.2 with
+    // sides 39.8 deep is a sheet of 145.1 by 200.8, and each side shows
+    // its own part of it, turned as it hangs from the top.
+    let (wrapped, said) = change(
+        &found,
+        json!({ "op": "art_wrap", "id": "all", "over": ["top", "front", "back", "left", "right"],
+                "view": [0, 0, 145_100, 200_800], "source": "wrap.svg", "shapes": [
+                  { "part": "sky", "d": "M0 0L145.1 0L145.1 200.8L0 200.8Z", "fill": "#c8102e" } ] }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "one painting of 1 shapes wraps the box, under the rest: all-top, all-front, all-back, \
+         all-left, all-right"
+    );
+    let side = |name: &str| -> ([i32; 4], i32) {
+        let mark = wrapped
+            .artwork
+            .marks
+            .iter()
+            .find(|mark| mark.id == name)
+            .unwrap();
+        let Drawn::Painting { window, turn, .. } = &mark.mark else {
+            panic!("not a painting")
+        };
+        (window.unwrap(), turn.unwrap_or(0))
+    };
+    assert_eq!(side("all-top"), ([39_800, 39_800, 65_500, 121_200], 0));
+    assert_eq!(side("all-front"), ([39_800, 161_000, 65_500, 39_800], 0));
+    assert_eq!(side("all-back"), ([39_800, 0, 65_500, 39_800], 180));
+    assert_eq!(side("all-left"), ([0, 39_800, 39_800, 121_200], 270));
+    assert_eq!(side("all-right"), ([105_300, 39_800, 39_800, 121_200], 90));
+    // A part of a wrapped painting is worked on on every side at once.
+    let (turned, said) = change(
+        &wrapped,
+        json!({ "op": "art_part", "id": "all", "part": "sky", "recolour": [["all", "#ec2b1f"]] }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "in the 5 sides of the painting `all`: 1 of the colours of the part `sky` are changed"
+    );
+    for mark in turned.artwork.marks.iter().take(5) {
+        let Drawn::Painting { shapes, .. } = &mark.mark else {
+            panic!("not a painting")
+        };
+        assert_eq!(shapes[0].fill.as_deref(), Some("#ec2b1f"), "{}", mark.id);
+    }
+    assert_eq!(
+        change(
+            &found,
+            json!({ "op": "art_wrap", "id": "all", "over": ["top", "bottom"],
+                    "view": [0, 0, 1000, 1000], "source": "w.svg",
+                    "shapes": [{ "d": "M0 0L1 1", "stroke": "#ffffff", "width": 100 }] }),
+        )
+        .unwrap_err(),
+        "a painting wraps the top, the front, the back, the left and the right: not the bottom"
+    );
+    // A painting is colour all over: not for a way that makes one ink.
+    let fine = painted.art_fine(daudio_core::enclosure::art::Process::Etch);
+    assert!(fine.iter().any(|said| said.contains("head")), "{fine:?}");
 }

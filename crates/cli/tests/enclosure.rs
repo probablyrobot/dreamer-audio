@@ -1312,3 +1312,412 @@ fn the_overdrive_gets_artwork_from_a_description_by_commands_alone() {
         "daudio: no artwork is kept as `sand`; there are: teal-waves"
     );
 }
+
+/// From a sentence, a painted box by commands alone: the brief kept, a
+/// drawing of ours wrapped over the box, a part of it drawn again after
+/// looking, its lettering, the measure of its colours, the check, the
+/// shaded solid and the print files. The drawing is
+/// `fixtures/enclosures/painted/red-mane.svg`, made for this.
+#[test]
+fn the_overdrive_is_painted_from_a_description_by_commands_alone() {
+    use resvg::tiny_skia::Pixmap;
+    let painted =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/enclosures/painted");
+    let drawing = painted.join("red-mane.svg");
+    let curls = painted.join("red-mane-curls.svg");
+    let home = Home::with("overdrive");
+    // What `daudio enclosure` says, whether or not it found a fault: it
+    // ends in failure when it did.
+    let checked = |home: &Home| -> (bool, String) {
+        let output = home
+            .command()
+            .args(["enclosure", "--project", "overdrive"])
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout)
+                .trim_end()
+                .to_owned(),
+        )
+    };
+    home.on(&["enclosure", "box", "125B"]).unwrap();
+    home.on(&["enclosure", "material", "AL-DIECAST", "--finish", "powder"])
+        .unwrap();
+    home.on(&["enclosure", "place-all"]).unwrap();
+
+    // What was asked for, kept with the design.
+    assert_eq!(
+        home.on(&["enclosure", "art", "brief"]).unwrap(),
+        "overdrive: no brief is kept: `daudio enclosure art brief --said \"...\" --dominant \
+         red` keeps what was asked for"
+    );
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "brief",
+            "--said",
+            "i want this to be psychedelic box inspired by hendrix head with plugs and dominant red",
+            "--subject",
+            "a head with a great mane, jack plugs in its ears",
+            "--mood",
+            "psychedelic",
+            "--dominant",
+            "red",
+        ])
+        .unwrap(),
+        "overdrive: the brief: what was said: i want this to be psychedelic box inspired by \
+         hendrix head with plugs and dominant red; the subject: a head with a great mane, jack \
+         plugs in its ears; the mood: psychedelic; the dominant colour: red"
+    );
+    // Before anything is painted there is nothing to hold it to: said.
+    let bare = home.on(&["enclosure"]).unwrap();
+    assert!(
+        bare.contains(
+            "the brief asks for red to take most of what is seen, and there is no artwork yet \
+             to measure"
+        ),
+        "{bare}"
+    );
+    home.on(&[
+        "enclosure",
+        "art",
+        "colours",
+        "--box",
+        "#c8102e",
+        "--ink",
+        "#fff1c9",
+    ])
+    .unwrap();
+
+    // The painting, one sheet over the whole box.
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "wrap",
+            "head",
+            drawing.to_str().unwrap()
+        ])
+        .unwrap(),
+        "overdrive: one painting of 129 shapes wraps the box, under the rest: head-top, \
+         head-front, head-back, head-left, head-right"
+    );
+    let parts = home.on(&["enclosure", "art", "part", "head-top"]).unwrap();
+    assert!(
+        parts.starts_with("overdrive: the painting `head-top`, from the back:\n  sky: 15 shapes\n  mane: 33 shapes\n  curls: 13 shapes\n"),
+        "{parts}"
+    );
+    assert!(parts.ends_with("  plugs: 20 shapes"), "{parts}");
+    // Looked at: the panel with what is on it drawn over the painting.
+    let look = home.dir.path().join("top.png");
+    let said = home
+        .on(&[
+            "enclosure",
+            "art",
+            "look",
+            "top",
+            "--png",
+            look.to_str().unwrap(),
+        ])
+        .unwrap();
+    assert!(
+        said.ends_with("the top as it is looked at, 655 by 1212 pixels"),
+        "{said}"
+    );
+    let seen = Pixmap::decode_png(&fs::read(&look).unwrap()).unwrap();
+    assert_eq!((seen.width(), seen.height()), (655, 1212));
+    // The face is there: orange on its near side, violet on its far.
+    let at = |x: f64, y: f64| {
+        let pixel = seen.pixel((x * 10.0) as u32, (y * 10.0) as u32).unwrap();
+        (pixel.red(), pixel.green(), pixel.blue())
+    };
+    assert_eq!(at(24.0, 68.0), (0xff, 0x8a, 0x1c));
+    assert_eq!(at(42.0, 68.0), (0x5b, 0x1e, 0x8c));
+    // And a knob is drawn over the painting, darker than what is under.
+    let (r, g, b) = at(13.4, 34.0);
+    assert!(r < 0x6e && g < 0x30 && b < 0x30, "{r} {g} {b}");
+
+    // Two curls sat in the rings round the outer knobs: that part is
+    // drawn again without them, on every side at once.
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "part",
+            "head",
+            "curls",
+            "--redraw",
+            curls.to_str().unwrap()
+        ])
+        .unwrap(),
+        "overdrive: in the 5 sides of the painting `head`: the part `curls` is drawn again: 11 \
+         shapes where there were 13"
+    );
+    // A part moved and put back is as it was; its colours changed, and
+    // changed back.
+    let was = fs::read_to_string(home.project("overdrive").join("enclosure.json")).unwrap();
+    home.on(&[
+        "enclosure",
+        "art",
+        "part",
+        "head",
+        "mouth",
+        "--move",
+        "0,-1",
+    ])
+    .unwrap();
+    assert_ne!(
+        fs::read_to_string(home.project("overdrive").join("enclosure.json")).unwrap(),
+        was
+    );
+    home.on(&["enclosure", "art", "part", "head", "mouth", "--move", "0,1"])
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(home.project("overdrive").join("enclosure.json")).unwrap(),
+        was
+    );
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "part",
+            "head",
+            "band",
+            "--recolour",
+            "#22c7c0=#21c7c0"
+        ])
+        .unwrap(),
+        "overdrive: in the 5 sides of the painting `head`: 1 of the colours of the part `band` \
+         are changed"
+    );
+    home.on(&[
+        "enclosure",
+        "art",
+        "part",
+        "head",
+        "band",
+        "--recolour",
+        "#21c7c0=#22c7c0",
+    ])
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(home.project("overdrive").join("enclosure.json")).unwrap(),
+        was
+    );
+
+    // The lettering, over the painting.
+    for (id, at, text, height) in [
+        ("level", "13.4,51.5", "LEVEL", "2.6"),
+        ("tone", "32.7,51.5", "TONE", "2.6"),
+        ("drive", "52.1,51.5", "DRIVE", "2.6"),
+        ("title", "32.75,118.6", "RED MANE", "3.4"),
+    ] {
+        home.on(&[
+            "enclosure",
+            "art",
+            "text",
+            id,
+            "top",
+            at,
+            text,
+            "--height",
+            height,
+            "--font",
+            "deco",
+        ])
+        .unwrap();
+    }
+
+    // The measure: red takes most, as the brief asks.
+    let measure = home.on(&["enclosure", "art", "measure"]).unwrap();
+    assert!(
+        measure.starts_with("overdrive: of what is seen of the artwork: red 8"),
+        "{measure}"
+    );
+    assert!(measure.contains("\n  the top: red 7"), "{measure}");
+    assert!(
+        measure.contains("\nred takes most of what is seen, 8")
+            && measure.contains(" %, as the brief asks\n"),
+        "{measure}"
+    );
+    // The check passes, and says what the painting goes under.
+    let check = home.on(&["enclosure"]).unwrap();
+    assert!(
+        check.ends_with("nothing is left to do, and nothing is wrong"),
+        "{check}"
+    );
+    assert!(
+        check.contains(
+            "the painting `head-top` goes under RV1, RV2, RV3, footswitch, lamp: about 10 % of \
+             the top is not seen, and nothing of it is where a hole is"
+        ),
+        "{check}"
+    );
+    // A word in the painting's own colour where it lies is said not to
+    // be read, and the box is then not right.
+    home.on(&[
+        "enclosure",
+        "art",
+        "text",
+        "lost",
+        "top",
+        "32.75,8",
+        "LOST",
+        "--height",
+        "3",
+        "--colour",
+        "#6e0b22",
+    ])
+    .unwrap();
+    let (right, wrong) = checked(&home);
+    assert!(!right);
+    assert!(
+        wrong.contains("the text `lost` cannot be read on the painting:"),
+        "{wrong}"
+    );
+    home.on(&["enclosure", "art", "remove", "lost"]).unwrap();
+
+    // It shows on the solid: from above, most of what is not paper or
+    // hardware is red.
+    let file = home.dir.path().join("solid.png");
+    home.on(&[
+        "enclosure",
+        "render",
+        "--shaded",
+        "--orbit",
+        "top",
+        "--png",
+        file.to_str().unwrap(),
+    ])
+    .unwrap();
+    if let Some(kept) = std::env::var_os("DAUDIO_PAGE_SHOTS") {
+        let _ = fs::copy(&file, PathBuf::from(kept).join("red-mane.png"));
+    }
+    let picture = Pixmap::decode_png(&fs::read(&file).unwrap()).unwrap();
+    let (mut red, mut orange, mut violet, mut other) = (0, 0, 0, 0);
+    for point in picture.pixels() {
+        let (r, g, b) = (point.red(), point.green(), point.blue());
+        if r > 240 && g > 240 && b > 240 {
+            continue;
+        }
+        if r > 90 && g < 70 && b < 70 {
+            red += 1;
+        } else if r > 220 && (110..170).contains(&g) && b < 70 {
+            orange += 1;
+        } else if (60..120).contains(&r) && g < 60 && (110..170).contains(&b) {
+            violet += 1;
+        } else {
+            other += 1;
+        }
+    }
+    // More than half of the box seen from above, knobs and all.
+    assert!(
+        red > orange + violet + other,
+        "{red} {orange} {violet} {other}"
+    );
+    assert!(orange > 2_000 && violet > 2_000, "{orange} {violet}");
+
+    // And in the print files: every side's, with the painting's own
+    // colours; not for a way that makes one ink.
+    let out = home.dir.path().join("made");
+    home.on(&["enclosure", "export", out.to_str().unwrap()])
+        .unwrap();
+    for side in ["top", "front", "back", "left", "right"] {
+        let svg = fs::read_to_string(out.join(format!("overdrive-art-{side}-uv.svg"))).unwrap();
+        assert!(
+            svg.contains("fill=\"#c8102e\"") && svg.contains("fill=\"#ec2b1f\""),
+            "{side}"
+        );
+        assert!(fs::read(out.join(format!("overdrive-art-{side}-uv.pdf"))).is_ok());
+    }
+    let top = fs::read_to_string(out.join("overdrive-art-top-uv.svg")).unwrap();
+    assert!(top.contains("fill=\"#ff8a1c\"") && top.contains("fill=\"#5b1e8c\""));
+    let page = page_of(&fs::read(out.join("overdrive-art-top-uv.pdf")).unwrap());
+    assert!(
+        (page[0] - 65.5).abs() < 0.1 && (page[1] - 121.2).abs() < 0.1,
+        "{page:?}"
+    );
+    let suits = home.on(&["enclosure", "art", "suits"]).unwrap();
+    assert!(suits.contains("the painting `head-top`"), "{suits}");
+
+    // A picture of pixels is a layer too: kept in the project's art/,
+    // and held to the pixels to an inch it comes to.
+    let mut pixels = Pixmap::new(200, 100).unwrap();
+    pixels.fill(resvg::tiny_skia::Color::from_rgba8(255, 210, 63, 255));
+    let photo = home.dir.path().join("sun.png");
+    fs::write(&photo, pixels.encode_png().unwrap()).unwrap();
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "image",
+            "sun",
+            "bottom",
+            photo.to_str().unwrap(),
+            "--at",
+            "32.75,60",
+            "--size",
+            "20x10"
+        ])
+        .unwrap(),
+        "overdrive: the image `sun` is on the bottom, under the rest"
+    );
+    let kept: Vec<_> = fs::read_dir(home.project("overdrive").join("art"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].len() == 20 && kept[0].ends_with(".png"), "{kept:?}");
+    let art = home.on(&["enclosure", "art"]).unwrap();
+    assert!(
+        art.contains("sun (image on the bottom): 200 by 100 pixels from sun.png, 20 by 10 mm at 32.75, 60, 254 pixels to an inch"),
+        "{art}"
+    );
+    // Over the whole bottom it is 200 pixels on 121.2 mm: too few.
+    home.on(&[
+        "enclosure",
+        "art",
+        "image",
+        "sun",
+        "bottom",
+        photo.to_str().unwrap(),
+    ])
+    .unwrap();
+    let (right, coarse) = checked(&home);
+    assert!(!right);
+    assert!(
+        coarse.contains("`sun`") && coarse.contains("pixels to an inch"),
+        "{coarse}"
+    );
+    // What is no picture is not brought in.
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "image",
+            "x",
+            "bottom",
+            drawing.to_str().unwrap()
+        ])
+        .unwrap_err(),
+        "daudio: the file is not a PNG or a JPEG picture as one begins"
+    );
+    // And a drawing that is none is refused by its file's name.
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "painting",
+            "x",
+            "top",
+            photo.to_str().unwrap()
+        ])
+        .unwrap_err()
+        .split(": ")
+        .nth(1)
+        .unwrap(),
+        format!("{} cannot be read", photo.display())
+    );
+}

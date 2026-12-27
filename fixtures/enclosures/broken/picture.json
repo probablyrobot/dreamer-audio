@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "artwork": {
+    "marks": [
+      {
+        "id": "photo",
+        "panel": "top",
+        "mark": {
+          "kind": "image",
+          "file": "../photo.png",
+          "pixels": [
+            800,
+            1480
+          ],
+          "source": "photo.png"
+        }
+      }
+    ]
+  }
+}

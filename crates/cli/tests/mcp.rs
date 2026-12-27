@@ -182,7 +182,7 @@ fn an_agent_builds_a_small_circuit_through_the_tools() {
         assert_eq!(
             names,
             [
-                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_controls", "circuit_lint", "circuit_picture", "sim_netlist", "sim_list", "sim_run", "sim_cancel", "audio_list", "audio_add", "audio_make", "sim_generator", "measure", "measure_history", "measure_compare", "measure_targets", "measure_target_set", "measure_target_remove", "measure_check", "sounds_list", "sounds_show", "sounds_add", "sounds_fetch", "sounds_get", "sounds_make", "sounds_copy", "sounds_remove", "sounds_rename", "play_list", "play_start", "play_stop", "play_status", "live_start", "live_stop", "live_latency", "live_record", "live_status", "live_set", "live_check", "live_spread", "sim_set", "sim_remove", "models_list", "models_show", "models_import", "models_jfet", "models_remove", "parts_search", "parts_show", "parts_seed", "parts_live", "parts_add", "parts_edit", "parts_remove", "bom_show", "bom_edit", "bom_buy", "bom_sellers", "bom_offers", "bom_offer", "enclosure_show", "enclosure_edit", "enclosure_picture", "enclosure_art", "enclosure_art_graphic", "enclosure_view", "enclosure_boxes", "enclosure_kinds", "enclosure_hardware", "enclosure_export", "heat_show", "heat_edit", "build_plan", "build_check", "build_edit", "build_unit", "build_built", "import_spice", "import_ltspice", "import_kicad", "ref_add", "ref_list", "ref_show", "ref_remove", "circuit_kinds",
+                "projects_list", "project_select", "circuit_read", "circuit_check", "circuit_controls", "circuit_lint", "circuit_picture", "sim_netlist", "sim_list", "sim_run", "sim_cancel", "audio_list", "audio_add", "audio_make", "sim_generator", "measure", "measure_history", "measure_compare", "measure_targets", "measure_target_set", "measure_target_remove", "measure_check", "sounds_list", "sounds_show", "sounds_add", "sounds_fetch", "sounds_get", "sounds_make", "sounds_copy", "sounds_remove", "sounds_rename", "play_list", "play_start", "play_stop", "play_status", "live_start", "live_stop", "live_latency", "live_record", "live_status", "live_set", "live_check", "live_spread", "sim_set", "sim_remove", "models_list", "models_show", "models_import", "models_jfet", "models_remove", "parts_search", "parts_show", "parts_seed", "parts_live", "parts_add", "parts_edit", "parts_remove", "bom_show", "bom_edit", "bom_buy", "bom_sellers", "bom_offers", "bom_offer", "enclosure_show", "enclosure_edit", "enclosure_picture", "enclosure_art", "enclosure_art_graphic", "enclosure_art_painting", "enclosure_art_part", "enclosure_art_image", "enclosure_art_look", "enclosure_view", "enclosure_boxes", "enclosure_kinds", "enclosure_hardware", "enclosure_export", "heat_show", "heat_edit", "build_plan", "build_check", "build_edit", "build_unit", "build_built", "import_spice", "import_ltspice", "import_kicad", "ref_add", "ref_list", "ref_show", "ref_remove", "circuit_kinds",
                 "circuit_edit", "circuit_undo", "circuit_redo", "circuit_show", "board_read", "board_left", "board_new", "board_edit", "board_footprints", "board_faults", "board_strips", "board_export", "board_rules", "board_enclosures", "board_picture", "board_import"
             ]
         );
@@ -498,6 +498,109 @@ fn without_the_window_the_tools_work_on_a_named_project() {
         )
         .unwrap_err(),
         "the enclosure has no `classes` to lay over it: it has heat"
+    );
+
+    // A painting, drawn here: the answer is the panel as it now looks,
+    // with the measure of its colours, so that whoever drew it can
+    // judge it and go on.
+    let painted = mcp.request(
+        "tools/call",
+        json!({ "name": "enclosure_art_painting", "arguments": {
+            "project": "buffer", "id": "face", "panel": "top",
+            "svg": "<svg viewBox='0 0 60 112'><g id='sky'><rect width='60' height='112' \
+                    fill='#c8102e'/></g><g id='eye'><circle cx='30' cy='40' r='9' fill='#fff1c9' \
+                    stroke='#170a12' stroke-width='1'/><text x='5' y='5'>hi</text></g></svg>" } }),
+    );
+    let content = &painted["result"]["content"];
+    assert_eq!(painted["result"]["isError"], false, "{painted}");
+    assert_eq!(content[0]["type"], "image");
+    assert_eq!(content[0]["mimeType"], "image/png");
+    let said = content[1]["text"].as_str().unwrap();
+    assert!(
+        said.starts_with(
+            "buffer: the painting `face` is on the top, under the rest; not taken, being no \
+             shape: text\nbuffer: the top as it is looked at, "
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("\nof what is seen of the artwork: red 9"),
+        "{said}"
+    );
+    assert_eq!(
+        mcp.call(
+            "enclosure_art_part",
+            json!({ "project": "buffer", "id": "face" })
+        )
+        .unwrap(),
+        "buffer: the painting `face`, from the back:\n  sky: 1 shape\n  eye: 1 shape\n"
+    );
+    // A part's colours changed: the picture again, and the measure with
+    // the brief held to it.
+    mcp.call(
+        "enclosure_edit",
+        json!({ "project": "buffer", "ops": [{ "op": "art_brief", "dominant": "red" }] }),
+    )
+    .unwrap();
+    let again = mcp.request(
+        "tools/call",
+        json!({ "name": "enclosure_art_part", "arguments": {
+            "project": "buffer", "id": "face", "part": "sky",
+            "recolour": [["#c8102e", "#1030d0"]] } }),
+    );
+    let content = &again["result"]["content"];
+    assert_eq!(content[0]["type"], "image", "{again}");
+    let said = content[1]["text"].as_str().unwrap();
+    assert!(
+        said.starts_with(
+            "buffer: in the painting `face`: 1 of the colours of the part `sky` are changed\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "\nwrong: the brief asks for red to take most of what is seen, and blue does: blue 9"
+        ),
+        "{said}"
+    );
+    let looked = mcp.request(
+        "tools/call",
+        json!({ "name": "enclosure_art_look", "arguments": { "project": "buffer" } }),
+    );
+    assert_eq!(looked["result"]["content"][0]["type"], "image", "{looked}");
+    assert!(
+        looked["result"]["content"][1]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("buffer: the top as it is looked at, "),
+        "{looked}"
+    );
+    for (arguments, why) in [
+        (
+            json!({ "project": "buffer", "id": "face", "panel": "top" }),
+            "the drawing is needed, as `svg` or `file`",
+        ),
+        (
+            json!({ "project": "buffer", "id": "face", "svg": "<svg viewBox='0 0 1 1'><rect width='1' height='1'/></svg>" }),
+            "say the `panel` it covers, or the panels it wraps `over`",
+        ),
+        (
+            json!({ "project": "buffer", "id": "face", "panel": "top", "svg": "<svg viewBox='0 0 1 1'><script/></svg>" }),
+            "drawn here: the file has no shape to take (it has: script)",
+        ),
+    ] {
+        assert_eq!(
+            mcp.call("enclosure_art_painting", arguments).unwrap_err(),
+            why
+        );
+    }
+    assert_eq!(
+        mcp.call(
+            "enclosure_art_image",
+            json!({ "project": "buffer", "id": "photo", "panel": "top", "file": "/nowhere/at/all.png" })
+        )
+        .unwrap_err(),
+        "/nowhere/at/all.png cannot be read: No such file or directory (os error 2)"
     );
 
     // The netlist, under its hash; or why there is none.

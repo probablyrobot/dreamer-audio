@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "artwork": {
+    "marks": [
+      {
+        "id": "head",
+        "panel": "top",
+        "mark": {
+          "kind": "painting",
+          "view": [
+            0,
+            0,
+            65500,
+            121200
+          ],
+          "source": "head.svg",
+          "shapes": [
+            {
+              "d": "M0 0L65.5 0L65.5 121.2Z",
+              "fill": "red"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

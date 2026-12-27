@@ -1,0 +1,1 @@
+in the painting `head`: a shape's colour is written as `#rrggbb`: not `red`

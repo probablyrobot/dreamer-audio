@@ -140,6 +140,12 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// SHA-256 of bytes, in hexadecimal: what a package's manifest says of
+/// each file.
+pub fn sha256(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
 /// The name of what a plan is made from: the project's files and what is
 /// bought where, as one hash. Twelve digits are enough to tell two
 /// states of one project apart.
