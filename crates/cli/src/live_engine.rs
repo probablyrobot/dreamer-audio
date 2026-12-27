@@ -250,6 +250,18 @@ fn into_device(desk: &Arc<Desk>) -> Result<(Going, f64, String), String> {
     };
     let rate = f64::from(chosen.sample_rate());
     let channels = usize::from(chosen.channels());
+    // Short blocks, where the output takes them: what is played is
+    // heard that much sooner after a knob is turned.
+    let short = match chosen.buffer_size() {
+        cpal::SupportedBufferSize::Range { min, max }
+            if (*min..=*max).contains(&(BLOCK as u32)) =>
+        {
+            cpal::BufferSize::Fixed(BLOCK as u32)
+        }
+        _ => cpal::BufferSize::Default,
+    };
+    let mut config: cpal::StreamConfig = chosen.into();
+    config.buffer_size = short;
     let mut voice = Voice {
         desk: Arc::clone(desk),
         current: None,
@@ -259,7 +271,7 @@ fn into_device(desk: &Arc<Desk>) -> Result<(Going, f64, String), String> {
     let late = Arc::clone(desk);
     let stream = device
         .build_output_stream(
-            chosen.into(),
+            config,
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| voice.fill(data, channels),
             move |error: cpal::Error| {
                 // The output ran dry: a block that came late.
@@ -400,12 +412,12 @@ pub fn run(device: &str) -> ExitCode {
                         let signal: usize = number(words.next(), "the signal's length")?;
                         let model = bytes(&mut input, model)?;
                         let signal: Vec<f64> = bytes(&mut input, signal)?
-                            .chunks_exact(4)
-                            .map(|four| {
-                                f64::from(f32::from_le_bytes([four[0], four[1], four[2], four[3]]))
-                            })
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|four| f64::from(f32::from_le_bytes(*four)))
                             .collect();
-                        if signal.len() < 2 || !(scale > 0.0) {
+                        if signal.len() < 2 || scale.is_nan() || scale <= 0.0 {
                             return Err("there is no signal to play".to_owned());
                         }
                         (Arc::new(signal), scale, model)

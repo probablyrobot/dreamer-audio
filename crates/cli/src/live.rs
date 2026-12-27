@@ -38,7 +38,7 @@ pub(crate) const ABOUT: &str = "Live play puts a signal through the circuit's li
     is `daudio circuit control RV1 0.7 --try`. The analysis pane makes the sound, so the \
     window must be open, and a page may not make sound until someone has clicked in it; with \
     `--native` a process of the backend's plays it through this computer's sound output \
-    instead, which is the path with the shorter delay. `daudio live status` says how long a \
+    instead, with no browser between. `daudio live status` says how long a \
     block takes against how long it lasts, and how many came late.";
 
 #[derive(Subcommand)]
@@ -167,9 +167,9 @@ pub(crate) async fn change(
     if let (Some(project), Value::Object(body)) = (project, &mut body) {
         body.insert("project".to_owned(), json!(project));
     }
-    Ok(client::post(&info, "/api/live", &body)
+    client::post(&info, "/api/live", &body)
         .await
-        .map_err(without_status)?)
+        .map_err(without_status)
 }
 
 /// What is asked and what is said of it, and what the model is made of.
@@ -249,9 +249,9 @@ pub(crate) async fn check(
         Some(_) => format!("{}&rate={rate}", query(project)),
         None => format!("?rate={rate}"),
     };
-    Ok(client::get(&info, &format!("/api/live/check{ask}"))
+    client::get(&info, &format!("/api/live/check{ask}"))
         .await
-        .map_err(without_status)?)
+        .map_err(without_status)
 }
 
 /// A check in words: the sentence, and a line for each position.

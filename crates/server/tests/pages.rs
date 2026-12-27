@@ -6461,7 +6461,6 @@ async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_wit
     assert_eq!(asked["live"]["playing"], true, "{asked}");
     assert_eq!(asked["live"]["heard"]["engine"], "wasm", "{asked}");
     assert_eq!(asked["live"]["heard"]["rate"], 48_000.0, "{asked}");
-    eprintln!("live in the test browser: {}", asked["told"]);
 
     // And how near ngspice the model is: three knobs at five positions.
     if ngspice() {
@@ -6477,6 +6476,11 @@ async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_wit
             "{held}"
         );
     }
+
+    // What it said of its blocks after these seconds, for whoever reads
+    // the test's output.
+    let asked = client::get(&info, "/api/live?project=tone").await.unwrap();
+    eprintln!("live in the test browser: {}", asked["told"]);
 
     // Stop stops it, and the pane draws nothing more.
     page.click("[data-source-stop]").await;

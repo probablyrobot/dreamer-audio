@@ -52,15 +52,15 @@ class WorkletEngine {
 // runs the live engine's WebAssembly module. It makes its sound as it
 // goes; it is given a compiled circuit and the source's samples.
 class LiveEngine {
-  static async make(context, out) {
-    const [module] = await Promise.all([
-      fetch(new URL("../pkg/daudio_live.wasm", import.meta.url)).then((answer) => {
-        if (!answer.ok) throw new Error("the live engine is not built: run tools/build-web.sh");
-        return answer.arrayBuffer();
-      }),
+  // `module()` gives the engine's WebAssembly module as bytes: the
+  // page asks the backend for it, as it asks for everything.
+  static async make(context, out, module) {
+    const [bytes] = await Promise.all([
+      module(),
       context.audioWorklet.addModule(new URL("./live-worklet.js", import.meta.url)),
     ]);
-    return new LiveEngine(context, out, module);
+    // A copy of its own to hand over to the audio thread.
+    return new LiveEngine(context, out, bytes.slice().buffer);
   }
 
   constructor(context, out, module) {
@@ -75,8 +75,8 @@ class LiveEngine {
     this.node.port.onmessage = (event) => {
       if (event.data.failed) this.failed = event.data.failed;
       else {
-        this.stats = event.data;
-        this.at = event.data.position;
+        this.stats = { ...(this.stats ?? {}), ...event.data };
+        if (event.data.position !== undefined) this.at = event.data.position;
       }
     };
     this.node.port.postMessage({ module }, [module]);
@@ -238,16 +238,16 @@ export class Player {
 
   // Plays a circuit's live model: `model` its bytes, `positions` where
   // its controls stand, `input` the source's volts at `rate`, gone
-  // round, `scale` the volts that are full scale going out. What was
-  // playing stops.
-  async live({ model, positions, input, scale, rate }) {
+  // round, `scale` the volts that are full scale going out, `module()`
+  // the engine's WebAssembly module as bytes. What was playing stops.
+  async live({ model, positions, input, scale, rate, module }) {
     try {
       await this.ready(rate);
       if (!this.engine?.live) {
         this.engine?.close();
         this.engine = null;
         if (!this.context.audioWorklet) throw new Error("this browser has no audio worklet, which live play needs");
-        this.engine = await LiveEngine.make(this.context, this.tap);
+        this.engine = await LiveEngine.make(this.context, this.tap, module);
       }
       this.scale = scale;
       this.engine.failed = null;

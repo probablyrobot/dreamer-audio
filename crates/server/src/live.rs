@@ -18,7 +18,7 @@ pub const RATES: [f64; 4] = [44_100.0, 48_000.0, 88_200.0, 96_000.0];
 
 /// What the live model leaves out of each kind of part at this stage,
 /// said wherever a model is shown.
-pub const LEFT_OUT: [(&str, &str); 5] = [
+pub const LEFT_OUT: [(&str, &str); 7] = [
     (
         "resistor",
         "temperature, noise, and the tolerance of the part that is fitted",
@@ -41,6 +41,16 @@ pub const LEFT_OUT: [(&str, &str); 5] = [
     (
         "potentiometer",
         "the tolerance of its track and of its taper, its noise when turned",
+    ),
+    (
+        "switch_spst",
+        "the bounce of its contacts and the part's own contact resistance: it is 10 milliohms \
+         closed and a gigaohm open, as in the netlist",
+    ),
+    (
+        "switch_spdt",
+        "the bounce of its contacts and the part's own contact resistance: it is 10 milliohms \
+         closed and a gigaohm open, as in the netlist",
     ),
 ];
 

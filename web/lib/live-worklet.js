@@ -124,6 +124,8 @@ class Live extends AudioWorkletProcessor {
     }
     this.before = ((now - began) * 1000) / blocks;
     this.engine.live_settle();
+    // Said at once: a page that may not make sound yet has this much.
+    this.port.postMessage({ before: this.before, clock: fine ? "fine" : "milliseconds" });
   }
 
   process(_, outputs) {

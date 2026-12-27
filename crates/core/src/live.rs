@@ -104,6 +104,10 @@ pub struct Heard {
     /// where that was measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<f64>,
+    /// Timed by a clock whose steps are a millisecond: the mean is of
+    /// all the blocks since it started, and no longest is known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub coarse: bool,
     /// What went wrong, where something did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
@@ -119,26 +123,45 @@ impl Heard {
     /// longest 40 us; no overruns`.
     pub fn told(&self) -> String {
         let budget = self.budget();
-        let mut told = format!(
-            "{} at {} Hz by {}: a block of {} samples takes {:.1} us of the {:.0} us it lasts \
-             ({:.2} %), the longest {:.0} us; {}",
-            self.state,
-            self.rate,
-            match &self.device {
-                Some(device) => format!("{} into {device}", self.engine),
-                None => self.engine.clone(),
-            },
-            self.block,
-            self.mean,
-            budget,
-            100.0 * self.mean / budget.max(1e-9),
-            self.worst,
-            match self.overruns {
-                0 => "no overruns".to_owned(),
-                1 => "1 overrun".to_owned(),
-                n => format!("{n} overruns"),
+        let by = match &self.device {
+            Some(device) => format!("{} into {device}", self.engine),
+            None => self.engine.clone(),
+        };
+        // Until it plays there are no blocks to say anything of.
+        if self.state != "playing" {
+            let mut told = format!("{} at {} Hz by {by}", self.state, self.rate);
+            if let Some(before) = self.before {
+                told.push_str(&format!(
+                    "; a block of 128 samples took {before:.1} us before sound started"
+                ));
             }
-        );
+            if let Some(said) = &self.said {
+                told.push_str(&format!("; {said}"));
+            }
+            return told;
+        }
+        let overruns = match self.overruns {
+            0 => "no overruns".to_owned(),
+            1 => "1 overrun".to_owned(),
+            n => format!("{n} overruns"),
+        };
+        let share = 100.0 * self.mean / budget.max(1e-9);
+        let mut told = if self.coarse {
+            // A clock of milliseconds cannot time one block: the mean
+            // is the share of blocks a step of it fell in.
+            format!(
+                "{} at {} Hz by {by}: a block of {} samples takes about {:.1} us of the {budget:.0} \
+                 us it lasts ({share:.2} %), the mean of all its blocks by a clock of \
+                 milliseconds; {overruns}",
+                self.state, self.rate, self.block, self.mean,
+            )
+        } else {
+            format!(
+                "{} at {} Hz by {by}: a block of {} samples takes {:.1} us of the {budget:.0} us it \
+                 lasts ({share:.2} %), the longest {:.0} us; {overruns}",
+                self.state, self.rate, self.block, self.mean, self.worst,
+            )
+        };
         if let Some(before) = self.before {
             told.push_str(&format!("; {before:.1} us before it started"));
         }
@@ -223,6 +246,7 @@ mod tests {
             overruns: 0,
             clipped: 0,
             before: Some(2.9),
+            coarse: false,
             said: None,
         };
         assert!(!state.hear(said(7)));
@@ -234,6 +258,21 @@ mod tests {
             heard.told(),
             "playing at 48000 Hz by wasm: a block of 128 samples takes 3.1 us of the 2667 us it \
              lasts (0.12 %), the longest 40 us; no overruns; 2.9 us before it started"
+        );
+        let mut coarse = said(1);
+        coarse.coarse = true;
+        assert_eq!(
+            coarse.told(),
+            "playing at 48000 Hz by wasm: a block of 128 samples takes about 3.1 us of the 2667 \
+             us it lasts (0.12 %), the mean of all its blocks by a clock of milliseconds; no \
+             overruns; 2.9 us before it started"
+        );
+        let mut waiting = said(1);
+        waiting.state = "waiting for a click".to_owned();
+        assert_eq!(
+            waiting.told(),
+            "waiting for a click at 48000 Hz by wasm; a block of 128 samples took 2.9 us before \
+             sound started"
         );
         let stopped = LiveState::changed_by(&project, Some(&state), &LiveOp::Stop);
         assert!(!stopped.playing && stopped.serial == 2 && stopped.asked.is_some());

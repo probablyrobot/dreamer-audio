@@ -41,12 +41,12 @@ Values come from the netlist, and so from the part chosen for a component where 
 
 | Kind | In the live model | Left out, and said |
 | --- | --- | --- |
-| resistor | its resistance | temperature, noise, the fitted part's tolerance |
+| resistor | its resistance | temperature, noise, the tolerance of the part that is fitted |
 | capacitor | its capacitance | series resistance, dielectric nonlinearity and absorption, leakage, temperature, microphonics |
-| inductor | its inductance | winding resistance, saturation, the capacitance between turns |
-| potentiometer | its track's resistance and its taper, by the same law the netlist uses (`netlist::travel`), ends at 1 Ω | the tolerance of its track and of its taper, its noise when turned |
-| switch | 10 mΩ closed, 1 GΩ open, as in the netlist | bounce, contact resistance of the part |
-| op-amp | ideal: no input current, whatever output keeps its inputs equal | gain-bandwidth, slew rate, the rails, output resistance and current limit, noise, offset |
+| inductor | its inductance | winding resistance, saturation of its core, the capacitance between its turns |
+| potentiometer | its track's resistance and its taper, by the same law the netlist uses, its ends at 1 Ω | the tolerance of its track and of its taper, its noise when turned |
+| switch | 10 mΩ closed, 1 GΩ open, as in the netlist | the bounce of its contacts, the part's own contact resistance |
+| op-amp | ideal: no input current, and whatever output keeps its inputs equal | everything but its feedback: no limit of gain or bandwidth, no rails to clip at, no slew rate, no bias current, no noise |
 | diode, transistor, JFET, MOSFET, valve, transformer | refused, by the part's name: the circuit is not played | (M9-02) |
 
 Series resistance is on the list because no part's record states one yet and the netlist has no place for it; when it has (M9-03), ngspice and the live model get it from the same line.

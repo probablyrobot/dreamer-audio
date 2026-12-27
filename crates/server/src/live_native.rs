@@ -173,6 +173,7 @@ impl Started {
                         overruns: said["overruns"].as_u64().unwrap_or(0),
                         clipped: said["clipped"].as_u64().unwrap_or(0),
                         before: said["before"].as_f64(),
+                        coarse: false,
                         said: problem,
                     });
                 }

@@ -90,7 +90,7 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     const [kind, text, doing] = word();
     lamp.dataset.lamp = kind;
     lamp.textContent = text;
-    lamp.dataset.state = doing;
+    lamp.dataset.doing = doing;
     says.textContent = playing() ? [made?.said, told].filter(Boolean).join(" · ") : "";
     taken.replaceChildren(
       ...(made?.taken ?? []).map((one) => {
@@ -174,6 +174,10 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
         input: new Float32Array(volts.buffer, volts.byteOffset, Math.floor(volts.byteLength / 4)),
         scale: next.scale,
         rate: next.rate,
+        module: () =>
+          requestBytes(new URL("./pkg/daudio_live.wasm", import.meta.url).pathname).catch(() => {
+            throw new Error("the live engine is not built: run tools/build-web.sh in the source tree, then reload");
+          }),
       });
       if (mine !== applying) return;
       made = next;
@@ -285,7 +289,7 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     }
     const stats = engine()?.liveStats();
     const [, , doing] = word();
-    if (!stats || (stats.mean === undefined && !stats.failed)) return show();
+    if (!stats || (stats.mean === undefined && stats.before === undefined && !stats.failed)) return show();
     try {
       const answer = await request("/api/live/heard", {
         serial: state.serial,
@@ -298,7 +302,8 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
         overruns: stats.overruns ?? 0,
         clipped: stats.clipped ?? 0,
         ...(Number.isFinite(stats.before) ? { before: stats.before } : {}),
-        ...(stats.failed ? { said: stats.failed } : stats.clock === "milliseconds" ? { said: "timed by a clock of milliseconds, so the mean is of all the blocks since it started" } : {}),
+        ...(stats.clock === "milliseconds" ? { coarse: true } : {}),
+        ...(stats.failed ? { said: stats.failed } : {}),
       });
       told = answer.told ?? "";
     } catch {
@@ -363,7 +368,7 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     stop: () => change({ op: "stop" }),
     word: () => lamp.textContent,
     lampKind: () => lamp.dataset.lamp,
-    state: () => ({ live: state, made, held, state: lamp.dataset.state, told }),
+    state: () => ({ live: state, made, held, state: lamp.dataset.doing, told }),
     // The level of what is going out at a frequency, in dBV: for looking
     // in from outside.
     levelAt: (frequency) => (last ? dsp.at(last.x, last.y, frequency) : null),
