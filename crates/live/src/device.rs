@@ -3,10 +3,12 @@
 //! writes them for a `.model` card, at 27 degrees: from the voltages
 //! across its junctions, the currents through it and how they change.
 //!
-//! What is here is what plays. Its series resistances and its
-//! capacitances are ordinary resistors and capacitors of the circuit,
-//! put there by the compiler ([`Part`]); the capacitances are the ones
-//! the device has at rest.
+//! A junction also holds charge, more the further forward it is, and a
+//! device's charges are here beside its currents: the runtime takes the
+//! change of a charge over a step as one more current, so a
+//! capacitance that changes with the signal is solved for with the
+//! rest. A device's series resistances are ordinary resistors of the
+//! circuit, put there by the compiler ([`Part`]).
 
 use crate::deck::Card;
 
@@ -25,6 +27,12 @@ pub struct Diode {
     /// The reverse voltage it breaks down at, as SPICE adjusts it to the
     /// current given for it; nothing where it has none.
     pub bv: f64,
+    /// The junction's capacitance at no voltage, its potential and its
+    /// grading, and the time its carriers are in transit.
+    pub cjo: f64,
+    pub vj: f64,
+    pub m: f64,
+    pub tt: f64,
 }
 
 /// A bipolar transistor's two junctions, as Gummel and Poon have them.
@@ -49,6 +57,16 @@ pub struct Bipolar {
     pub ivar: f64,
     pub iikf: f64,
     pub iikr: f64,
+    /// Each junction's capacitance at no voltage, its potential and its
+    /// grading, and the transit time each way.
+    pub cje: f64,
+    pub vje: f64,
+    pub mje: f64,
+    pub cjc: f64,
+    pub vjc: f64,
+    pub mjc: f64,
+    pub tf: f64,
+    pub tr: f64,
 }
 
 /// A junction field-effect transistor, as Shichman and Hodges have it.
@@ -61,6 +79,11 @@ pub struct Jfet {
     pub lambda: f64,
     /// The gate junctions' saturation current.
     pub is: f64,
+    /// The gate's capacitance to the source and to the drain at no
+    /// voltage, and the junctions' potential.
+    pub cgs: f64,
+    pub cgd: f64,
+    pub pb: f64,
 }
 
 /// A device of a compiled model.
@@ -118,6 +141,78 @@ fn limited(new: f64, old: f64, nvt: f64, is: f64) -> f64 {
     }
 }
 
+/// How far from where a power was last worked out in full its series
+/// is used, as a share: the series is then right to three parts in a
+/// hundred million.
+const NEAR: f64 = 0.04;
+
+/// What is remembered of a junction between two askings, four numbers:
+/// where `1 - v / potential` to the power of less the grading was last
+/// worked out in full and what it came to, and the two constants of the
+/// straight line. All nothing to begin with.
+pub const MEMO: usize = 4;
+
+/// The charge a junction holds at a voltage and its capacitance there,
+/// as SPICE has them: from its capacitance at no voltage, its potential
+/// and its grading. Past half its potential forward, the capacitance
+/// goes on as a straight line.
+///
+/// A power is the dearest thing a device asks for, and a junction is
+/// asked again and again a little further on: so near where one was
+/// last worked out it is that one times the first terms of its series.
+fn depletion(zero: f64, v: f64, potential: f64, grading: f64, memo: &mut [f64]) -> (f64, f64) {
+    /// Where the straight line begins, as a share of the potential.
+    const FC: f64 = 0.5;
+    if zero <= 0.0 {
+        return (0.0, 0.0);
+    }
+    // A square root where the power is a half, as a JFET's is.
+    let power = |x: f64, to: f64| {
+        if (to - 0.5).abs() < 1e-12 {
+            x.sqrt()
+        } else {
+            x.powf(to)
+        }
+    };
+    if v < FC * potential {
+        let from = 1.0 - v / potential;
+        let off = from / memo[0] - 1.0;
+        let by = if off.abs() < NEAR {
+            let m = grading;
+            memo[1]
+                * (1.0
+                    - m * off
+                        * (1.0
+                            - (m + 1.0) / 2.0
+                                * off
+                                * (1.0 - (m + 2.0) / 3.0 * off * (1.0 - (m + 3.0) / 4.0 * off))))
+        } else {
+            let by = 1.0 / power(from, grading);
+            memo[0] = from;
+            memo[1] = by;
+            by
+        };
+        (
+            potential * zero * (1.0 - from * by) / (1.0 - grading),
+            zero * by,
+        )
+    } else {
+        if memo[3] == 0.0 {
+            memo[2] = potential * (1.0 - power(1.0 - FC, 1.0 - grading)) / (1.0 - grading);
+            memo[3] = power(1.0 - FC, 1.0 + grading);
+        }
+        let (f1, f2) = (memo[2], memo[3]);
+        let f3 = 1.0 - FC * (1.0 + grading);
+        let knee = FC * potential;
+        (
+            zero * f1
+                + zero / f2
+                    * (f3 * (v - knee) + grading / (2.0 * potential) * (v * v - knee * knee)),
+            zero / f2 * (f3 + grading * v / potential),
+        )
+    }
+}
+
 impl Diode {
     fn current(&self, v: f64) -> (f64, f64) {
         if v >= -3.0 * self.nvt {
@@ -136,6 +231,33 @@ impl Diode {
                 self.is * slope / self.nvt + GMIN,
             )
         }
+    }
+}
+
+impl Bipolar {
+    /// The base charge, by which the Early effect and high injection
+    /// divide the current through, and its change with each voltage.
+    fn base_charge(
+        &self,
+        vbe: f64,
+        vbc: f64,
+        forward: f64,
+        gf: f64,
+        reverse: f64,
+        gr: f64,
+    ) -> (f64, f64, f64) {
+        let q1 = 1.0 / (1.0 - vbc * self.ivaf - vbe * self.ivar).max(1e-3);
+        let q2 = forward * self.iikf + reverse * self.iikr;
+        let root = (1.0 + 4.0 * q2).max(0.0).sqrt();
+        let qb = q1 * (1.0 + root) / 2.0;
+        let slope_of = |early: f64, knee: f64| {
+            q1 * q1 * early * (1.0 + root) / 2.0 + if root > 0.0 { q1 * knee / root } else { 0.0 }
+        };
+        (
+            qb,
+            slope_of(self.ivar, gf * self.iikf),
+            slope_of(self.ivaf, gr * self.iikr),
+        )
     }
 }
 
@@ -158,33 +280,52 @@ impl Device {
     /// into its base. A JFET: gate to source and gate to drain, then the
     /// current into its drain and into its gate.
     pub fn currents(&self, v: &[f64], i: &mut [f64], slopes: &mut [f64]) {
+        self.both(v, i, slopes, None);
+    }
+
+    /// The charge each of its junctions holds at its voltages, in
+    /// coulombs, and each charge's change with each voltage, a row for a
+    /// charge. The junctions are the ones its voltages are across, in
+    /// their order. `memo` is [`MEMO`] numbers for each of them, kept
+    /// from one asking to the next, or nothing.
+    pub fn charges(&self, v: &[f64], q: &mut [f64], holds: &mut [f64], memo: &mut [f64]) {
+        let (mut i, mut slopes) = ([0.0; 2], [0.0; 4]);
+        self.both(v, &mut i, &mut slopes, Some((q, holds, memo)));
+    }
+
+    /// Its currents and, where they are asked for, its charges: the two
+    /// share what is dear to work out.
+    #[allow(clippy::type_complexity)]
+    pub fn both(
+        &self,
+        v: &[f64],
+        i: &mut [f64],
+        slopes: &mut [f64],
+        held: Option<(&mut [f64], &mut [f64], &mut [f64])>,
+    ) {
         match self {
             Self::Diode(diode) => {
                 let (current, slope) = diode.current(v[0]);
                 i[0] = current;
                 slopes[0] = slope;
+                if let Some((q, holds, memo)) = held {
+                    let (kept, capacitance) =
+                        depletion(diode.cjo, v[0], diode.vj, diode.m, &mut memo[..MEMO]);
+                    q[0] = kept + diode.tt * current;
+                    holds[0] = capacitance + diode.tt * slope;
+                }
             }
             Self::Bipolar(q) => {
                 let (vbe, vbc) = (v[0], v[1]);
-                let (forward, gf) = junction(q.is, q.nfvt, vbe);
-                let (reverse, gr) = junction(q.is, q.nrvt, vbc);
+                let (whole_f, whole_gf) = junction(q.is, q.nfvt, vbe);
+                let (whole_r, whole_gr) = junction(q.is, q.nrvt, vbc);
                 // The leakages carry the junctions' least conductance;
                 // the transport currents are without it.
-                let (forward, gf) = (forward - GMIN * vbe, gf - GMIN);
-                let (reverse, gr) = (reverse - GMIN * vbc, gr - GMIN);
+                let (forward, gf) = (whole_f - GMIN * vbe, whole_gf - GMIN);
+                let (reverse, gr) = (whole_r - GMIN * vbc, whole_gr - GMIN);
                 let (leak_e, ge) = junction(q.ise, q.nevt, vbe);
                 let (leak_c, gc) = junction(q.isc, q.ncvt, vbc);
-                // The base charge: the Early effect and high injection.
-                let q1 = 1.0 / (1.0 - vbc * q.ivaf - vbe * q.ivar).max(1e-3);
-                let q2 = forward * q.iikf + reverse * q.iikr;
-                let root = (1.0 + 4.0 * q2).max(0.0).sqrt();
-                let qb = q1 * (1.0 + root) / 2.0;
-                let slope_of = |early: f64, knee: f64| {
-                    q1 * q1 * early * (1.0 + root) / 2.0
-                        + if root > 0.0 { q1 * knee / root } else { 0.0 }
-                };
-                let qb_e = slope_of(q.ivar, gf * q.iikf);
-                let qb_c = slope_of(q.ivaf, gr * q.iikr);
+                let (qb, qb_e, qb_c) = q.base_charge(vbe, vbc, forward, gf, reverse, gr);
                 let through = (forward - reverse) / qb;
                 i[0] = through - reverse / q.br - leak_c;
                 i[1] = forward / q.bf + leak_e + reverse / q.br + leak_c;
@@ -192,6 +333,24 @@ impl Device {
                 slopes[1] = -gr / qb - through / qb * qb_c - gr / q.br - gc;
                 slopes[2] = gf / q.bf + ge;
                 slopes[3] = gr / q.br + gc;
+                if let Some((held, holds, memo)) = held {
+                    let (memo_e, memo_c) = memo.split_at_mut(MEMO);
+                    let (kept_e, cap_e) = depletion(q.cje, vbe, q.vje, q.mje, memo_e);
+                    let (kept_c, cap_c) = depletion(q.cjc, vbc, q.vjc, q.mjc, &mut memo_c[..MEMO]);
+                    held[0] = kept_e;
+                    held[1] = kept_c + q.tr * whole_r;
+                    holds[0] = cap_e;
+                    holds[1] = 0.0;
+                    holds[2] = 0.0;
+                    holds[3] = cap_c + q.tr * whole_gr;
+                    // The charge in transit forward: what the current
+                    // through carries, while the junction is forward.
+                    if q.tf > 0.0 && vbe > 0.0 {
+                        held[0] += q.tf * whole_f / qb;
+                        holds[0] += q.tf * (whole_gf - whole_f / qb * qb_e) / qb;
+                        holds[1] -= q.tf * whole_f / (qb * qb) * qb_c;
+                    }
+                }
             }
             Self::Jfet(j) => {
                 let (vgs, vgd) = (v[0], v[1]);
@@ -235,7 +394,27 @@ impl Device {
                 slopes[1] = by_d - ggd;
                 slopes[2] = ggs;
                 slopes[3] = ggd;
+                if let Some((held, holds, memo)) = held {
+                    let (memo_s, memo_d) = memo.split_at_mut(MEMO);
+                    let (kept_s, cap_s) = depletion(j.cgs, vgs, j.pb, 0.5, memo_s);
+                    let (kept_d, cap_d) = depletion(j.cgd, vgd, j.pb, 0.5, &mut memo_d[..MEMO]);
+                    held[0] = kept_s;
+                    held[1] = kept_d;
+                    holds[0] = cap_s;
+                    holds[1] = 0.0;
+                    holds[2] = 0.0;
+                    holds[3] = cap_d;
+                }
             }
+        }
+    }
+
+    /// Whether any of its junctions holds charge.
+    pub fn charged(&self) -> bool {
+        match self {
+            Self::Diode(d) => d.cjo > 0.0 || d.tt > 0.0,
+            Self::Bipolar(t) => t.cje > 0.0 || t.cjc > 0.0 || t.tf > 0.0 || t.tr > 0.0,
+            Self::Jfet(j) => j.cgs > 0.0 || j.cgd > 0.0,
         }
     }
 
@@ -270,93 +449,106 @@ impl Device {
     /// Its numbers, in the order [`Self::of_numbers`] reads them.
     pub fn numbers(&self) -> (u8, Vec<f64>) {
         match self {
-            Self::Diode(d) => (0, vec![d.is, d.nvt, d.bv]),
+            Self::Diode(d) => (0, vec![d.is, d.nvt, d.bv, d.cjo, d.vj, d.m, d.tt]),
             Self::Bipolar(q) => (
                 1,
                 vec![
                     q.sign, q.is, q.bf, q.br, q.nfvt, q.nrvt, q.ise, q.nevt, q.isc, q.ncvt, q.ivaf,
-                    q.ivar, q.iikf, q.iikr,
+                    q.ivar, q.iikf, q.iikr, q.cje, q.vje, q.mje, q.cjc, q.vjc, q.mjc, q.tf, q.tr,
                 ],
             ),
-            Self::Jfet(j) => (2, vec![j.sign, j.vto, j.beta, j.lambda, j.is]),
+            Self::Jfet(j) => (
+                2,
+                vec![j.sign, j.vto, j.beta, j.lambda, j.is, j.cgs, j.cgd, j.pb],
+            ),
         }
     }
 
     /// How many numbers a device of a kind is written as.
     pub fn count(kind: u8) -> Option<usize> {
         match kind {
-            0 => Some(3),
-            1 => Some(14),
-            2 => Some(5),
+            0 => Some(7),
+            1 => Some(22),
+            2 => Some(8),
             _ => None,
         }
     }
 
     /// A device from its numbers. `None` for ones no device has: a
-    /// current that is not positive, a sign that is neither.
+    /// current that is not positive, a sign that is neither, a junction
+    /// with no potential.
     pub fn of_numbers(kind: u8, n: &[f64]) -> Option<Self> {
         let positive = |x: f64| x > 0.0;
         let sign = |x: f64| x == 1.0 || x == -1.0;
+        // A junction's capacitance, potential and grading.
+        let held = |c: f64, v: f64, m: f64| c >= 0.0 && v > 0.0 && (0.0..1.0).contains(&m);
         match (kind, n) {
-            (0, [is, nvt, bv]) if positive(*is) && positive(*nvt) && *bv >= 0.0 => {
-                Some(Self::Diode(Diode {
-                    is: *is,
-                    nvt: *nvt,
-                    bv: *bv,
-                }))
-            }
-            (
-                1,
-                [
-                    s,
-                    is,
-                    bf,
-                    br,
-                    nfvt,
-                    nrvt,
-                    ise,
-                    nevt,
-                    isc,
-                    ncvt,
-                    ivaf,
-                    ivar,
-                    iikf,
-                    iikr,
-                ],
-            ) if sign(*s)
-                && [*is, *bf, *br, *nfvt, *nrvt, *nevt, *ncvt]
-                    .iter()
-                    .all(|x| positive(*x))
-                && [*ise, *isc, *ivaf, *ivar, *iikf, *iikr]
-                    .iter()
-                    .all(|x| *x >= 0.0) =>
+            (0, &[is, nvt, bv, cjo, vj, m, tt])
+                if positive(is) && positive(nvt) && bv >= 0.0 && held(cjo, vj, m) && tt >= 0.0 =>
             {
-                Some(Self::Bipolar(Bipolar {
-                    sign: *s,
-                    is: *is,
-                    bf: *bf,
-                    br: *br,
-                    nfvt: *nfvt,
-                    nrvt: *nrvt,
-                    ise: *ise,
-                    nevt: *nevt,
-                    isc: *isc,
-                    ncvt: *ncvt,
-                    ivaf: *ivaf,
-                    ivar: *ivar,
-                    iikf: *iikf,
-                    iikr: *iikr,
+                Some(Self::Diode(Diode {
+                    is,
+                    nvt,
+                    bv,
+                    cjo,
+                    vj,
+                    m,
+                    tt,
                 }))
             }
-            (2, [s, vto, beta, lambda, is])
-                if sign(*s) && positive(*beta) && positive(*is) && *lambda >= 0.0 =>
+            (1, n) if n.len() == 22 => {
+                let q = Bipolar {
+                    sign: n[0],
+                    is: n[1],
+                    bf: n[2],
+                    br: n[3],
+                    nfvt: n[4],
+                    nrvt: n[5],
+                    ise: n[6],
+                    nevt: n[7],
+                    isc: n[8],
+                    ncvt: n[9],
+                    ivaf: n[10],
+                    ivar: n[11],
+                    iikf: n[12],
+                    iikr: n[13],
+                    cje: n[14],
+                    vje: n[15],
+                    mje: n[16],
+                    cjc: n[17],
+                    vjc: n[18],
+                    mjc: n[19],
+                    tf: n[20],
+                    tr: n[21],
+                };
+                (sign(q.sign)
+                    && [q.is, q.bf, q.br, q.nfvt, q.nrvt, q.nevt, q.ncvt]
+                        .iter()
+                        .all(|x| positive(*x))
+                    && [q.ise, q.isc, q.ivaf, q.ivar, q.iikf, q.iikr, q.tf, q.tr]
+                        .iter()
+                        .all(|x| *x >= 0.0)
+                    && held(q.cje, q.vje, q.mje)
+                    && held(q.cjc, q.vjc, q.mjc))
+                .then_some(Self::Bipolar(q))
+            }
+            (2, &[s, vto, beta, lambda, is, cgs, cgd, pb])
+                if sign(s)
+                    && positive(beta)
+                    && positive(is)
+                    && lambda >= 0.0
+                    && held(cgs, pb, 0.5)
+                    && cgd >= 0.0 =>
             {
                 Some(Self::Jfet(Jfet {
-                    sign: *s,
-                    vto: *vto,
-                    beta: *beta,
-                    lambda: *lambda,
-                    is: *is,
+                    sign: s,
+                    vto,
+                    beta,
+                    lambda,
+                    is,
+                    cgs,
+                    cgd,
+                    pb,
                 }))
             }
             _ => None,
@@ -364,31 +556,14 @@ impl Device {
     }
 }
 
-/// The capacitance of a junction at a voltage, as SPICE has it: its
-/// value at no voltage, the junction's potential and its grading.
-fn depletion(zero: f64, v: f64, potential: f64, grading: f64) -> f64 {
-    /// Where the formula for a reverse-biased junction gives way to a
-    /// straight line, as a share of the potential.
-    const FC: f64 = 0.5;
-    if zero <= 0.0 {
-        0.0
-    } else if v < FC * potential {
-        zero * (1.0 - v / potential).powf(-grading)
-    } else {
-        zero * (1.0 - FC).powf(-(1.0 + grading))
-            * (1.0 - FC * (1.0 + grading) + grading * v / potential)
-    }
-}
-
-/// A device as the compiler places it: what plays, the resistance in
-/// series with each of its pins, and what its capacitances are made of.
+/// A device as the compiler places it: what plays, and the resistance
+/// in series with each of its pins.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     pub device: Device,
     /// Ohms in series with each pin, in the order the netlist gives
     /// its nodes; nothing where the card gives none.
     pub series: [f64; 3],
-    card: Card,
 }
 
 impl Part {
@@ -413,7 +588,7 @@ impl Part {
                 // The breakdown voltage as SPICE adjusts it, so that
                 // the current given for it flows at it.
                 let bv = match card.parameters.get("bv") {
-                    Some(bv) if *bv > 0.0 => {
+                    Some(bv) if *bv > 0.0 && is > 0.0 && nvt > 0.0 => {
                         let ibv = get("ibv", 1e-3);
                         if ibv < is * bv / nvt {
                             *bv
@@ -428,7 +603,15 @@ impl Part {
                     _ => 0.0,
                 };
                 (
-                    Device::Diode(Diode { is, nvt, bv }),
+                    Device::Diode(Diode {
+                        is,
+                        nvt,
+                        bv,
+                        cjo: get("cjo", get("cj0", 0.0)),
+                        vj: get("vj", 1.0),
+                        m: get("m", 0.5),
+                        tt: get("tt", 0.0),
+                    }),
                     [get("rs", 0.0), 0.0, 0.0],
                 )
             }
@@ -449,6 +632,14 @@ impl Part {
                     ivar: one_over("var"),
                     iikf: one_over("ikf"),
                     iikr: one_over("ikr"),
+                    cje: get("cje", 0.0),
+                    vje: get("vje", 0.75),
+                    mje: get("mje", 0.33),
+                    cjc: get("cjc", 0.0),
+                    vjc: get("vjc", 0.75),
+                    mjc: get("mjc", 0.33),
+                    tf: get("tf", 0.0),
+                    tr: get("tr", 0.0),
                 }),
                 [get("rc", 0.0), get("rb", 0.0), get("re", 0.0)],
             ),
@@ -460,6 +651,9 @@ impl Part {
                     beta: get("beta", 1e-4),
                     lambda: get("lambda", 0.0),
                     is: get("is", 1e-14),
+                    cgs: get("cgs", 0.0),
+                    cgd: get("cgd", 0.0),
+                    pb: get("pb", 1.0),
                 }),
                 [get("rd", 0.0), 0.0, get("rs", 0.0)],
             ),
@@ -473,55 +667,11 @@ impl Part {
                 .any(|ohms| !(*ohms >= 0.0 && ohms.is_finite()))
         {
             return Err(format!(
-                "{name}'s model has a figure no device has: a current, a gain or a resistance \
-                 that is not positive"
+                "{name}'s model has a figure no device has: a current, a gain, a resistance or \
+                 a capacitance that cannot be"
             ));
         }
-        Ok(Self {
-            device,
-            series,
-            card: card.clone(),
-        })
-    }
-
-    /// Its capacitances with its junctions at some voltages, in farads:
-    /// each across the junction of the same place in
-    /// [`Device::currents`]. Nothing where the card gives none.
-    pub fn capacitances(&self, v: &[f64]) -> [f64; 2] {
-        let get = |key: &str, usual: f64| self.card.get(key, usual);
-        let at = |n: usize| v.get(n).copied().unwrap_or(0.0);
-        let mut slopes = [0.0; 4];
-        let mut currents = [0.0; 2];
-        let voltages = [at(0), at(1)];
-        self.device
-            .currents(&voltages[..self.device.size()], &mut currents, &mut slopes);
-        match &self.device {
-            Device::Diode(_) => [
-                depletion(
-                    get("cjo", get("cj0", 0.0)),
-                    at(0),
-                    get("vj", 1.0),
-                    get("m", 0.5),
-                ) + get("tt", 0.0) * slopes[0].max(0.0),
-                0.0,
-            ],
-            Device::Bipolar(q) => {
-                // The charge its carriers hold in transit follows the
-                // current each junction sends across.
-                let forward = q.is * (at(0) / q.nfvt).min(80.0).exp() / q.nfvt;
-                let reverse = q.is * (at(1) / q.nrvt).min(80.0).exp() / q.nrvt;
-                [
-                    depletion(get("cje", 0.0), at(0), get("vje", 0.75), get("mje", 0.33))
-                        + get("tf", 0.0) * forward,
-                    depletion(get("cjc", 0.0), at(1), get("vjc", 0.75), get("mjc", 0.33))
-                        + get("tr", 0.0) * reverse,
-                ]
-            }
-            Device::Jfet(_) => [
-                depletion(get("cgs", 0.0), at(0), get("pb", 1.0), 0.5),
-                depletion(get("cgd", 0.0), at(1), get("pb", 1.0), 0.5),
-            ],
-        }
+        Ok(Self { device, series })
     }
 }
 
@@ -624,21 +774,135 @@ mod tests {
         assert!(none.contains("no device has"), "{none}");
     }
 
+    /// A junction's capacitance is the change of its charge, and at no
+    /// voltage and reverse it is what the card's figures give.
     #[test]
-    fn a_junction_holds_more_charge_forward_than_reverse() {
-        let part = Part::of(
+    fn a_junctions_capacitance_is_the_change_of_its_charge() {
+        let diode = Part::of(
+            'd',
+            "d1",
+            &card(
+                "d",
+                &[
+                    ("cjo", 4e-12),
+                    ("vj", 0.5),
+                    ("m", 0.33),
+                    ("tt", 6e-9),
+                    ("is", 2.5e-9),
+                ],
+            ),
+        )
+        .unwrap();
+        let transistor = Part::of(
+            'q',
+            "q1",
+            &card(
+                "npn",
+                &[
+                    ("is", 2e-14),
+                    ("vaf", 100.0),
+                    ("ikf", 0.1),
+                    ("cje", 11e-12),
+                    ("cjc", 4e-12),
+                    ("tf", 450e-12),
+                    ("tr", 50e-9),
+                ],
+            ),
+        )
+        .unwrap();
+        let fet = Part::of('j', "j1", &card("njf", &[("cgs", 5e-12), ("cgd", 3e-12)])).unwrap();
+        let places: [&[[f64; 2]]; 3] = [
+            &[[0.0, 0.0], [-5.0, 0.0], [0.2, 0.0], [0.4, 0.0], [0.6, 0.0]],
+            &[[0.65, -4.0], [0.7, 0.6], [-2.0, 0.5], [0.3, 0.3]],
+            &[[-0.5, -5.0], [0.3, 0.6], [0.7, -0.1]],
+        ];
+        for (part, places) in [diode.clone(), transistor, fet].iter().zip(places) {
+            let size = part.device.size();
+            for place in places {
+                let (mut held, mut slopes) = ([0.0; 2], [0.0; 4]);
+                part.device
+                    .charges(&place[..size], &mut held, &mut slopes, &mut [0.0; 8]);
+                for column in 0..size {
+                    let step = 1e-6;
+                    let (mut up, mut down) = (*place, *place);
+                    up[column] += step;
+                    down[column] -= step;
+                    let (mut above, mut below, mut unused) = ([0.0; 2], [0.0; 2], [0.0; 4]);
+                    part.device
+                        .charges(&up[..size], &mut above, &mut unused, &mut [0.0; 8]);
+                    part.device
+                        .charges(&down[..size], &mut below, &mut unused, &mut [0.0; 8]);
+                    for row in 0..size {
+                        let measured = (above[row] - below[row]) / (2.0 * step);
+                        let given = slopes[row * size + column];
+                        assert!(
+                            (measured - given).abs()
+                                <= 1e-5 * given.abs().max(measured.abs()) + 1e-18,
+                            "{:?} at {place:?}: charge {row} by voltage {column} is {given}, \
+                             and measured {measured}",
+                            part.device
+                        );
+                    }
+                }
+            }
+        }
+        let at = |v: f64| {
+            let (mut held, mut slopes) = ([0.0; 2], [0.0; 4]);
+            diode
+                .device
+                .charges(&[v], &mut held, &mut slopes, &mut [0.0; 8]);
+            slopes[0]
+        };
+        // At no voltage: 4 pF, and 6 ns times the junction's conductance
+        // there, 2.5 nA over VT.
+        assert!((at(0.0) - (4e-12 + 6e-9 * (2.5e-9 / VT + GMIN))).abs() < 1e-18);
+        // 5 V reverse: 4 pF over (1 + 5 / 0.5) to the power 0.33.
+        assert!(
+            (at(-5.0) - 4e-12 / 11.0_f64.powf(0.33)).abs() < 1e-15,
+            "{}",
+            at(-5.0)
+        );
+        assert!(at(0.2) > at(0.0));
+        assert!(diode.device.charged());
+    }
+
+    /// What a junction holds is the same to seven places whether its
+    /// power is worked out in full each time or by its series from
+    /// where it last was: over a sweep in steps of a millivolt, and
+    /// in steps that jump.
+    #[test]
+    fn a_junctions_series_is_its_power() {
+        let diode = Part::of(
             'd',
             "d1",
             &card("d", &[("cjo", 4e-12), ("vj", 0.5), ("m", 0.33)]),
         )
         .unwrap();
-        let [zero, _] = part.capacitances(&[0.0]);
-        let [reverse, _] = part.capacitances(&[-5.0]);
-        let [forward, _] = part.capacitances(&[0.2]);
-        assert!((zero - 4e-12).abs() < 1e-18, "{zero}");
-        // 4 pF over (1 + 5 / 0.5) to the power 0.33.
-        let expected = 4e-12 / 11.0_f64.powf(0.33);
-        assert!((reverse - expected).abs() < 1e-18, "{reverse}");
-        assert!(forward > zero, "{forward}");
+        let mut memo = [0.0; 8];
+        let mut series = 0;
+        for step in [1, 37] {
+            for n in (-20_000..300).step_by(step) {
+                let v = f64::from(n) * 1e-3;
+                let (mut kept, mut holds) = ([0.0; 2], [0.0; 4]);
+                let (mut whole, mut exact) = ([0.0; 2], [0.0; 4]);
+                let before = memo[0];
+                diode.device.charges(&[v], &mut kept, &mut holds, &mut memo);
+                series += usize::from(memo[0] == before);
+                diode
+                    .device
+                    .charges(&[v], &mut whole, &mut exact, &mut [0.0; 8]);
+                assert!(
+                    (kept[0] - whole[0]).abs() <= 1e-7 * whole[0].abs().max(2e-12)
+                        && (holds[0] - exact[0]).abs() <= 1e-7 * exact[0],
+                    "at {v} V: {} and {}, {} and {}",
+                    kept[0],
+                    whole[0],
+                    holds[0],
+                    exact[0]
+                );
+            }
+        }
+        // Most of them by the series.
+        assert!(series > 19_000, "{series}");
     }
 }

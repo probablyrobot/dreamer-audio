@@ -9,7 +9,6 @@ use crate::deck::{Deck, Element};
 use crate::device::Part;
 use crate::linear::{inverse, product};
 use crate::model::{Compiled, Control, Law, OVER, Taper};
-use crate::runtime::Runtime;
 
 /// A control and the elements of the netlist it is made of, by their
 /// names there.
@@ -121,6 +120,9 @@ enum Stamp {
     },
 }
 
+/// Two pairs of nodes: what a transistor's two junctions lie between.
+type Pairs = [(usize, usize); 2];
+
 /// The groups devices are solved in: `depends[a][b]` says that a
 /// voltage of `a` is moved by a current of `b`. Devices that move each
 /// other, directly or round a ring, are one group; a group comes after
@@ -191,33 +193,10 @@ fn groups(depends: &[Vec<bool>]) -> Vec<Vec<usize>> {
 /// engine does not play, a control whose element is not in the netlist,
 /// a node that nothing holds.
 ///
-/// A device's capacitances are the ones it has with the circuit at
-/// rest, so a circuit with devices is compiled twice: once to find its
-/// rest, and again with what the junctions hold there.
-pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
-    let first = build(deck, wanted, None)?;
-    if first.devices.is_empty() {
-        return Ok(first);
-    }
-    let runtime = Runtime::new(first.clone());
-    if !runtime.rested() {
-        return Ok(first);
-    }
-    let mut second = build(deck, wanted, Some(runtime.voltages()))?;
-    second.at_rest = true;
-    Ok(second)
-}
-
-/// A deck compiled with its devices' junctions at no voltage: what a
-/// model of it is whatever its rest.
-pub fn unrested(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
-    build(deck, wanted, None)
-}
-
-/// Compiles a deck with its devices' junctions at some voltages, or at
-/// none.
+/// A device is its ports here, and its series resistances: what its
+/// junctions carry and hold is the runtime's to solve at each step.
 #[allow(clippy::too_many_lines)]
-fn build(deck: &Deck, wanted: &Wanted, rest: Option<&[f64]>) -> Result<Compiled, Vec<String>> {
+pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
     let mut problems: Vec<String> = deck
         .refused
         .iter()
@@ -465,20 +444,15 @@ fn build(deck: &Deck, wanted: &Wanted, rest: Option<&[f64]>) -> Result<Compiled,
                     };
                 }
                 let size = part.device.size();
-                let at_rest = rest.map_or(&[][..], |rest| &rest[ports..ports + size]);
-                let held = part.capacitances(at_rest);
                 // The junctions: what each voltage is across, and where
                 // each current goes.
-                let (sign, across, through): (f64, [(usize, usize); 2], [(usize, usize); 2]) =
-                    match part.device {
-                        crate::device::Device::Diode(_) => (1.0, [(0, 1); 2], [(0, 1); 2]),
-                        crate::device::Device::Bipolar(q) => {
-                            (q.sign, [(1, 2), (1, 0)], [(0, 2), (1, 2)])
-                        }
-                        crate::device::Device::Jfet(j) => {
-                            (j.sign, [(1, 2), (1, 0)], [(0, 2), (1, 2)])
-                        }
-                    };
+                let (sign, across, through): (f64, Pairs, Pairs) = match part.device {
+                    crate::device::Device::Diode(_) => (1.0, [(0, 1); 2], [(0, 1); 2]),
+                    crate::device::Device::Bipolar(q) => {
+                        (q.sign, [(1, 2), (1, 0)], [(0, 2), (1, 2)])
+                    }
+                    crate::device::Device::Jfet(j) => (j.sign, [(1, 2), (1, 0)], [(0, 2), (1, 2)]),
+                };
                 for n in 0..size {
                     stamps.push(Stamp::Port {
                         a: inner[across[n].0],
@@ -487,20 +461,6 @@ fn build(deck: &Deck, wanted: &Wanted, rest: Option<&[f64]>) -> Result<Compiled,
                         to: inner[through[n].1],
                         sign,
                     });
-                    // A capacitance too small to be one is still a
-                    // state, so that both compilations have the same.
-                    if part
-                        .capacitances(&[])
-                        .get(n)
-                        .is_some_and(|zero| *zero > 0.0)
-                    {
-                        stamps.push(Stamp::Storage {
-                            a: inner[across[n].0],
-                            b: inner[across[n].1],
-                            value: held[n].max(1e-18),
-                            capacitor: true,
-                        });
-                    }
                 }
                 ports += size;
                 devices.push(part.device);
@@ -759,7 +719,6 @@ fn build(deck: &Deck, wanted: &Wanted, rest: Option<&[f64]>) -> Result<Compiled,
         variables,
         devices,
         blocks,
-        at_rest: false,
         whole,
         left,
         right,

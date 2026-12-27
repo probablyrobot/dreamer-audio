@@ -55,6 +55,18 @@
           <span class="from lamp" data-live-state></span>
         </div>
         <p class="readout" data-live-says></p>
+        <p class="readout">
+          <label>Steps a sample
+            <select data-live-over disabled title="The pane is starting.">
+              <option value="">as advised</option>
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="4">4</option>
+              <option value="8">8</option>
+            </select>
+          </label>
+          <span data-live-advice></span>
+        </p>
         <div class="live-plots">
           <canvas data-live-scope aria-label="What is going out, over time"></canvas>
           <canvas data-live-spectrum aria-label="The spectrum of what is going out"></canvas>

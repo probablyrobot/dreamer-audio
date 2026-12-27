@@ -120,9 +120,34 @@ pub struct Heard {
     /// all the blocks since it started, and no longest is known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub coarse: bool,
+    /// How many times a sample the model steps; nothing where whoever
+    /// plays does not say.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub over: u32,
+    /// What the solver of the devices' equations took of late: its
+    /// steps for a step of the model on average, and the most for one.
+    /// None for a model with nothing to solve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solver: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub most: u32,
+    /// Steps of the model the solver had no answer for within its cap
+    /// since it started, which kept the devices' last answer.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub held: u64,
     /// What went wrong, where something did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_none(count: &u64) -> bool {
+    *count == 0
 }
 
 impl Heard {
@@ -176,6 +201,21 @@ impl Heard {
         };
         if let Some(before) = self.before {
             told.push_str(&format!("; {before:.1} us before it started"));
+        }
+        if self.over > 1 {
+            told.push_str(&format!("; the model steps {} times a sample", self.over));
+        }
+        if let Some(solver) = self.solver {
+            let held = match self.held {
+                0 => "none of them without an answer".to_owned(),
+                1 => "1 of them without an answer, which kept the last".to_owned(),
+                n => format!("{n} of them without an answer, which kept the last"),
+            };
+            told.push_str(&format!(
+                "; the devices' equations take {solver:.2} steps of the solver for a step of the \
+                 model, {} at most, {held}",
+                self.most
+            ));
         }
         if self.clipped > 0 {
             told.push_str(&format!("; {} samples held to full scale", self.clipped));
@@ -238,6 +278,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_model_steps_one_two_four_or_eight_times_a_sample() {
+        let asked = |over: usize| -> Asked {
+            serde_json::from_value(serde_json::json!({
+                "signal": {"kind": "generator", "wave": "sine", "frequency": "1kHz"},
+                "over": over,
+            }))
+            .unwrap()
+        };
+        for over in OVER {
+            assert_eq!(asked(over).problem(), None);
+        }
+        assert_eq!(
+            asked(3).problem().as_deref(),
+            Some("a model steps 1, 2, 4 or 8 times a sample, not 3")
+        );
+    }
+
+    #[test]
     fn an_asking_is_numbered_and_what_is_said_of_another_is_not_kept() {
         let project = ProjectPath::root();
         let start: LiveOp = serde_json::from_str(
@@ -259,6 +317,10 @@ mod tests {
             clipped: 0,
             before: Some(2.9),
             coarse: false,
+            over: 0,
+            solver: None,
+            most: 0,
+            held: 0,
             said: None,
         };
         assert!(!state.hear(said(7)));
@@ -278,6 +340,18 @@ mod tests {
             "playing at 48000 Hz by wasm: a block of 128 samples takes about 3.1 us of the 2667 \
              us it lasts (0.12 %), the mean of all its blocks by a clock of milliseconds; no \
              overruns; 2.9 us before it started"
+        );
+        // A model with devices says how often it steps and what its
+        // solver takes.
+        let mut solving = said(1);
+        (solving.over, solving.solver, solving.most, solving.held) = (4, Some(1.234), 6, 1);
+        assert_eq!(
+            solving.told(),
+            "playing at 48000 Hz by wasm: a block of 128 samples takes 3.1 us of the 2667 us it \
+             lasts (0.12 %), the longest 40 us; no overruns; 2.9 us before it started; the \
+             model steps 4 times a sample; the devices' equations take 1.23 steps of the solver \
+             for a step of the model, 6 at most, 1 of them without an answer, which kept the \
+             last"
         );
         let mut waiting = said(1);
         waiting.state = "waiting for a click".to_owned();

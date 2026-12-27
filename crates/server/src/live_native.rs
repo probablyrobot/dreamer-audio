@@ -174,6 +174,12 @@ impl Started {
                         clipped: said["clipped"].as_u64().unwrap_or(0),
                         before: said["before"].as_f64(),
                         coarse: false,
+                        #[allow(clippy::cast_possible_truncation)]
+                        over: said["over"].as_u64().unwrap_or(0) as u32,
+                        solver: said["solver"].as_f64(),
+                        #[allow(clippy::cast_possible_truncation)]
+                        most: said["most"].as_u64().unwrap_or(0) as u32,
+                        held: said["held"].as_u64().unwrap_or(0),
                         said: problem,
                     });
                 }

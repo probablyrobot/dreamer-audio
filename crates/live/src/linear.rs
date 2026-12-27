@@ -174,12 +174,13 @@ pub fn solve_one(a: &mut [f64], b: &mut [f64], n: usize) -> bool {
         }
         let (upper, lower) = a.split_at_mut((column + 1) * n);
         let pivot_row = &upper[column * n + column..];
-        let pivot = pivot_row[0];
+        // One division for a pivot, and not one for each row under it.
+        let pivot = 1.0 / pivot_row[0];
         let (b_upper, b_lower) = b.split_at_mut(column + 1);
         let b_pivot = b_upper[column];
         for (row, b_row) in lower.chunks_exact_mut(n).zip(b_lower) {
             let row = &mut row[column..];
-            let factor = row[0] / pivot;
+            let factor = row[0] * pivot;
             if factor == 0.0 {
                 continue;
             }

@@ -30,3 +30,9 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# The live engine is arithmetic in an audio callback: unoptimized it
+# takes longer than the sound it makes lasts, so a build for development
+# plays as a release does. Its checks stay.
+[profile.dev.package.daudio-live]
+opt-level = 3

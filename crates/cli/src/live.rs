@@ -27,19 +27,25 @@ type Failure = Box<dyn std::error::Error>;
 pub(crate) const ABOUT: &str = "Live play puts a signal through the circuit's live model as it \
     sounds, round and round, so that a knob turned is heard at once: nothing is rendered. The \
     live model is compiled from the circuit's netlist and is not ngspice: so far it plays \
-    circuits of resistors, capacitors, inductors, potentiometers, switches and op-amps taken \
-    as ideal, and refuses one with a diode, a transistor or a valve by naming the part. Each \
-    part's values are the netlist's, which are the chosen part's where one is chosen; what it \
-    leaves out of each kind is listed in `daudio live status`. `daudio live check` holds it \
-    to ngspice at five positions of each knob and says the largest difference, and whether \
-    the circuit meets the limit. The signal is the generator's (a preset's name, or its \
+    circuits of resistors, capacitors, inductors, potentiometers, switches, diodes, LEDs, \
+    zeners, bipolar transistors, JFETs and op-amps, and refuses one with a MOSFET, a valve \
+    or a transformer by naming the part. Each part's values are the netlist's and its \
+    model's, which are the chosen part's where one is chosen; what is taken of each part \
+    and left out of each kind is listed in `daudio live status`. The model steps once, \
+    twice, 4 or 8 times a sample: the more often, the less of what a clipping part makes \
+    above half the rate folds back, and the longer a block takes; what is advised for the \
+    circuit is used unless `--over` says another. `daudio live check` holds it to ngspice: \
+    a small signal's response at five positions of each knob, and a 1 kHz sine's \
+    fundamental and harmonics at three levels and with each knob at its ends; it says the \
+    largest differences, and whether the circuit meets the limits. The signal is the generator's (a preset's name, or its \
     settings as JSON), a sound of the library (`sound:NAME`) or a clip of the project \
     (`clip:FILE`). A knob is turned as ever, by a trial position: `daudio live set RV1 0.7` \
     is `daudio circuit control RV1 0.7 --try`. The analysis pane makes the sound, so the \
     window must be open, and a page may not make sound until someone has clicked in it; with \
     `--native` a process of the backend's plays it through this computer's sound output \
     instead, with no browser between. `daudio live status` says how long a \
-    block takes against how long it lasts, and how many came late.";
+    block takes against how long it lasts, how many came late, how many steps the solver of \
+    the devices' equations takes, and how many steps it had no answer for.";
 
 #[derive(Subcommand)]
 pub enum LiveCommand {
@@ -56,6 +62,10 @@ pub enum LiveCommand {
         /// the backend's, and not in the analysis pane.
         #[arg(long)]
         native: bool,
+        /// How many times a sample the model steps: 1, 2, 4 or 8. What
+        /// is advised for the circuit if not given.
+        #[arg(long, value_name = "TIMES")]
+        over: Option<usize>,
     },
     /// Stop it.
     Stop,
@@ -79,11 +89,16 @@ pub enum LiveCommand {
         #[arg(long)]
         device: Option<String>,
     },
-    /// Hold the live model to ngspice at five positions of each knob.
+    /// Hold the live model to ngspice: a small signal at five positions
+    /// of each knob, and a sine at three levels.
     Check {
         /// Samples a second: 44100, 48000, 88200 or 96000.
         #[arg(long, value_name = "HZ", default_value_t = 48_000.0)]
         rate: f64,
+        /// How many times a sample the model steps: 1, 2, 4 or 8. What
+        /// is advised for the circuit if not given.
+        #[arg(long, value_name = "TIMES")]
+        over: Option<usize>,
     },
 }
 
@@ -148,12 +163,18 @@ pub(crate) fn asked(
     said: Option<&str>,
     time: Option<&str>,
     native: bool,
+    over: Option<usize>,
 ) -> Result<Asked, Failure> {
-    Ok(Asked {
+    let asked = Asked {
         signal: signal(said)?,
         time: time.map(|time| Amount(time.to_owned())),
         engine: native.then(|| "native".to_owned()),
-    })
+        over,
+    };
+    match asked.problem() {
+        Some(problem) => Err(problem.into()),
+        None => Ok(asked),
+    }
 }
 
 /// Starts or stops; what the backend answers.
@@ -216,6 +237,16 @@ pub(crate) fn said(answer: &Value) -> String {
             ),
         }
     }
+    if let Some(advice) = answer["made"]["advice"].as_str() {
+        let over = answer["made"]["over"].as_u64().unwrap_or(1);
+        if answer["made"]["advised"].as_u64() == Some(over) {
+            text.push_str(&format!("  the model steps as advised: {advice}\n"));
+        } else {
+            text.push_str(&format!(
+                "  the model steps {over} times a sample as asked, and {advice}\n"
+            ));
+        }
+    }
     if let Some(taken) = answer["made"]["taken"].as_array() {
         for one in taken {
             text.push_str(&format!(
@@ -243,12 +274,16 @@ pub(crate) async fn check(
     projects: &Path,
     project: Option<&ProjectPath>,
     rate: f64,
+    over: Option<usize>,
 ) -> Result<Value, Failure> {
     let info = window(projects).await?;
-    let ask = match project {
+    let mut ask = match project {
         Some(_) => format!("{}&rate={rate}", query(project)),
         None => format!("?rate={rate}"),
     };
+    if let Some(over) = over {
+        ask.push_str(&format!("&over={over}"));
+    }
     client::get(&info, &format!("/api/live/check{ask}"))
         .await
         .map_err(without_status)
@@ -277,6 +312,39 @@ pub(crate) fn check_said(answer: &Value) -> String {
             } else {
                 ", over the limit"
             }
+        ));
+    }
+    let levels = |levels: &Value| -> String {
+        levels
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|level| format!("{:.1}", level.as_f64().unwrap_or(f64::NAN)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for one in answer["bent"].as_array().into_iter().flatten() {
+        let control = one["control"].as_str().unwrap_or_default();
+        let place = if control.is_empty() {
+            format!("{} V", one["level"])
+        } else {
+            format!("{} V, {control} at {}", one["level"], one["position"])
+        };
+        text.push_str(&format!(
+            "  {place}: fundamental {:.3} dB, harmonics {:.3} dB{}; distortion {:.3} % and \
+             ngspice's {:.3} %; harmonics from the second, dB from the fundamental: {} and \
+             ngspice's {}\n",
+            one["fundamental"].as_f64().unwrap_or(f64::NAN),
+            one["harmonics"].as_f64().unwrap_or(f64::NAN),
+            if one["meets"] == json!(true) {
+                ""
+            } else {
+                ", over the limit"
+            },
+            100.0 * one["thd_live"].as_f64().unwrap_or(f64::NAN),
+            100.0 * one["thd_ngspice"].as_f64().unwrap_or(f64::NAN),
+            levels(&one["live"]),
+            levels(&one["ngspice"]),
         ));
     }
     text
@@ -322,8 +390,8 @@ pub async fn run(
             }
             return Ok(ExitCode::SUCCESS);
         }
-        LiveCommand::Check { rate } => {
-            let answer = check(&projects, project, rate).await?;
+        LiveCommand::Check { rate, over } => {
+            let answer = check(&projects, project, rate, over).await?;
             if target.json() {
                 println!("{answer:#}");
             } else {
@@ -335,7 +403,8 @@ pub async fn run(
             signal,
             time,
             native,
-        } => LiveOp::Start(asked(signal.as_deref(), time.as_deref(), native)?),
+            over,
+        } => LiveOp::Start(asked(signal.as_deref(), time.as_deref(), native, over)?),
         LiveCommand::Stop => LiveOp::Stop,
     };
     let answer = change(&projects, project, &op).await?;

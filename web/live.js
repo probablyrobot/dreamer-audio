@@ -26,7 +26,7 @@ const bytesOf = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parse
 // the one thing that touches the browser's audio).
 export function live(root, { project, dsp, sound, onChange = () => {} }) {
   const find = (name) => root.querySelector(`[data-live-${name}]`);
-  const [lamp, says, taken, heldSays, heldRows, check, figures] = [
+  const [lamp, says, taken, heldSays, heldRows, check, figures, over, advice] = [
     "state",
     "says",
     "taken",
@@ -34,6 +34,8 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     "held",
     "check",
     "figures",
+    "over",
+    "advice",
   ].map(find);
   const plots = {
     scope: new Plot(find("scope"), { x: { unit: "s" }, y: { unit: "V" } }),
@@ -92,6 +94,16 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     lamp.textContent = text;
     lamp.dataset.doing = doing;
     says.textContent = playing() ? [made?.said, told].filter(Boolean).join(" · ") : "";
+    // How often the model steps is what was asked, and the backend's
+    // advice is beside it in the backend's words.
+    able(
+      over,
+      !playing() ? "Nothing is played live: how often the model steps is chosen while it plays." : "",
+      "How many times a sample the model steps. The more often, the less of what a clipping part makes above half the rate folds back, and the longer a block takes.",
+    );
+    const asked = playing() && state.asked?.over ? String(state.asked.over) : "";
+    if (over.value !== asked && document.activeElement !== over) over.value = asked;
+    advice.textContent = playing() && made?.advice ? `${made.over === made.advised ? "" : `It steps ${made.over} times a sample as asked. `}${made.advice}.` : "";
     taken.replaceChildren(
       ...(made?.taken ?? []).map((one) => {
         const row = document.createElement("li");
@@ -120,13 +132,23 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
       heldRows.replaceChildren();
     } else {
       heldSays.textContent = held.said;
-      heldSays.dataset.lamp = held.held.every((one) => one.meets) ? "ok" : "warn";
-      heldSays.dataset.meets = String(held.held.every((one) => one.meets));
+      const meets = held.held.every((one) => one.meets) && (held.bent ?? []).every((one) => one.meets);
+      heldSays.dataset.lamp = meets ? "ok" : "warn";
+      heldSays.dataset.meets = String(meets);
+      const levels = (all) => all.map((level) => (level === null ? "none" : level.toFixed(1))).join(" ");
       heldRows.replaceChildren(
         ...held.held.map((one) => {
           const row = document.createElement("li");
           const where = one.control === "" ? "as it stands" : `${one.control} at ${one.position}`;
           row.textContent = `${where}: ${one.to_10k.toFixed(3)} dB to 10 kHz, ${one.to_20k.toFixed(3)} dB to 20 kHz${one.meets ? "" : ", over the limit"}`;
+          if (!one.meets) row.dataset.over = "yes";
+          return row;
+        }),
+        ...(held.bent ?? []).map((one) => {
+          const row = document.createElement("li");
+          row.dataset.bent = "yes";
+          const where = one.control === "" ? `${one.level} V` : `${one.level} V, ${one.control} at ${one.position}`;
+          row.textContent = `${where}: fundamental ${one.fundamental.toFixed(3)} dB, harmonics ${one.harmonics.toFixed(3)} dB${one.meets ? "" : ", over the limit"}; distortion ${(100 * one.thd_live).toFixed(3)} % and ngspice's ${(100 * one.thd_ngspice).toFixed(3)} %; harmonics from the second, dB from the fundamental: ${levels(one.live)} and ngspice's ${levels(one.ngspice)}`;
           if (!one.meets) row.dataset.over = "yes";
           return row;
         }),
@@ -261,7 +283,8 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     held = "going";
     show();
     try {
-      held = await request(`/api/live/check${query()}&rate=${made?.rate ?? RATE}`, undefined, { limit: 120000 });
+      const stepping = made?.over ? `&over=${made.over}` : "";
+      held = await request(`/api/live/check${query()}&rate=${made?.rate ?? RATE}${stepping}`, undefined, { limit: 300000 });
     } catch (error) {
       held = { failed: error.message };
     }
@@ -269,6 +292,12 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     show();
   }
   check.addEventListener("click", holdToNgspice);
+  // The same signal again, stepping as chosen: a new asking.
+  over.addEventListener("change", () => {
+    if (!playing() || !state.asked) return;
+    const { over: _, ...asked } = state.asked;
+    change({ op: "start", ...asked, ...(over.value === "" ? {} : { over: Number(over.value) }) });
+  });
 
   // Says what the blocks take, twice a second, and shows what the
   // backend makes of it.
@@ -302,6 +331,8 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
         overruns: stats.overruns ?? 0,
         clipped: stats.clipped ?? 0,
         ...(Number.isFinite(stats.before) ? { before: stats.before } : {}),
+        ...(stats.over > 0 ? { over: stats.over } : {}),
+        ...(Number.isFinite(stats.solver) && stats.solver !== null ? { solver: stats.solver, most: stats.most ?? 0, held: stats.held ?? 0 } : {}),
         ...(stats.clock === "milliseconds" ? { coarse: true } : {}),
         ...(stats.failed ? { said: stats.failed } : {}),
       });

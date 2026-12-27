@@ -304,9 +304,9 @@ fn a_diodes_resistance_and_capacitance_are_the_circuits() {
     let text = "V_in in 0 DC 0 AC 1\nR1 in out 1e4\nD1 out 0 DA\n\
                 .model DA D(IS=2.5n N=1.75 RS=50 CJO=1u)\n";
     let model = compile(&deck(text, &[]), &wanted(vec![])).unwrap();
-    // A state for the capacitance, and its resistance a node more.
-    assert_eq!((model.states, model.ports()), (1, 1));
-    assert!(model.at_rest);
+    // Its capacitance is the junction's own, and no state of the
+    // circuit's.
+    assert_eq!((model.states, model.ports()), (0, 1));
     let mut runtime = Runtime::new(model);
     let expected = root(
         |i| (5.0 - i * 10_050.0) - 1.75 * VT * (i / 2.5e-9 + 1.0).ln(),
@@ -610,4 +610,41 @@ fn a_model_is_its_bytes() {
     let mut bad = bytes;
     bad[8..16].copy_from_slice(&f64::NAN.to_le_bytes());
     assert!(Compiled::from_bytes(&bad).is_err());
+}
+
+/// A junction holds less the further it is reversed. A diode of 10 nF
+/// at no voltage (VJ 0.5 V, M 0.33) behind 100 kOhm is a low-pass: at
+/// no voltage its corner is 1 / (2 pi 100k 10n), 159 Hz; held 5 V in
+/// reverse its capacitance is 10 nF over 11 to the power 0.33, 4.53 nF,
+/// and the corner 351 Hz. At its corner a low-pass gives 0.7071, both
+/// to a small signal as the model works it out and to a sine that is
+/// played, a millivolt, which moves the capacitance by nothing that
+/// shows.
+#[test]
+fn a_junctions_capacitance_falls_as_it_is_reversed() {
+    for (bias, corner) in [
+        (0.0, 1.0 / (TAU * 1e5 * 10e-9)),
+        (5.0, 1.0 / (TAU * 1e5 * 10e-9 / 11.0_f64.powf(0.33))),
+    ] {
+        let text = format!(
+            "V_in in 0 DC 0 AC 1\nR1 in out 1e5\nD1 out k DA\nV_k k 0 DC {bias}\n\
+             .model DA D(IS=1e-15 CJO=10n VJ=0.5 M=0.33)\n"
+        );
+        let model = compile(&deck(&text, &[]), &wanted(vec![])).unwrap();
+        // Its charge is the junction's own to hold: no state of the
+        // circuit's.
+        assert_eq!((model.states, model.ports()), (0, 1));
+        let mut runtime = Runtime::new(model);
+        assert!(runtime.rested());
+        let (gain, _) = runtime.response(corner);
+        assert!((gain - 0.5_f64.sqrt()).abs() < 2e-3, "{bias} V: {gain}");
+        let count = 48_000;
+        let input: Vec<f64> = (0..count)
+            .map(|n| 1e-3 * (TAU * corner * n as f64 / RATE).sin())
+            .collect();
+        let mut output = vec![0.0; count];
+        runtime.process(&input, &mut output);
+        let played = part_at(&output[count / 2..], corner) / part_at(&input[count / 2..], corner);
+        assert!((played - 0.5_f64.sqrt()).abs() < 2e-3, "{bias} V: {played}");
+    }
 }

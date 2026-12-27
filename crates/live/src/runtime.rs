@@ -6,9 +6,13 @@
 //! the devices' own equations, solved by Newton's method from where
 //! the last sample left them: a group of devices at a time, in the
 //! order the compiler found, each step held to what a junction allows.
+//! What a junction holds is solved with what it carries: the change of
+//! its charge over a step is one more current, by the same rule the
+//! capacitors are stepped with.
 //! The solver stops at [`CAP`] steps: a sample it has no answer for
 //! keeps the devices' last answer, and is counted.
 
+use crate::device::{Device, MEMO};
 use crate::linear::{dot, inverse, solve_in_place, solve_one};
 use crate::model::Compiled;
 use crate::over::Half;
@@ -21,19 +25,22 @@ pub const BLOCK: usize = 64;
 /// The most steps the solver takes for one group of devices in one
 /// sample.
 pub const CAP: u32 = 16;
-/// The devices' voltages are solved to within this, in volts.
-pub const WITHIN: f64 = 1e-7;
+/// The devices' voltages are solved to within this, in volts: the
+/// microvolt ngspice asks of a voltage at the least, without the
+/// thousandth of the voltage itself that ngspice allows besides.
+pub const WITHIN: f64 = 1e-6;
 /// A step of the solver shorter than this, in volts, is its last: what
 /// is then left to go is the step squared over twice a junction's
 /// thermal voltage at most, which is less than [`WITHIN`], and the
 /// devices' currents are taken along their slopes.
-pub const SHORT: f64 = 6e-5;
+pub const SHORT: f64 = 2.2e-4;
 /// A device whose currents change this little with its voltages, as a
 /// share of what moves any voltage, is left out of the solver's
 /// equations for that step: its voltages follow the others'. An op-amp's
 /// clamps are so until it reaches a supply. What that leaves of a step
-/// is this share of it, and the step is taken again while it matters.
-pub const ASLEEP: f64 = 1e-6;
+/// is this share of it: of a last step, shorter than [`SHORT`], less
+/// than [`WITHIN`]; a longer step is taken again.
+pub const ASLEEP: f64 = 1e-3;
 /// A state smaller than this is nothing: numbers that small are slow on
 /// some processors, and are no sound.
 const NOTHING: f64 = 1e-30;
@@ -102,6 +109,18 @@ pub struct Runtime {
     slopes: Vec<f64>,
     held_volts: Vec<f64>,
     held_amps: Vec<f64>,
+    /// Which devices hold charge; each junction's charge and the
+    /// current that changing it takes, as the solver last had them and
+    /// as the last step left them; and two over a step's time.
+    charged: Vec<bool>,
+    charge: Vec<f64>,
+    flow: Vec<f64>,
+    held_charge: Vec<f64>,
+    held_flow: Vec<f64>,
+    holds: Vec<f64>,
+    /// What each junction remembers between two askings.
+    memo: Vec<f64>,
+    twice: f64,
     // The solver's room.
     wrong: Vec<f64>,
     jacobian: Vec<f64>,
@@ -175,6 +194,14 @@ impl Runtime {
             slopes: vec![0.0; ports * 2],
             held_volts: vec![0.0; ports],
             held_amps: vec![0.0; ports],
+            charged: model.devices.iter().map(Device::charged).collect(),
+            charge: vec![0.0; ports],
+            flow: vec![0.0; ports],
+            held_charge: vec![0.0; ports],
+            held_flow: vec![0.0; ports],
+            holds: vec![0.0; ports * 2],
+            memo: vec![0.0; ports * MEMO],
+            twice: 2.0 * model.stepped(),
             wrong: vec![0.0; ports],
             jacobian: vec![0.0; ports * ports],
             tried: vec![0.0; ports],
@@ -263,6 +290,7 @@ impl Runtime {
             half.clear();
         }
         self.rested = false;
+        self.still();
         // The state that is its own next: (1 - A) s = b + C i, b being
         // what the one gives and i the devices' currents.
         let mut system = vec![0.0; n * n];
@@ -303,8 +331,10 @@ impl Runtime {
             if !self.at_rest(&fixed, &moved) {
                 self.volts.fill(0.0);
                 self.amps.fill(0.0);
+                self.still();
                 return false;
             }
+            self.still();
         }
         for row in 0..n {
             let sum = by_one[row]
@@ -399,6 +429,68 @@ impl Runtime {
         self.currents_at(&volts);
         self.volts.copy_from_slice(&volts);
         true
+    }
+
+    /// Every junction holding what it holds at its voltage, and nothing
+    /// changing.
+    fn still(&mut self) {
+        self.flow.fill(0.0);
+        self.held_flow.fill(0.0);
+        for (device, one) in self.model.devices.iter().enumerate() {
+            let (o, size) = (self.first[device], one.size());
+            one.charges(
+                &self.volts[o..o + size],
+                &mut self.charge[o..o + size],
+                &mut self.holds[o * 2..o * 2 + size * size.max(2)],
+                &mut self.memo[o * MEMO..(o + size) * MEMO],
+            );
+        }
+        self.held_charge.copy_from_slice(&self.charge);
+    }
+
+    /// A device's currents at its voltages now, and how they change:
+    /// what its junctions carry, and what the change of their charges
+    /// since the last step takes. A charge between the base and the
+    /// collector, or the gate and the drain, comes in at the one and
+    /// leaves at the other.
+    fn flows(&mut self, device: usize) {
+        let one = self.model.devices[device];
+        let (o, size) = (self.first[device], one.size());
+        let room = o * 2..o * 2 + size * size.max(2);
+        if !self.charged[device] {
+            one.currents(
+                &self.volts[o..o + size],
+                &mut self.amps[o..o + size],
+                &mut self.slopes[room],
+            );
+            return;
+        }
+        one.both(
+            &self.volts[o..o + size],
+            &mut self.amps[o..o + size],
+            &mut self.slopes[room.clone()],
+            Some((
+                &mut self.charge[o..o + size],
+                &mut self.holds[room],
+                &mut self.memo[o * MEMO..(o + size) * MEMO],
+            )),
+        );
+        let twice = self.twice;
+        for r in o..o + size {
+            self.flow[r] = twice * (self.charge[r] - self.held_charge[r]) - self.held_flow[r];
+        }
+        if size == 1 {
+            self.amps[o] += self.flow[o];
+            self.slopes[o * 2] += twice * self.holds[o * 2];
+        } else {
+            self.amps[o] -= self.flow[o + 1];
+            self.amps[o + 1] += self.flow[o] + self.flow[o + 1];
+            for c in 0..2 {
+                let (first, second) = (self.holds[o * 2 + c], self.holds[o * 2 + 2 + c]);
+                self.slopes[o * 2 + c] -= twice * second;
+                self.slopes[o * 2 + 2 + c] += twice * (first + second);
+            }
+        }
     }
 
     /// Every device's currents and slopes at some voltages.
@@ -496,11 +588,23 @@ impl Runtime {
     /// or `None` when it had no answer within the cap, and the group
     /// keeps its last.
     fn solve(&mut self, block: usize) -> Option<u32> {
-        let (n, columns) = (self.model.states, self.columns);
-        let members = &self.members[block];
-        // What each of this group's voltages is moved by.
-        let moved = |i: usize| -> &[f64] {
-            &self.step[(n + 1 + i) * columns + n + 2..(n + 2 + i) * columns]
+        // The group's lists are taken out while it is solved, and put
+        // back: nothing is allocated for that.
+        let members = core::mem::take(&mut self.members[block]);
+        let devices = core::mem::take(&mut self.model.blocks[block]);
+        let taken = self.solve_of(&members, &devices);
+        self.members[block] = members;
+        self.model.blocks[block] = devices;
+        taken
+    }
+
+    fn solve_of(&mut self, members: &[usize], devices: &[usize]) -> Option<u32> {
+        let (n, columns, p) = (self.model.states, self.columns, self.ports);
+        // What moves a voltage: a row of the step, each current's share.
+        let moves = |step: &[f64], i: usize| -> core::ops::Range<usize> {
+            let from = (n + 1 + i) * columns + n + 2;
+            debug_assert!(from + p <= step.len());
+            from..from + p
         };
         // A current of a later group is the last step's while this one
         // is solved: it is nothing to these voltages, or the compiler
@@ -511,7 +615,7 @@ impl Runtime {
             self.tried[*i] = 2.0 * self.volts[*i] - self.before[*i];
             self.before[*i] = self.volts[*i];
         }
-        for device in &self.model.blocks[block] {
+        for device in devices {
             let (o, width) = (self.first[*device], self.model.devices[*device].size());
             self.model.devices[*device]
                 .limit(&self.volts[o..o + width], &mut self.tried[o..o + width]);
@@ -519,26 +623,19 @@ impl Runtime {
         }
         let mut taken = 0;
         loop {
-            for device in &self.model.blocks[block] {
-                let (o, width) = (self.first[*device], self.model.devices[*device].size());
-                self.model.devices[*device].currents(
-                    &self.volts[o..o + width],
-                    &mut self.amps[o..o + width],
-                    &mut self.slopes[o * 2..o * 2 + width * width.max(2)],
-                );
+            for device in devices {
+                self.flows(*device);
             }
             let mut worst = 0.0_f64;
-            for (a, i) in members.iter().enumerate() {
-                let wrong = self.volts[*i] - self.line[n + 1 + i] - dot(moved(*i), &self.amps);
-                self.wrong[a] = -wrong;
+            for i in members {
+                let by = &self.step[moves(&self.step, *i)];
+                let wrong = self.volts[*i] - self.line[n + 1 + i] - dot(by, &self.amps);
+                self.wrong[*i] = -wrong;
                 worst = worst.max(wrong.abs());
             }
             let found = worst <= WITHIN;
             if !found && (taken == CAP || !worst.is_finite()) {
-                for i in members {
-                    self.volts[*i] = self.held_volts[*i];
-                    self.amps[*i] = self.held_amps[*i];
-                }
+                self.keep_last(members);
                 return None;
             }
             if !found {
@@ -547,85 +644,105 @@ impl Runtime {
                 // the others follow from those.
                 self.awake.clear();
                 self.asleep.clear();
-                for (a, i) in members.iter().enumerate() {
-                    let (o, width) = self.owner[*i];
-                    let wakes = (0..width).any(|r| {
-                        (0..width)
-                            .any(|c| self.slopes[(o + r) * 2 + c].abs() * self.reach[o + r] > ASLEEP)
-                    });
-                    if wakes {
-                        self.awake.push(a);
+                for device in devices {
+                    let (o, width) = (self.first[*device], self.model.devices[*device].size());
+                    let wakes = if width == 1 {
+                        self.slopes[o * 2].abs() * self.reach[o] > ASLEEP
                     } else {
-                        self.asleep.push(a);
-                    }
+                        let (top, low) = (self.reach[o], self.reach[o + 1]);
+                        let slopes = &self.slopes[o * 2..o * 2 + 4];
+                        slopes[0].abs() * top > ASLEEP
+                            || slopes[1].abs() * top > ASLEEP
+                            || slopes[2].abs() * low > ASLEEP
+                            || slopes[3].abs() * low > ASLEEP
+                    };
+                    let into = if wakes {
+                        &mut self.awake
+                    } else {
+                        &mut self.asleep
+                    };
+                    into.extend(o..o + width);
                 }
+                // 1 - K S, S being each device's own slopes: a column,
+                // or two side by side.
                 let size = self.awake.len();
-                for (row, a) in self.awake.iter().enumerate() {
-                    let by = moved(members[*a]);
+                for (row, i) in self.awake.iter().enumerate() {
+                    let by = &self.step[moves(&self.step, *i)];
                     let line = &mut self.jacobian[row * size..(row + 1) * size];
-                    for (column, b) in self.awake.iter().enumerate() {
-                        // The currents that follow a voltage are its
-                        // own device's, which lie beside it.
-                        let k = members[*b];
-                        let (o, width) = self.owner[k];
-                        let c = k - o;
-                        let mut sum = f64::from(u8::from(a == b));
-                        for r in 0..width {
-                            sum -= by[o + r] * self.slopes[(o + r) * 2 + c];
+                    let mut column = 0;
+                    while column < size {
+                        let o = self.awake[column];
+                        if self.owner[o].1 == 1 {
+                            line[column] = -by[o] * self.slopes[o * 2];
+                            column += 1;
+                        } else {
+                            let slopes = &self.slopes[o * 2..o * 2 + 4];
+                            let (top, low) = (by[o], by[o + 1]);
+                            line[column] = -(top * slopes[0] + low * slopes[2]);
+                            line[column + 1] = -(top * slopes[1] + low * slopes[3]);
+                            column += 2;
                         }
-                        line[column] = sum;
                     }
-                    self.moved[row] = self.wrong[*a];
+                    line[row] += 1.0;
+                    self.moved[row] = self.wrong[*i];
                 }
                 if !solve_one(&mut self.jacobian, &mut self.moved, size) {
-                    for i in members {
-                        self.volts[*i] = self.held_volts[*i];
-                        self.amps[*i] = self.held_amps[*i];
-                    }
+                    self.keep_last(members);
                     return None;
                 }
-                for a in &self.asleep {
-                    let by = moved(members[*a]);
-                    let mut step = self.wrong[*a];
-                    for (row, b) in self.awake.iter().enumerate() {
-                        let k = members[*b];
-                        let (o, width) = self.owner[k];
-                        let c = k - o;
-                        for r in 0..width {
-                            step += by[o + r] * self.slopes[(o + r) * 2 + c] * self.moved[row];
+                for i in &self.asleep {
+                    let by = &self.step[moves(&self.step, *i)];
+                    let mut step = self.wrong[*i];
+                    let mut column = 0;
+                    while column < size {
+                        let o = self.awake[column];
+                        if self.owner[o].1 == 1 {
+                            step += by[o] * self.slopes[o * 2] * self.moved[column];
+                            column += 1;
+                        } else {
+                            let slopes = &self.slopes[o * 2..o * 2 + 4];
+                            let (top, low) = (by[o], by[o + 1]);
+                            step += (top * slopes[0] + low * slopes[2]) * self.moved[column]
+                                + (top * slopes[1] + low * slopes[3]) * self.moved[column + 1];
+                            column += 2;
                         }
                     }
-                    self.wrong[*a] = step;
+                    self.wrong[*i] = step;
                 }
-                for (row, a) in self.awake.iter().enumerate() {
-                    self.wrong[*a] = self.moved[row];
+                for (row, i) in self.awake.iter().enumerate() {
+                    self.wrong[*i] = self.moved[row];
                 }
                 let mut longest = 0.0_f64;
-                for (a, i) in members.iter().enumerate() {
-                    self.tried[*i] = self.volts[*i] + self.wrong[a];
-                    longest = longest.max(self.wrong[a].abs());
+                for i in members {
+                    self.tried[*i] = self.volts[*i] + self.wrong[*i];
+                    longest = longest.max(self.wrong[*i].abs());
                 }
                 taken += 1;
                 if longest > SHORT {
-                    for device in &self.model.blocks[block] {
-                        let (o, width) =
-                            (self.first[*device], self.model.devices[*device].size());
+                    for device in devices {
+                        let (o, width) = (self.first[*device], self.model.devices[*device].size());
                         self.model.devices[*device]
                             .limit(&self.volts[o..o + width], &mut self.tried[o..o + width]);
                         self.volts[o..o + width].copy_from_slice(&self.tried[o..o + width]);
                     }
                     continue;
                 }
-                // The last step, and the currents along their slopes.
-                for device in &self.model.blocks[block] {
+                // The last step, and the currents and the charges
+                // along their slopes.
+                for device in devices {
                     let (o, width) = (self.first[*device], self.model.devices[*device].size());
                     for r in 0..width {
-                        let mut more = 0.0;
+                        let (mut more, mut held) = (0.0, 0.0);
                         for c in 0..width {
-                            more += self.slopes[(o + r) * 2 + c]
-                                * (self.tried[o + c] - self.volts[o + c]);
+                            let by = self.tried[o + c] - self.volts[o + c];
+                            more += self.slopes[(o + r) * 2 + c] * by;
+                            held += self.holds[(o + r) * 2 + c] * by;
                         }
                         self.amps[o + r] += more;
+                        if self.charged[*device] {
+                            self.charge[o + r] += held;
+                            self.flow[o + r] += self.twice * held;
+                        }
                     }
                     self.volts[o..o + width].copy_from_slice(&self.tried[o..o + width]);
                 }
@@ -633,8 +750,18 @@ impl Runtime {
             for i in members {
                 self.held_volts[*i] = self.volts[*i];
                 self.held_amps[*i] = self.amps[*i];
+                self.held_charge[*i] = self.charge[*i];
+                self.held_flow[*i] = self.flow[*i];
             }
             return Some(taken);
+        }
+    }
+
+    /// A group the solver has no answer for keeps its last.
+    fn keep_last(&mut self, members: &[usize]) {
+        for i in members {
+            self.volts[*i] = self.held_volts[*i];
+            self.amps[*i] = self.held_amps[*i];
         }
     }
 
@@ -719,31 +846,71 @@ impl Runtime {
     /// played.
     pub fn response(&self, frequency: f64) -> (f64, f64) {
         let (n, p, columns) = (self.model.states, self.ports, self.columns);
-        // The devices as what they are for a small change: their
-        // currents follow the state and the input through `by`.
-        let width = n + 2;
-        let mut step = vec![0.0; (n + 1) * width];
+        // For a small change a junction's charge is a capacitor's, and
+        // what was at each a step ago is one more state: `w`, twice
+        // what the junction's capacitance takes of its voltages less
+        // what it took a step before. The state is then the circuit's
+        // and those, and the columns the state's and the input's.
+        let (size, width) = (n + p, n + p + 1);
+        let mut step = vec![0.0; (size + 1) * width];
+        // Where a row of the circuit's lies in that: its state, the
+        // output last.
+        let place = |row: usize| if row == n { size } else { row };
         for row in 0..=n {
-            step[row * width..(row + 1) * width]
-                .copy_from_slice(&self.step[row * columns..row * columns + width]);
+            let line = &self.step[row * columns..(row + 1) * columns];
+            let to = &mut step[place(row) * width..(place(row) + 1) * width];
+            to[..n].copy_from_slice(&line[..n]);
+            to[size] = line[n];
         }
         if p > 0 {
             let mut slopes = vec![0.0; p * 2];
-            let mut amps = vec![0.0; p];
+            let mut holds = vec![0.0; p * 2];
+            let (mut amps, mut charge) = (vec![0.0; p], vec![0.0; p]);
+            // Which junction's charge comes into which current.
+            let mut into = vec![0.0; p * p];
             for (device, one) in self.model.devices.iter().enumerate() {
                 let (o, size) = (self.first[device], one.size());
+                let room = o * 2..o * 2 + size * size.max(2);
                 one.currents(
                     &self.volts[o..o + size],
                     &mut amps[o..o + size],
-                    &mut slopes[o * 2..o * 2 + size * size.max(2)],
+                    &mut slopes[room.clone()],
                 );
+                if !self.charged[device] {
+                    continue;
+                }
+                one.charges(
+                    &self.volts[o..o + size],
+                    &mut charge[o..o + size],
+                    &mut holds[room],
+                    &mut [0.0; 2 * MEMO],
+                );
+                if size == 1 {
+                    into[o * p + o] = 1.0;
+                    slopes[o * 2] += self.twice * holds[o * 2];
+                } else {
+                    into[o * p + o + 1] = -1.0;
+                    into[(o + 1) * p + o] = 1.0;
+                    into[(o + 1) * p + o + 1] = 1.0;
+                    for c in 0..2 {
+                        let (first, second) = (holds[o * 2 + c], holds[o * 2 + 2 + c]);
+                        slopes[o * 2 + c] -= self.twice * second;
+                        slopes[o * 2 + 2 + c] += self.twice * (first + second);
+                    }
+                }
             }
-            // (1 - K D) dv = P dz, and the currents are D dv.
+            // (1 - K D) dv = P dz - K M w, the currents being D dv - M w.
             let mut system = vec![0.0; p * p];
             let mut by = vec![0.0; p * width];
             for i in 0..p {
                 let row = &self.step[(n + 1 + i) * columns..(n + 2 + i) * columns];
-                by[i * width..(i + 1) * width].copy_from_slice(&row[..width]);
+                by[i * width..i * width + n].copy_from_slice(&row[..n]);
+                by[i * width + size] = row[n];
+                for q in 0..p {
+                    by[i * width + n + q] = -(0..p)
+                        .map(|j| row[n + 2 + j] * into[j * p + q])
+                        .sum::<f64>();
+                }
                 for k in 0..p {
                     let o = self.first_of(k);
                     let mut sum = f64::from(u8::from(i == k));
@@ -756,16 +923,40 @@ impl Runtime {
             if !solve_in_place(&mut system, &mut by, p, width) {
                 return (f64::NAN, f64::NAN);
             }
+            // The currents, from the state and the input.
+            let mut currents = vec![0.0; p * width];
+            for j in 0..p {
+                let o = self.first_of(j);
+                for c in 0..self.width_of(j) {
+                    let slope = slopes[j * 2 + c];
+                    for column in 0..width {
+                        currents[j * width + column] += slope * by[(o + c) * width + column];
+                    }
+                }
+                for q in 0..p {
+                    currents[j * width + n + q] -= into[j * p + q];
+                }
+            }
             for row in 0..=n {
                 for j in 0..p {
-                    let o = self.first_of(j);
                     let moves = self.step[row * columns + n + 2 + j];
-                    for c in 0..self.width_of(j) {
-                        let slope = slopes[j * 2 + c];
+                    if moves != 0.0 {
                         for column in 0..width {
-                            step[row * width + column] +=
-                                moves * slope * by[(o + c) * width + column];
+                            step[place(row) * width + column] +=
+                                moves * currents[j * width + column];
                         }
+                    }
+                }
+            }
+            // w' = 2 k C dv - w.
+            for q in 0..p {
+                let o = self.first_of(q);
+                let line = n + q;
+                step[line * width + n + q] -= 1.0;
+                for c in 0..self.width_of(q) {
+                    let hold = 2.0 * self.twice * holds[q * 2 + c];
+                    for column in 0..width {
+                        step[line * width + column] += hold * by[(o + c) * width + column];
                     }
                 }
             }
@@ -773,6 +964,7 @@ impl Runtime {
         let angle = core::f64::consts::TAU * frequency / self.model.stepped();
         let (zr, zi) = (angle.cos(), angle.sin());
         // (z - A) s = b in real numbers: twice the size.
+        let n = size;
         let size = 2 * n;
         let mut system = vec![0.0; size * size];
         let mut right = vec![0.0; size];

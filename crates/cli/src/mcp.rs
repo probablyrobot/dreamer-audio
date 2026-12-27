@@ -505,6 +505,19 @@ pub fn tools() -> Value {
 }
 
 /// The tools of the production plan.
+/// How many times a sample a live model is asked to step, where a
+/// tool's arguments say.
+fn over_of(arguments: &Value) -> Result<Option<usize>, String> {
+    match &arguments["over"] {
+        Value::Null => Ok(None),
+        over => over
+            .as_u64()
+            .and_then(|over| usize::try_from(over).ok())
+            .map(Some)
+            .ok_or_else(|| "`over` is 1, 2, 4 or 8".to_owned()),
+    }
+}
+
 fn build_tools() -> Value {
     let project = json!({ "type": "string", "description":
         "The project's path; without it, the selected project." });
@@ -1347,6 +1360,9 @@ fn sound_tools(project: &Value) -> Value {
                     "native": { "type": "boolean", "description":
                         "Play it through this computer's sound output by a process of the \
                          backend's, and not in the analysis pane." },
+                    "over": { "type": "integer", "enum": [1, 2, 4, 8], "description":
+                        "How many times a sample the model steps; what is advised for the \
+                         circuit if not given." },
                 },
                 "additionalProperties": false,
             },
@@ -1364,7 +1380,9 @@ fn sound_tools(project: &Value) -> Value {
             "name": "live_status",
             "description": "What is asked to be played live and what plays it says: whether \
                 it is playing, how long a block takes against how long it lasts, how many \
-                came late; and what the live model is made of: where each part's values are \
+                came late, how many steps the solver of the devices' equations takes and how \
+                many it had no answer for; how many times a sample the model steps and what \
+                is advised; and what the live model is made of: where each part's values are \
                 taken from, which have no part chosen, and what is left out of each kind. \
                 Needs the running window.",
             "inputSchema": {
@@ -1394,7 +1412,10 @@ fn sound_tools(project: &Value) -> Value {
             "name": "live_check",
             "description": "Hold the circuit's live model to ngspice: at five positions of \
                 each knob, the largest difference of the frequency response from 20 Hz to \
-                10 kHz and from there to 20 kHz, and whether the circuit meets the limit. \
+                10 kHz and from there to 20 kHz; for a circuit with parts that clip, a 1 kHz \
+                sine at 10 mV, 100 mV and 1 V and with each knob at its ends, the difference \
+                of its fundamental and of its harmonics, with each harmonic's level and the \
+                distortion beside ngspice's; and whether the circuit meets the limits. \
                 Say the result to the user before they trust what they hear. Needs the \
                 running window and ngspice.",
             "inputSchema": {
@@ -1403,6 +1424,9 @@ fn sound_tools(project: &Value) -> Value {
                     "project": project,
                     "rate": { "type": "number", "description":
                         "Samples a second: 44100, 48000, 88200 or 96000; 48000 if not given." },
+                    "over": { "type": "integer", "enum": [1, 2, 4, 8], "description":
+                        "How many times a sample the model steps; what is advised for the \
+                         circuit if not given." },
                 },
                 "additionalProperties": false,
             },
@@ -2790,6 +2814,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     text("signal")?,
                     text("time")?,
                     arguments["native"].as_bool().unwrap_or(false),
+                    over_of(arguments)?,
                 )?;
                 let op = daudio_core::live::LiveOp::Start(asked);
                 live::said(&live::change(projects, project.as_ref(), &op).await?)
@@ -2822,7 +2847,8 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             "live_check" => {
                 let project = project_of(arguments)?;
                 let rate = arguments["rate"].as_f64().unwrap_or(48_000.0);
-                live::check_said(&live::check(projects, project.as_ref(), rate).await?)
+                let over = over_of(arguments)?;
+                live::check_said(&live::check(projects, project.as_ref(), rate, over).await?)
             }
             "sim_set" => {
                 let project = project_of(arguments)?;

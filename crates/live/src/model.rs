@@ -121,10 +121,6 @@ pub struct Compiled {
     /// group's voltages depend on its own currents and on those of the
     /// groups before it, and on no later one's.
     pub blocks: Vec<Vec<usize>>,
-    /// Whether the devices' capacitances are the ones they have with
-    /// the circuit at rest. Where no state of rest was found they are
-    /// the ones at no voltage.
-    pub at_rest: bool,
     /// `states + 1 + p` rows of `states + 2 + p`: with every variable
     /// resistance at its nominal value.
     pub whole: Vec<f64>,
@@ -179,7 +175,6 @@ impl Compiled {
         count(&mut out, self.over);
         count(&mut out, self.states);
         count(&mut out, self.variables);
-        out.push(u8::from(self.at_rest));
         count(&mut out, self.devices.len());
         for device in &self.devices {
             let (kind, numbers) = device.numbers();
@@ -301,11 +296,6 @@ impl Compiled {
         }
         let states = reader.count()?;
         let variables = reader.count()?;
-        let at_rest = match reader.take(1)?[0] {
-            0 => false,
-            1 => true,
-            _ => return Err("the model does not say whether it is at rest"),
-        };
         let mut devices = Vec::new();
         for _ in 0..reader.count()? {
             let kind = reader.take(1)?[0];
@@ -419,7 +409,6 @@ impl Compiled {
             variables,
             devices,
             blocks,
-            at_rest,
             whole,
             left,
             right,

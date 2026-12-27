@@ -1469,6 +1469,9 @@ struct LiveModel {
     project: Option<ProjectPath>,
     /// Samples a second, for a signal that has no rate of its own.
     rate: Option<f64>,
+    /// How many times a sample the model steps, for a check: what is
+    /// advised if not given.
+    over: Option<usize>,
 }
 
 /// The model of what is asked, compiled now from the circuit as it is
@@ -1527,6 +1530,10 @@ async fn live_model(
         "taken": live.taken,
         "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
         "states": live.model.states,
+        "devices": live.model.devices.len(),
+        "over": live.model.over,
+        "advised": live.advised,
+        "advice": live.advice,
         "shape": live.shape.clone(),
     })))
 }
@@ -1563,6 +1570,10 @@ async fn live_made_of(
         "taken": live.taken,
         "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
         "states": live.model.states,
+        "devices": live.model.devices.len(),
+        "over": live.model.over,
+        "advised": live.advised,
+        "advice": live.advice,
     })))
 }
 
@@ -1599,8 +1610,9 @@ async fn live_heard(
     Json(json!({ "kept": kept, "told": told }))
 }
 
-/// A project's live model held to ngspice at five positions of each of
-/// its knobs.
+/// A project's live model held to ngspice: what it does to a small
+/// signal at five positions of each of its knobs, and to a sine at
+/// three levels and with each knob at its ends.
 async fn live_check(
     State(shared): State<Arc<Shared>>,
     Query(of): Query<LiveModel>,
@@ -1615,29 +1627,73 @@ async fn live_check(
         .rate
         .filter(|rate| crate::live::RATES.contains(rate))
         .unwrap_or(crate::live::RATES[1]);
-    let held = crate::live::check(
-        &shared.runner,
-        &library,
-        &sounds,
-        &circuit,
-        file.parent().unwrap_or(&file),
-        &project,
-        rate,
-    )
-    .await
-    .map_err(|problems| {
+    let refused = |problems: Vec<String>| {
         refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
             "refused",
             &problems.join("\n"),
         )
-    })?;
+    };
+    if let Some(over) = of.over
+        && !daudio_core::live::OVER.contains(&over)
+    {
+        return Err(refused(vec![format!(
+            "a model steps 1, 2, 4 or 8 times a sample, not {over}"
+        )]));
+    }
+    let directory = file.parent().unwrap_or(&file);
+    let live = crate::live::compile_stepping(&circuit, &library, rate, of.over).map_err(refused)?;
+    let held = crate::live::check(
+        &shared.runner,
+        &library,
+        &sounds,
+        &circuit,
+        directory,
+        &project,
+        rate,
+        of.over,
+    )
+    .await
+    .map_err(refused)?;
+    // What a circuit with nothing that bends does to a sine is what it
+    // does to a small signal, which is held already.
+    let bent = if live.model.devices.is_empty() {
+        Vec::new()
+    } else {
+        crate::live::bent(
+            &shared.runner,
+            &library,
+            &sounds,
+            &circuit,
+            directory,
+            &project,
+            rate,
+            of.over,
+        )
+        .await
+        .map_err(refused)?
+    };
+    let mut said = format!(
+        "Stepping {} a sample. {}",
+        crate::live::times(live.model.over),
+        crate::live::held_said(&held, rate)
+    );
+    if !bent.is_empty() {
+        said.push(' ');
+        said.push_str(&crate::live::bent_said(&bent));
+    }
     Ok(Json(json!({
         "project": project,
         "rate": rate,
+        "over": live.model.over,
+        "advised": live.advised,
         "limit": crate::live::LIMIT,
         "held": held,
-        "said": crate::live::held_said(&held, rate),
+        "bent_limit": crate::live::BENT_LIMIT,
+        "floor": crate::live::FLOOR,
+        "bent": bent,
+        "meets": held.iter().all(|one| one.meets) && bent.iter().all(|one| one.meets),
+        "said": said,
     })))
 }
 
