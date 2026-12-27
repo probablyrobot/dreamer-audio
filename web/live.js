@@ -11,21 +11,29 @@
 // rendered. What is drawn is the sound that is going out, measured by
 // the DSP crate.
 import { able } from "./lib/able.js";
-import { request, requestBytes } from "./lib/bench.js";
+import { request, requestBytes, send } from "./lib/bench.js";
 import { Plot, traceColour } from "./lib/plot.js";
 
 // Samples a second asked for where the source has no rate of its own.
 const RATE = 48000;
 // How much of what is going out the scope shows, in seconds.
 const SHOWN = 0.01;
+// A round trip's probe: how loud it goes out, of full scale, and for
+// how long what comes in is kept after its first sample, in seconds.
+const PROBED = 0.25;
+const LISTENED = 0.5;
 
 const bytesOf = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
 
 // `root` is the section. `project()` gives the selected project, `dsp`
 // the DSP crate, `sound()` the pane's player panel (whose `engine` is
 // the one thing that touches the browser's audio).
-export function live(root, { project, dsp, sound, onChange = () => {} }) {
+export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
   const find = (name) => root.querySelector(`[data-live-${name}]`);
+  // The sound input's own bar: what starts it, times it and records it.
+  const [inLamp, inPlay, inFull, inNative, inTrip, inRecord, inSays] = ["state", "play", "full", "native", "trip", "record", "says"].map((name) =>
+    bar.querySelector(`[data-live-in-${name}]`),
+  );
   const [lamp, says, taken, heldSays, heldRows, check, figures, over, advice] = [
     "state",
     "says",
@@ -55,6 +63,20 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
   let held = null;
   let heldOf = null;
   let last = null;
+  // How many times the picture of what is going out was drawn.
+  let drawn = 0;
+  // The two ends of what plays, in the backend's words; the round trip
+  // this pane last timed, which asking to time and to keep it has
+  // done, and whether it is at either now.
+  let ends = null;
+  let trip = null;
+  let timed = 0;
+  let timing = false;
+  let taping = false;
+  let keptOf = 0;
+  let keeping = false;
+  // Why the last thing asked of a playing that goes on was not done.
+  let refused = null;
 
   const query = () => `?project=${encodeURIComponent(project())}`;
   const playing = () => state?.playing === true;
@@ -87,7 +109,60 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     return ["run", "playing live", "playing"];
   }
 
+  // The input's bar: each control with why it cannot be used now.
+  function showInput() {
+    bar.hidden = project() === null;
+    const none = project() === null ? "No project is selected." : "";
+    const listening = playing() && Boolean(state.asked?.input);
+    inLamp.dataset.lamp = !listening ? "ok" : ends?.clipped ? "warn" : "run";
+    inLamp.textContent = !listening ? "no input is played" : ends?.clipped ? "the input clipped" : "the input is played";
+    able(inPlay, none, "Plays this computer's sound input through the circuit as it comes. What goes out goes through a limiter that nothing turns off.");
+    able(
+      inFull,
+      none || (listening ? "The input is playing: what its full scale stands for is said when it starts." : ""),
+      "The voltage a full-scale sample of the interface stands for, like 1.5V. 1 V is assumed if this is empty.",
+    );
+    able(
+      inNative,
+      none || (listening ? "The input is playing: what plays it is said when it starts." : ""),
+      "A process of the backend's plays it through this computer's sound output, with no browser between.",
+    );
+    able(
+      inTrip,
+      none ||
+        (!playing()
+          ? "Nothing is played live."
+          : !listening
+            ? "What plays has no sound input, and a round trip ends in one."
+            : state.recording
+              ? "It is recording: the probe would be in it."
+              : timing
+                ? "The round trip is being timed."
+                : ""),
+      "Plays a short sweep out of the sound output and times it back in at the input: the output must reach the input, by a cable or through the air.",
+    );
+    inRecord.textContent = playing() && state.recording ? "Keep the recording" : "Record";
+    able(
+      inRecord,
+      none || (!playing() ? "Nothing is played live." : keeping ? "The recording is being written." : ""),
+      playing() && state.recording
+        ? "Stops, and writes what went in and what came out as two clips of the project."
+        : "Keeps what goes in and what comes out, for two minutes at most.",
+    );
+    inSays.textContent = [
+      failed ? `cannot play live: ${failed}` : null,
+      refused,
+      playing() ? ends?.levels : null,
+      playing() ? ends?.trip : null,
+      listening ? ends?.claims : null,
+      state?.kept?.said,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
   function show() {
+    showInput();
     root.hidden = state === null && made === null;
     const [kind, text, doing] = word();
     lamp.dataset.lamp = kind;
@@ -166,13 +241,26 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     const player = engine();
     if (!player) return show();
     if (!playing()) {
-      if (player.isLive) player.set({ playing: false });
+      if (player.isLive) {
+        player.set({ playing: false });
+        player.engine?.deaf?.();
+      }
       loaded = null;
       told = "";
+      ends = null;
+      taping = false;
       return show();
     }
-    if (loaded === state.serial) return show();
+    if (loaded === state.serial) {
+      more();
+      return show();
+    }
     failed = null;
+    trip = null;
+    ends = null;
+    taping = false;
+    timed = state.latency ?? 0;
+    keptOf = state.keep ?? 0;
     if (native()) {
       // The backend's process plays it: this pane only says so.
       if (player.isLive) player.set({ playing: false });
@@ -196,6 +284,7 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
         input: new Float32Array(volts.buffer, volts.byteOffset, Math.floor(volts.byteLength / 4)),
         scale: next.scale,
         rate: next.rate,
+        listen: next.listen ? { fullScale: next.listen.full_scale } : null,
         module: () =>
           requestBytes(new URL("./pkg/daudio_live.wasm", import.meta.url).pathname).catch(() => {
             throw new Error("the live engine is not built: run tools/build-web.sh in the source tree, then reload");
@@ -206,11 +295,69 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
       loaded = state.serial;
     } catch (error) {
       if (mine !== applying) return;
-      failed = error.message;
+      // Where a pane cannot hear, the backend's own process can.
+      failed = error.message.startsWith("this pane cannot hear") ? `${error.message}. The native engine can: tick "by the native engine" and play the input again` : error.message;
     }
     show();
     // Each circuit is held to ngspice once, by itself, while it plays.
     if (made && heldOf !== made.shape) holdToNgspice();
+  }
+
+  // What is asked of a playing that goes on, done by this pane where
+  // this pane plays it: a round trip timed, a recording started, a
+  // recording handed to the backend to be written.
+  function more() {
+    if (!playing() || native() || loaded !== state.serial || !engine()?.isLive) return;
+    if ((state.latency ?? 0) > timed && !timing) time();
+    if (state.recording && !taping) {
+      taping = true;
+      engine().liveRecord();
+    }
+    if ((state.keep ?? 0) > keptOf && !keeping) keep();
+  }
+
+  async function time() {
+    const of = state.latency;
+    const serial = state.serial;
+    timed = of;
+    timing = true;
+    show();
+    try {
+      const rate = engine().liveStats().rate;
+      // The probe and where it is found are the DSP crate's.
+      const probe = dsp.probe(rate);
+      const found = await engine().liveTrip(of, Float32Array.from(probe, (sample) => PROBED * sample), Math.round(LISTENED * rate) + probe.length);
+      if (!found) trip = { of, said: "what played stopped before it was timed" };
+      else {
+        const where = dsp.delay_of(Float64Array.from(found.sent), Float64Array.from(found.heard));
+        if (where.length === 0) trip = { of, said: "nothing at all came in at the sound input: it is silent" };
+        else if (where[3] === 1) trip = { of, samples: where[0], stands: where[2], agrees: where[1] };
+        else trip = { of, stands: where[2], agrees: where[1] };
+      }
+    } catch (error) {
+      trip = { of, said: error.message };
+    }
+    timing = false;
+    if (state?.serial !== serial) trip = null;
+    await hear();
+  }
+
+  async function keep() {
+    const of = state.keep;
+    keptOf = of;
+    keeping = true;
+    taping = false;
+    show();
+    const about = `${query()}&of=${of}&rate=${engine().liveStats().rate}`;
+    try {
+      const frames = await engine().liveKeep(of);
+      if (frames) await send(`/api/live/kept${about}`, new Uint8Array(frames.buffer, frames.byteOffset, frames.byteLength));
+      else await send(`/api/live/kept${about}&said=${encodeURIComponent("what played stopped before it was kept")}`, new Uint8Array(0));
+    } catch {
+      // Whoever asked is told that nothing came of it when they ask.
+    }
+    keeping = false;
+    await refresh();
   }
 
   async function refresh() {
@@ -233,9 +380,15 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     try {
       state = (await request("/api/live", { project: project(), ...op })).live;
       failed = null;
+      refused = null;
     } catch (error) {
-      failed = error.message;
-      state = state ? { ...state, playing: false } : null;
+      if (op.op === "start" || op.op === "stop") {
+        failed = error.message;
+        state = state ? { ...state, playing: false } : null;
+      } else {
+        // What goes on goes on: only this was not done.
+        refused = error.message;
+      }
     }
     await apply();
   }
@@ -292,6 +445,14 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     show();
   }
   check.addEventListener("click", holdToNgspice);
+  inPlay.addEventListener("click", () => {
+    // Inside the click, so that the browser lets the sound out.
+    sound()?.engine.unlock();
+    const full = inFull.value.trim();
+    change({ op: "start", input: full === "" ? {} : { full_scale: full }, ...(inNative.checked ? { engine: "native" } : {}) });
+  });
+  inTrip.addEventListener("click", () => change({ op: "latency" }));
+  inRecord.addEventListener("click", () => change(playing() && state.recording ? { op: "keep" } : { op: "record" }));
   // The same signal again, stepping as chosen: a new asking.
   over.addEventListener("change", () => {
     if (!playing() || !state.asked) return;
@@ -310,6 +471,7 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
         if (answer.live?.serial === state.serial) {
           state = answer.live;
           told = answer.told ?? "";
+          ends = answer.ends ?? null;
         }
       } catch {
         // Asked again in half a second.
@@ -335,8 +497,22 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
         ...(Number.isFinite(stats.solver) && stats.solver !== null ? { solver: stats.solver, most: stats.most ?? 0, held: stats.held ?? 0 } : {}),
         ...(stats.clock === "milliseconds" ? { coarse: true } : {}),
         ...(stats.failed ? { said: stats.failed } : {}),
+        // The two ends, as the engine's meters have them.
+        ...(stats.delay > 0 ? { delay: stats.delay } : {}),
+        ...(Number.isFinite(stats.outPeak) ? { out_peak: stats.outPeak } : {}),
+        ...(state.asked?.input && stats.input
+          ? {
+              input: stats.input,
+              ...(Number.isFinite(stats.inPeak) && stats.inPeak !== null ? { in_peak: stats.inPeak } : {}),
+              in_clipped: stats.inClipped ?? 0,
+              claimed: Object.fromEntries(Object.entries(stats.claimed ?? {}).filter(([, seconds]) => seconds !== null)),
+            }
+          : {}),
+        ...(trip ? { trip } : {}),
+        ...(Number.isFinite(stats.recorded) && stats.recorded !== null ? { recorded: stats.recorded } : {}),
       });
       told = answer.told ?? "";
+      ends = answer.ends ?? null;
     } catch {
       // Said again in half a second.
     }
@@ -385,6 +561,7 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     plots.spectrum.set([{ name: "out, live", unit: "dBV", x, y, colour: traceColour(1) }]);
     last?.spectrum.free();
     last = { spectrum, x, y };
+    drawn += 1;
     figures.textContent = `out: ${dsp.eng(found[4], "V")} rms, ${dsp.eng(found[5], "V")} peak`;
   }
   requestAnimationFrame(draw);
@@ -403,5 +580,8 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     // The level of what is going out at a frequency, in dBV: for looking
     // in from outside.
     levelAt: (frequency) => (last ? dsp.at(last.x, last.y, frequency) : null),
+    // How many times that was measured anew: a level read twice from
+    // one picture says nothing of whether it stands still.
+    drawn: () => drawn,
   };
 }

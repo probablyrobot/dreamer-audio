@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `daudio live start --input` plays this computer's sound input through the circuit as it comes, natively and in the pane, with meters for both ends, a warning when the input clipped, and a limiter before the sound output that nothing turns off. `daudio live latency` measures the round trip with a probe, and `daudio live record` and `keep` write what went in and what came out as clips of the project.
 - `daudio parts live` keeps, beside a diode, a transistor or a JFET of the catalogue, the figures the live engine plays for it and where they came from: read from its model's card, fitted to a diode's subcircuit by running it in ngspice, or somebody else's figures made the part's model. Figures of LiveSPICE and of two measured germanium transistors come with the app under their own licences, none in use until taken.
 - A device that names no model plays its part's, or the usual one of its kind, and is said to.
 - `daudio live spread` plays a circuit with its values drawn within their parts' tolerances and says how far its gain, its response and its clipping move, offline through ngspice too.

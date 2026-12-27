@@ -67,13 +67,21 @@ class LiveEngine {
     this.name = "wasm";
     this.live = true;
     this.context = context;
-    this.node = new AudioWorkletNode(context, "daudio-live", { numberOfInputs: 0, outputChannelCount: [2] });
+    this.node = new AudioWorkletNode(context, "daudio-live", { numberOfInputs: 1, outputChannelCount: [2] });
     this.node.connect(out);
     this.at = 0;
     this.stats = null;
     this.failed = null;
+    // The sound input that goes into it, while one does.
+    this.heard = null;
+    // What it gave back of a round trip and of a recording, for
+    // whoever asked: taken once.
+    this.trip = null;
+    this.kept = null;
     this.node.port.onmessage = (event) => {
       if (event.data.failed) this.failed = event.data.failed;
+      else if (event.data.trip) this.trip = event.data.trip;
+      else if (event.data.kept) this.kept = event.data.kept;
       else {
         this.stats = { ...(this.stats ?? {}), ...event.data };
         if (event.data.position !== undefined) this.at = event.data.position;
@@ -97,8 +105,57 @@ class LiveEngine {
     return this.at;
   }
 
+  // Connects this computer's sound input, as it comes: the browser's
+  // echo cancelling, noise suppression and automatic gain are asked
+  // off, since each of them changes what is played. Says what the
+  // browser gave, in its words.
+  async listen() {
+    this.deaf();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("this pane cannot hear a sound input: the browser it is gives a page none");
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, latency: 0 },
+        video: false,
+      });
+    } catch (error) {
+      const why =
+        error?.name === "NotAllowedError"
+          ? "it was not allowed to"
+          : error?.name === "NotFoundError"
+            ? "there is no sound input"
+            : String(error?.message ?? error);
+      throw new Error(`this pane cannot hear a sound input: ${why}`);
+    }
+    const track = stream.getAudioTracks()[0];
+    const got = track?.getSettings?.() ?? {};
+    // What was asked off and is on all the same is said: it is in the
+    // sound.
+    const still = ["echoCancellation", "noiseSuppression", "autoGainControl"].filter((name) => got[name] === true);
+    const node = this.context.createMediaStreamSource(stream);
+    node.connect(this.node);
+    this.heard = {
+      stream,
+      node,
+      name: `${track?.label || "the browser's sound input"}${still.length > 0 ? `, with the browser's ${still.join(" and ")} still on` : ""}`,
+      latency: Number.isFinite(got.latency) ? got.latency : null,
+    };
+    return this.heard.name;
+  }
+
+  // Lets the sound input go.
+  deaf() {
+    if (!this.heard) return;
+    this.heard.node.disconnect();
+    for (const track of this.heard.stream.getTracks()) track.stop();
+    this.heard = null;
+  }
+
   close() {
     this.node.port.postMessage({ playing: false });
+    this.deaf();
     this.node.disconnect();
   }
 }
@@ -240,7 +297,9 @@ export class Player {
   // its controls stand, `input` the source's volts at `rate`, gone
   // round, `scale` the volts that are full scale going out, `module()`
   // the engine's WebAssembly module as bytes. What was playing stops.
-  async live({ model, positions, input, scale, rate, module }) {
+  // With `listen: { fullScale }` this computer's sound input goes in, in
+  // the signal's place, `fullScale` the volts its full scale stands for.
+  async live({ model, positions, input, scale, rate, module, listen = null }) {
     try {
       await this.ready(rate);
       if (!this.engine?.live) {
@@ -256,6 +315,9 @@ export class Player {
       this.engine.tell({ model, positions });
       this.engine.tell({ input, scale });
       this.engine.tell({ measure: true });
+      if (listen) await this.engine.listen();
+      else this.engine.deaf();
+      this.engine.tell({ listen });
       this.wanted.playing = true;
       this.engine.set({ playing: true });
       this.settle();
@@ -275,10 +337,63 @@ export class Player {
     if (this.engine?.live) this.engine.tell({ model, positions });
   }
 
-  // What the live engine last said of its blocks, or what went wrong.
+  // What the live engine last said of its blocks, or what went wrong;
+  // the sound input that goes in, and what the browser says of its own
+  // delays, in seconds.
   liveStats() {
     if (!this.engine?.live) return null;
-    return { ...(this.engine.stats ?? {}), failed: this.engine.failed, rate: this.context.sampleRate };
+    const seconds = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
+    return {
+      ...(this.engine.stats ?? {}),
+      failed: this.engine.failed,
+      rate: this.context.sampleRate,
+      input: this.engine.heard?.name ?? null,
+      claimed: { base: seconds(this.context.baseLatency), output: seconds(this.context.outputLatency), input: seconds(this.engine.heard?.latency) },
+    };
+  }
+
+  // Times a round trip: `probe` goes out, and what comes in for
+  // `listen` samples from its first is kept. Gives what was sent and
+  // what was heard, or null if what plays stopped first.
+  async liveTrip(of, probe, listen) {
+    if (!this.engine?.live) return null;
+    const engine = this.engine;
+    engine.trip = null;
+    engine.tell({ trip: { of, probe, listen } });
+    for (let waited = 0; waited < 60; waited += 1) {
+      await new Promise((done) => setTimeout(done, 50));
+      if (this.engine !== engine) return null;
+      if (engine.trip?.of === of) {
+        const found = engine.trip;
+        engine.trip = null;
+        return found;
+      }
+    }
+    return null;
+  }
+
+  // Starts keeping what goes in and what comes out.
+  liveRecord() {
+    if (this.engine?.live) this.engine.tell({ record: true });
+  }
+
+  // Stops, and gives what was kept: frames of two numbers, what went in
+  // and what came out, of full scale. Null if what plays stopped first.
+  async liveKeep(of) {
+    if (!this.engine?.live) return null;
+    const engine = this.engine;
+    engine.kept = null;
+    engine.tell({ keep: of });
+    for (let waited = 0; waited < 100; waited += 1) {
+      await new Promise((done) => setTimeout(done, 50));
+      if (this.engine !== engine) return null;
+      if (engine.kept?.of === of) {
+        const found = engine.kept.frames;
+        engine.kept = null;
+        return found;
+      }
+    }
+    return null;
   }
 
   // The last stretch of what is played live, in volts, or null.

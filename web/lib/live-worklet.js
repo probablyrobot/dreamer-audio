@@ -11,11 +11,28 @@
 //                                               round; the volts that are
 //                                               full scale going out
 //   { set: [[control, position], ..] }          knobs turned
+//   { listen: { fullScale } | null }            the sound input that is
+//                                               connected to it goes in, in
+//                                               the signal's place; the volts
+//                                               its full scale stands for
+//   { trip: { of, probe, listen } }             time a round trip: play the
+//                                               probe, and keep what comes
+//                                               in for so many samples
+//   { record: true }                            keep what goes in and comes
+//                                               out, for two minutes at most
+//   { keep: of }                                stop, and give it back
 //   { measure: true }                           time a block, before sound
 //   { playing }
 // and tells, four times a second, how long a block takes:
 //   { mean, worst, overruns, clipped, block, position, before, clock,
-//     over, solver, most, held }
+//     over, solver, most, held, delay, inPeak, outPeak, inClipped,
+//     recorded }
+// and, when they are done, { trip: { of, sent, heard } } and
+// { kept: { of, frames } }: frames of two numbers, what went in and what
+// came out, of full scale.
+//
+// What goes out goes through the engine's limiter (live_give): there is
+// no other way out of here, and nothing that is told turns it off.
 // in microseconds, or { failed } with what went wrong. `over` is how
 // many times a sample the model steps; `solver` the steps the solver
 // of the devices' equations took for a step of the model in that
@@ -52,6 +69,13 @@ class Live extends AudioWorkletProcessor {
     this.clipped = 0;
     this.held = 0;
     this.since = 0;
+    // A sound input in the signal's place, and what its full scale is.
+    this.listen = null;
+    this.inClipped = 0;
+    // A round trip being timed, and a tape.
+    this.trip = null;
+    this.tape = null;
+    this.taped = 0;
     this.port.onmessage = (event) => {
       try {
         this.set(event.data);
@@ -74,8 +98,26 @@ class Live extends AudioWorkletProcessor {
     if (asked.module) {
       this.engine = new WebAssembly.Instance(new WebAssembly.Module(asked.module), {}).exports;
       this.engine.live_init();
+      this.engine.live_ends(sampleRate);
       this.memory = null;
       this.loaded = false;
+    }
+    if (asked.listen !== undefined) {
+      this.listen = asked.listen && asked.listen.fullScale > 0 ? { fullScale: asked.listen.fullScale } : null;
+    }
+    if (asked.trip) {
+      this.trip = { of: asked.trip.of, probe: asked.trip.probe, heard: new Float32Array(asked.trip.listen), at: 0 };
+    }
+    if (asked.record) {
+      // Made now, between two blocks, and not while one is played.
+      this.tape = new Float32Array(2 * 120 * sampleRate);
+      this.taped = 0;
+    }
+    if (asked.keep !== undefined) {
+      const frames = this.tape ? this.tape.slice(0, 2 * this.taped) : new Float32Array(0);
+      this.tape = null;
+      this.taped = 0;
+      this.port.postMessage({ kept: { of: asked.keep, frames } }, [frames.buffer]);
     }
     if (asked.model) {
       if (!this.engine) throw new Error("the live engine is not loaded");
@@ -104,8 +146,13 @@ class Live extends AudioWorkletProcessor {
         this.overruns = 0;
         this.clipped = 0;
         this.held = 0;
-        // What the solver did before this is not of what is heard.
-        if (this.loaded) this.engine.live_solved();
+        this.inClipped = 0;
+        // What the solver did before this is not of what is heard, nor
+        // what the meters saw.
+        if (this.loaded) {
+          this.engine.live_solved();
+          this.engine.live_ends(sampleRate);
+        }
       }
       this.playing = asked.playing;
       this.since = 0;
@@ -138,32 +185,59 @@ class Live extends AudioWorkletProcessor {
     this.port.postMessage({ before: this.before, clock: fine ? "fine" : "milliseconds" });
   }
 
-  process(_, outputs) {
+  process(inputs, outputs) {
     const channels = outputs[0];
     const left = channels[0];
     if (!this.playing || !this.loaded || !this.input || !left) return true;
     const frames = Math.min(left.length, MOST);
     const began = clock();
     this.views();
-    const { into, out, input } = this;
-    let at = this.at;
-    for (let i = 0; i < frames; i += 1) {
-      into[i] = input[at];
-      at = at + 1 === input.length ? 0 : at + 1;
-    }
-    this.at = at;
-    this.engine.live_process(frames);
-    const gain = 1 / this.scale;
-    for (let i = 0; i < frames; i += 1) {
-      let sample = out[i] * gain;
-      if (!(sample <= 1)) {
-        sample = sample > 1 ? 1 : 0;
-        this.clipped += 1;
-      } else if (sample < -1) {
-        sample = -1;
-        this.clipped += 1;
+    const { into, out, input, tape, trip } = this;
+    // What goes in: the sound input, or the signal gone round. `came`
+    // is the input's own samples, of full scale, where there is one.
+    const came = this.listen ? (inputs[0]?.[0] ?? null) : null;
+    if (this.listen) {
+      for (let i = 0; i < frames; i += 1) into[i] = came ? came[i] : 0;
+      if (tape) {
+        for (let i = 0; i < frames && this.taped + i < tape.length / 2; i += 1) tape[2 * (this.taped + i)] = into[i];
       }
-      left[i] = sample;
+      this.engine.live_take(frames, this.listen.fullScale);
+    } else {
+      let at = this.at;
+      for (let i = 0; i < frames; i += 1) {
+        into[i] = input[at];
+        at = at + 1 === input.length ? 0 : at + 1;
+      }
+      this.at = at;
+      if (tape) {
+        // Of a signal gone round, full scale going in is its largest:
+        // a quarter of what is full scale going out.
+        const gain = 4 / this.scale;
+        for (let i = 0; i < frames && this.taped + i < tape.length / 2; i += 1) tape[2 * (this.taped + i)] = into[i] * gain;
+      }
+    }
+    this.engine.live_process(frames);
+    // While a round trip is timed the probe goes out in the circuit's
+    // place, and what comes in is kept for it.
+    if (trip && trip.at < trip.heard.length) {
+      for (let i = 0; i < frames && trip.at < trip.heard.length; i += 1) {
+        trip.heard[trip.at] = came ? came[i] : 0;
+        out[i] = (trip.at < trip.probe.length ? trip.probe[trip.at] : 0) * this.scale;
+        trip.at += 1;
+      }
+      if (trip.at >= trip.heard.length) {
+        this.trip = null;
+        this.port.postMessage({ trip: { of: trip.of, sent: trip.probe, heard: trip.heard } }, [trip.heard.buffer]);
+      }
+    }
+    // Out through the limiter: samples of full scale, none over its
+    // ceiling.
+    this.engine.live_give(frames, this.scale);
+    for (let i = 0; i < frames; i += 1) left[i] = out[i];
+    if (tape) {
+      const room = Math.min(frames, tape.length / 2 - this.taped);
+      for (let i = 0; i < room; i += 1) tape[2 * (this.taped + i) + 1] = out[i];
+      this.taped += Math.max(room, 0);
     }
     for (let channel = 1; channel < channels.length; channel += 1) channels[channel].set(left);
     const took = (clock() - began) * 1000;
@@ -175,7 +249,15 @@ class Live extends AudioWorkletProcessor {
     if (this.since >= sampleRate / 4) {
       const solved = new Float64Array(this.engine.memory.buffer, this.engine.live_solved(), 4);
       this.held += solved[3];
+      const seen = new Float64Array(this.engine.memory.buffer, this.engine.live_seen(), 4);
+      this.inClipped += seen[2];
+      this.clipped += seen[3];
       this.port.postMessage({
+        delay: this.engine.live_delay(),
+        inPeak: this.listen ? seen[0] : null,
+        outPeak: seen[1],
+        inClipped: this.inClipped,
+        recorded: this.tape ? this.taped / sampleRate : null,
         over: this.engine.live_over(),
         solver: solved[0] > 0 ? solved[1] / solved[0] : null,
         most: solved[2],

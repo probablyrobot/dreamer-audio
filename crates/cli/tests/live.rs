@@ -289,3 +289,193 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         }
     });
 }
+
+/// This computer's sound input through a circuit by the native engine,
+/// with a stand-in for the input and for a cable: its levels are said,
+/// the round trip is measured to the sample, what is played is kept as
+/// two clips, and what cannot be is refused with its reason.
+#[test]
+fn the_native_engine_plays_an_input_times_its_round_trip_and_records_it() {
+    let home = Home::new();
+    home.with_backend(|| {
+        // Nothing plays: nothing to time, record or keep.
+        for (command, why) in [
+            (
+                "latency",
+                "nothing is played live: a round trip is timed of what plays",
+            ),
+            (
+                "record",
+                "nothing is played live: there is nothing to record",
+            ),
+            ("keep", "nothing is being recorded"),
+        ] {
+            let refused = home
+                .run(&["live", command, "--project", "tone"])
+                .unwrap_err();
+            assert!(refused.contains(why), "{command}: {refused}");
+        }
+        // A signal that goes round has no input for a round trip to end in.
+        home.run(&["live", "start", "--native", "--project", "tone"])
+            .unwrap();
+        let refused = home
+            .run(&["live", "latency", "--project", "tone"])
+            .unwrap_err();
+        assert!(
+            refused.contains("what plays has no sound input, and a round trip ends in one"),
+            "{refused}"
+        );
+        // An input and a signal are one or the other.
+        let refused = home
+            .run(&["live", "start", "sound:x", "--input", "--project", "tone"])
+            .unwrap_err();
+        assert!(refused.contains("cannot be used with"), "{refused}");
+        let refused = home
+            .run(&[
+                "live",
+                "start",
+                "--input",
+                "--full-scale",
+                "loud",
+                "--native",
+                "--project",
+                "tone",
+            ])
+            .unwrap_err();
+        assert!(
+            refused.contains("full scale is loud, which is not a voltage"),
+            "{refused}"
+        );
+        let refused = home
+            .run(&[
+                "live",
+                "start",
+                "--input",
+                "--driver",
+                r#"{"kind":"speaker"}"#,
+                "--native",
+                "--project",
+                "tone",
+            ])
+            .unwrap_err();
+        assert!(
+            refused.contains("the input's `driver` is of kind `speaker`"),
+            "{refused}"
+        );
+
+        // The input, two volts full scale, behind a pickup and its cable.
+        let started = home
+            .run(&[
+                "live",
+                "start",
+                "--input",
+                "--full-scale",
+                "2V",
+                "--driver",
+                r#"{"kind":"pickup","resistance":"8k","inductance":"4H","capacitance":"500p"}"#,
+                "--native",
+                "--project",
+                "tone",
+            ])
+            .unwrap();
+        assert!(
+            started.starts_with(
+                "tone: asked to play the sound input, full scale 2V by the native engine live"
+            ),
+            "{started}"
+        );
+        // The stand-in's sine is a twentieth of full scale, -26 dBFS,
+        // and the engine's meter says so.
+        let said = home.status_with("tone", "in -26.0 dBFS peak from a stand-in");
+        assert!(
+            said.contains(
+                "in -26.0 dBFS peak from a stand-in for a sound input: a 220 Hz sine at -26 \
+                 dBFS, and what a probe sends back after 480 samples, out "
+            ),
+            "{said}"
+        );
+        assert!(
+            !said.contains("THE INPUT CLIPPED") && !said.contains("not in step"),
+            "{said}"
+        );
+
+        // The round trip: the stand-in's cable of 480 samples, a block
+        // of 128 and the half block the engine keeps in hand.
+        let trip = home.run(&["live", "latency", "--project", "tone"]).unwrap();
+        assert!(
+            trip.starts_with(
+                "tone: round trip 14.00 ms (672 samples), measured out of the sound output and \
+                 back in"
+            ),
+            "{trip}"
+        );
+        // The probe goes round the model, so what the model's own
+        // filters add is said beside it where they add anything.
+        assert!(
+            trip.ends_with("back in") || trip.contains("; the model adds "),
+            "{trip}"
+        );
+        let said = home.status_with("tone", "round trip 14.00 ms");
+        assert!(
+            said.contains("in -26.0 dBFS") || said.contains("in -"),
+            "{said}"
+        );
+
+        // Recorded, and kept under a name and then under the next free.
+        let recording = home.run(&["live", "record", "--project", "tone"]).unwrap();
+        assert!(
+            recording.starts_with("tone: recording what goes in and what comes out, for 120 s"),
+            "{recording}"
+        );
+        let refused = home
+            .run(&["live", "latency", "--project", "tone"])
+            .unwrap_err();
+        assert!(
+            refused.contains("it is recording: the probe would be in it"),
+            "{refused}"
+        );
+        let said = home.status_with("tone", "recording, ");
+        assert!(said.contains(" s so far"), "{said}");
+        std::thread::sleep(Duration::from_millis(600));
+        let refused = home
+            .run(&["live", "keep", "a/b", "--project", "tone"])
+            .unwrap_err();
+        assert!(
+            refused.contains("`a/b` is not a name for clips"),
+            "{refused}"
+        );
+        let kept = home
+            .run(&["live", "keep", "riff", "--project", "tone"])
+            .unwrap();
+        assert!(
+            kept.starts_with("tone: kept ")
+                && kept.contains(
+                    " s as audio/riff-in.wav (what went in; full scale is 2.00 V) and \
+                     audio/riff-out.wav (what came out, after the limiter; full scale is 8.00 V)"
+                ),
+            "{kept}"
+        );
+        let audio = home
+            .dir
+            .path()
+            .join("Devel/dreamer-audio-projects/projects/tone/audio");
+        let (went, came) = (
+            fs::read(audio.join("riff-in.wav")).unwrap(),
+            fs::read(audio.join("riff-out.wav")).unwrap(),
+        );
+        assert_eq!(went.len(), came.len());
+        // More than half a second of it at 48 kHz in 32 bits.
+        assert!(went.len() > 24_000 * 4, "{}", went.len());
+        assert_eq!(&went[..4], b"RIFF");
+        // The clip is a clip like any other: it can be played back in.
+        let listed = home.run(&["audio", "list", "--project", "tone"]);
+        if let Ok(listed) = listed {
+            assert!(listed.contains("riff-in.wav"), "{listed}");
+        }
+        home.run(&["live", "record", "--project", "tone"]).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let kept = home.run(&["live", "keep", "--project", "tone"]).unwrap();
+        assert!(kept.contains("audio/live-1-in.wav"), "{kept}");
+        home.run(&["live", "stop", "--project", "tone"]).unwrap();
+    });
+}

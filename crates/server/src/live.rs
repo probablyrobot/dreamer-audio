@@ -1174,6 +1174,22 @@ pub struct Source {
     /// largest that goes in, so that a circuit with gain has room.
     pub scale: f64,
     pub said: String,
+    /// A sound input goes in, and `volts` only stands for it where a
+    /// block is timed before sound starts.
+    pub listen: Option<Listen>,
+}
+
+/// A sound input that goes into a live model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listen {
+    /// The volts a full-scale sample of it stands for.
+    pub full_scale: f64,
+    /// Nobody said that: it is what is assumed.
+    pub assumed: bool,
+    /// Which channel, from 1.
+    pub channel: u32,
+    /// A part of the name of the input, for the native engine.
+    pub device: Option<String>,
 }
 
 /// Makes what is asked into samples. A sound of the library brings the
@@ -1218,8 +1234,69 @@ pub fn source(
             }),
         None => Ok(usual),
     };
-    let (volts, rate, said): (Vec<f64>, f64, String) = match &asked.signal {
-        Signal::Generator(generated) => {
+    if let Some(input) = &asked.input {
+        use daudio_core::circuit::{LOAD_KINDS, SOURCE_KINDS};
+        // What is modelled between the input and the circuit, and what
+        // the circuit drives, as a run is given them.
+        for (said, end, kinds) in [
+            ("driver", &input.driver, &SOURCE_KINDS[..]),
+            ("load", &input.load, &LOAD_KINDS[..]),
+        ] {
+            let Some(end) = end else {
+                continue;
+            };
+            if !kinds.contains(&end.kind.as_str()) {
+                return Err(one(format!(
+                    "the input's `{said}` is of kind `{}`; there are {}",
+                    end.kind,
+                    kinds.join(", ")
+                )));
+            }
+            let kind = if said == "driver" { "input" } else { "output" };
+            let port = circuit
+                .ports
+                .iter_mut()
+                .find(|port| port.kind == kind)
+                .ok_or_else(|| one(format!("the circuit has no {kind} to give a {said}")))?;
+            if said == "driver" {
+                port.source = Some(end.clone());
+            } else {
+                port.load = Some(end.clone());
+            }
+        }
+        let full_scale = volts_of(&input.full_scale, daudio_core::live::ASSUMED)?;
+        if !RATES.contains(&rate) {
+            return Err(one(format!(
+                "the sound input would be played at {rate} samples a second; live play is at \
+                 44100, 48000, 88200 or 96000"
+            )));
+        }
+        let mut said = asked.said();
+        if input.full_scale.is_none() {
+            said.push_str(&format!(
+                " (its full scale is taken to be {} V: nobody said what the interface's is)",
+                daudio_core::live::ASSUMED
+            ));
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let stand_in = daudio_dsp::signal::sine(220.0, 0.1 * full_scale, rate, rate as usize);
+        return Ok(Source {
+            volts: stand_in,
+            rate,
+            // The same room as a signal has: four times the largest
+            // that can go in.
+            scale: 4.0 * full_scale,
+            said,
+            listen: Some(Listen {
+                full_scale,
+                assumed: input.full_scale.is_none(),
+                channel: input.channel.unwrap_or(1),
+                device: input.device.clone(),
+            }),
+        });
+    }
+    let (volts, rate, said): (Vec<f64>, f64, String) = match asked.signal.as_ref() {
+        Some(Signal::Generator(generated)) => {
             let made = crate::generator::generator(generated)?;
             let length = seconds
                 .unwrap_or_else(|| generated.seconds().max(2.0))
@@ -1230,7 +1307,7 @@ pub fn source(
                 generated.said(),
             )
         }
-        Signal::Clip { file, full_scale } => {
+        Some(Signal::Clip { file, full_scale }) => {
             // A name and nothing of a path.
             if std::path::Path::new(file)
                 .file_name()
@@ -1254,7 +1331,7 @@ pub fn source(
                 format!("the clip {file}"),
             )
         }
-        Signal::Sound { name, full_scale } => {
+        Some(Signal::Sound { name, full_scale }) => {
             let record = sounds.find(name).map_err(|error| one(error.to_string()))?;
             let sound = sounds
                 .audio(record)
@@ -1277,7 +1354,9 @@ pub fn source(
         }
         _ => {
             return Err(one(
-                "live play takes the generator, a sound of the library or a clip".to_owned(),
+                "live play takes the generator, a sound of the library, a clip or this \
+                 computer's sound input"
+                    .to_owned(),
             ));
         }
     };
@@ -1311,6 +1390,7 @@ pub fn source(
         volts,
         rate,
         said,
+        listen: None,
     })
 }
 
@@ -1421,4 +1501,74 @@ pub(crate) fn made(
     let mut live = compile_stepping(&ready.circuit, &ready.playing, source.rate, asked.over)?;
     told(&mut live, &ready, &parts);
     Ok((live, source))
+}
+
+/// Writes what was recorded as two clips of the project: what went in
+/// and what came out, each of full scale as it was played. `bytes` is
+/// frames of two numbers of 32 bits. The clips are `NAME-in.wav` and
+/// `NAME-out.wav`, or `live-N` for the first N that is free.
+pub fn keep(
+    directory: &std::path::Path,
+    name: Option<&str>,
+    bytes: &[u8],
+    rate: f64,
+    full_scale: (f64, f64),
+) -> Result<(Vec<String>, String), String> {
+    use daudio_dsp::wav::{Format, Wav, write};
+    let (frames, _) = bytes.as_chunks::<8>();
+    if frames.is_empty() {
+        return Err("nothing was recorded: there is nothing to keep".to_owned());
+    }
+    let side = |which: usize| -> Vec<f32> {
+        frames
+            .iter()
+            .map(|frame| {
+                let four = [
+                    frame[4 * which],
+                    frame[4 * which + 1],
+                    frame[4 * which + 2],
+                    frame[4 * which + 3],
+                ];
+                let sample = f32::from_le_bytes(four);
+                if sample.is_finite() { sample } else { 0.0 }
+            })
+            .collect()
+    };
+    let audio = directory.join("audio");
+    let name = match name {
+        Some(name) if daudio_core::live::clip_name(name) => name.to_owned(),
+        Some(name) => return Err(format!("`{name}` is not a name for clips")),
+        None => (1..)
+            .map(|n| format!("live-{n}"))
+            .find(|name| {
+                !audio.join(format!("{name}-in.wav")).exists()
+                    && !audio.join(format!("{name}-out.wav")).exists()
+            })
+            .unwrap_or_default(),
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let at = rate.round() as u32;
+    let mut files = Vec::new();
+    for (which, end) in ["in", "out"].into_iter().enumerate() {
+        let wav = Wav {
+            rate: at,
+            channels: vec![side(which)],
+        };
+        files.push(crate::audio::put_clip(
+            directory,
+            format!("{name}-{end}.wav"),
+            &write(&wav, Format::Float32),
+        )?);
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let seconds = frames.len() as f64 / rate.max(1.0);
+    let said = format!(
+        "kept {seconds:.1} s as audio/{} (what went in; full scale is {}) and audio/{} (what \
+         came out, after the limiter; full scale is {})",
+        files[0],
+        daudio_core::results::eng(full_scale.0, "V"),
+        files[1],
+        daudio_core::results::eng(full_scale.1, "V"),
+    );
+    Ok((files, said))
 }

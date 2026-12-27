@@ -128,6 +128,53 @@ The small signal's difference is the trapezoidal rule's, which squeezes the top 
 
 **Two real parts differ as they do in ngspice.** The clipper with the 1N914's model and with the 1N5817's, a Schottky diode: at 10 mV, 100 mV and 1 V the Schottky's fundamental is 0.590, 1.326 and 7.692 dB below the silicon diode's in ngspice, and the same to a thousandth of a decibel in the live model; the distortion at 100 mV is 0.022 % with the one and 2.981 % with the other in both. A test holds that.
 
+## Playing an instrument
+
+```sh
+daudio live start --input --native --full-scale 1.5V     # the sound input, by the backend's process
+daudio live start --input --driver '{"kind":"pickup","resistance":"8k","inductance":"4H","capacitance":"500p"}'
+daudio live latency                                      # time the round trip
+daudio live record                                       # keep what goes in and comes out
+daudio live keep riff                                    # audio/riff-in.wav and audio/riff-out.wav
+```
+
+With `--input` (the pane's **Play the input**, `input` of `live_start`) what goes into the circuit is this computer's sound input as it comes, in a signal's place: a guitar in an audio interface.
+
+- **What full scale stands for** is the interface's and its gain knob's, and nothing here can read it. `--full-scale` says it; without, 1 V is assumed and every answer says that it is. The level at which a circuit clips is only as right as this figure.
+- **What is before and after the circuit** is modelled as a run models it: `--driver` is a pickup and its cable (`docs/analyses.md`), `--load` what the output drives; without them the circuit's own input and output say. The guitar that is really plugged in sees the interface's input and not the circuit's: the driver puts a pickup's impedance in front of the model, it does not undo what the interface's input did to the real one.
+- **In a page** the input is asked for with the browser's echo cancelling, noise suppression and automatic gain off, since each changes what is played, and with the shortest delay it offers; what the browser left on all the same is said with the input's name.
+- **By the native engine** the input has a callback of its own, which writes into a ring the output's callback reads, with half a block in hand. The two must run at the same rate: an input that does not give the output's rate is refused, and nothing changes a rate while it plays. A block for which the input had too little ready, or far too much, is counted and said.
+
+### Meters, and the limiter
+
+The engine meters both ends (`daudio_live::Ends`): the largest sample that came in and that went out, of full scale, in `daudio live status` and the pane, a few times a second. A sample that came in at full scale is the interface clipping, not the circuit: it is counted, the pane's lamp turns to `the input clipped`, and the status says to turn the interface's gain down.
+
+Everything that goes to a sound output goes through a **limiter**, in the page and natively: a sample over 1 dB under full scale is brought to that at once, what follows is turned down with it, and it lets go over a tenth of a second. It is there for whoever listens: a circuit with gain, a knob turned up, a microphone that hears the loudspeaker. It has no setting, and no command, tool or message turns it off: there is no other way from the model to a sound output (`Ends::give`, `live_give`). Its figures are ours. Samples it made smaller are counted and said. A test drives it with noise a hundred times full scale, with infinity and with what is no number; the page's test closes a loop four hundred times as loud from the output back to the input and finds nothing over the ceiling in what was recorded.
+
+### The round trip, measured
+
+`daudio live latency` (`live_latency`, the pane's **Measure the round trip**) plays a probe out of the sound output and times it back in at the input: a 50 ms sweep from 500 Hz to 6 kHz, 12 dB under full scale, in the circuit's place for half a second. Where in what came in the probe lies is found by `daudio-dsp` (`delay::found`), to the sample. The output has to reach the input: a cable from one to the other, or a loudspeaker a microphone hears.
+
+A figure is given only when the probe is found clearly: where it lies must stand 8 times above the other delays, and half of what was heard there must be the probe's. Otherwise the answer is that no round trip was measured, with both figures; a burst of something else, or a probe fainter than the hum it came back in, is not taken for it. The longest round trip that is found is half a second.
+
+The probe goes round the model, so the figure is the sound path's: the output's and the input's buffers, the converters, the cable. What the model's own filters add when it steps more than once a sample (31 to 39 samples) is said beside it. What a browser says of its own delays (`baseLatency`, `outputLatency`, the track's `latency`) is shown as what it says, unmeasured, and is not added to anything.
+
+### Recording
+
+`daudio live record` keeps what goes in and what comes out, for two minutes at most; `daudio live keep [NAME]` stops and writes them as two clips of the project, `NAME-in.wav` and `NAME-out.wav` (`live-1`, `live-2`.. without a name), 32-bit floating point at the rate that played, and says what full scale is of each. What went in is the input's own samples, before the model; what came out is what went to the sound output, after the limiter. A clip is a clip like any other: `clip:riff-in.wav` is a signal for a run or for live play. Only `crates/server/src/audio.rs` writes them; the native engine hands its recording to the backend through a file in the cache, and the pane sends its own.
+
+### What was found, and where
+
+Found on 27 December 2026 on a Mac Studio (M1 Ultra, macOS 27.2):
+
+| Where | What |
+| --- | --- |
+| The native engine, with a stand-in for the input and for a cable (`DAUDIO_LIVE_DEVICE=none`) | The input plays through the tone stack, its level is metered to the tenth of a decibel, the round trip is found to the sample (672 = the stand-in's 480, a block of 128, and the 64 in hand), and the recording is kept. A test holds all of it. |
+| Chrome 156, headless, with Chrome's stand-in for a microphone | The input plays with the three kinds of processing off. With nothing from the output to the input no round trip is given. With a loop of 480 samples made in the page from the output back to the input the round trip is 608 samples: the 480 and the one block of 128 a browser's graph takes to go round a cycle. A test holds all of it. |
+| A real interface with a guitar or a cable, natively and in Chrome | **Not run.** Nothing here can plug a cable in, and asking for the microphone from a terminal brings up macOS's own question, which only the user can answer. `daudio live start --input --native` then `daudio live latency` is the whole of it. |
+| A Dreamer web pane on macOS (Dreamer 0.30.0, Dreamer Web 0.29.1, Chromium 156) | **Not run, on purpose.** Neither `Dreamer.app` nor the helpers of Dreamer Web state `NSMicrophoneUsageDescription` in their `Info.plist`, and macOS refuses the microphone to a program that does not, and may end it for asking. So a pane is not expected to hear an input there, and asking was not tried in the user's running Dreamer. Where a pane cannot, it says so with the reason the browser gave and points at the native engine, which is the path. |
+| A Dreamer web pane on Linux | **Not run:** there was no Linux computer. The pane behaves the same way where the answer is no. |
+
 ## How long a block takes
 
 Whoever plays says, twice a second: the mean and the longest time of a block in microseconds against how long the block lasts, how many blocks took longer than they last (overruns), how many samples were over full scale and held to it, and the time a block took before sound started (blocks of the signal through the circuit, one after another, for 30 ms). For a model with parts that bend it says besides how many times a sample the model steps, how many steps the solver took for a step of the model (the mean of the last half second or so, and the most), and how many steps of the model it had no answer for since it started. `daudio live status` and the pane show it in the backend's words (`Heard::told`).

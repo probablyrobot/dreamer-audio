@@ -4,6 +4,7 @@
 //! It must keep building for `wasm32-unknown-unknown`: no threads, files or
 //! clocks here.
 
+pub mod delay;
 pub mod fft;
 pub mod filter;
 pub mod generator;

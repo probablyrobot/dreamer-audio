@@ -72,6 +72,10 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/live/made", get(live_made_of))
         .route("/api/live/input", get(live_input))
         .route("/api/live/heard", post(live_heard))
+        .route(
+            "/api/live/kept",
+            post(live_kept).layer(axum::extract::DefaultBodyLimit::max(KEPT_LIMIT)),
+        )
         .route("/api/live/check", get(live_check))
         .route("/api/live/spread", post(live_spread))
         .route("/api/sim/report", get(sim_report))
@@ -1361,6 +1365,7 @@ async fn live_state(
         "project": project,
         "live": state,
         "told": state.as_ref().and_then(|state| state.heard.as_ref()).map(daudio_core::live::Heard::told),
+        "ends": state.as_ref().and_then(|state| state.heard.as_ref()).map(live_ends),
     })))
 }
 
@@ -1378,15 +1383,25 @@ async fn live_change(
     Json(body): Json<LiveChange>,
 ) -> Result<Json<Value>, Response> {
     let (project, file) = circuit_file(&shared, body.project)?;
-    if let daudio_core::live::LiveOp::Start(asked) = &body.op {
-        if let Some(problem) = asked.problem() {
+    {
+        let live = shared.live.lock().expect("live lock");
+        let before = live.as_ref().filter(|state| state.project == project);
+        if let Some(problem) = body.op.problem(before) {
             return Err(refuse(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "refused",
                 &problem,
             ));
         }
+    }
+    if let daudio_core::live::LiveOp::Start(asked) = &body.op {
         live_made(&shared, &project, &file, asked, crate::live::RATES[1])?;
+    }
+    if !matches!(
+        body.op,
+        daudio_core::live::LiveOp::Start(_) | daudio_core::live::LiveOp::Stop
+    ) {
+        return live_more(&shared, &project, &file, &body.op).await;
     }
     // The native engine is started before anything is said to be
     // playing: one that cannot start is a refusal, and nothing changed.
@@ -1447,6 +1462,203 @@ async fn live_change(
         project: project.clone(),
     });
     Ok(Json(json!({ "project": project, "live": next })))
+}
+
+/// The most a pane may send of what it recorded: two minutes at 96 kHz.
+const KEPT_LIMIT: usize = 96_000 * 120 * 8 + 1024;
+
+/// What is done to a playing that goes on: a round trip timed, a
+/// recording started, a recording kept. Whoever plays does it: the
+/// native engine is told here, and a pane sees the state change.
+async fn live_more(
+    shared: &Arc<Shared>,
+    project: &ProjectPath,
+    file: &std::path::Path,
+    op: &daudio_core::live::LiveOp,
+) -> Result<Json<Value>, Response> {
+    use daudio_core::live::{Kept, LiveOp, LiveState};
+    let refused = |problem: String| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", &problem);
+    let next = {
+        let mut live = shared.live.lock().expect("live lock");
+        let before = live.as_ref().filter(|state| state.project == *project);
+        let next = LiveState::changed_by(project, before, op);
+        *live = Some(next.clone());
+        next
+    };
+    let native = next
+        .asked
+        .as_ref()
+        .is_some_and(daudio_core::live::Asked::native);
+    let mut next = next;
+    if native {
+        let told = match op {
+            LiveOp::Latency => {
+                crate::live_native::tell(
+                    shared,
+                    project,
+                    &format!("latency {}", next.latency),
+                    None,
+                )
+                .await
+            }
+            LiveOp::Record => {
+                crate::live_native::tell(shared, project, "record", Some("recording")).await
+            }
+            LiveOp::Keep { name } => {
+                let directory = shared.store.repository().cache_dir().join("live");
+                std::fs::create_dir_all(&directory)
+                    .map_err(|error| refused(format!("{}: {error}", directory.display())))?;
+                let tape = directory.join(format!("tape-{}", std::process::id()));
+                let answer = crate::live_native::tell(
+                    shared,
+                    project,
+                    &format!("keep {}", tape.display()),
+                    Some("kept"),
+                )
+                .await;
+                let kept = match &answer {
+                    Some(Ok(_)) => std::fs::read(&tape)
+                        .map_err(|error| format!("what was recorded cannot be read: {error}"))
+                        .and_then(|bytes| {
+                            let rate = crate::live_native::rate(shared, project);
+                            live_keep(shared, project, file, &next, name.as_deref(), &bytes, rate)
+                        }),
+                    Some(Err(problem)) => Err(problem.clone()),
+                    None => Err("the native engine is not playing".to_owned()),
+                };
+                let _ = std::fs::remove_file(&tape);
+                let kept = match kept {
+                    Ok((files, said)) => Kept {
+                        of: next.keep,
+                        files,
+                        said,
+                    },
+                    Err(problem) => Kept {
+                        of: next.keep,
+                        files: Vec::new(),
+                        said: format!("nothing was kept: {problem}"),
+                    },
+                };
+                let mut live = shared.live.lock().expect("live lock");
+                if let Some(state) = live.as_mut().filter(|state| state.project == *project) {
+                    state.kept = Some(kept.clone());
+                }
+                next.kept = Some(kept);
+                answer.map(|answer| answer.map(|_| Value::Null))
+            }
+            _ => None,
+        };
+        if let Some(Err(problem)) = told
+            && !matches!(op, LiveOp::Keep { .. })
+        {
+            return Err(refused(problem));
+        }
+    }
+    shared.emit(Event::LiveChanged {
+        project: project.clone(),
+    });
+    Ok(Json(json!({ "project": project, "live": next })))
+}
+
+/// Writes a recording as the project's clips, with what full scale is
+/// of each: the circuit is made again as it was asked, for its scales.
+fn live_keep(
+    shared: &Shared,
+    project: &ProjectPath,
+    file: &std::path::Path,
+    state: &daudio_core::live::LiveState,
+    name: Option<&str>,
+    bytes: &[u8],
+    rate: f64,
+) -> Result<(Vec<String>, String), String> {
+    let asked = state
+        .asked
+        .as_ref()
+        .ok_or("nothing was asked to be played")?;
+    let native = asked.native();
+    let (_, source) = crate::live::made(shared, project, file, asked, rate, native)
+        .map_err(|problems| problems.join("\n"))?;
+    let went = source
+        .listen
+        .as_ref()
+        .map_or(source.scale / 4.0, |listen| listen.full_scale);
+    let directory = file.parent().unwrap_or(file);
+    crate::live::keep(directory, name, bytes, source.rate, (went, source.scale))
+}
+
+#[derive(Deserialize)]
+struct LiveKept {
+    project: Option<ProjectPath>,
+    /// Which asking to keep it is of.
+    of: u64,
+    /// Samples a second of what was recorded.
+    rate: f64,
+    /// Why there is nothing, where the pane has nothing to send.
+    said: Option<String>,
+}
+
+/// What a pane recorded, its bytes the body: frames of two numbers of
+/// 32 bits, what went in and what came out, of full scale.
+async fn live_kept(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<LiveKept>,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>, Response> {
+    use daudio_core::live::Kept;
+    let (project, file) = circuit_file(&shared, of.project)?;
+    let state = shared
+        .live
+        .lock()
+        .expect("live lock")
+        .clone()
+        .filter(|state| state.project == project && state.keep == of.of && state.kept.is_none());
+    let Some(state) = state else {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "stale",
+            "That recording was not asked to be kept, or was kept already.",
+        ));
+    };
+    let kept = match &of.said {
+        Some(why) => Err(why.clone()),
+        None => live_keep(
+            &shared,
+            &project,
+            &file,
+            &state,
+            state.keep_as.as_deref(),
+            &body,
+            of.rate,
+        ),
+    };
+    let kept = match kept {
+        Ok((files, said)) => Kept {
+            of: state.keep,
+            files,
+            said,
+        },
+        Err(problem) => Kept {
+            of: state.keep,
+            files: Vec::new(),
+            said: format!(
+                "nothing was kept: {}",
+                problem.chars().take(300).collect::<String>()
+            ),
+        },
+    };
+    {
+        let mut live = shared.live.lock().expect("live lock");
+        if let Some(now) = live
+            .as_mut()
+            .filter(|now| now.project == project && now.keep == state.keep)
+        {
+            now.kept = Some(kept.clone());
+        }
+    }
+    shared.emit(Event::LiveChanged {
+        project: project.clone(),
+    });
+    Ok(Json(json!({ "project": project, "kept": kept })))
 }
 
 /// A project's circuit as it is tried, compiled for what is asked.
@@ -1528,6 +1740,11 @@ async fn live_model(
         "frames": source.volts.len(),
         "scale": source.scale,
         "said": source.said,
+        "listen": source.listen.as_ref().map(|listen| json!({
+            "full_scale": listen.full_scale,
+            "assumed": listen.assumed,
+            "channel": listen.channel,
+        })),
         "controls": live.controls,
         "taken": live.taken,
         "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
@@ -1607,9 +1824,21 @@ async fn live_heard(
     Json(said): Json<daudio_core::live::Heard>,
 ) -> Json<Value> {
     let told = said.told();
+    let ends = live_ends(&said);
     let mut live = shared.live.lock().expect("live lock");
     let kept = live.as_mut().is_some_and(|state| state.hear(said));
-    Json(json!({ "kept": kept, "told": told }))
+    Json(json!({ "kept": kept, "told": told, "ends": ends }))
+}
+
+/// What is said of the two ends of a playing, a piece at a time: the
+/// levels, the round trip, what a browser says of its delays.
+fn live_ends(heard: &daudio_core::live::Heard) -> Value {
+    json!({
+        "levels": heard.levels(),
+        "trip": heard.round_trip(),
+        "claims": heard.claims(),
+        "clipped": heard.in_clipped > 0,
+    })
 }
 
 /// A project's live model held to ngspice: what it does to a small

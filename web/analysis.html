@@ -49,6 +49,22 @@
         </div>
         <p class="readout" data-source-readout></p>
       </section>
+      <section class="live-in" data-live-in aria-label="The sound input" hidden>
+        <div class="view-top">
+          <h2>Input</h2>
+          <span class="from lamp" data-live-in-state></span>
+        </div>
+        <p class="readout">
+          <button type="button" data-live-in-play disabled title="The pane is starting.">Play the input</button>
+          <label>Full scale
+            <input type="text" data-live-in-full size="6" placeholder="1V" spellcheck="false" autocomplete="off" disabled title="The pane is starting.">
+          </label>
+          <label><input type="checkbox" data-live-in-native disabled title="The pane is starting."> by the native engine</label>
+          <button type="button" data-live-in-trip disabled title="The pane is starting.">Measure the round trip</button>
+          <button type="button" data-live-in-record disabled title="The pane is starting.">Record</button>
+        </p>
+        <p class="readout" data-live-in-says></p>
+      </section>
       <section class="live" data-live aria-label="Live play" hidden>
         <div class="view-top">
           <h2>Live</h2>

@@ -13,7 +13,7 @@
 
 use std::cell::RefCell;
 
-use daudio_live::{Compiled, Runtime};
+use daudio_live::{Compiled, Ends, Runtime};
 
 /// The most samples one call plays: a worklet's block is 128.
 pub const MOST: usize = 4096;
@@ -26,6 +26,11 @@ struct Held {
     /// What the solver did, as `live_solved` writes it.
     solved: [f64; 4],
     playing: Option<Runtime>,
+    /// The two ends of what is played: what comes in made volts and
+    /// metered, what goes out held under full scale.
+    ends: Ends,
+    /// What the ends saw, as `live_seen` writes it.
+    seen: [f64; 4],
 }
 
 thread_local! {
@@ -35,6 +40,8 @@ thread_local! {
         output: vec![0.0; MOST],
         solved: [0.0; 4],
         playing: None,
+        ends: Ends::new(48_000.0),
+        seen: [0.0; 4],
     });
 }
 
@@ -121,6 +128,62 @@ pub extern "C" fn live_input() -> *mut f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn live_output() -> *const f64 {
     HELD.with(|held| held.borrow().output.as_ptr())
+}
+
+/// New ends for a stream of so many samples a second: the limiter
+/// starts from rest and the meters from nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_ends(rate: f64) {
+    HELD.with(|held| held.borrow_mut().ends = Ends::new(rate));
+}
+
+/// Makes so many samples of a sound input, written where what goes in
+/// is written, the volts they stand for, `full_scale` volts being full
+/// scale; and meters them.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_take(frames: usize, full_scale: f64) {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let frames = frames.min(MOST);
+        let Held { input, ends, .. } = &mut *held;
+        ends.take(&mut input[..frames], full_scale);
+    });
+}
+
+/// Makes so many volts that came out samples of full scale where they
+/// lie, `scale` volts being full scale, through the limiter: none of
+/// them is over its ceiling. There is no way to a sound output but
+/// this.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_give(frames: usize, scale: f64) {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let frames = frames.min(MOST);
+        let Held { output, ends, .. } = &mut *held;
+        ends.give(&mut output[..frames], scale);
+    });
+}
+
+/// What the ends saw since this was last asked, where four numbers of
+/// 64 bits are read: the largest sample that came in and that went
+/// out, of full scale, how many came in at full scale, and how many
+/// the limiter made smaller.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_seen() -> *const f64 {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let seen = held.ends.read();
+        #[allow(clippy::cast_precision_loss)]
+        {
+            held.seen = [
+                seen.in_peak,
+                seen.out_peak,
+                seen.in_clipped as f64,
+                seen.limited as f64,
+            ];
+        }
+        held.seen.as_ptr()
+    })
 }
 
 /// Plays so many samples of what was written. With no model loaded
