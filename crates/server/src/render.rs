@@ -120,6 +120,34 @@ pub fn png(picture: &Picture, per_step: f64, longest: u32) -> Result<Png, String
     })
 }
 
+/// A sheet drawn in millimetres as a PNG with so many pixels to a
+/// millimetre, or fewer where its longest side would be over `longest`
+/// pixels.
+pub fn png_of_sheet(sheet: &Picture, per_mm: f64, longest: u32) -> Result<Png, String> {
+    let tree = tree(&sheet.svg)?;
+    let side = sheet.size[0].max(sheet.size[1]).max(1.0);
+    let per_mm = per_mm.min(f64::from(longest.min(LONGEST)) / side);
+    let width = (sheet.size[0] * per_mm).round().max(1.0) as u32;
+    let height = (sheet.size[1] * per_mm).round().max(1.0) as u32;
+    let mut pixels = tiny_skia::Pixmap::new(width, height)
+        .ok_or_else(|| format!("a picture of {width} by {height} pixels cannot be made"))?;
+    // The drawing's own size is its millimetres at 96 to an inch.
+    let scale = width as f32 / tree.size().width();
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixels.as_mut(),
+    );
+    let bytes = pixels
+        .encode_png()
+        .map_err(|error| format!("the picture cannot be written as PNG: {error}"))?;
+    Ok(Png {
+        bytes,
+        width,
+        height,
+    })
+}
+
 /// The solid enclosure, shaded as it is looked at, as a PNG. The
 /// triangles and the shading are the core's; only the file is made here.
 pub fn shaded(

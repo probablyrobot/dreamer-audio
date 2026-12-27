@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "artwork": {
+    "brief": {
+      "said": "a box of mostly mauve",
+      "dominant": "mauve"
+    }
+  }
+}

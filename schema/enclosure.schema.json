@@ -405,6 +405,39 @@
       "type": "string",
       "pattern": "^#[0-9a-f]{6}$"
      }
+    },
+    "brief": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "What somebody said they want the box to look like, kept with the design.",
+     "properties": {
+      "said": {
+       "type": "string",
+       "description": "Their own words."
+      },
+      "subject": {
+       "type": "string"
+      },
+      "mood": {
+       "type": "string"
+      },
+      "dominant": {
+       "enum": [
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "cyan",
+        "blue",
+        "purple",
+        "pink",
+        "black",
+        "white",
+        "grey"
+       ],
+       "description": "The family of colour that is to take most of what is seen of the artwork."
+      }
+     }
     }
    }
   },
@@ -787,6 +820,113 @@
        "maximum": 360
       }
      }
+    },
+    {
+     "description": "A painting over the whole panel, under everything else on it: free shapes, each with its own colours, in named parts. It is made as large as covers the panel, about its middle.",
+     "type": "object",
+     "required": [
+      "kind",
+      "view",
+      "shapes",
+      "source"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "painting"
+      },
+      "view": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 4,
+       "maxItems": 4,
+       "description": "The drawing's own sheet: its left, its top, its width and its height, in thousandths of its units."
+      },
+      "window": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 4,
+       "maxItems": 4,
+       "description": "The part of the sheet this panel shows, for a side of a painting that wraps a box; all of it if not said."
+      },
+      "turn": {
+       "enum": [
+        90,
+        180,
+        270
+       ],
+       "description": "A side of a wrapped painting, turned clockwise."
+      },
+      "shapes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 4000,
+       "items": {
+        "$ref": "#/$defs/painted"
+       },
+       "description": "The first of them lowest."
+      },
+      "source": {
+       "type": "string",
+       "description": "The file it was read from, as its name was given."
+      }
+     }
+    },
+    {
+     "description": "A picture of pixels kept in the project's art/: over the whole panel, made as large as covers it, or with its middle and its size.",
+     "type": "object",
+     "required": [
+      "kind",
+      "file",
+      "pixels",
+      "source"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "image"
+      },
+      "file": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{16}\\.(png|jpg)$",
+       "description": "Its name in the project's art/: the first sixteen digits of its SHA-256 and what it is."
+      },
+      "pixels": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "How many pixels across and down."
+      },
+      "at": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "Its middle, in micrometres from the panel's top left corner; with size."
+      },
+      "size": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "minItems": 2,
+       "maxItems": 2,
+       "description": "How wide and how tall, in micrometres; with at."
+      },
+      "source": {
+       "type": "string",
+       "description": "The file it was brought in from, as its name was given."
+      }
+     }
     }
    ]
   },
@@ -815,6 +955,45 @@
      ]
     }
    }
+  },
+  "painted": {
+   "type": "object",
+   "required": [
+    "d"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "part": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{1,40}$",
+     "description": "The part it belongs to: the id of the group it was drawn in."
+    },
+    "d": {
+     "type": "string",
+     "description": "Its outline as path data of moves, lines, curves and closes (M, L, C, Z), in the painting's own units."
+    },
+    "fill": {
+     "type": "string",
+     "pattern": "^#[0-9a-fA-F]{6}$",
+     "description": "Not filled if not said."
+    },
+    "stroke": {
+     "type": "string",
+     "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "width": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "How wide its stroke is, in thousandths of the painting's units."
+    },
+    "opacity": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100,
+     "description": "How much of what is under it it hides, in hundredths; all if not said."
+    }
+   },
+   "description": "One shape of a painting."
   }
  }
 }

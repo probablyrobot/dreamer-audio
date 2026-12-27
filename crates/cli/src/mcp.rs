@@ -478,6 +478,13 @@ pub fn tools() -> Value {
             .unwrap_or(all.len());
         all.splice(at..at, more);
     }
+    if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), painting_tools()) {
+        let at = all
+            .iter()
+            .position(|tool| tool["name"] == "enclosure_view")
+            .unwrap_or(all.len());
+        all.splice(at..at, more);
+    }
     if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), buying_tools()) {
         let at = all
             .iter()
@@ -1519,6 +1526,128 @@ fn sound_tools(project: &Value) -> Value {
     ])
 }
 
+/// The tools that paint a box and give the picture back.
+fn painting_tools() -> Value {
+    let project = json!({ "type": "string", "description": PROJECT });
+    json!([
+        {
+            "name": "enclosure_art_painting",
+            "description": "Paint a panel, or the whole box: a full illustration you draw \
+                yourself as SVG (figures, faces, plugs, swirls, hand lettering), laid over the \
+                whole panel under everything else on it. Give the drawing as `svg`, its text, \
+                or as `file`. Its shapes keep their own colours; every group with an `id` is a \
+                part you can work on afterwards with enclosure_art_part. Draw in millimetres \
+                of the panel (a `viewBox` of the panel's size, as enclosure_show gives it), so \
+                that what you draw round a knob is round the knob: the things on a panel and \
+                their places are in enclosure_show, and you may use them in the picture (a \
+                knob as an eye, a jack as a plug). With `over`, one drawing wraps several \
+                panels, the box unfolded about its top: the front below the top, the back \
+                above it, the left and right beside it, each as deep as the box is high, and \
+                the paintings are called ID-PANEL. Taken: path, circle, ellipse, rect, line, \
+                polygon, polyline, with fill, stroke, stroke-width, opacity and transform; \
+                nothing in the drawing is followed, and what was not taken (text, gradients, \
+                pictures, filters) is said: draw letters as paths, or use a text mark. Given \
+                again under the same `id`, the painting is replaced whole. The answer is the \
+                panel as it now looks with what is on it drawn over, and the measure of its \
+                colours: look at it, judge it against the brief, and correct.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "id": { "type": "string", "description": "The painting's own name." },
+                    "panel": { "enum": ["top", "bottom", "front", "back", "left", "right"],
+                        "description": "The panel it covers; not with `over`." },
+                    "over": { "type": "array", "items":
+                        { "enum": ["top", "front", "back", "left", "right"] },
+                        "description": "The panels one drawing wraps; not with `panel`." },
+                    "svg": { "type": "string", "description": "The drawing, as SVG text." },
+                    "file": { "type": "string", "description":
+                        "Or the SVG file on this computer, by its whole path." },
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_art_part",
+            "description": "Work on one part of a painting, a group of its drawing with an \
+                `id`, and on that part of every side of a wrapped one: move it (`by`, \
+                micrometres across and down on the panel), change its colours (`recolour`: \
+                pairs of a colour it has, or `all`, and the one it gets), draw it again \
+                (`svg`: every shape of this drawing, on the painting's own sheet, takes the \
+                part's place, or makes a part that was not there), put it in `front` of the \
+                other parts or at the `back` (`to`), or take it out (`remove`). With only \
+                `id`, the painting's parts from the back. The answer to a change is the panel \
+                as it now looks and the measure of its colours.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "id": { "type": "string", "description":
+                        "The painting, or the name a wrapped one was given." },
+                    "part": { "type": "string" },
+                    "by": { "type": "array", "items": { "type": "integer" }, "minItems": 2,
+                        "maxItems": 2 },
+                    "recolour": { "type": "array", "items": { "type": "array", "items":
+                        { "type": "string" }, "minItems": 2, "maxItems": 2 } },
+                    "svg": { "type": "string" },
+                    "to": { "enum": ["front", "back"] },
+                    "remove": { "type": "boolean" },
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_art_image",
+            "description": "Place a picture of pixels, a PNG or a JPEG file on this computer, \
+                as a layer of the artwork: a painted or a generated image. Over the whole \
+                panel unless `at` and `width` are said. It is kept with the project, and the \
+                check says how many pixels to an inch it comes to at full size: under 150 is \
+                wrong, under 300 is noted. No image model is called by this program: the file \
+                is whatever made it. The answer is the panel as it now looks.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "id": { "type": "string", "description": "The mark's own name." },
+                    "panel": { "enum": ["top", "bottom", "front", "back", "left", "right"] },
+                    "file": { "type": "string", "description":
+                        "The picture on this computer, by its whole path." },
+                    "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2,
+                        "maxItems": 2, "description":
+                        "Its middle, in micrometres from the panel's top left corner." },
+                    "width": { "type": "integer", "description": "How wide, in micrometres." },
+                    "height": { "type": "integer", "description":
+                        "How tall, in micrometres; as its pixels' proportions make it unless \
+                         said." },
+                },
+                "required": ["id", "panel", "file"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_art_look",
+            "description": "Look at a panel's artwork as its designer does: the panel at full \
+                proportion in the box's colour, the artwork on it, and over that what is on \
+                the panel, each thing as the circle it covers with its name. With it, the \
+                measure: how much of what is seen each family of colour takes, whether the \
+                brief's dominant colour does take most, and which words cannot be read on a \
+                painting. Look after every change to a painting; for the box as it will \
+                stand, enclosure_picture with the shaded look.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "panel": { "enum": ["top", "bottom", "front", "back", "left", "right"],
+                        "description": "The top unless said." },
+                },
+                "additionalProperties": false,
+            },
+        },
+    ])
+}
+
 /// The tools of the parts catalogue and its references.
 fn catalogue_tools() -> Value {
     let enclosure_op: Value =
@@ -2331,6 +2460,188 @@ fn look_of(arguments: &Value) -> Result<daudio_core::enclosure::shade::Look, Fai
         text("section")?,
         arguments["ghost"].as_bool() == Some(true),
     )
+}
+
+/// A panel as it is looked at with the measure of the artwork, after
+/// what was said: what the painting tools answer.
+async fn looked_at(
+    projects: &Path,
+    project: Option<&ProjectPath>,
+    panel: &str,
+    said: String,
+) -> Result<Value, Failure> {
+    let (project, png) = enclosure::looked(projects, project, panel).await?;
+    let (_, found, _, _) = enclosure::shown(projects, Some(&project), &[]).await?;
+    let seen = daudio_server::enclosure::seen(&found);
+    Ok(json!([
+        {
+            "type": "image",
+            "data": base64::engine::general_purpose::STANDARD.encode(&png.bytes),
+            "mimeType": "image/png",
+        },
+        { "type": "text", "text": format!(
+            "{said}{project}: the {panel} as it is looked at, {} by {} pixels, with what is on \
+             it drawn over\n{}",
+            png.width, png.height, seen.text()
+        ) },
+    ]))
+}
+
+/// The painting tools: each answers with the picture.
+async fn painting_tool(projects: &Path, name: &str, arguments: &Value) -> Result<Value, Failure> {
+    let project = project_of(arguments)?;
+    let text = |name: &str| arguments[name].as_str().filter(|text| !text.is_empty());
+    let needed = |name: &str| text(name).ok_or_else(|| format!("`{name}` is needed"));
+    let whole = |value: &Value| value.as_i64().and_then(|n| i32::try_from(n).ok());
+    let pair = |value: &Value, what: &str| -> Result<Option<[i32; 2]>, Failure> {
+        if value.is_null() {
+            return Ok(None);
+        }
+        match [whole(&value[0]), whole(&value[1])] {
+            [Some(x), Some(y)] => Ok(Some([x, y])),
+            _ => Err(format!("`{what}` is two whole numbers of micrometres").into()),
+        }
+    };
+    let drawn = || -> Result<Option<(String, String)>, Failure> {
+        Ok(match (text("svg"), text("file")) {
+            (Some(_), Some(_)) => return Err("give `svg` or `file`, not both".into()),
+            (Some(svg), None) => Some((svg.to_owned(), "drawn here".to_owned())),
+            (None, Some(file)) => Some(enclosure::drawing(Path::new(file))?),
+            (None, None) => None,
+        })
+    };
+    match name {
+        "enclosure_art_painting" => {
+            let id = needed("id")?;
+            let (svg, source) = drawn()?.ok_or("the drawing is needed, as `svg` or `file`")?;
+            let over: Vec<String> = arguments["over"]
+                .as_array()
+                .map(|over| {
+                    over.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let panel = text("panel");
+            if panel.is_some() != over.is_empty() {
+                return Err("say the `panel` it covers, or the panels it wraps `over`".into());
+            }
+            let (op, left) = enclosure::painting(id, panel, &over, &svg, &source)?;
+            let (project, mut said) = enclosure::edit(projects, project.as_ref(), &[op]).await?;
+            said.extend(left);
+            let look = panel.unwrap_or_else(|| over.first().map_or("top", String::as_str));
+            looked_at(
+                projects,
+                Some(&project),
+                look,
+                format!("{project}: {}\n", said.join("; ")),
+            )
+            .await
+        }
+        "enclosure_art_part" => {
+            let id = needed("id")?;
+            let Some(part) = text("part") else {
+                let (project, found, _, _) =
+                    enclosure::shown(projects, project.as_ref(), &[]).await?;
+                let parts = match enclosure::parts_text(&found, id) {
+                    Ok(parts) => parts,
+                    Err(_) => enclosure::parts_text(&found, &format!("{id}-top"))?,
+                };
+                return Ok(json!([{ "type": "text", "text": format!("{project}: {parts}") }]));
+            };
+            let (shapes, left) = match drawn()? {
+                Some((svg, source)) => {
+                    let read = enclosure::painted(&svg, &source)?;
+                    (Some(read.shapes), read.left)
+                }
+                None => (None, Vec::new()),
+            };
+            let recolour = match &arguments["recolour"] {
+                Value::Null => None,
+                Value::Array(pairs) => Some(
+                    pairs
+                        .iter()
+                        .map(|pair| match (pair[0].as_str(), pair[1].as_str()) {
+                            (Some(from), Some(to)) => Ok([from.to_owned(), to.to_owned()]),
+                            _ => Err("`recolour` is pairs of two colours"),
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+                _ => return Err("`recolour` is pairs of two colours".into()),
+            };
+            let op = daudio_core::enclosure::EnclosureOp::ArtPart {
+                id: id.to_owned(),
+                part: part.to_owned(),
+                by: pair(&arguments["by"], "by")?,
+                recolour,
+                shapes,
+                to: text("to").map(str::to_owned),
+                remove: arguments["remove"].as_bool().filter(|remove| *remove),
+            };
+            let (project, mut said) = enclosure::edit(projects, project.as_ref(), &[op]).await?;
+            said.extend(left);
+            let (_, found, _, _) = enclosure::shown(projects, Some(&project), &[]).await?;
+            let panel = found
+                .artwork
+                .marks
+                .iter()
+                .find(|mark| mark.id == id || mark.id == format!("{id}-{}", mark.panel))
+                .map_or_else(|| "top".to_owned(), |mark| mark.panel.clone());
+            looked_at(
+                projects,
+                Some(&project),
+                &panel,
+                format!("{project}: {}\n", said.join("; ")),
+            )
+            .await
+        }
+        "enclosure_art_image" => {
+            let (id, panel) = (needed("id")?, needed("panel")?);
+            let file = Path::new(needed("file")?);
+            let place =
+                match (pair(&arguments["at"], "at")?, whole(&arguments["width"])) {
+                    (Some(at), Some(wide)) => {
+                        let high = match whole(&arguments["height"]) {
+                            Some(high) => high,
+                            None => {
+                                let bytes = std::fs::read(file).map_err(|error| {
+                                    format!("{} cannot be read: {error}", file.display())
+                                })?;
+                                let (_, [across, down]) =
+                                    daudio_core::enclosure::paint::picture_of(&bytes)?;
+                                (f64::from(wide) * f64::from(down) / f64::from(across.max(1)))
+                                    .round() as i32
+                            }
+                        };
+                        Some((at, [wide, high]))
+                    }
+                    (None, None) => None,
+                    _ => return Err(
+                        "a picture that is not over the whole panel has its `at` and its `width`"
+                            .into(),
+                    ),
+                };
+            let op = enclosure::image(projects, project.as_ref(), id, panel, file, place).await?;
+            let (project, said) = enclosure::edit(projects, project.as_ref(), &[op]).await?;
+            looked_at(
+                projects,
+                Some(&project),
+                panel,
+                format!("{project}: {}\n", said.join("; ")),
+            )
+            .await
+        }
+        _ => {
+            looked_at(
+                projects,
+                project.as_ref(),
+                text("panel").unwrap_or("top"),
+                String::new(),
+            )
+            .await
+        }
+    }
 }
 
 /// A picture of a project's enclosure, for `enclosure_picture`.
@@ -3735,6 +4046,14 @@ pub async fn handle(projects: &Path, message: &Value) -> Option<Value> {
                 Some(board_picture(projects, &arguments).await)
             } else if name == "enclosure_picture" {
                 Some(enclosure_picture(projects, &arguments).await)
+            } else if matches!(
+                name,
+                "enclosure_art_painting"
+                    | "enclosure_art_part"
+                    | "enclosure_art_image"
+                    | "enclosure_art_look"
+            ) {
+                Some(painting_tool(projects, name, &arguments).await)
             } else {
                 call(projects, name, &arguments)
                     .await

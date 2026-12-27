@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::draw::Sheet;
 use super::letters;
+use super::paint::{self, Shape as Painted};
 use super::{Enclosure, Item, Shape, said};
 
 /// How far a potentiometer turns from one end to the other, in degrees.
@@ -55,15 +56,42 @@ pub struct Artwork {
     /// given a name writes the colour it stands for.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub palette: BTreeMap<String, String>,
+    /// What was asked for, kept with the design it is held to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<Brief>,
     /// The marks, the first of them lowest: a later one lies over an
     /// earlier.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<Mark>,
 }
 
+/// What somebody said they want the box to look like.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Brief {
+    /// Their own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mood: Option<String>,
+    /// The family of colour that is to take most of the painted area:
+    /// one of [`super::paint::FAMILIES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dominant: Option<String>,
+}
+
+impl Brief {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 impl Artwork {
     pub fn is_empty(&self) -> bool {
-        self.colour.is_none()
+        self.brief.is_none()
+            && self.colour.is_none()
             && self.ink.is_none()
             && self.palette.is_empty()
             && self.marks.is_empty()
@@ -194,6 +222,54 @@ pub enum Drawn {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<i32>,
     },
+    /// A painting over the whole panel: free shapes, each with its own
+    /// colours, in named parts ([`super::paint`]). `view` is the
+    /// drawing's own sheet in thousandths of its units, and `window`
+    /// the part of it this panel shows, all of it if not said; it is
+    /// made as large as covers the panel, about its middle. `turn` is a
+    /// quarter turn or two, for a side of a painting that wraps a box.
+    Painting {
+        view: [i32; 4],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<[i32; 4]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<i32>,
+        shapes: Vec<Painted>,
+        /// The file it was read from, as its name was given.
+        source: String,
+    },
+    /// A picture of pixels: over the whole panel, made as large as
+    /// covers it, or with `at` and `size` its middle and how large.
+    /// `file` is its name in the project's `art/`.
+    Image {
+        file: String,
+        pixels: [u32; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[i32; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<[i32; 2]>,
+        source: String,
+    },
+}
+
+/// The least pixels to an inch a picture may come to at full size, and
+/// what a print is taken to want. Ours, to ask a shop about.
+pub const LEAST_PPI: f64 = 150.0;
+pub const PRINT_PPI: f64 = 300.0;
+
+/// Whether a picture's name in a project's `art/` is one: the first
+/// sixteen digits of its hash and what it is.
+pub fn is_picture_name(name: &str) -> bool {
+    match name.split_once('.') {
+        Some((hash, kind)) => {
+            hash.len() == 16
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && matches!(kind, "png" | "jpg")
+        }
+        None => false,
+    }
 }
 
 /// The patterns there are, each made here from lines and dots: none is
@@ -230,13 +306,29 @@ impl Drawn {
             Self::Graphic { .. } => "graphic",
             Self::Pattern { .. } => "pattern",
             Self::Gradient { .. } => "gradient",
+            Self::Painting { .. } => "painting",
+            Self::Image { .. } => "image",
         }
     }
 
     /// Whether it is a ground: something over the whole panel, which
     /// the rest lies on.
     pub fn is_ground(&self) -> bool {
-        matches!(self, Self::Pattern { .. } | Self::Gradient { .. })
+        matches!(
+            self,
+            Self::Pattern { .. }
+                | Self::Gradient { .. }
+                | Self::Painting { .. }
+                | Self::Image { .. }
+        )
+    }
+
+    /// Whether it lets nothing of what is under it through.
+    pub fn covers(&self) -> bool {
+        matches!(
+            self,
+            Self::Gradient { .. } | Self::Painting { .. } | Self::Image { at: None, .. }
+        )
     }
 
     /// Whether a way of putting artwork on a box can make it. A
@@ -244,7 +336,10 @@ impl Drawn {
     pub fn suits(&self, process: Process) -> bool {
         !matches!(
             (self, process),
-            (Self::Gradient { .. }, Process::Etch | Process::Screen)
+            (
+                Self::Gradient { .. } | Self::Painting { .. } | Self::Image { .. },
+                Process::Etch | Process::Screen
+            )
         )
     }
 }
@@ -679,7 +774,20 @@ impl Enclosure {
                 at[1] + radius,
             ],
             // A ground is the whole of its panel.
-            Drawn::Pattern { .. } | Drawn::Gradient { .. } => {
+            Drawn::Image {
+                at: Some(at),
+                size: Some(size),
+                ..
+            } => [
+                at[0] - size[0] / 2,
+                at[1] - size[1] / 2,
+                at[0] + size[0] / 2,
+                at[1] + size[1] / 2,
+            ],
+            Drawn::Pattern { .. }
+            | Drawn::Gradient { .. }
+            | Drawn::Painting { .. }
+            | Drawn::Image { .. } => {
                 let [w, h] = self.shape.as_ref()?.panel(&mark.panel)?;
                 [0, 0, w, h]
             }
@@ -832,7 +940,7 @@ impl Enclosure {
     }
 
     /// What the words at a scale's ends take of the panel.
-    fn scale_letters(&self, mark: &Mark) -> Vec<[i32; 4]> {
+    pub fn scale_letters(&self, mark: &Mark) -> Vec<[i32; 4]> {
         let Drawn::Scale {
             what,
             radius,
@@ -1075,6 +1183,110 @@ impl Enclosure {
                     None => svg.push_str(&drawn),
                 }
             }
+            Drawn::Painting {
+                view,
+                window,
+                turn,
+                shapes,
+                ..
+            } => {
+                let Some([w, h]) = self.shape.as_ref().and_then(|s| s.panel(&mark.panel)) else {
+                    return svg;
+                };
+                if ink != self.ink_of(mark) {
+                    let _ = write!(
+                        svg,
+                        "<rect width=\"{}\" height=\"{}\" fill=\"{ink}\"/>",
+                        n(w),
+                        n(h)
+                    );
+                    return svg;
+                }
+                // A sheet of its own in the panel, cut at the panel's
+                // edge; turned for a side of a wrap.
+                let seen = window.unwrap_or(*view);
+                let (placed, [across, down]) = match turn.unwrap_or(0).rem_euclid(360) {
+                    90 => (format!("translate({} 0) rotate(90)", n(w)), [h, w]),
+                    180 => (format!("translate({} {}) rotate(180)", n(w), n(h)), [w, h]),
+                    270 => (format!("translate(0 {}) rotate(-90)", n(h)), [h, w]),
+                    _ => (String::new(), [w, h]),
+                };
+                let _ = write!(
+                    svg,
+                    "<g{}><svg width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\" \
+                     preserveAspectRatio=\"xMidYMid slice\">",
+                    if placed.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" transform=\"{placed}\"")
+                    },
+                    n(across),
+                    n(down),
+                    n(seen[0]),
+                    n(seen[1]),
+                    n(seen[2]),
+                    n(seen[3])
+                );
+                for shape in shapes {
+                    svg.push_str(&paint::shape_svg(shape));
+                }
+                svg.push_str("</svg></g>");
+            }
+            Drawn::Image { file, at, size, .. } => {
+                let Some([w, h]) = self.shape.as_ref().and_then(|s| s.panel(&mark.panel)) else {
+                    return svg;
+                };
+                let [x, y, across, down] = match (at, size) {
+                    (Some(at), Some(size)) => {
+                        [at[0] - size[0] / 2, at[1] - size[1] / 2, size[0], size[1]]
+                    }
+                    _ => [0, 0, w, h],
+                };
+                let place = format!(
+                    "x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"",
+                    n(x),
+                    n(y),
+                    n(across),
+                    n(down)
+                );
+                match self.images.get(file) {
+                    // In another ink than its own it is that ink all
+                    // over: the white a printer lays under it.
+                    _ if ink != self.ink_of(mark) => {
+                        let _ = write!(svg, "<rect {place} fill=\"{ink}\"/>");
+                    }
+                    Some(bytes) => {
+                        let kind = if file.ends_with(".png") {
+                            "png"
+                        } else {
+                            "jpeg"
+                        };
+                        let _ = write!(
+                            svg,
+                            "<image {place} preserveAspectRatio=\"xMidYMid slice\" \
+                             href=\"data:image/{kind};base64,{}\"/>",
+                            paint::base64(bytes)
+                        );
+                    }
+                    // A picture whose file is not there is where it
+                    // would be, and says so.
+                    None => {
+                        let _ = write!(
+                            svg,
+                            "<rect {place} fill=\"#808080\"/><path d=\"M{} {}L{} {}M{} {}L{} {}\" \
+                             stroke=\"#ffffff\" stroke-width=\"0.3\"/>",
+                            n(x),
+                            n(y),
+                            n(x + across),
+                            n(y + down),
+                            n(x + across),
+                            n(y),
+                            n(x),
+                            n(y + down)
+                        );
+                    }
+                }
+            }
             Drawn::Gradient { to, turn } => {
                 let Some([w, h]) = self.shape.as_ref().and_then(|s| s.panel(&mark.panel)) else {
                     return svg;
@@ -1153,6 +1365,24 @@ impl Enclosure {
             }
             if !is_colour(colour) {
                 found.push(format!("the palette's `{name}` is written as `#rrggbb`"));
+            }
+        }
+        if let Some(brief) = &art.brief {
+            for text in [&brief.said, &brief.subject, &brief.mood]
+                .into_iter()
+                .flatten()
+            {
+                if text.is_empty() || text.len() > 400 || text.chars().any(char::is_control) {
+                    found.push("a brief's words are one line of at most 400 letters".to_owned());
+                }
+            }
+            if let Some(dominant) = &brief.dominant
+                && !paint::FAMILIES.contains(&dominant.as_str())
+            {
+                found.push(format!(
+                    "`{dominant}` is no family of colour; there are: {}",
+                    paint::FAMILIES.join(", ")
+                ));
             }
         }
         for (index, mark) in art.marks.iter().enumerate() {
@@ -1242,6 +1472,42 @@ impl Enclosure {
                 Drawn::Gradient { to, turn } => {
                     is_colour(to) && turn.is_none_or(|turn| (-360..=360).contains(&turn))
                 }
+                Drawn::Painting {
+                    view,
+                    window,
+                    turn,
+                    shapes,
+                    source,
+                } => {
+                    if let Some(problem) = shapes.iter().find_map(paint::shape_problem) {
+                        found.push(format!("in the painting `{id}`: {problem}"));
+                    }
+                    let sheet = |v: &[i32; 4]| {
+                        v[2] > 0 && v[3] > 0 && v.iter().all(|x| x.abs() <= 100_000_000)
+                    };
+                    sheet(view)
+                        && window.as_ref().is_none_or(sheet)
+                        && turn.is_none_or(|turn| matches!(turn, 0 | 90 | 180 | 270))
+                        && !shapes.is_empty()
+                        && shapes.len() <= paint::MOST_SHAPES
+                        && words(source)
+                }
+                Drawn::Image {
+                    file,
+                    pixels,
+                    at,
+                    size,
+                    source,
+                } => {
+                    is_picture_name(file)
+                        && pixels.iter().all(|side| (1..=20_000).contains(side))
+                        && at.is_some() == size.is_some()
+                        && at.as_ref().is_none_or(place)
+                        && size.is_none_or(|size| {
+                            size.iter().all(|side| (100..=2_000_000).contains(side))
+                        })
+                        && words(source)
+                }
                 Drawn::Scale {
                     what,
                     radius,
@@ -1287,9 +1553,10 @@ impl Enclosure {
                 }
             };
             if !good {
+                let kind = mark.mark.kind();
                 found.push(format!(
-                    "the mark `{id}` is not a {} as one is written",
-                    mark.mark.kind()
+                    "the mark `{id}` is not {} {kind} as one is written",
+                    if kind == "image" { "an" } else { "a" }
                 ));
             }
         }
@@ -1314,7 +1581,7 @@ impl Enclosure {
                 continue;
             };
             if mark.mark.is_ground() {
-                self.ground_check(mark, [w, h], faults);
+                self.ground_check(mark, [w, h], faults, notes);
                 continue;
             }
             let ticks = self.scale_ticks(mark);
@@ -1439,6 +1706,9 @@ impl Enclosure {
                             }
                         }
                     }
+                    // What a mark on a painting can be read against is
+                    // seen in the picture, not worked out from shapes.
+                    Drawn::Painting { .. } | Drawn::Image { at: None, .. } => on_box = false,
                     Drawn::Pattern { clear: None, .. } if contrast(&ink, &of) < 2.5 => {
                         faults.push(format!(
                             "the mark `{id}` is {ink} and the pattern `{}` of {of} runs under \
@@ -1467,7 +1737,69 @@ impl Enclosure {
     }
 
     /// What of a ground cannot stay as it is.
-    fn ground_check(&self, mark: &Mark, size: [i32; 2], faults: &mut Vec<String>) {
+    fn ground_check(
+        &self,
+        mark: &Mark,
+        size: [i32; 2],
+        faults: &mut Vec<String>,
+        notes: &mut Vec<String>,
+    ) {
+        // What of a painting is not seen: under what is on the panel.
+        if mark.mark.covers() {
+            let hidden: Vec<String> = self
+                .items
+                .iter()
+                .filter(|item| item.panel == mark.panel && item.cover().max(item.drill()) > 0)
+                .map(|item| item.what.clone())
+                .collect();
+            if !hidden.is_empty() {
+                let area: f64 = self
+                    .items
+                    .iter()
+                    .filter(|item| item.panel == mark.panel)
+                    .map(|item| {
+                        let across = f64::from(item.cover().max(item.drill()));
+                        std::f64::consts::FRAC_PI_4 * across * across
+                    })
+                    .sum();
+                notes.push(format!(
+                    "the {} `{}` goes under {}: about {:.0} % of the {} is not seen, and \
+                     nothing of it is where a hole is",
+                    mark.mark.kind(),
+                    mark.id,
+                    hidden.join(", "),
+                    100.0 * area / (f64::from(size[0]) * f64::from(size[1])),
+                    mark.panel
+                ));
+            }
+        }
+        if let Drawn::Image { file, .. } = &mark.mark {
+            let ppi = self.ppi(mark).unwrap_or(0.0);
+            if !self.images.contains_key(file) {
+                faults.push(format!(
+                    "the picture of `{}` is not in the project's `art/` ({file}): bring it in \
+                     again with `daudio enclosure art image`",
+                    mark.id
+                ));
+            }
+            if ppi < LEAST_PPI {
+                faults.push(format!(
+                    "the image `{}` comes to {ppi:.0} pixels to an inch at full size: under \
+                     {LEAST_PPI:.0}, its pixels would show",
+                    mark.id
+                ));
+            } else {
+                notes.push(format!(
+                    "the image `{}` comes to {ppi:.0} pixels to an inch at full size{}",
+                    mark.id,
+                    if ppi < PRINT_PPI {
+                        format!(": under the {PRINT_PPI:.0} a print is taken to want")
+                    } else {
+                        String::new()
+                    }
+                ));
+            }
+        }
         let id = &mark.id;
         let kind = mark.mark.kind();
         // What it would hide: a mark that is no ground and lies under it.
@@ -1525,6 +1857,122 @@ impl Enclosure {
         }
     }
 
+    /// How many pixels to an inch a picture comes to at the size it is
+    /// shown at.
+    pub fn ppi(&self, mark: &Mark) -> Option<f64> {
+        let Drawn::Image { pixels, size, .. } = &mark.mark else {
+            return None;
+        };
+        let [w, h] = match size {
+            Some(size) => *size,
+            None => self.shape.as_ref()?.panel(&mark.panel)?,
+        };
+        // Made as large as covers: the side that is stretched most.
+        let per_pixel =
+            (f64::from(w) / f64::from(pixels[0])).max(f64::from(h) / f64::from(pixels[1])) / 1000.0;
+        Some(25.4 / per_pixel)
+    }
+
+    /// The parts of a painting, in the order they are first drawn, each
+    /// with how many shapes it is of; shapes of no part are `-`.
+    pub fn parts_of(&self, id: &str) -> Vec<(String, usize)> {
+        let mut parts: Vec<(String, usize)> = Vec::new();
+        let shapes = self.artwork.marks.iter().find_map(|mark| match &mark.mark {
+            Drawn::Painting { shapes, .. } if mark.id == id => Some(shapes),
+            _ => None,
+        });
+        for shape in shapes.into_iter().flatten() {
+            let name = shape.part.as_deref().unwrap_or("-");
+            match parts.iter_mut().find(|(known, _)| known == name) {
+                Some((_, count)) => *count += 1,
+                None => parts.push((name.to_owned(), 1)),
+            }
+        }
+        parts
+    }
+
+    /// Where the sides of a box lie round its top when a painting wraps
+    /// them: for each panel asked, the part of the painting's sheet it
+    /// shows and how it is turned. The box is unfolded about its top:
+    /// the front below it, the back above, the left and the right at
+    /// its sides, each joined to the top by its own upper edge; the
+    /// sheet is made as large as covers all of that, about its middle.
+    pub fn wrap(
+        &self,
+        view: [i32; 4],
+        over: &[String],
+    ) -> Result<Vec<(String, [i32; 4], i32)>, String> {
+        let shape = self.shape.as_ref().ok_or("there is no box yet")?;
+        let [tw, th] = shape.panel("top").ok_or("the box has no top to wrap")?;
+        if over.is_empty() {
+            return Err(
+                "say which panels the painting wraps: top, front, back, left, right".into(),
+            );
+        }
+        let mut placed: Vec<(String, [f64; 4], i32)> = Vec::new();
+        for panel in over {
+            let [w, h] = shape.panel_or_refuse(panel)?.map(f64::from);
+            let (tw, th) = (f64::from(tw), f64::from(th));
+            let (at, turn) = match panel.as_str() {
+                "top" => ([0.0, 0.0, tw, th], 0),
+                "front" => ([0.0, th, w, h], 0),
+                "back" => ([0.0, -h, w, h], 180),
+                // A side's own width runs along the top's edge.
+                "left" => ([-h, 0.0, h, w], 270),
+                "right" => ([tw, 0.0, h, w], 90),
+                other => {
+                    return Err(format!(
+                        "a painting wraps the top, the front, the back, the left and the \
+                         right: not the {other}"
+                    ));
+                }
+            };
+            if placed.iter().any(|(known, _, _)| known == panel) {
+                return Err(format!("the {panel} is said twice"));
+            }
+            placed.push((panel.clone(), at, turn));
+        }
+        let left = placed
+            .iter()
+            .map(|(_, at, _)| at[0])
+            .fold(f64::MAX, f64::min);
+        let top = placed
+            .iter()
+            .map(|(_, at, _)| at[1])
+            .fold(f64::MAX, f64::min);
+        let right = placed
+            .iter()
+            .map(|(_, at, _)| at[0] + at[2])
+            .fold(f64::MIN, f64::max);
+        let bottom = placed
+            .iter()
+            .map(|(_, at, _)| at[1] + at[3])
+            .fold(f64::MIN, f64::max);
+        // How many of the sheet's units to a micrometre, so that the
+        // sheet covers the unfolded box.
+        let [vx, vy, vw, vh] = view.map(f64::from);
+        let per = (vw / (right - left)).min(vh / (bottom - top));
+        let (ox, oy) = (
+            vx + (vw - per * (right - left)) / 2.0,
+            vy + (vh - per * (bottom - top)) / 2.0,
+        );
+        Ok(placed
+            .into_iter()
+            .map(|(panel, at, turn)| {
+                (
+                    panel,
+                    [
+                        (ox + per * (at[0] - left)).round() as i32,
+                        (oy + per * (at[1] - top)).round() as i32,
+                        (per * at[2]).round().max(1.0) as i32,
+                        (per * at[3]).round().max(1.0) as i32,
+                    ],
+                    turn,
+                )
+            })
+            .collect())
+    }
+
     /// What of the artwork one way of putting it on a box cannot make:
     /// a mark it has no means for, which is left out of its file, and
     /// what is finer than it holds. The figures are [`least`]'s.
@@ -1542,6 +1990,12 @@ impl Enclosure {
                     "the {kind} `{id}` cannot be made by {name}, and is left out of its file"
                 ));
                 continue;
+            }
+            if let Some(ppi) = self.ppi(mark).filter(|ppi| *ppi < PRINT_PPI) {
+                found.push(format!(
+                    "the image `{id}` comes to {ppi:.0} pixels to an inch at full size: under \
+                     the {PRINT_PPI:.0} a print is taken to want"
+                ));
             }
             let width = match &mark.mark {
                 Drawn::Line { width, .. } => Some(*width),
@@ -1601,12 +2055,18 @@ impl Enclosure {
     /// A panel's artwork alone, the size of the panel, with nothing
     /// where a hole is: to lay on the solid.
     pub fn art_layer(&self, panel: &str) -> Option<String> {
+        self.art_layer_of(panel, &|_| true)
+    }
+
+    /// The same of only some of a panel's marks: of its grounds, for
+    /// what a word on them is read against.
+    pub fn art_layer_of(&self, panel: &str, wanted: &dyn Fn(&Mark) -> bool) -> Option<String> {
         let [w, h] = self.shape.as_ref()?.panel(panel)?;
         let marks: Vec<&Mark> = self
             .artwork
             .marks
             .iter()
-            .filter(|mark| mark.panel == panel)
+            .filter(|mark| mark.panel == panel && wanted(mark))
             .collect();
         if marks.is_empty() {
             return None;
@@ -1646,6 +2106,55 @@ impl Enclosure {
         }
         svg.push_str("</g></svg>");
         Some(svg)
+    }
+
+    /// A panel as whoever designs its artwork looks at it: the box's
+    /// colour, the artwork, and over it what is on the panel, each
+    /// thing as the circle it covers with its name, so that what a knob
+    /// hides and what it could be part of is seen. A millimetre of the
+    /// panel is a millimetre of the sheet.
+    pub fn art_look(&self, panel: &str) -> Option<Sheet> {
+        let [w, h] = self.shape.as_ref()?.panel(panel)?;
+        let mut svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}mm\" height=\"{h}mm\" \
+             viewBox=\"0 0 {w} {h}\"><rect width=\"{w}\" height=\"{h}\" fill=\"{}\"/>",
+            self.colour(),
+            w = n(w),
+            h = n(h)
+        );
+        if let Some(layer) = self.art_layer(panel) {
+            // The layer is a drawing of its own in the panel's own
+            // millimetres: what is in it goes in as it is.
+            if let (Some(opens), Some(closes)) = (layer.find('>'), layer.rfind("</svg>")) {
+                svg.push_str("<g>");
+                svg.push_str(&layer[opens + 1..closes]);
+                svg.push_str("</g>");
+            }
+        }
+        svg.push_str("<g font-family=\"sans-serif\">");
+        for item in self.items.iter().filter(|item| item.panel == panel) {
+            let reach = item.cover().max(item.drill()) / 2;
+            if reach == 0 {
+                continue;
+            }
+            let _ = write!(
+                svg,
+                "<circle cx=\"{x}\" cy=\"{y}\" r=\"{}\" fill=\"#16181b\" fill-opacity=\"0.6\" \
+                 stroke=\"#ffffff\" stroke-width=\"0.25\"/><text x=\"{x}\" y=\"{}\" \
+                 font-size=\"2.2\" text-anchor=\"middle\" fill=\"#ffffff\">{}</text>",
+                n(reach),
+                n(item.at[1] + 800),
+                esc(&item.what),
+                x = n(item.at[0]),
+                y = n(item.at[1])
+            );
+        }
+        svg.push_str("</g></svg>");
+        Some(Sheet {
+            name: panel.to_owned(),
+            svg,
+            size: [w, h],
+        })
     }
 
     /// A panel's artwork as a file for whoever puts it on the box, at
@@ -2043,7 +2552,15 @@ impl Mark {
                     self.id
                 ));
             }
-            Drawn::Pattern { .. } | Drawn::Gradient { .. } => {
+            Drawn::Image { at: Some(at), .. } => by(at),
+            Drawn::Painting { .. } => {
+                return Err(format!(
+                    "the painting `{}` is over its whole panel: a part of it is moved with \
+                     `art_part`",
+                    self.id
+                ));
+            }
+            Drawn::Pattern { .. } | Drawn::Gradient { .. } | Drawn::Image { .. } => {
                 return Err(format!(
                     "the {} `{}` is over its whole panel and has no place to move from",
                     self.mark.kind(),

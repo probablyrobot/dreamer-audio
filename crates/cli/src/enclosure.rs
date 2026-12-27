@@ -492,6 +492,94 @@ pub enum ArtCommand {
     Compare { one: String, other: Option<String> },
     /// What of the artwork each way of putting it on a box can make.
     Suits,
+    /// A painting over a whole panel, under everything else on it: an
+    /// SVG somebody drew, its shapes with their own colours and its
+    /// groups with an `id` as parts to work on. Given again under the
+    /// same name, it is replaced whole.
+    Painting {
+        id: String,
+        panel: String,
+        #[arg(value_name = "FILE.svg")]
+        file: PathBuf,
+    },
+    /// One painting over several panels at once, the box unfolded about
+    /// its top: paintings called ID-PANEL.
+    Wrap {
+        id: String,
+        #[arg(value_name = "FILE.svg")]
+        file: PathBuf,
+        /// The panels it wraps [default: top,front,back,left,right]
+        #[arg(long, value_name = "PANELS", value_delimiter = ',')]
+        over: Vec<String>,
+    },
+    /// Work on one part of a painting: move it, change its colours,
+    /// draw it again from a file, put it in front of or behind the
+    /// other parts, or take it out. With nothing said, the painting's
+    /// parts.
+    Part {
+        id: String,
+        part: Option<String>,
+        /// So far across and down on the panel.
+        #[arg(long = "move", value_name = "DX,DY", allow_hyphen_values = true)]
+        by: Option<String>,
+        /// A colour it has and the one it gets, or `all` for whatever
+        /// it has: --recolour '#ff0000=#c01030'. May be given more than
+        /// once.
+        #[arg(long, value_name = "FROM=TO")]
+        recolour: Vec<String>,
+        /// The part drawn again: every shape of this file, on the
+        /// painting's own sheet.
+        #[arg(long, value_name = "FILE.svg")]
+        redraw: Option<PathBuf>,
+        /// front or back, among the painting's parts.
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long)]
+        remove: bool,
+    },
+    /// A picture of pixels (a PNG or a JPEG) as a layer: over the whole
+    /// panel, or with --at and --size its middle and how large. It is
+    /// kept in the project's art/.
+    Image {
+        id: String,
+        panel: String,
+        file: PathBuf,
+        #[arg(
+            long,
+            value_name = "X,Y",
+            allow_hyphen_values = true,
+            requires = "size"
+        )]
+        at: Option<String>,
+        #[arg(long, value_name = "WxH", requires = "at")]
+        size: Option<String>,
+    },
+    /// What was asked for, kept with the design: the words, the
+    /// subject, the mood, and the family of colour that is to take most
+    /// of what is seen. `none` forgets one; with nothing, the brief.
+    Brief {
+        #[arg(long)]
+        said: Option<String>,
+        #[arg(long)]
+        subject: Option<String>,
+        #[arg(long)]
+        mood: Option<String>,
+        #[arg(long, value_name = "FAMILY")]
+        dominant: Option<String>,
+    },
+    /// Draw the artwork and measure it: how much of what is seen each
+    /// family of colour takes, whether the brief's dominant one does
+    /// take most, and which words cannot be read on a painting.
+    Measure,
+    /// The families of colour, and the rule a colour is of one by.
+    Families,
+    /// A panel as its designer looks at it, into a PNG: the artwork at
+    /// full size with what is on the panel drawn over it.
+    Look {
+        panel: String,
+        #[arg(long, value_name = "FILE")]
+        png: PathBuf,
+    },
     /// Ticks round a control from one end of its travel to the other,
     /// called `scale-WHAT` unless `--id`.
     Scale {
@@ -649,6 +737,174 @@ pub(crate) fn graphic(
     ))
 }
 
+/// A painting read from an SVG's text: its sheet, its shapes, and what
+/// of the text was not taken.
+pub(crate) fn painted(
+    text: &str,
+    from: &str,
+) -> Result<daudio_core::enclosure::paint::Painted, Failure> {
+    daudio_core::enclosure::paint::read(text).map_err(|problem| format!("{from}: {problem}").into())
+}
+
+/// A file's text and the name it is said by.
+pub(crate) fn drawing(file: &Path) -> Result<(String, String), Failure> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| format!("{} cannot be read: {error}", file.display()))?;
+    let source = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok((text, source))
+}
+
+/// The change that puts a painting on a panel, or wraps it over
+/// several, and what of its drawing was not taken.
+pub(crate) fn painting(
+    id: &str,
+    panel: Option<&str>,
+    over: &[String],
+    text: &str,
+    source: &str,
+) -> Result<(EnclosureOp, Vec<String>), Failure> {
+    use daudio_core::enclosure::art::Drawn;
+    let read = painted(text, source)?;
+    let op = match panel {
+        Some(panel) => EnclosureOp::Art {
+            id: id.to_owned(),
+            panel: panel.to_owned(),
+            colour: None,
+            mark: Drawn::Painting {
+                view: read.view,
+                window: None,
+                turn: None,
+                shapes: read.shapes,
+                source: source.to_owned(),
+            },
+        },
+        None => EnclosureOp::ArtWrap {
+            id: id.to_owned(),
+            over: if over.is_empty() {
+                ["top", "front", "back", "left", "right"]
+                    .map(str::to_owned)
+                    .to_vec()
+            } else {
+                over.to_vec()
+            },
+            view: read.view,
+            shapes: read.shapes,
+            source: source.to_owned(),
+        },
+    };
+    Ok((op, read.left))
+}
+
+/// Keeps a picture with the project and gives the change that places
+/// it.
+pub(crate) async fn image(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    id: &str,
+    panel: &str,
+    file: &Path,
+    place: Option<([i32; 2], [i32; 2])>,
+) -> Result<EnclosureOp, Failure> {
+    use daudio_core::enclosure::art::Drawn;
+    let bytes = std::fs::read(file)
+        .map_err(|error| format!("{} cannot be read: {error}", file.display()))?;
+    let (store, project, _) = circuit::on_disk(projects, chosen).await?;
+    let source = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut mark = enclosure::keep_picture(&store.directory(&project), &bytes, &source)?;
+    if let (Drawn::Image { at, size, .. }, Some((middle, large))) = (&mut mark, place) {
+        *at = Some(middle);
+        *size = Some(large);
+    }
+    Ok(EnclosureOp::Art {
+        id: id.to_owned(),
+        panel: panel.to_owned(),
+        colour: None,
+        mark,
+    })
+}
+
+/// A panel as its designer looks at it, as a PNG at ten pixels to a
+/// millimetre.
+pub(crate) async fn looked(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    panel: &str,
+) -> Result<(ProjectPath, render::Png), Failure> {
+    let (project, found, _, _) = shown(projects, chosen, &[]).await?;
+    let sheet = found.art_look(panel).ok_or_else(|| {
+        format!("`{project}` has no box with a {panel} to look at: `daudio enclosure box` first")
+    })?;
+    let picture = Picture {
+        svg: sheet.svg,
+        size: [
+            f64::from(sheet.size[0]) / 1000.0,
+            f64::from(sheet.size[1]) / 1000.0,
+        ],
+    };
+    Ok((project, render::png_of_sheet(&picture, 10.0, 1600)?))
+}
+
+/// The brief as it is said.
+pub(crate) fn brief_text(found: &Enclosure) -> String {
+    match &found.artwork.brief {
+        None => "no brief is kept: `daudio enclosure art brief --said \"...\" --dominant red` \
+                 keeps what was asked for\n"
+            .to_owned(),
+        Some(brief) => {
+            let mut text = String::from("the brief:\n");
+            for (name, kept) in [
+                ("said", &brief.said),
+                ("subject", &brief.subject),
+                ("mood", &brief.mood),
+                ("dominant", &brief.dominant),
+            ] {
+                if let Some(kept) = kept {
+                    text.push_str(&format!("  {name}: {kept}\n"));
+                }
+            }
+            text
+        }
+    }
+}
+
+/// A painting's parts as they are said.
+pub(crate) fn parts_text(found: &Enclosure, id: &str) -> Result<String, String> {
+    let parts = found.parts_of(id);
+    if parts.is_empty() {
+        return Err(format!("there is no painting `{id}`"));
+    }
+    let mut text = format!("the painting `{id}`, from the back:\n");
+    for (name, count) in parts {
+        text.push_str(&format!(
+            "  {}: {count} {}\n",
+            if name == "-" {
+                "shapes of no part".to_owned()
+            } else {
+                name
+            },
+            if count == 1 { "shape" } else { "shapes" }
+        ));
+    }
+    Ok(text)
+}
+
+/// The families of colour and their rule, as they are said.
+pub(crate) fn families_text() -> String {
+    format!(
+        "{}\na colour is black under a fifth of full light; white or grey where it has under a \
+         sixth of full colour, white over four fifths of full light; else it is of its hue: red \
+         the 30 degrees round 0, orange to 45, yellow to 70, green to 165, cyan to 200, blue to \
+         260, purple to 300, pink to 345. The rule is ours.\n",
+        daudio_core::enclosure::paint::FAMILIES.join(", ")
+    )
+}
+
 /// The artwork as a command and a tool say it.
 pub(crate) fn art_text(project: &ProjectPath, found: &Enclosure) -> String {
     let mut text = format!("{project}: ");
@@ -759,6 +1015,9 @@ fn art_head(found: &Enclosure) -> String {
             .as_deref()
             .unwrap_or(daudio_core::enclosure::art::INK)
     ));
+    if found.artwork.brief.is_some() {
+        text.push_str(&brief_text(found));
+    }
     text.push_str(&palette_text(found));
     if !found.variants.is_empty() {
         text.push_str(&format!(
@@ -810,6 +1069,38 @@ fn art_head(found: &Enclosure) -> String {
             Drawn::Gradient { to, turn } => format!(
                 "to {to}{}",
                 turn.map_or_else(String::new, |turn| format!(", turned {turn}°"))
+            ),
+            Drawn::Painting { shapes, source, .. } => format!(
+                "{} shapes from {source}, in parts: {}",
+                shapes.len(),
+                found
+                    .parts_of(&mark.id)
+                    .iter()
+                    .map(|(name, count)| format!("{name} ({count})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Drawn::Image {
+                pixels,
+                at,
+                size,
+                source,
+                ..
+            } => format!(
+                "{} by {} pixels from {source}, {}, {:.0} pixels to an inch",
+                pixels[0],
+                pixels[1],
+                match (at, size) {
+                    (Some(at), Some(size)) => format!(
+                        "{} by {} mm at {}, {}",
+                        mm(size[0]),
+                        mm(size[1]),
+                        mm(at[0]),
+                        mm(at[1])
+                    ),
+                    _ => "over the whole panel".to_owned(),
+                },
+                found.ppi(mark).unwrap_or(0.0)
             ),
             Drawn::Scale {
                 what,
@@ -901,7 +1192,7 @@ pub(crate) async fn shown(
         &catalogue,
         tries,
     )?;
-    let check = found.check(&circuit, board.as_ref(), &catalogue);
+    let check = enclosure::checked(&found, &circuit, board.as_ref(), &catalogue);
     Ok((project, found, check, tried))
 }
 
@@ -1384,6 +1675,58 @@ pub async fn run(
                         format!("{project}: {text}"),
                     ))
                 }
+                ArtCommand::Brief {
+                    said: None,
+                    subject: None,
+                    mood: None,
+                    dominant: None,
+                } => {
+                    let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
+                    Some((
+                        json!({ "project": project, "brief": found.artwork.brief }),
+                        format!("{project}: {}", brief_text(&found)),
+                    ))
+                }
+                ArtCommand::Part { id, part: None, .. } => {
+                    let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
+                    Some((
+                        json!({ "project": project, "parts": found.parts_of(id) }),
+                        format!("{project}: {}", parts_text(&found, id)?),
+                    ))
+                }
+                ArtCommand::Measure => {
+                    let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
+                    let seen = enclosure::seen(&found);
+                    Some((
+                        json!({
+                            "project": project,
+                            "seen": seen.all,
+                            "panels": seen.panels,
+                            "wrong": seen.faults,
+                            "notes": seen.notes,
+                        }),
+                        format!("{project}: {}", seen.text()),
+                    ))
+                }
+                ArtCommand::Families => Some((
+                    json!({ "families": daudio_core::enclosure::paint::FAMILIES }),
+                    families_text(),
+                )),
+                ArtCommand::Look { panel, png } => {
+                    let (project, picture) = looked(&projects, chosen, panel).await?;
+                    std::fs::write(png, &picture.bytes)
+                        .map_err(|error| format!("{} cannot be written: {error}", png.display()))?;
+                    Some((
+                        json!({ "project": project, "files": [png.display().to_string()] }),
+                        format!(
+                            "{project}: wrote {}, the {panel} as it is looked at, {} by {} \
+                             pixels\n",
+                            png.display(),
+                            picture.width,
+                            picture.height
+                        ),
+                    ))
+                }
                 ArtCommand::Suits => {
                     let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
                     let each: Vec<_> = daudio_core::enclosure::art::PROCESSES
@@ -1471,7 +1814,91 @@ pub async fn run(
                 ArtCommand::Keep { name } => EnclosureOp::ArtKeep { name },
                 ArtCommand::Take { name } => EnclosureOp::ArtTake { name },
                 ArtCommand::Drop { name } => EnclosureOp::ArtDrop { name },
-                ArtCommand::Compare { .. } | ArtCommand::Suits => unreachable!("told above"),
+                ArtCommand::Painting { id, panel, file } => {
+                    let (text, source) = drawing(&file)?;
+                    let (op, not_taken) = painting(&id, Some(&panel), &[], &text, &source)?;
+                    left = not_taken;
+                    op
+                }
+                ArtCommand::Wrap { id, file, over } => {
+                    let (text, source) = drawing(&file)?;
+                    let (op, not_taken) = painting(&id, None, &over, &text, &source)?;
+                    left = not_taken;
+                    op
+                }
+                ArtCommand::Part {
+                    id,
+                    part,
+                    by,
+                    recolour,
+                    redraw,
+                    to,
+                    remove,
+                } => {
+                    let shapes = match redraw {
+                        Some(file) => {
+                            let (text, source) = drawing(&file)?;
+                            let read = painted(&text, &source)?;
+                            left = read.left;
+                            Some(read.shapes)
+                        }
+                        None => None,
+                    };
+                    let pairs = recolour
+                        .iter()
+                        .map(|pair| {
+                            pair.split_once('=')
+                                .map(|(from, to)| [from.trim().to_owned(), to.trim().to_owned()])
+                                .ok_or_else(|| {
+                                    format!("--recolour is FROM=TO, and `{pair}` is not")
+                                })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    EnclosureOp::ArtPart {
+                        id,
+                        part: part.unwrap_or_default(),
+                        by: match by {
+                            Some(by) => Some(lengths(&by, "how far across and down: 2,-1.5")?),
+                            None => None,
+                        },
+                        recolour: Some(pairs).filter(|pairs| !pairs.is_empty()),
+                        shapes,
+                        to,
+                        remove: remove.then_some(true),
+                    }
+                }
+                ArtCommand::Image {
+                    id,
+                    panel,
+                    file,
+                    at,
+                    size,
+                } => {
+                    let place = match (at, size) {
+                        (Some(at), Some(size)) => Some((
+                            place(&at)?,
+                            lengths(&size, "a size across and down: 40x30")?,
+                        )),
+                        _ => None,
+                    };
+                    image(&projects, chosen, &id, &panel, &file, place).await?
+                }
+                ArtCommand::Brief {
+                    said,
+                    subject,
+                    mood,
+                    dominant,
+                } => EnclosureOp::ArtBrief {
+                    said,
+                    subject,
+                    mood,
+                    dominant,
+                },
+                ArtCommand::Compare { .. }
+                | ArtCommand::Suits
+                | ArtCommand::Measure
+                | ArtCommand::Families
+                | ArtCommand::Look { .. } => unreachable!("told above"),
                 ArtCommand::Scale {
                     what,
                     id,
