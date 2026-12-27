@@ -75,10 +75,10 @@ impl Runtime {
 
     /// Where a control is going. One that is not there is not set.
     pub fn set(&mut self, control: usize, position: f64) {
-        if let Some(target) = self.target.get_mut(control) {
-            if position.is_finite() {
-                *target = position;
-            }
+        if let Some(target) = self.target.get_mut(control)
+            && position.is_finite()
+        {
+            *target = position;
         }
     }
 
@@ -266,15 +266,15 @@ impl Runtime {
         if !solve_in_place(&mut system, &mut right, size, 1) {
             return (f64::NAN, f64::NAN);
         }
-        // The output of this sample is from the state before it: s is
-        // the state after, so the state before is s / z.
+        // The state after a sample is A times the state before it plus
+        // b times the input, and the output is from the state before:
+        // so the output is c (z - A)^-1 b + d times the input.
         let line = &self.step[n * width..(n + 1) * width];
-        let (mut re, mut im) = (0.0, 0.0);
+        let (mut re, mut im) = (line[n], 0.0);
         for column in 0..n {
             re += line[column] * right[column];
             im += line[column] * right[n + column];
         }
-        let (re, im) = (re * zr + im * zi + line[n], im * zr - re * zi);
         (re.hypot(im), im.atan2(re))
     }
 }

@@ -23,6 +23,9 @@
 //! The crate has no dependencies, no threads, no files and no clocks,
 //! so it builds for `wasm32-unknown-unknown` as it is.
 
+// Matrices are gone through by row and column, with numbers.
+#![allow(clippy::needless_range_loop)]
+
 pub mod compile;
 pub mod deck;
 pub mod linear;
