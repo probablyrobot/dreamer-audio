@@ -14,6 +14,7 @@ mod parts;
 mod refs;
 mod search;
 mod sounds;
+mod units;
 
 use std::fmt;
 use std::path::Path;
@@ -25,7 +26,7 @@ pub use search::{Hit, SearchSource};
 /// The migrations, in order. Migration `n` (from 1) takes the schema from
 /// version `n - 1` to `n`; the version is SQLite's `user_version`. Never
 /// change one that has shipped: add another.
-const MIGRATIONS: [&str; 7] = [
+const MIGRATIONS: [&str; 8] = [
     include_str!("migrations/0001-search.sql"),
     include_str!("migrations/0002-models.sql"),
     include_str!("migrations/0003-parts.sql"),
@@ -33,6 +34,7 @@ const MIGRATIONS: [&str; 7] = [
     include_str!("migrations/0005-sounds.sql"),
     include_str!("migrations/0006-measurements.sql"),
     include_str!("migrations/0007-buying.sql"),
+    include_str!("migrations/0008-units.sql"),
 ];
 
 /// The schema version that brought the parts catalogue. A database that

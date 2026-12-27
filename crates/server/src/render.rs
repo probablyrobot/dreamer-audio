@@ -75,7 +75,7 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
         .clone()
 }
 
-fn tree(svg: &str) -> Result<usvg::Tree, String> {
+pub(crate) fn tree(svg: &str) -> Result<usvg::Tree, String> {
     let options = usvg::Options {
         fontdb: fonts(),
         font_family: "sans-serif".to_owned(),

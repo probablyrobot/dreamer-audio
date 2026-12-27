@@ -9,6 +9,7 @@ mod assets;
 pub mod audio;
 pub mod boards;
 pub mod bom;
+pub mod build;
 pub mod buying;
 pub mod circuits;
 pub mod client;

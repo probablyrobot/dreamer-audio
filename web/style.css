@@ -1921,3 +1921,163 @@ body.pane {
     display: none;
   }
 }
+
+/* The production plan: a document of the project as it is, one part
+   under the other, as wide as a page is read at. */
+.plan-page {
+  box-sizing: border-box;
+  height: 100vh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 0 0 1.5rem;
+}
+
+.plan-page > :not(.bar) {
+  max-width: 54rem;
+  margin-left: 0.8rem;
+  margin-right: 0.8rem;
+}
+
+.plan-page .bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+}
+
+.plan-page .bar .sum {
+  margin-left: auto;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+.plan-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin-top: 0.5rem;
+}
+
+.plan-parts button {
+  margin-left: -1px;
+  padding: 0.1rem 0.6rem;
+}
+
+.plan-page h2 {
+  margin: 1.2rem 0 0.4rem;
+  padding-bottom: 0.15rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.plan-page h3 {
+  margin: 0.8rem 0 0.2rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.plan-page section[hidden] {
+  display: none;
+}
+
+.plan-page table {
+  border-collapse: collapse;
+}
+
+.plan-page th,
+.plan-page td {
+  padding: 0.15rem 0.9rem 0.15rem 0;
+  text-align: left;
+  vertical-align: baseline;
+  font-weight: normal;
+}
+
+.plan-page th,
+.plan-page code,
+.plan-page .figure {
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+.plan-page th {
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.plan-page code {
+  color: var(--faint);
+}
+
+.plan-gates tr[data-gate-state="fail"] td:nth-child(3) {
+  color: var(--bad);
+}
+
+.plan-orders,
+.plan-steps,
+.plan-wires {
+  margin: 0;
+  padding-left: 1.6rem;
+}
+
+.plan-orders > li::marker,
+.plan-steps > li::marker,
+.plan-wires > li::marker {
+  color: var(--faint);
+  font-family: var(--mono);
+}
+
+.plan-orders > li,
+.plan-steps > li {
+  margin-bottom: 0.8rem;
+}
+
+.plan-orders h3,
+.plan-steps h3 {
+  margin-top: 0;
+}
+
+.plan-page p {
+  margin: 0.2rem 0;
+}
+
+.plan-page .mind {
+  color: var(--changed);
+}
+
+.plan-list,
+.plan-notes {
+  margin: 0.2rem 0;
+  padding-left: 1.1rem;
+}
+
+.plan-list li {
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+.plan-notes li {
+  color: var(--faint);
+}
+
+.plan-picture {
+  max-width: 30rem;
+  margin: 0.4rem 0;
+  border: 1px solid var(--line);
+  background: var(--well);
+}
+
+.plan-picture svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+[data-wiring-picture] .plan-picture {
+  max-width: 46rem;
+}
+
+.plan-gates code {
+  white-space: nowrap;
+}

@@ -278,6 +278,20 @@ A price or a stock figure is what a seller's page said on the day, kept with the
 
 A component with no part chosen is described by what the circuit needs ("any 22n capacitor, 400 V or more"). A chosen part is held against what the run shows it must withstand, and marked when it is rated for less. A project keeps notes, what is not fitted, prices and extra lines in `bom.json`.
 
+## A production plan
+
+What must hold before anything is ordered, what to order from whom, how to put it together and what a built unit is held to ([docs/build.md](docs/build.md)). It is worked out from the project each time and kept nowhere, so it is never typed apart from the circuit, the board, the enclosure and the bill.
+
+```sh
+daudio build                                 # the plan: its gates first
+daudio build units 10                        # ten are built: quantities with spares
+daudio build plan --to ~/builds/overdrive    # plan.md, checklist.md, plan.pdf, pictures, orders
+daudio build check ~/builds/overdrive/plan.json   # fails once the project has changed
+daudio build unit OD-0001 --reading vref=4.48 --result pass
+```
+
+Each gate says the command that shows it. The assembly's steps carry the board's picture with their parts marked; the test sheet's voltages are the run at rest's. The wires between jacks, footswitch and board are the usual true bypass, which no schematic says and the plan says is the workbench's own rule. The same plan is at `/plan` (`daudio url plan`). It orders nothing and certifies nothing.
+
 ## Heat
 
 What each part dissipates, how warm it gets and the heatsink it needs (`docs/heat.md`). The watts come from runs, at rest and under a stated signal; the temperatures from the chosen parts' records. With a board or an enclosure in the project it goes on to where the heat ends up: the copper about a part, the air inside the box, its walls, and the outside against what a hand can touch, as a small network of thermal resistances that says what it rests on.
