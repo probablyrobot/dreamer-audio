@@ -492,6 +492,7 @@ dependencies = [
  "daudio-dsp",
  "daudio-live",
  "daudio-server",
+ "resvg",
  "serde",
  "serde_json",
  "tempfile",

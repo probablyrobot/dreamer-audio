@@ -142,6 +142,28 @@ A material is a part of the catalogue of kind `material` ([parts](parts.md)), wh
 
 The `finish` is `bare`, `painted`, `powder`, `anodised` or `varnished`. All but bare cover a metal with something that does not conduct, which is said where the box is joined to ground.
 
+## The look
+
+How the box and the things on it look is said with `finish`, for the shaded picture, the solid in the panes and the chassis pane. It is looks only: nothing is weighed, priced or checked by it, and the real box's checks are the same with any finish.
+
+| Of | What is said | Where nothing is said |
+| --- | --- | --- |
+| the box | `colour` (`#rrggbb`, the same colour the artwork lies on) and `gloss` | the colour of its `finish` (bare metal, a blue paint, a dark powder coat, grey anodising, a varnished wood), and that finish's gloss: `gloss` for painted and varnished, `matte` for powder, `satin` for the rest |
+| a thing on a panel | `colour`, `made_of` (`plastic` or `metal`) and `gloss`, of the one piece of it that stands furthest out of its panel: the knob of a control, the lever of a switch, the cap of a footswitch, the lens of a lamp, the front of an inlet | its kind's usual: a dark plastic knob (`satin`), bright metal (`gloss`), a red lens (`gloss`) |
+
+A gloss is `matte`, `satin` or `gloss`: how much of the light a surface gives back as a sheen (none, 0.15 and 0.4 of it, falling off as the sixteenth power of how nearly the face lies half way between the light and the eye). These figures are ours, chosen for the picture; no maker's finish is measured by them. `made_of` changes what the piece is drawn as and nothing else: what the box is made of is its `material`. A thing of which nothing stands out of its panel (a vent, a cut-out) has nothing to finish, and saying one for it is refused. `none` puts back the usual. A thing keeps its finish when it is moved.
+
+## The chassis pane
+
+`daudio up` opens a **Chassis** pane under the circuit, and `daudio url chassis` prints its address for a pane or a browser of its own. It shows the box as a shaded solid that turns with the mouse, its panels side by side as the circuit pane's enclosure view draws them, a list of what is on them, and what the check finds. Everything in it is changed by the operations below, the same a command and the agent's `enclosure_edit` give:
+
+- the box, its material, its finish, its colour and its gloss, in the row at the top;
+- a thing is picked on a panel, on the solid or in the list; its kind, its panel, its place in millimetres from the panel's left and top, its colour, what it is made of and its gloss are changed beside the list, and **Take it off** removes it;
+- a thing is moved by dragging it on its panel: where it is let go is its place, to the half millimetre;
+- **Something more** puts a thing of a kind in the middle of a panel, to be dragged from there; **Place all** places what of the circuit is not placed.
+
+The pane refuses no place: a thing over an edge, in another's way or under a mark of the artwork is put there, and the lamp and the list under it say what is then wrong with the real box, as `daudio enclosure` does. A change made by a command while the pane is open is shown without being asked for. A picked thing keeps its own colours on the solid, and is marked on its panel and in the list.
+
 ## What is checked
 
 `daudio enclosure` prints three lists. *Left to do* is what is unfinished; *wrong* is what cannot stay as it is, and makes the command exit with 1; *to know* is what the answer rests on.
@@ -218,9 +240,11 @@ While there is a box, the bill of materials ([bom](bom.md)) has a line for it an
   "shape": { "kind": "box", "name": "125B" },
   "material": "AL-DIECAST",
   "finish": "powder",
+  "gloss": "satin",
   "board": { "at": [3000, 22000], "under": 11000, "tall": 12000 },
   "items": [
-    { "what": "RV1", "kind": "control", "panel": "top", "at": [53000, 33000] },
+    { "what": "RV1", "kind": "control", "panel": "top", "at": [53000, 33000],
+      "finish": { "colour": "#f2e8c9", "made_of": "plastic", "gloss": "satin" } },
     { "what": "footswitch", "kind": "footswitch", "panel": "top", "at": [33000, 101000] },
     { "what": "in", "kind": "jack", "panel": "back", "at": [11000, 19750] }
   ],
@@ -230,7 +254,7 @@ While there is a box, the bill of materials ([bom](bom.md)) has a line for it an
 }
 ```
 
-It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains` is there only where it was said. A file that does not read says why (`fixtures/enclosures/broken/`).
+It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains`, `gloss` and a thing's `finish` are there only where they were said; the box's colour is the artwork's `colour`. A file that does not read says why (`fixtures/enclosures/broken/`).
 
 ## The changes
 
@@ -247,6 +271,7 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `place_all` | places what of the circuit is not placed |
 | `refit` | puts the board and everything place all places back where place all puts them for the box as it is now, and leaves the rest |
 | `remove` | takes a thing off its panel |
+| `finish` | how a thing looks where it stands out of its panel (`what`, with `colour`, `made_of`, `gloss`), or without `what` the box's `colour` and `gloss`; one not given is as it was, and `none` is the usual again |
 | `legend`, `unlegend` | words on a panel |
 | `art` | a mark of the artwork on a panel, new or in place of the one of that `id` |
 | `unart` | takes marks off, by their names |
@@ -254,6 +279,6 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `art_colours` | the colour of the box under the artwork, and the ink; `none` is the usual one again |
 | `art_first` | a first design: a scale round each control with its name over it, and a title where there is room |
 
-An operation refuses only what cannot be: a box there is none of, a panel the box has not, a material the catalogue has not.
+An operation refuses only what cannot be: a box there is none of, a panel the box has not, a material the catalogue has not, a finish for a thing of which nothing stands out.
 
 `fixtures/enclosures/` holds what these give for the overdrive in a 125B and the tube amplifier in a folded steel chassis, with their drawings in `drawn/`. After a change to placing or drawing, store them again with `DAUDIO_UPDATE_ENCLOSURES=1 cargo test -p daudio-core --test enclosures` and look at the drawings.

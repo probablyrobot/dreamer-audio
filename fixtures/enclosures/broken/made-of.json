@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "items": [
+    {
+      "what": "RV1",
+      "kind": "control",
+      "panel": "top",
+      "at": [
+        20000,
+        30000
+      ],
+      "finish": {
+        "made_of": "wood"
+      }
+    }
+  ]
+}

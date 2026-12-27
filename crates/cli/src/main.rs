@@ -84,7 +84,8 @@ enum Command {
     },
     /// Print the address of one of the backend's pages, with its token:
     /// `projects`, `circuit`, `sheet` (the schematic as a single sheet,
-    /// alone), `controls`, `plan` (the production plan), `symbols`.
+    /// alone), `chassis` (the look of the box), `controls`, `plan` (the
+    /// production plan), `symbols`.
     Url {
         #[command(flatten)]
         place: Where,

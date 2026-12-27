@@ -703,3 +703,143 @@ fn an_enclosure_is_drawn_to_a_file_and_for_an_agent() {
     // Nothing was written into the project.
     assert!(!home.project("overdrive").join("box.svg").exists());
 }
+
+/// The bench overdrive from a bare box to a finished look, by commands
+/// and the tools alone: the box, what comes through it, the finish of
+/// the box and of its knobs and lamp, and the artwork. The shaded
+/// picture is read back and looked at: it has the box's colour, the
+/// knobs' and the lamp's where the bare box's picture had none, and
+/// nothing is wrong with the box at the end.
+#[test]
+fn the_harness_takes_the_overdrive_from_a_bare_box_to_a_finished_look() {
+    use resvg::tiny_skia::Pixmap;
+    let home = Home::with("overdrive");
+    // What a picture from above has of a colour: how many of its points
+    // are like it.
+    let seen = |name: &str| -> [usize; 3] {
+        let file = home.dir.path().join(name);
+        home.on(&[
+            "enclosure",
+            "render",
+            "--shaded",
+            "--orbit",
+            "top",
+            "--pixels",
+            "360x480",
+            "--png",
+            file.to_str().unwrap(),
+        ])
+        .unwrap();
+        let picture = Pixmap::decode_png(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!((picture.width(), picture.height()), (360, 480));
+        let count = |like: fn(u8, u8, u8) -> bool| {
+            picture
+                .pixels()
+                .iter()
+                .filter(|point| like(point.red(), point.green(), point.blue()))
+                .count()
+        };
+        [
+            // The box's oxblood, lit.
+            count(|r, g, b| r > 80 && g < 70 && b < 70),
+            // The knobs' cream.
+            count(|r, g, b| r > 150 && g > b.saturating_add(10) && r > g && b > 100),
+            // The lamp's green.
+            count(|r, g, b| g > 120 && r < 110 && b < 130),
+        ]
+    };
+
+    // A bare box: a 125B of die-cast aluminium, with everything of the
+    // circuit through it.
+    home.on(&["enclosure", "box", "125B"]).unwrap();
+    home.on(&["enclosure", "material", "AL-DIECAST", "--finish", "bare"])
+        .unwrap();
+    home.on(&["enclosure", "place-all"]).unwrap();
+    let bare = seen("bare.png");
+    assert_eq!([bare[1], bare[2]], [0, 0], "{bare:?}");
+    assert!(bare[0] < 30, "only the lamp's lens is red: {bare:?}");
+
+    // Its look, by commands.
+    assert_eq!(
+        home.on(&["enclosure", "material", "--finish", "painted"])
+            .unwrap(),
+        "overdrive: the box is of AL-DIECAST, painted"
+    );
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "finish",
+            "--colour",
+            "#7A1F1F",
+            "--gloss",
+            "gloss"
+        ])
+        .unwrap(),
+        "overdrive: the box is #7a1f1f, gloss"
+    );
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "finish",
+            "RV1",
+            "--colour",
+            "#f2e8c9",
+            "--gloss",
+            "satin"
+        ])
+        .unwrap(),
+        "overdrive: RV1 is #f2e8c9, satin"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "finish", "lamp", "--colour", "#30c040"])
+            .unwrap(),
+        "overdrive: lamp is #30c040"
+    );
+    // And by the tools, as a harness gives them: the other knobs, the
+    // footswitch, and the artwork.
+    let said = home.tools(&[
+        (
+            "enclosure_edit",
+            json!({ "project": "overdrive", "ops": [
+                { "op": "finish", "what": "RV2", "colour": "#f2e8c9", "gloss": "satin" },
+                { "op": "finish", "what": "RV3", "colour": "#f2e8c9", "gloss": "satin" },
+                { "op": "finish", "what": "footswitch", "made_of": "metal", "gloss": "gloss" },
+                { "op": "art_first", "title": "OVERDRIVE" },
+                { "op": "art_colours", "ink": "#f2e8c9" },
+            ] }),
+        ),
+        ("enclosure_show", json!({ "project": "overdrive" })),
+    ]);
+    let edited = said[0].as_ref().unwrap();
+    assert!(
+        edited.contains("RV2 is #f2e8c9, satin") && edited.contains("footswitch is metal, gloss"),
+        "{edited}"
+    );
+    let shown = said[1].as_ref().unwrap();
+    assert!(shown.contains("look: #7a1f1f, gloss"), "{shown}");
+    assert!(shown.contains("; #f2e8c9, satin"), "{shown}");
+
+    // The picture has it all.
+    let dressed = seen("dressed.png");
+    assert!(dressed[0] > 20_000, "the box is oxblood: {dressed:?}");
+    assert!(dressed[1] > 1_500, "three cream knobs: {dressed:?}");
+    assert!(dressed[2] > 30, "a green lamp: {dressed:?}");
+
+    // Nothing the look changed is wrong with the real box: what was
+    // left and wrong before is what is left and wrong now.
+    let shown = home.on(&["enclosure", "show", "--json"]).unwrap();
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(shown["check"]["faults"], json!([]), "{shown:#}");
+
+    // What cannot be is refused, in words.
+    assert!(
+        home.on(&["enclosure", "finish", "RV1", "--gloss", "shiny"])
+            .unwrap_err()
+            .contains("`shiny` is not a gloss; there are: matte, satin, gloss")
+    );
+    assert!(
+        home.on(&["enclosure", "finish", "--made-of", "metal"])
+            .unwrap_err()
+            .contains("is its `material`")
+    );
+}

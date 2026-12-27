@@ -262,6 +262,43 @@
    }
   },
   {
+   "description": "How a thing looks where it stands out of its panel (the knob of a control, the lever of a switch, the lens of a lamp), or without `what` the box itself. One not given is as it was, and `none` is the usual again. What the box is made of is its `material`.",
+   "type": "object",
+   "required": [
+    "op"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "finish"
+    },
+    "what": {
+     "type": "string"
+    },
+    "colour": {
+     "type": "string",
+     "pattern": "^(#[0-9a-fA-F]{6}|none)$",
+     "description": "As `#rrggbb`, or `none`."
+    },
+    "made_of": {
+     "enum": [
+      "plastic",
+      "metal",
+      "none"
+     ],
+     "description": "Of a thing only, for the look of it."
+    },
+    "gloss": {
+     "enum": [
+      "matte",
+      "satin",
+      "gloss",
+      "none"
+     ]
+    }
+   }
+  },
+  {
    "description": "Write words on a panel, new or in place of the same words there.",
    "type": "object",
    "required": [

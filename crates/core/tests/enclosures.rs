@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use daudio_core::board::{Board, RULER, SHEET};
 use daudio_core::circuit::Circuit;
 use daudio_core::enclosure::{
-    Check, Enclosure, EnclosureOp, FINISHES, FORMAT, ITEM_KINDS, OP_NAMES, PANELS, bend_deduction,
-    wanted,
+    Check, Enclosure, EnclosureOp, FINISHES, FORMAT, GLOSSES, ITEM_KINDS, MADE_OF, OP_NAMES,
+    PANELS, bend_deduction, wanted,
 };
 use daudio_core::parts::{self, Part};
 use serde_json::{Value, json};
@@ -893,6 +893,10 @@ fn the_schema_lists_what_the_code_knows() {
     let defs = &schema["$defs"];
     assert_eq!(listed(&defs["panel"]["enum"]), PANELS);
     assert_eq!(listed(&schema["properties"]["finish"]["enum"]), FINISHES);
+    assert_eq!(listed(&schema["properties"]["gloss"]["enum"]), GLOSSES);
+    let finish = &defs["finish"]["properties"];
+    assert_eq!(listed(&finish["gloss"]["enum"]), GLOSSES);
+    assert_eq!(listed(&finish["made_of"]["enum"]), MADE_OF);
     let kinds: Vec<&str> = ITEM_KINDS.iter().map(|kind| kind.name).collect();
     assert_eq!(listed(&defs["item"]["properties"]["kind"]["enum"]), kinds);
     let boxes: Vec<&str> = daudio_core::board::enclosures()
@@ -921,6 +925,8 @@ fn the_schema_lists_what_the_code_knows() {
             { "op": "place", "what": "vent", "kind": "vent", "panel": "bottom", "at": [33000, 60000],
               "drill": 3000, "size": [40000, 20000], "pitch": 8000, "body": 0, "behind": 0 },
             { "op": "legend", "panel": "top", "at": [33000, 90000], "text": "BYPASS", "height": 2500 },
+            { "op": "finish", "gloss": "satin" },
+            { "op": "finish", "what": "RV1", "colour": "#F2E8C9", "made_of": "metal", "gloss": "gloss" },
         ]),
     );
     let written: Value = serde_json::from_str(&full.to_json()).unwrap();
@@ -932,7 +938,23 @@ fn the_schema_lists_what_the_code_knows() {
         .iter()
         .find(|item| item["what"] == "vent")
         .unwrap();
-    assert_eq!(keys(vent), keys(&defs["item"]["properties"]));
+    // Nothing of a vent stands out to be finished: a control has that.
+    let knob = written["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["what"] == "RV1")
+        .unwrap();
+    assert_eq!(
+        knob["finish"],
+        json!({ "colour": "#f2e8c9", "made_of": "metal", "gloss": "gloss" })
+    );
+    assert_eq!(keys(&knob["finish"]), keys(&defs["finish"]["properties"]));
+    let mut of_both = keys(vent);
+    of_both.extend(keys(knob));
+    of_both.sort();
+    of_both.dedup();
+    assert_eq!(of_both, keys(&defs["item"]["properties"]));
     let legend = written["legends"]
         .as_array()
         .unwrap()
@@ -978,6 +1000,8 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "place_all" },
         { "op": "refit" },
         { "op": "remove", "what": "RV1" },
+        { "op": "finish", "what": "RV1", "colour": "#f2e8c9", "made_of": "metal", "gloss": "satin" },
+        { "op": "finish", "gloss": "none" },
         { "op": "legend", "panel": "top", "at": [33000, 30000], "text": "GAIN", "height": 3000 },
         { "op": "art", "id": "a", "panel": "top", "colour": "#ffffff", "mark":
           { "kind": "text", "at": [33000, 60000], "text": "GAIN", "height": 3000, "align": "left", "turn": 90 } },
@@ -2032,7 +2056,7 @@ fn the_artwork_is_written_for_a_printer_with_nothing_under_a_knob() {
 
 #[test]
 fn the_artwork_lies_on_the_solid_and_is_seen_from_its_side_only() {
-    use daudio_core::enclosure::shade::{LOOKS, Look, Raster, colour_of, shade};
+    use daudio_core::enclosure::shade::{LOOKS, Look, Raster, shade, surface_of};
     let (_, _, found) = overdrive_box();
     let model = found.model(None, 0).unwrap();
     assert_eq!(model.colour, Some([0x2f, 0x33, 0x38]));
@@ -2058,7 +2082,7 @@ fn the_artwork_lies_on_the_solid_and_is_seen_from_its_side_only() {
         ..Look::default()
     };
     let colours =
-        |solid: &daudio_core::enclosure::solid::Solid| colour_of(solid, None, model.colour);
+        |solid: &daudio_core::enclosure::solid::Solid| surface_of(solid, None, model.colour, None);
     let reds = |name: &str, art: &[Raster]| {
         shade(
             &model,
@@ -2268,4 +2292,335 @@ fn a_kind_says_whose_sheet_its_figures_are_and_what_the_sheet_lacks() {
         feet.description,
         "foot that sticks on: checked as Hammond 1421T2"
     );
+}
+
+/// A finish is of the piece of a thing that stands furthest out of its
+/// panel, and of the box: it is kept through a move, `none` is the
+/// usual again, and the solid and its shaded picture are drawn with it.
+#[test]
+fn a_finish_is_of_the_knob_the_lens_and_the_box_and_is_drawn() {
+    use daudio_core::enclosure::shade::{LOOKS, Look, SHINES, shade, sheen, surface_of};
+    let (circuit, catalogue, found) = overdrive_box();
+    let change = |from: &Enclosure, op: Value| {
+        let op: EnclosureOp = serde_json::from_value(op).unwrap();
+        from.changed_by(&circuit, None, &catalogue, &op)
+    };
+    let shine = |gloss: &str| SHINES.iter().find(|(name, _)| *name == gloss).unwrap().1;
+
+    // Nothing said: nothing written, and every piece its kind's usual.
+    assert!(!found.to_json().contains("\"finish\": {") && !found.to_json().contains("gloss"));
+    let plain = found.model(None, 0).unwrap();
+    assert!(plain.solids.iter().all(|solid| solid.finish.is_none()));
+
+    let (cream, said) = change(
+        &found,
+        json!({ "op": "finish", "what": "RV1", "colour": "#F2E8C9", "gloss": "gloss" }),
+    )
+    .unwrap();
+    assert_eq!(said, "RV1 is #f2e8c9, gloss");
+    let (lit, said) = change(
+        &cream,
+        json!({ "op": "finish", "what": "lamp", "colour": "#30c040" }),
+    )
+    .unwrap();
+    assert_eq!(said, "lamp is #30c040");
+    let (dressed, said) = change(
+        &lit,
+        json!({ "op": "finish", "colour": "#7a1f1f", "gloss": "gloss" }),
+    )
+    .unwrap();
+    assert_eq!(said, "the box is #7a1f1f, gloss");
+    assert_eq!(dressed.artwork.colour.as_deref(), Some("#7a1f1f"));
+    assert!(dressed.problems().is_empty());
+    // What is written reads back as the same thing.
+    assert_eq!(Enclosure::from_json(&dressed.to_json()).unwrap(), dressed);
+    let words = dressed.text(&dressed.check(&circuit, None, &catalogue));
+    assert!(words.contains("look: #7a1f1f, gloss"), "{words}");
+    assert!(words.contains("from the top; #f2e8c9, gloss"), "{words}");
+
+    // Of the control, the knob and nothing else; of the lamp, its lens
+    // and not its bezel.
+    let model = dressed.model(None, 0).unwrap();
+    let finished: Vec<(&str, &str)> = model
+        .solids
+        .iter()
+        .filter(|solid| solid.finish.is_some())
+        .map(|solid| (solid.name.as_str(), solid.role))
+        .collect();
+    assert_eq!(finished, [("RV1", "knob"), ("lamp", "lamp")]);
+    let surface = |model: &daudio_core::enclosure::solid::Model, name: &str, role: &str| {
+        let solid = model
+            .solids
+            .iter()
+            .find(|solid| solid.name == name && solid.role == role)
+            .unwrap();
+        surface_of(
+            solid,
+            dressed.finish.as_deref(),
+            model.colour,
+            model.gloss.as_deref(),
+        )
+    };
+    let knob = surface(&model, "RV1", "knob");
+    assert_eq!(knob.colour, [0xf2, 0xe8, 0xc9]);
+    assert!((knob.shine - shine("gloss")).abs() < 1e-6);
+    // The other knobs are as they were, and so is this one's nut.
+    assert_eq!(
+        surface(&model, "RV2", "knob"),
+        surface(&plain, "RV2", "knob")
+    );
+    assert_eq!(surface(&model, "RV1", "nut"), surface(&plain, "RV1", "nut"));
+    assert_eq!(surface(&model, "lamp", "lamp").colour, [0x30, 0xc0, 0x40]);
+    // The lens keeps its kind's gloss where none is said.
+    assert!((surface(&model, "lamp", "lamp").shine - shine("gloss")).abs() < 1e-6);
+    // The box: its colour and its gloss, in place of its powder coat's.
+    let wall = surface(&model, "body", "wall");
+    assert_eq!(wall.colour, [0x7a, 0x1f, 0x1f]);
+    assert!((wall.shine - shine("gloss")).abs() < 1e-6);
+    assert!((surface(&plain, "body", "wall").shine - shine("matte")).abs() < 1e-6);
+    // The page is given the same.
+    let given = model.json(dressed.finish.as_deref());
+    let of_knob = given["solids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|solid| solid["name"] == "RV1" && solid["role"] == "knob")
+        .unwrap();
+    assert_eq!(of_knob["colour"], json!([0xf2, 0xe8, 0xc9]));
+    assert!((of_knob["shine"].as_f64().unwrap() - f64::from(shine("gloss"))).abs() < 1e-6);
+
+    // Made of metal with no colour said, it is the metal's.
+    let (metal, _) = change(
+        &found,
+        json!({ "op": "finish", "what": "RV1", "made_of": "metal" }),
+    )
+    .unwrap();
+    let of_metal = metal.model(None, 0).unwrap();
+    assert_eq!(
+        surface(&of_metal, "RV1", "knob"),
+        surface(&plain, "RV1", "nut")
+    );
+
+    // The picture from above has the knob's cream where the plain one
+    // has none, and the box's red.
+    let from_above = Look {
+        orbit: LOOKS.iter().find(|(name, _)| *name == "top").unwrap().1,
+        ..Look::default()
+    };
+    let count =
+        |model: &daudio_core::enclosure::solid::Model, of: &Enclosure, like: fn(&[u8]) -> bool| {
+            let colours = |solid: &daudio_core::enclosure::solid::Solid| {
+                surface_of(
+                    solid,
+                    of.finish.as_deref(),
+                    model.colour,
+                    model.gloss.as_deref(),
+                )
+            };
+            shade(model, &from_above, [120, 160], &colours, [0, 0, 0], &[])
+                .chunks(4)
+                .filter(|point| like(point))
+                .count()
+        };
+    let cream_like: fn(&[u8]) -> bool =
+        |point| point[0] > 150 && point[1] > point[2] + 10 && point[0] > point[1] && point[2] > 100;
+    let red_like: fn(&[u8]) -> bool = |point| point[0] > 90 && point[1] < 70 && point[2] < 70;
+    assert_eq!(count(&plain, &found, cream_like), 0);
+    assert!(count(&model, &dressed, cream_like) > 40);
+    // The plain one's only red is its lamp's lens.
+    assert!(count(&plain, &found, red_like) < 20);
+    assert!(count(&model, &dressed, red_like) > 2000);
+
+    // A sheen is most where a face lies half way between the light and
+    // the eye, and none on a face turned away from both.
+    let light = [-0.45_f64, 0.65, 0.62];
+    let long = light.iter().map(|part| part * part).sum::<f64>().sqrt();
+    let light = light.map(|part| part / long);
+    let half = [light[0], light[1], light[2] + 1.0];
+    let long = half.iter().map(|part| part * part).sum::<f64>().sqrt();
+    assert!((sheen(half.map(|part| part / long), light) - 1.0).abs() < 1e-9);
+    assert!(sheen([0.0, 0.0, 1.0], light) < 0.5);
+    assert!(sheen([0.0, -1.0, 0.0], light).abs() < 1e-12);
+
+    // Kept through a move, and `none` is the usual again: all of a
+    // finish gone leaves none written.
+    let (moved, _) = change(
+        &dressed,
+        json!({ "op": "place", "what": "RV1", "panel": "top", "at": [20000, 30000] }),
+    )
+    .unwrap();
+    let of = |from: &Enclosure| {
+        from.items
+            .iter()
+            .find(|item| item.what == "RV1")
+            .unwrap()
+            .finish
+            .clone()
+    };
+    assert_eq!(of(&moved), of(&dressed));
+    let (half_way, said) = change(
+        &moved,
+        json!({ "op": "finish", "what": "RV1", "colour": "none" }),
+    )
+    .unwrap();
+    assert_eq!(said, "RV1 is gloss");
+    let (bare, said) = change(
+        &half_way,
+        json!({ "op": "finish", "what": "RV1", "gloss": "none" }),
+    )
+    .unwrap();
+    assert_eq!(said, "RV1 looks as its kind usually does");
+    assert_eq!(of(&bare), None);
+    let (usual, said) = change(
+        &dressed,
+        json!({ "op": "finish", "colour": "none", "gloss": "none" }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "the box is its usual colour, as shiny as its finish is"
+    );
+    assert_eq!(
+        (usual.artwork.colour.clone(), usual.gloss.clone()),
+        (None, None)
+    );
+
+    // Refused: only what cannot be.
+    for (op, why) in [
+        (json!({ "op": "finish", "what": "RV1" }), "say a `colour`"),
+        (
+            json!({ "op": "finish", "what": "RV9", "gloss": "matte" }),
+            "RV9 is not placed",
+        ),
+        (
+            json!({ "op": "finish", "made_of": "metal" }),
+            "is its `material`",
+        ),
+        (
+            json!({ "op": "finish", "what": "RV1", "colour": "cream" }),
+            "written as `#rrggbb`",
+        ),
+        (
+            json!({ "op": "finish", "what": "RV1", "gloss": "shiny" }),
+            "`shiny` is not a gloss",
+        ),
+        (
+            json!({ "op": "finish", "gloss": "shiny" }),
+            "`shiny` is not a gloss",
+        ),
+        (
+            json!({ "op": "finish", "what": "RV1", "made_of": "wood" }),
+            "there are: plastic, metal",
+        ),
+    ] {
+        let problem = change(&dressed, op.clone()).unwrap_err();
+        assert!(problem.contains(why), "{op}: {problem}");
+    }
+    let (vented, _) = change(
+        &found,
+        json!({ "op": "place", "what": "vent", "kind": "vent", "panel": "back", "at": [30000, 15000],
+                "drill": 3000, "size": [20000, 8000], "pitch": 6000 }),
+    )
+    .unwrap();
+    let problem = change(
+        &vented,
+        json!({ "op": "finish", "what": "vent", "colour": "#000000" }),
+    )
+    .unwrap_err();
+    assert!(
+        problem.contains("nothing stands out of its panel"),
+        "{problem}"
+    );
+}
+
+/// The chassis as its pane lists it: each thing with its place written
+/// out and what its finish is drawn with, said or its kind's usual, and
+/// the box's look.
+#[test]
+fn the_chassis_is_listed_with_each_things_place_and_look() {
+    let (circuit, catalogue, found) = overdrive_box();
+    let listed = found.chassis(&circuit).unwrap();
+    assert_eq!(listed.look.name.as_deref(), Some("125B"));
+    assert_eq!(listed.look.material.as_deref(), Some("AL-DIECAST"));
+    // Its artwork says the box's colour; its gloss is its powder coat's.
+    assert_eq!(
+        (listed.look.colour.as_str(), listed.look.colour_said),
+        ("#2f3338", true)
+    );
+    assert_eq!(
+        (listed.look.gloss, listed.look.gloss_said),
+        ("matte", false)
+    );
+    let names: Vec<&str> = listed.panels.iter().map(|panel| panel.name).collect();
+    assert_eq!(names, PANELS);
+    assert_eq!(listed.panels[0].said, "65.5 mm by 121.2 mm");
+    assert_eq!(listed.things.len(), found.items.len());
+    let of = |listed: &daudio_core::enclosure::chassis::Chassis, what: &str| {
+        listed
+            .things
+            .iter()
+            .find(|thing| thing.what == what)
+            .unwrap()
+            .clone()
+    };
+    let knob = of(&listed, "RV1");
+    assert_eq!(knob.key, "part:RV1");
+    assert_eq!(knob.place, "52.1 mm, 37 mm");
+    assert_eq!(
+        (knob.piece, knob.colour.as_deref(), knob.made_of, knob.gloss),
+        (
+            Some("knob"),
+            Some("#1c1d20"),
+            Some("plastic"),
+            Some("satin")
+        )
+    );
+    assert!(!knob.colour_said && !knob.made_of_said && !knob.gloss_said && knob.finish.is_none());
+    let lamp = of(&listed, "lamp");
+    assert_eq!(
+        (lamp.piece, lamp.colour.as_deref(), lamp.made_of, lamp.gloss),
+        (Some("lamp"), Some("#e04a3a"), None, Some("gloss"))
+    );
+    assert_eq!(of(&listed, "in").key, "port:in");
+
+    // Said, it is what is said; and a vent has nothing to finish.
+    let dressed = made(
+        &circuit,
+        None,
+        &catalogue,
+        &found,
+        json!([
+            { "op": "finish", "what": "RV1", "colour": "#f2e8c9", "made_of": "metal" },
+            { "op": "finish", "colour": "none", "gloss": "gloss" },
+            { "op": "place", "what": "vent", "kind": "vent", "panel": "back", "at": [30000, 34000],
+              "drill": 2000, "size": [20000, 4000], "pitch": 5000 },
+        ]),
+    );
+    let listed = dressed.chassis(&circuit).unwrap();
+    let knob = of(&listed, "RV1");
+    assert_eq!(
+        (knob.colour.as_deref(), knob.made_of, knob.gloss),
+        (Some("#f2e8c9"), Some("metal"), Some("gloss"))
+    );
+    assert!(knob.colour_said && knob.made_of_said && !knob.gloss_said);
+    assert_eq!(knob.finish.as_deref(), Some("#f2e8c9, metal"));
+    // The box: its powder coat's own colour again, and a gloss said.
+    assert_eq!(
+        (listed.look.colour.as_str(), listed.look.colour_said),
+        ("#2f3338", false)
+    );
+    assert_eq!((listed.look.gloss, listed.look.gloss_said), ("gloss", true));
+    let vent = of(&listed, "vent");
+    assert_eq!((vent.piece, vent.colour, vent.gloss), (None, None, None));
+
+    // No box of a known size, no listing; the names to choose among are
+    // the ones the operations take.
+    assert!(Enclosure::new().chassis(&circuit).is_none());
+    let choices = daudio_core::enclosure::chassis::choices();
+    assert_eq!(choices.finishes, FINISHES);
+    assert_eq!(choices.glosses, GLOSSES);
+    assert_eq!(choices.made_of, MADE_OF);
+    assert_eq!(choices.panels, PANELS);
+    assert_eq!(choices.kinds.len(), ITEM_KINDS.len());
+    assert!(choices.boxes.contains(&"125B"));
 }

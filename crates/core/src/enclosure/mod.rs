@@ -18,6 +18,7 @@
 //! jacks' end its back.
 
 pub mod art;
+pub mod chassis;
 mod draw;
 pub mod scene;
 pub mod shade;
@@ -61,6 +62,74 @@ pub const CLEARANCE: i32 = 1_000;
 /// What a finish is called. All but `bare` cover the surface with
 /// something that does not conduct.
 pub const FINISHES: [&str; 5] = ["bare", "painted", "powder", "anodised", "varnished"];
+
+/// How much a surface shines, for the look of it: none, some, much.
+pub const GLOSSES: [&str; 3] = ["matte", "satin", "gloss"];
+
+/// What the part of a thing that stands out of its panel is made of,
+/// for the look of it only: nothing is weighed or priced by it.
+pub const MADE_OF: [&str; 2] = ["plastic", "metal"];
+
+/// How a thing looks where it stands out of its panel: the knob of a
+/// control, the lever of a switch, the lens of a lamp. What is not said
+/// is its kind's usual.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Finish {
+    /// As `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
+    /// One of [`MADE_OF`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_of: Option<String>,
+    /// One of [`GLOSSES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<String>,
+}
+
+impl Finish {
+    pub fn is_empty(&self) -> bool {
+        self.colour.is_none() && self.made_of.is_none() && self.gloss.is_none()
+    }
+
+    /// In words: `#aa0000, metal, gloss`.
+    pub fn said(&self) -> String {
+        [&self.colour, &self.made_of, &self.gloss]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn problems(&self, whose: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        if self
+            .colour
+            .as_deref()
+            .is_some_and(|colour| !art::is_colour(colour))
+        {
+            found.push(format!("the colour of {whose} is written as `#rrggbb`"));
+        }
+        if let Some(made_of) = &self.made_of
+            && !MADE_OF.contains(&made_of.as_str())
+        {
+            found.push(format!(
+                "`{made_of}` is not what {whose} can be made of here; there are: {}",
+                MADE_OF.join(", ")
+            ));
+        }
+        if let Some(gloss) = &self.gloss
+            && !GLOSSES.contains(&gloss.as_str())
+        {
+            found.push(format!(
+                "`{gloss}` is not a gloss; there are: {}",
+                GLOSSES.join(", ")
+            ));
+        }
+        found
+    }
+}
 
 /// Where a kind's figures were read: whose sheet, of which part, at
 /// which address, on which day.
@@ -653,6 +722,10 @@ pub struct Item {
     pub body: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub behind: Option<i32>,
+    /// How it looks where it stands out of the panel, where that is not
+    /// its kind's usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<Finish>,
 }
 
 /// Where a thing's name is written beside it on its panel.
@@ -904,6 +977,10 @@ pub struct Enclosure {
     /// One of [`FINISHES`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<String>,
+    /// How much the box shines, one of [`GLOSSES`]; its finish's usual
+    /// where none is said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<String>,
     /// Whether it is fed from the mains, where that is not what the
     /// circuit's supplies say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -982,6 +1059,20 @@ pub enum EnclosureOp {
     Refit,
     /// Takes something off its panel.
     Remove { what: String },
+    /// How a thing looks where it stands out of its panel, or without
+    /// `what` the box itself: its colour, what it is made of (a thing's
+    /// only: the box's is its `material`) and how much it shines. One
+    /// not given is as it was, and `none` is the usual again.
+    Finish {
+        #[serde(default)]
+        what: Option<String>,
+        #[serde(default)]
+        colour: Option<String>,
+        #[serde(default)]
+        made_of: Option<String>,
+        #[serde(default)]
+        gloss: Option<String>,
+    },
     /// Words on a panel, new or in place of the same words there.
     Legend {
         panel: String,
@@ -1027,7 +1118,7 @@ pub enum EnclosureOp {
 }
 
 /// The names of the operations, as they are written.
-pub const OP_NAMES: [&str; 17] = [
+pub const OP_NAMES: [&str; 18] = [
     "box",
     "shape",
     "material",
@@ -1037,6 +1128,7 @@ pub const OP_NAMES: [&str; 17] = [
     "place_all",
     "refit",
     "remove",
+    "finish",
     "legend",
     "unlegend",
     "art",
@@ -1299,6 +1391,14 @@ impl Enclosure {
                 FINISHES.join(", ")
             ));
         }
+        if let Some(gloss) = &self.gloss
+            && !GLOSSES.contains(&gloss.as_str())
+        {
+            found.push(format!(
+                "`{gloss}` is not a gloss; there are: {}",
+                GLOSSES.join(", ")
+            ));
+        }
         let name = |text: &str| {
             !text.is_empty() && text.chars().count() <= 40 && !text.chars().any(char::is_control)
         };
@@ -1311,6 +1411,12 @@ impl Enclosure {
                 found.push(format!("{} is placed twice", item.what));
             }
             seen.push(&item.what);
+            if let Some(finish) = &item.finish {
+                if finish.is_empty() {
+                    found.push(format!("the finish of {} says nothing", item.what));
+                }
+                found.extend(finish.problems(&item.what));
+            }
             if item_kind_named(&item.kind).is_none() {
                 found.push(format!(
                     "`{}` is not a kind of thing to place; there are: {}",
@@ -1732,6 +1838,7 @@ impl Enclosure {
                     pitch: keep(pitch, |item| item.pitch),
                     body: keep(body, |item| item.body),
                     behind: keep(behind, |item| item.behind),
+                    finish: before.as_ref().and_then(|item| item.finish.clone()),
                 };
                 let did = format!(
                     "{what} is on the {panel}, {} from its left and {} from its top",
@@ -1796,6 +1903,69 @@ impl Enclosure {
                     return Err(format!("{what} is not placed"));
                 }
                 format!("{what} is off its panel")
+            }
+            EnclosureOp::Finish {
+                what,
+                colour,
+                made_of,
+                gloss,
+            } => {
+                if colour.is_none() && made_of.is_none() && gloss.is_none() {
+                    return Err(
+                        "say a `colour`, what it is `made_of`, a `gloss`, or several; \
+                                `none` is the usual again"
+                            .to_owned(),
+                    );
+                }
+                // One given is taken, `none` is the usual again.
+                let taken =
+                    |given: &Option<String>, kept: &mut Option<String>| match given.as_deref() {
+                        None => {}
+                        Some("none") => *kept = None,
+                        Some(given) => *kept = Some(given.to_ascii_lowercase()),
+                    };
+                match what {
+                    None => {
+                        if made_of.is_some() {
+                            return Err("what the box is made of is its `material`: say \
+                                        `made_of` of a thing on it"
+                                .to_owned());
+                        }
+                        taken(colour, &mut next.artwork.colour);
+                        taken(gloss, &mut next.gloss);
+                        format!(
+                            "the box is {}, {}",
+                            next.artwork.colour.as_deref().unwrap_or("its usual colour"),
+                            next.gloss.as_deref().unwrap_or("as shiny as its finish is")
+                        )
+                    }
+                    Some(what) => {
+                        let wall = next.shape.as_ref().map_or(0, Shape::thickness);
+                        let item = next
+                            .items
+                            .iter_mut()
+                            .find(|item| &item.what == what)
+                            .ok_or_else(|| format!("{what} is not placed"))?;
+                        if solid::face_of(item, wall).is_none() {
+                            return Err(format!(
+                                "{what} is a {}, of which nothing stands out of its panel to \
+                                 finish",
+                                item.kind
+                            ));
+                        }
+                        let mut finish = item.finish.clone().unwrap_or_default();
+                        taken(colour, &mut finish.colour);
+                        taken(made_of, &mut finish.made_of);
+                        taken(gloss, &mut finish.gloss);
+                        let did = if finish.is_empty() {
+                            format!("{what} looks as its kind usually does")
+                        } else {
+                            format!("{what} is {}", finish.said())
+                        };
+                        item.finish = (!finish.is_empty()).then_some(finish);
+                        did
+                    }
+                }
             }
             EnclosureOp::Legend {
                 panel,
@@ -2201,6 +2371,7 @@ impl Enclosure {
                 pitch: None,
                 body: None,
                 behind: None,
+                finish: None,
             });
             placed.push(what);
         }
@@ -2944,6 +3115,18 @@ impl Enclosure {
                 .as_ref()
                 .map_or_else(String::new, |finish| format!(", {finish}"))
         );
+        if self.artwork.colour.is_some() || self.gloss.is_some() {
+            let _ = writeln!(
+                text,
+                "look: {}",
+                [&self.artwork.colour, &self.gloss]
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
         if let Some(grams) = check.weight {
             let _ = writeln!(
                 text,
@@ -2999,11 +3182,14 @@ impl Enclosure {
                 };
                 let _ = writeln!(
                     text,
-                    "  {} ({}): {hole}, {} from the left, {} from the top",
+                    "  {} ({}): {hole}, {} from the left, {} from the top{}",
                     item.what,
                     item.kind,
                     said(item.at[0]),
-                    said(item.at[1])
+                    said(item.at[1]),
+                    item.finish
+                        .as_ref()
+                        .map_or_else(String::new, |finish| format!("; {}", finish.said()))
                 );
             }
         }

@@ -3,26 +3,36 @@
 //!
 //! ```text
 //! ┌────────┬───────────────┬──────────────────────┬─────────────┐
-//! │Projects│ Harness (50%) │                      │             │
-//! │        ├───────────────┤   Circuit            │  Analysis   │
-//! │  12%   │ Bill of       │                      │             │
-//! │        │ materials 28% │       40%            │    20%      │
+//! │Projects│ Harness (50%) │   Circuit (58%)      │             │
+//! │        ├───────────────┤                      │  Analysis   │
+//! │  12%   │ Bill of       ├──────────────────────┤             │
+//! │        │ materials 28% │   Chassis    40%     │    20%      │
 //! └────────┴───────────────┴──────────────────────┴─────────────┘
 //! ```
+//!
+//! The chassis is under the circuit, in its column: the schematic, the
+//! board or the box above, and the look of the box below, both in sight.
 
 use crate::WORKSPACE;
 
-/// One of the four pages the backend serves into a web pane.
+/// One of the five pages the backend serves into a web pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Projects,
     Bom,
     Circuit,
+    Chassis,
     Analysis,
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [Page::Projects, Page::Bom, Page::Circuit, Page::Analysis];
+    pub const ALL: [Page; 5] = [
+        Page::Projects,
+        Page::Bom,
+        Page::Circuit,
+        Page::Chassis,
+        Page::Analysis,
+    ];
 
     /// The page's path on the backend, without the slash.
     pub fn path(self) -> &'static str {
@@ -30,6 +40,7 @@ impl Page {
             Page::Projects => "projects",
             Page::Bom => "bom",
             Page::Circuit => "circuit",
+            Page::Chassis => "chassis",
             Page::Analysis => "analysis",
         }
     }
@@ -40,6 +51,7 @@ impl Page {
             Page::Projects => "Projects",
             Page::Bom => "Bill of materials",
             Page::Circuit => "Circuit",
+            Page::Chassis => "Chassis",
             Page::Analysis => "Analysis",
         }
     }
@@ -105,8 +117,16 @@ impl WorkspaceSpec<'_> {
         text.push_str(&format!("              run: {}\n", quoted(self.harness)));
         text.push_str("              focus: true\n");
         text.push_str(&web(Page::Bom, "            ", ""));
-        // The circuit has no size: it takes what is left, 40%.
-        text.push_str(&web(Page::Circuit, "        ", ""));
+        // The circuit's column has no size: it takes what is left, 40%.
+        // The chassis is under the circuit, which keeps most of it.
+        text.push_str("        - split: vertical\n");
+        text.push_str("          panes:\n");
+        text.push_str(&web(Page::Circuit, "            ", ""));
+        text.push_str(&web(
+            Page::Chassis,
+            "            ",
+            "              size: 42%\n",
+        ));
         text.push_str(&web(Page::Analysis, "        ", "          size: 20%\n"));
         text
     }
@@ -142,7 +162,7 @@ mod tests {
     };
 
     #[test]
-    fn the_workspace_is_the_five_panes() {
+    fn the_workspace_is_the_six_panes() {
         let expected = r##"# Written by `daudio up`, and rewritten each time it runs.
 # Remove the line above to make this file yours.
 version: 1
@@ -165,8 +185,13 @@ windows:
               focus: true
             - title: "Bill of materials"
               web: "http://localhost:4100/bom#token=t0ken"
-        - title: "Circuit"
-          web: "http://localhost:4100/circuit#token=t0ken"
+        - split: vertical
+          panes:
+            - title: "Circuit"
+              web: "http://localhost:4100/circuit#token=t0ken"
+            - title: "Chassis"
+              size: 42%
+              web: "http://localhost:4100/chassis#token=t0ken"
         - title: "Analysis"
           size: 20%
           web: "http://localhost:4100/analysis#token=t0ken"

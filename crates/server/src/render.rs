@@ -129,14 +129,15 @@ pub fn shaded(
     finish: Option<&str>,
     ground: [u8; 3],
 ) -> Result<Png, String> {
-    use daudio_core::enclosure::shade::{Raster, colour_of, shade};
+    use daudio_core::enclosure::shade::{Raster, shade, surface_of};
     if !(16..=LONGEST).contains(&width) || !(16..=LONGEST).contains(&height) {
         return Err(format!(
             "a picture is 16 to {LONGEST} pixels a side, and not {width} by {height}"
         ));
     }
-    let colours =
-        |solid: &daudio_core::enclosure::solid::Solid| colour_of(solid, finish, model.colour);
+    let colours = |solid: &daudio_core::enclosure::solid::Solid| {
+        surface_of(solid, finish, model.colour, model.gloss.as_deref())
+    };
     // The artwork of each panel, as a picture fine enough for the size
     // it is seen at.
     let longest = model.size.iter().copied().max().unwrap_or(1).max(1);

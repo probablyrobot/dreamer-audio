@@ -33,6 +33,9 @@ pub struct Solid {
     pub what: Option<String>,
     /// Which panel's outside it is on, if it is.
     pub panel: Option<String>,
+    /// How it is finished, where its thing says and it is the piece of
+    /// it that takes a finish.
+    pub finish: Option<super::Finish>,
     pub points: Vec<Point>,
     pub triangles: Vec<[u32; 3]>,
 }
@@ -47,6 +50,8 @@ pub struct Model {
     pub left_out: Vec<String>,
     /// The colour of the box, where its artwork says one.
     pub colour: Option<[u8; 3]>,
+    /// How much the box shines, where that is said.
+    pub gloss: Option<String>,
     /// The artwork, a picture for each panel that has any.
     pub art: Vec<Patch>,
 }
@@ -135,6 +140,7 @@ impl Mesh {
             role,
             what: what.map(str::to_owned),
             panel: panel.map(str::to_owned),
+            finish: None,
             points: self.points,
             triangles: self.triangles,
         }
@@ -777,9 +783,15 @@ impl Enclosure {
             } else {
                 size
             };
-            for (role, outline, from, to) in looks(item, wall) {
+            let face = face_of(item, wall);
+            for (index, (role, outline, from, to)) in looks(item, wall).into_iter().enumerate() {
                 let made = prism(&item.panel, lifted, &outline, from, to);
-                solids.push(made.done(&item.what, role, Some(&item.what), Some(&item.panel), true));
+                let mut made =
+                    made.done(&item.what, role, Some(&item.what), Some(&item.panel), true);
+                if face == Some(index) {
+                    made.finish.clone_from(&item.finish);
+                }
+                solids.push(made);
             }
         }
         let art = self
@@ -812,9 +824,26 @@ impl Enclosure {
             solids,
             left_out,
             colour,
+            gloss: self.gloss.clone(),
             art,
         })
     }
+}
+
+/// Which of a thing's pieces takes its finish: the one that stands
+/// furthest out of its panel, the last of them where two reach as far.
+/// The knob of a control, the lever of a switch, the lens of a lamp;
+/// none for a thing of which nothing stands out. The screws beside a
+/// thing are not it.
+pub fn face_of(item: &Item, wall: i32) -> Option<usize> {
+    let screws = item.ears().map_or(0, |(places, _)| places.len());
+    looks(item, wall)
+        .iter()
+        .enumerate()
+        .skip(screws)
+        .filter(|(_, (_, _, _, to))| *to > 0)
+        .max_by_key(|(index, (_, _, _, to))| (*to, *index))
+        .map(|(index, _)| index)
 }
 
 /// How a thing on a panel is drawn: a few prisms, each of a kind, an

@@ -211,7 +211,30 @@ pub fn seen(point: Point, size: [i32; 3], orbit: [i32; 2]) -> [f64; 3] {
 }
 
 /// A colour for each kind of solid: red, green, blue.
-pub type Colours<'a> = &'a dyn Fn(&Solid) -> [u8; 3];
+pub type Colours<'a> = &'a dyn Fn(&Solid) -> Surface;
+
+/// How a solid is drawn: its colour, and how much of the light it gives
+/// back as a sheen, from nothing to all of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Surface {
+    pub colour: [u8; 3],
+    pub shine: f32,
+}
+
+/// How much of the light each gloss gives back as a sheen, and how
+/// narrow the sheen is. These are ours, for the look of a picture: no
+/// maker's finish is measured by them.
+pub const SHINES: [(&str, f32); 3] = [("matte", 0.0), ("satin", 0.15), ("gloss", 0.4)];
+pub const SHEEN: i32 = 16;
+
+/// The sheen where a face with this facing is seen, in the eye's space:
+/// most where the face lies half way between the light and the eye.
+pub fn sheen(n: [f64; 3], light: [f64; 3]) -> f64 {
+    let half = [light[0], light[1], light[2] + 1.0];
+    let long = (half[0] * half[0] + half[1] * half[1] + half[2] * half[2]).sqrt();
+    let toward = ((n[0] * half[0] + n[1] * half[1] + n[2] * half[2]) / long).max(0.0);
+    toward.powi(SHEEN)
+}
 
 /// A picture to lay on a panel: points of red, green, blue and how
 /// solid, row by row from the top.
@@ -281,7 +304,8 @@ pub fn shade(
     };
 
     for solid in &model.solids {
-        let base = colours(solid).map(f32::from);
+        let surface = colours(solid);
+        let base = surface.colour.map(f32::from);
         let through = look.ghost && matches!(solid.role, "wall" | "lid");
         let eyes: Vec<[f64; 3]> = solid
             .points
@@ -320,7 +344,12 @@ pub fn shade(
             } else {
                 0.3
             } as f32;
-            let shade = base.map(|part| (part * lit).min(255.0));
+            let lift = if facing {
+                255.0 * surface.shine * sheen(n, light) as f32
+            } else {
+                0.0
+            };
+            let shade = base.map(|part| (part * lit + lift).min(255.0));
             let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
             if area.abs() < 1e-9 {
                 continue;
@@ -448,7 +477,7 @@ pub fn shade(
         if look.ghost && matches!(solid.role, "wall" | "lid") {
             continue;
         }
-        let dark = colours(solid).map(|part| f32::from(part) * 0.35);
+        let dark = colours(solid).colour.map(|part| f32::from(part) * 0.35);
         for [from, to] in solid.edges() {
             let (p, q) = (solid.points[from as usize], solid.points[to as usize]);
             if let Some((axis, at)) = cut
@@ -497,10 +526,75 @@ pub fn shade(
     picture
 }
 
-/// The colour a solid is drawn in: what it is made of, as it looks. A
-/// wall is its finish's; the rest are the things' usual ones.
+/// A colour written `#rrggbb`, as its three parts.
+fn parts(colour: &str) -> Option<[u8; 3]> {
+    let part = |from: usize| u8::from_str_radix(colour.get(from..from + 2)?, 16).ok();
+    Some([part(1)?, part(3)?, part(5)?])
+}
+
+/// How much a gloss shines, by its name.
+fn shine_named(gloss: &str) -> f32 {
+    SHINES
+        .iter()
+        .find(|(name, _)| *name == gloss)
+        .map_or(0.0, |(_, shine)| *shine)
+}
+
+/// The gloss a solid has where nothing says one: its finish's for the
+/// box, its kind's for the rest. Ours, for the look.
+pub fn usual_gloss(role: &str, finish: Option<&str>) -> &'static str {
+    match role {
+        "wall" | "lid" | "boss" => match finish {
+            Some("painted" | "varnished") => "gloss",
+            Some("powder") => "matte",
+            _ => "satin",
+        },
+        "screw" | "nut" | "metal" | "glass" | "lamp" => "gloss",
+        "knob" => "satin",
+        _ => "matte",
+    }
+}
+
+/// How a solid is drawn: its colour and its shine. What its thing's
+/// finish says, and for the rest the usual: the box's gloss is `gloss`
+/// where one is said.
+pub fn surface_of(
+    solid: &Solid,
+    finish: Option<&str>,
+    painted: Option<[u8; 3]>,
+    gloss: Option<&str>,
+) -> Surface {
+    let said = solid.finish.as_ref();
+    // What it is made of stands for the piece's own kind.
+    let role = match said.and_then(|finish| finish.made_of.as_deref()) {
+        Some("metal") => "metal",
+        Some("plastic") => "knob",
+        _ => solid.role,
+    };
+    let colour = said
+        .and_then(|finish| finish.colour.as_deref())
+        .and_then(parts)
+        .unwrap_or_else(|| colour_for(role, finish, painted));
+    let boxes = matches!(solid.role, "wall" | "lid" | "boss");
+    let shine = said
+        .and_then(|finish| finish.gloss.as_deref())
+        .or(if boxes { gloss } else { None })
+        .unwrap_or_else(|| usual_gloss(role, finish));
+    Surface {
+        colour,
+        shine: shine_named(shine),
+    }
+}
+
+/// The colour a solid is drawn in where its thing says none: what it is
+/// made of, as it looks. A wall is its finish's; the rest are the
+/// things' usual ones.
 pub fn colour_of(solid: &Solid, finish: Option<&str>, painted: Option<[u8; 3]>) -> [u8; 3] {
-    match solid.role {
+    colour_for(solid.role, finish, painted)
+}
+
+fn colour_for(role: &str, finish: Option<&str>, painted: Option<[u8; 3]>) -> [u8; 3] {
+    match role {
         "wall" | "lid" | "boss" => match finish {
             _ if painted.is_some() => painted.unwrap_or_default(),
             Some("painted") => [0x3c, 0x5a, 0x78],
@@ -525,6 +619,7 @@ impl Model {
     /// colour, its triangles and the edges that show, as plain lists.
     pub fn json(&self, finish: Option<&str>) -> serde_json::Value {
         let mm = |length: i32| f64::from(length) / 1000.0;
+        let surface = |solid: &Solid| surface_of(solid, finish, self.colour, self.gloss.as_deref());
         serde_json::json!({
             "size": self.size.map(mm),
             "left_out": self.left_out,
@@ -533,7 +628,8 @@ impl Model {
                 "role": solid.role,
                 "what": solid.what,
                 "panel": solid.panel,
-                "colour": colour_of(solid, finish, self.colour),
+                "colour": surface(solid).colour,
+                "shine": surface(solid).shine,
                 "points": solid.points.iter().flatten().map(|length| mm(*length)).collect::<Vec<f64>>(),
                 "triangles": solid.triangles.iter().flatten().collect::<Vec<&u32>>(),
                 "edges": solid.edges().into_iter().flatten().collect::<Vec<u32>>(),

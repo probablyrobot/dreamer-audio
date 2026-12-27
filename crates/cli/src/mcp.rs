@@ -1764,7 +1764,12 @@ fn catalogue_tools() -> Value {
                 the one of that `id` (a `text`, a `scale` round a control, a `line`, a `rect`, \
                 a `circle`), `art_move` and `art_align` move marks, `art_colours` says the \
                 box's colour and the ink, `unart` takes marks off. A graphic from an SVG file \
-                is enclosure_art_graphic. Look with enclosure_picture, shaded, from the top.",
+                is enclosure_art_graphic. How it looks is `finish`: with `what`, the colour, \
+                what it is made of (plastic, metal) and the gloss (matte, satin, gloss) of \
+                what of a thing stands out of its panel, a knob, a lever, a lamp's lens; \
+                without `what`, the box's colour and gloss; `none` is the usual again. It is \
+                looks only and changes no check. The user sees the same in the chassis pane. \
+                Look with enclosure_picture, shaded, from the top.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
