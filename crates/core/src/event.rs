@@ -68,6 +68,10 @@ pub enum Event {
     /// price, an extra line. Ask for the bill of materials again.
     #[serde(rename = "bom.changed")]
     BomChanged { project: ProjectPath },
+    /// What a project keeps for building changed: how many are built,
+    /// how the board is ordered. Ask for the plan again.
+    #[serde(rename = "build.changed")]
+    BuildChanged { project: ProjectPath },
     /// A project's board file changed: a footprint, a place, a track.
     /// Ask for the board again. A change to the circuit changes what is
     /// left to do on its board too, and is told as `circuit.changed`.

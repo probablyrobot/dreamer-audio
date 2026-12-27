@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Production plan</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="pane">
+    <main id="page" class="plan-page">
+      <div class="bar">
+        <span class="project" data-project></span>
+        <span class="lamp" data-ready></span>
+        <span class="sum" data-of></span>
+      </div>
+      <p class="state" data-state role="status"></p>
+      <nav class="plan-parts" data-parts aria-label="Parts of the plan"></nav>
+      <section data-part="Readiness" hidden>
+        <h2>Readiness</h2>
+        <table class="plan-gates" data-gates></table>
+      </section>
+      <section data-part="Orders" hidden>
+        <h2>Orders</h2>
+        <ol class="plan-orders" data-orders></ol>
+        <ul class="plan-notes" data-costs></ul>
+      </section>
+      <section data-part="Assembly" hidden>
+        <h2>Assembly</h2>
+        <ol class="plan-steps" data-steps></ol>
+      </section>
+      <section data-part="Wiring" hidden>
+        <h2>Wiring</h2>
+        <div class="plan-picture" data-wiring-picture></div>
+        <ol class="plan-wires" data-wires></ol>
+      </section>
+      <section data-part="Test and set-up" hidden>
+        <h2>Test and set-up</h2>
+        <div data-tests></div>
+      </section>
+      <section data-part="Safety" hidden>
+        <h2>Safety</h2>
+        <ul class="plan-notes" data-safety></ul>
+      </section>
+      <section data-part="Batch" hidden>
+        <h2>Batch</h2>
+        <p data-batch></p>
+        <ul class="plan-list" data-kit></ul>
+        <h3>Built units</h3>
+        <table class="plan-units" data-units></table>
+      </section>
+      <section data-part="What this rests on" hidden>
+        <h2>What this rests on</h2>
+        <ul class="plan-notes" data-notes></ul>
+      </section>
+    </main>
+    <script type="module" src="plan.js"></script>
+  </body>
+</html>
