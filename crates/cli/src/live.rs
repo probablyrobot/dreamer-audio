@@ -13,7 +13,7 @@ use clap::Subcommand;
 use daudio_core::ProjectPath;
 use daudio_core::analysis::{Amount, Signal};
 use daudio_core::generator::PRESETS;
-use daudio_core::live::{Asked, LiveOp, LiveState};
+use daudio_core::live::{Asked, Input, LiveOp, LiveState};
 use daudio_core::trial::TrialOp;
 use daudio_server::client;
 use serde_json::{Value, json};
@@ -45,7 +45,18 @@ pub(crate) const ABOUT: &str = "Live play puts a signal through the circuit's li
     `--native` a process of the backend's plays it through this computer's sound output \
     instead, with no browser between. `daudio live status` says how long a \
     block takes against how long it lasts, how many came late, how many steps the solver of \
-    the devices' equations takes, and how many steps it had no answer for.";
+    the devices' equations takes, and how many steps it had no answer for. With `--input` \
+    what goes in is this computer's sound input as it comes, a guitar in an audio interface: \
+    say what voltage its full scale stands for (`--full-scale`), or 1 V is assumed and said \
+    to be; `--driver` models a pickup and its cable before the circuit and `--load` what it \
+    drives. The status then has the input's and the output's peak levels, a warning when the \
+    input clipped, and what the browser says of its delays. `daudio live latency` measures \
+    the round trip: it plays a short sweep out of the sound output and times it back in at \
+    the input, so the output must reach the input, by a cable or through the air; where it \
+    does not come back that is said, and no figure is given. `daudio live record` keeps what \
+    goes in and what comes out, and `daudio live keep` writes them as two clips of the \
+    project. What goes to a sound output always goes through a limiter that holds it 1 dB \
+    under full scale: no command turns it off.";
 
 #[derive(Subcommand)]
 pub enum LiveCommand {
@@ -66,9 +77,46 @@ pub enum LiveCommand {
         /// is advised for the circuit if not given.
         #[arg(long, value_name = "TIMES")]
         over: Option<usize>,
+        /// Play this computer's sound input through the circuit as it
+        /// comes, in a signal's place.
+        #[arg(long, conflicts_with_all = ["signal", "time"])]
+        input: bool,
+        /// The voltage a full-scale sample of the input stands for, like
+        /// `1.5V`: the interface's, at its gain. 1 V is assumed without.
+        #[arg(long, value_name = "VOLTS", requires = "input")]
+        full_scale: Option<String>,
+        /// Which channel of the input, from 1.
+        #[arg(long, value_name = "N", requires = "input")]
+        channel: Option<u32>,
+        /// A sound input by a part of its name, for `--native`; the
+        /// computer's usual one without.
+        #[arg(long, value_name = "NAME", requires = "input")]
+        device: Option<String>,
+        /// What to model between the input and the circuit, as an
+        /// analysis writes a driver:
+        /// `{"kind":"pickup","resistance":"8k","inductance":"4H","capacitance":"500p"}`.
+        #[arg(long, value_name = "JSON", requires = "input")]
+        driver: Option<String>,
+        /// What the circuit's output drives, as an analysis writes a
+        /// load: `{"kind":"amp","resistance":"1M"}`.
+        #[arg(long, value_name = "JSON", requires = "input")]
+        load: Option<String>,
     },
     /// Stop it.
     Stop,
+    /// Time the round trip of what plays with an input: a short sweep
+    /// out of the sound output, and how long until it is back in. The
+    /// output must reach the input, by a cable or through the air.
+    Latency,
+    /// Start keeping what goes in and what comes out, for two minutes
+    /// at most.
+    Record,
+    /// Stop recording and write what was kept as two clips of the
+    /// project: NAME-in.wav and NAME-out.wav.
+    Keep {
+        /// What the clips are called; `live-1`, `live-2`.. without.
+        name: Option<String>,
+    },
     /// What is asked to be played live, what plays it says of its
     /// blocks, what the model is made of and leaves out. This is what
     /// `daudio live` alone does.
@@ -293,15 +341,47 @@ pub(crate) fn signal(text: Option<&str>) -> Result<Signal, Failure> {
     }
 }
 
+/// A sound input from the words of a command or a tool: `driver` and
+/// `load` are JSON as an analysis writes them.
+pub(crate) fn input(
+    full_scale: Option<&str>,
+    channel: Option<u32>,
+    device: Option<&str>,
+    driver: Option<&str>,
+    load: Option<&str>,
+) -> Result<Input, Failure> {
+    let end = |said: Option<&str>, what: &str| match said {
+        Some(text) => serde_json::from_str(text)
+            .map(Some)
+            .map_err(|error| format!("the input's {what} is not one: {error}")),
+        None => Ok(None),
+    };
+    Ok(Input {
+        full_scale: full_scale.map(|volts| Amount(volts.to_owned())),
+        channel,
+        device: device.map(str::to_owned),
+        driver: end(driver, "driver")?,
+        load: end(load, "load")?,
+    })
+}
+
 /// What to start from the words of a command or a tool.
 pub(crate) fn asked(
     said: Option<&str>,
     time: Option<&str>,
     native: bool,
     over: Option<usize>,
+    input: Option<Input>,
 ) -> Result<Asked, Failure> {
+    if input.is_some() && said.is_some() {
+        return Err("a signal and the input are both said: one goes in at a time".into());
+    }
     let asked = Asked {
-        signal: signal(said)?,
+        signal: match input {
+            Some(_) => None,
+            None => Some(signal(said)?),
+        },
+        input,
         time: time.map(|time| Amount(time.to_owned())),
         engine: native.then(|| "native".to_owned()),
         over,
@@ -326,6 +406,68 @@ pub(crate) async fn change(
     client::post(&info, "/api/live", &body)
         .await
         .map_err(without_status)
+}
+
+/// How long is waited for whoever plays to say what came of something
+/// asked of it: a pane sends what it recorded, which may be long.
+const SAID_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Asks for something of a playing that goes on, and waits until
+/// whoever plays has said what came of it: what the backend answers
+/// then, and the sentence.
+pub(crate) async fn more(
+    projects: &Path,
+    project: Option<&ProjectPath>,
+    op: &LiveOp,
+) -> Result<(Value, String), Failure> {
+    let info = window(projects).await?;
+    let mut answer = change(projects, project, op).await?;
+    let began = std::time::Instant::now();
+    loop {
+        let state: Option<LiveState> = serde_json::from_value(answer["live"].clone())?;
+        let state = state.ok_or("nothing is played live")?;
+        let name = answer["project"].as_str().unwrap_or_default().to_owned();
+        let said = match op {
+            LiveOp::Latency => state
+                .heard
+                .as_ref()
+                .filter(|heard| {
+                    heard
+                        .trip
+                        .as_ref()
+                        .is_some_and(|trip| trip.of == state.latency)
+                })
+                .and_then(daudio_core::live::Heard::round_trip),
+            LiveOp::Keep { .. } => state
+                .kept
+                .as_ref()
+                .filter(|kept| kept.of == state.keep)
+                .map(|kept| kept.said.clone()),
+            LiveOp::Record => Some(format!(
+                "recording what goes in and what comes out, for {} s at most; `daudio live \
+                 keep` writes it",
+                daudio_core::live::RECORDED
+            )),
+            _ => Some(String::new()),
+        };
+        if let Some(said) = said {
+            return Ok((answer, format!("{name}: {said}\n")));
+        }
+        if !state.playing {
+            return Err("it stopped playing before that was done".into());
+        }
+        if began.elapsed() > SAID_WITHIN {
+            return Err(
+                "whoever plays it has not said what came of that: is the analysis pane open, \
+                 and clicked in once?"
+                    .into(),
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        answer = client::get(&info, &format!("/api/live{}", query(project)))
+            .await
+            .map_err(without_status)?;
+    }
 }
 
 /// What is asked and what is said of it, and what the model is made of.
@@ -557,8 +699,45 @@ pub async fn run(
             time,
             native,
             over,
-        } => LiveOp::Start(asked(signal.as_deref(), time.as_deref(), native, over)?),
+            input: listen,
+            full_scale,
+            channel,
+            device,
+            driver,
+            load,
+        } => LiveOp::Start(asked(
+            signal.as_deref(),
+            time.as_deref(),
+            native,
+            over,
+            if listen {
+                Some(input(
+                    full_scale.as_deref(),
+                    channel,
+                    device.as_deref(),
+                    driver.as_deref(),
+                    load.as_deref(),
+                )?)
+            } else {
+                None
+            },
+        )?),
         LiveCommand::Stop => LiveOp::Stop,
+        command @ (LiveCommand::Latency | LiveCommand::Record | LiveCommand::Keep { .. }) => {
+            let op = match command {
+                LiveCommand::Latency => LiveOp::Latency,
+                LiveCommand::Record => LiveOp::Record,
+                LiveCommand::Keep { name } => LiveOp::Keep { name },
+                _ => unreachable!("one of the three"),
+            };
+            let (answer, said) = more(&projects, project, &op).await?;
+            if target.json() {
+                println!("{answer:#}");
+            } else {
+                print!("{said}");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
     };
     let answer = change(&projects, project, &op).await?;
     if target.json() {

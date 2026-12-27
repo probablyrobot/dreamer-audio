@@ -489,6 +489,7 @@ dependencies = [
  "clap",
  "cpal",
  "daudio-core",
+ "daudio-dsp",
  "daudio-live",
  "daudio-server",
  "serde",

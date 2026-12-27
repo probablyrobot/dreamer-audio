@@ -855,6 +855,7 @@ async function start() {
       onChange: () => bar?.show(),
     });
     playedLive = live(root.querySelector("[data-live]"), {
+      bar: root.querySelector("[data-live-in]"),
       project: () => project,
       dsp,
       sound: () => sound,

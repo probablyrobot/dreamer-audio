@@ -6736,7 +6736,239 @@ async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_wit
     assert!(
         refused
             .to_string()
-            .contains("live play takes the generator, a sound of the library or a clip"),
+            .contains("live play takes the generator, a sound of the library, a clip or this"),
         "{refused}"
     );
+}
+
+/// This computer's sound input through a circuit, in the pane: the
+/// browser's stand-in for a microphone goes in with its level said, a
+/// round trip is timed to the sample down a loop of a known length, the
+/// limiter holds a loop that howls under full scale, and what went in
+/// and came out is kept as two clips.
+#[tokio::test]
+async fn the_analysis_pane_plays_the_sound_input_times_its_round_trip_and_records_it() {
+    if !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "tone", &Start::Empty)
+        .unwrap();
+    let text = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/live/tone-stack.json"
+    ))
+    .unwrap();
+    fs::write(store.directory(&made).join("circuit.json"), &text).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(&info, "/api/project/select", &json!({ "project": "tone" }))
+        .await
+        .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 1100).await;
+    page.wait_for("Boolean(window.daudioAnalysis?.live)").await;
+    let of = |name: &str| format!("document.querySelector('[data-live-in-{name}]')");
+    page.wait_for(&format!("!{}.disabled", of("play"))).await;
+    // Before anything plays, each control that cannot be used says why.
+    assert_eq!(
+        page.eval(&format!("{}.textContent", of("state"))).await,
+        "no input is played"
+    );
+    for name in ["trip", "record"] {
+        assert_eq!(page.eval(&format!("{}.disabled", of(name))).await, true);
+        assert_eq!(
+            page.eval(&format!("{}.title", of(name))).await,
+            "Nothing is played live."
+        );
+    }
+
+    page.click("[data-live-in-play]").await;
+    let state = "window.daudioAnalysis.live.state()";
+    page.wait_for(&format!("{state}.state === 'playing'")).await;
+    assert_eq!(
+        page.eval(&format!(
+            "{state}.live.asked.input !== undefined && {state}.live.asked.signal === undefined"
+        ))
+        .await,
+        true
+    );
+    // What its full scale stands for was not said, and that is said.
+    let said = page
+        .eval("document.querySelector('[data-live-says]').textContent")
+        .await;
+    assert!(
+        said.as_str().unwrap().contains(
+            "the sound input (its full scale is taken to be 1 V: nobody said what the \
+             interface's is)"
+        ),
+        "{said}"
+    );
+    // The browser's stand-in beeps: its level is the engine's meter's,
+    // in the backend's words.
+    let says = format!("{}.textContent", of("says"));
+    page.wait_for(&format!(
+        "/in -?[0-9.]+ dBFS peak from .+, out (-?[0-9.]+ dBFS|silence) peak/.test({says})"
+    ))
+    .await;
+    // (Its beep is at full scale, so it may be said to have clipped.)
+    let word = page.eval(&format!("{}.textContent", of("state"))).await;
+    assert!(
+        word == "the input is played" || word == "the input clipped",
+        "{word}"
+    );
+    // The browser's processing was asked off, and is.
+    let processing = page
+        .eval(
+            "(() => { const got = window.daudioAnalysis.sound.engine.engine.heard.stream \
+             .getAudioTracks()[0].getSettings(); return [got.echoCancellation, \
+             got.noiseSuppression, got.autoGainControl].map((on) => on === true); })()",
+        )
+        .await;
+    assert_eq!(processing, json!([false, false, false]));
+
+    // A round trip with nothing from the output to the input: no figure.
+    page.click("[data-live-in-trip]").await;
+    page.wait_for(&format!("{says}.includes('no round trip was measured')"))
+        .await;
+    let none = page.eval(&says).await;
+    assert!(
+        none.as_str()
+            .unwrap()
+            .contains("the probe did not come back clearly (what was heard agrees with it by")
+            && none
+                .as_str()
+                .unwrap()
+                .contains("Is the sound output connected to the input, and loud enough?"),
+        "{none}"
+    );
+
+    // A loop of 480 samples from what goes out back to what comes in,
+    // four hundred times as loud: a cable, and a howl.
+    let rate = page
+        .eval(
+            "(() => { const live = window.daudioAnalysis.sound.engine.engine; \
+             const context = live.context; const delay = context.createDelay(1); \
+             delay.delayTime.value = 480 / context.sampleRate; \
+             const gain = context.createGain(); gain.gain.value = 400; \
+             live.node.connect(delay); delay.connect(gain); gain.connect(live.node); \
+             window.looped = [delay, gain]; return context.sampleRate; })()",
+        )
+        .await;
+    assert_eq!(rate, 48000);
+    // The input is over full scale and is said to have clipped; the
+    // limiter holds what goes out, and says how many samples.
+    page.wait_for(&format!(
+        "{}.textContent === 'the input clipped'",
+        of("state")
+    ))
+    .await;
+    assert_eq!(
+        page.eval(&format!("{}.dataset.lamp", of("state"))).await,
+        "warn"
+    );
+    page.wait_for(&format!(
+        "({state}.told ?? '').includes('held under full scale by the limiter')"
+    ))
+    .await;
+    assert!(
+        page.eval(&says)
+            .await
+            .as_str()
+            .unwrap()
+            .contains("THE INPUT CLIPPED")
+    );
+
+    // The round trip down that loop, to the sample: its 480 samples and
+    // the one block of 128 a browser's graph takes to go round a cycle.
+    page.click("[data-live-in-trip]").await;
+    page.wait_for(&format!("/ round trip [0-9.]+ ms /.test({says})"))
+        .await;
+    let trip = page.eval(&says).await;
+    let trip = trip.as_str().unwrap();
+    assert!(
+        trip.contains(
+            "round trip 12.67 ms (608 samples), measured out of the sound output and back in"
+        ),
+        "{trip}"
+    );
+    assert!(
+        trip.contains("the browser says of its delays, unmeasured: "),
+        "{trip}"
+    );
+
+    // Recorded for a while, and kept as two clips of the project.
+    page.click("[data-live-in-record]").await;
+    page.wait_for(&format!(
+        "{}.textContent === 'Keep the recording'",
+        of("record")
+    ))
+    .await;
+    assert_eq!(page.eval(&format!("{}.disabled", of("trip"))).await, true);
+    assert_eq!(
+        page.eval(&format!("{}.title", of("trip"))).await,
+        "It is recording: the probe would be in it."
+    );
+    page.wait_for(&format!("({state}.told ?? '').includes('recording, ')"))
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    page.click("[data-live-in-record]").await;
+    page.wait_for(&format!("{says}.includes('kept ')")).await;
+    let kept = page.eval(&says).await;
+    assert!(
+        kept.as_str().unwrap().contains(
+            "as audio/live-1-in.wav (what went in; full scale is 1.00 V) and \
+             audio/live-1-out.wav (what came out, after the limiter; full scale is 4.00 V)"
+        ),
+        "{kept}"
+    );
+    let clip = |name: &str| {
+        let bytes = fs::read(store.directory(&made).join("audio").join(name)).unwrap();
+        daudio_dsp::wav::read(&bytes).unwrap()
+    };
+    let (went, came) = (clip("live-1-in.wav"), clip("live-1-out.wav"));
+    assert_eq!((went.rate, came.rate), (48_000, 48_000));
+    assert_eq!(went.channels[0].len(), came.channels[0].len());
+    assert!(
+        came.channels[0].len() > 24_000,
+        "{}",
+        came.channels[0].len()
+    );
+    let peak = |wav: &daudio_dsp::wav::Wav| {
+        wav.channels[0]
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+    };
+    // What came out howled, and never went over the limiter's ceiling,
+    // 1 dB under full scale; what went in was far over it.
+    #[allow(clippy::cast_possible_truncation)]
+    let ceiling = daudio_live::CEILING as f32;
+    assert!(peak(&came) <= ceiling + 1e-6, "{}", peak(&came));
+    assert!(peak(&came) > 0.5 * ceiling, "{}", peak(&came));
+    assert!(peak(&went) > 10.0, "{}", peak(&went));
+
+    // Stopped, the input is let go.
+    client::post(
+        &info,
+        "/api/live",
+        &json!({ "project": "tone", "op": "stop" }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(&format!(
+        "{}.textContent === 'no input is played'",
+        of("state")
+    ))
+    .await;
+    page.wait_for("window.daudioAnalysis.sound.engine.engine?.heard == null")
+        .await;
+    drop(server);
 }

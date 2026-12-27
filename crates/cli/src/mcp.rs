@@ -1363,6 +1363,25 @@ fn sound_tools(project: &Value) -> Value {
                     "over": { "type": "integer", "enum": [1, 2, 4, 8], "description":
                         "How many times a sample the model steps; what is advised for the \
                          circuit if not given." },
+                    "input": { "type": "object", "description":
+                        "Play this computer's sound input through the circuit as it comes, in \
+                         a signal's place: a guitar in an audio interface. Give `{}` for the \
+                         usual input with 1 V assumed for its full scale.",
+                        "properties": {
+                            "full_scale": { "type": "string", "description":
+                                "The voltage a full-scale sample of the input stands for, \
+                                 like `1.5V`. Ask the user: nothing can read it." },
+                            "channel": { "type": "integer", "minimum": 1 },
+                            "device": { "type": "string", "description":
+                                "A sound input by a part of its name, with `native`." },
+                            "driver": { "type": "object", "description":
+                                "What to model between the input and the circuit, as an \
+                                 analysis writes a driver: a pickup and its cable." },
+                            "load": { "type": "object", "description":
+                                "What the circuit's output drives, as an analysis writes it." },
+                        },
+                        "additionalProperties": false,
+                    },
                 },
                 "additionalProperties": false,
             },
@@ -1373,6 +1392,37 @@ fn sound_tools(project: &Value) -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "live_latency",
+            "description": "Measure the round trip of what is played live with an input: a \
+                short sweep is played out of the sound output, which the user hears, and \
+                timed back in at the input. The output must reach the input, by a cable or \
+                through the air: where the sweep does not come back that is said and no \
+                figure is given. Tell the user before you call it. Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "live_record",
+            "description": "Keep what goes into the circuit and what comes out of it while it \
+                is played live, for two minutes at most; with `keep`, stop and write the two \
+                as clips of the project, `NAME-in.wav` and `NAME-out.wav` (`live-1`, \
+                `live-2`.. if no name is given). Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "keep": { "type": "boolean", "description":
+                        "Stop and write what was recorded; without it, start recording." },
+                    "name": { "type": "string", "description":
+                        "What the clips are called, with `keep`." },
+                },
                 "additionalProperties": false,
             },
         },
@@ -2867,11 +2917,20 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     Value::String(text) => Ok(Some(text.as_str())),
                     _ => Err(format!("`{key}` is text")),
                 };
+                let input = match &arguments["input"] {
+                    Value::Null => None,
+                    given @ Value::Object(_) => Some(
+                        serde_json::from_value(given.clone())
+                            .map_err(|error| format!("`input` is not one: {error}"))?,
+                    ),
+                    _ => return Err("`input` is an object: `{}` for the usual one".into()),
+                };
                 let asked = live::asked(
                     text("signal")?,
                     text("time")?,
                     arguments["native"].as_bool().unwrap_or(false),
                     over_of(arguments)?,
+                    input,
                 )?;
                 let op = daudio_core::live::LiveOp::Start(asked);
                 live::said(&live::change(projects, project.as_ref(), &op).await?)
@@ -2880,6 +2939,22 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let project = project_of(arguments)?;
                 let op = daudio_core::live::LiveOp::Stop;
                 live::said(&live::change(projects, project.as_ref(), &op).await?)
+            }
+            "live_latency" => {
+                let project = project_of(arguments)?;
+                let op = daudio_core::live::LiveOp::Latency;
+                live::more(projects, project.as_ref(), &op).await?.1
+            }
+            "live_record" => {
+                let project = project_of(arguments)?;
+                let op = if arguments["keep"].as_bool().unwrap_or(false) {
+                    daudio_core::live::LiveOp::Keep {
+                        name: arguments["name"].as_str().map(str::to_owned),
+                    }
+                } else {
+                    daudio_core::live::LiveOp::Record
+                };
+                live::more(projects, project.as_ref(), &op).await?.1
             }
             "live_status" => {
                 let project = project_of(arguments)?;

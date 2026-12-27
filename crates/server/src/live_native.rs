@@ -35,6 +35,8 @@ pub struct Native {
     /// compiled for.
     pub rate: f64,
     shape: String,
+    /// What the engine answers to `record` and `keep`.
+    answered: tokio::sync::mpsc::UnboundedReceiver<Value>,
     child: Child,
     stdin: ChildStdin,
 }
@@ -149,6 +151,22 @@ impl Started {
         self.stdin.write_all(&signal).await.map_err(gone)?;
         self.stdin.flush().await.map_err(gone)?;
         answer(&mut self.lines, "loaded").await?;
+        // A sound input in the signal's place: it is opened before
+        // anything is said to play, so that one that cannot be is a
+        // refusal.
+        let mut input = None;
+        if let Some(listen) = &source.listen {
+            let line = format!(
+                "listen {} {} {}\n",
+                listen.full_scale,
+                listen.channel,
+                listen.device.as_deref().unwrap_or_default()
+            );
+            self.stdin.write_all(line.as_bytes()).await.map_err(gone)?;
+            self.stdin.flush().await.map_err(gone)?;
+            let heard = answer(&mut self.lines, "listening").await?;
+            input = heard["input"].as_str().map(str::to_owned);
+        }
         self.stdin.write_all(b"play\n").await.map_err(gone)?;
         self.stdin.flush().await.map_err(gone)?;
 
@@ -156,11 +174,32 @@ impl Started {
         let device = self.device.clone();
         let mut lines = self.lines;
         let listening = Arc::clone(shared);
+        let (answers, answered) = tokio::sync::mpsc::unbounded_channel::<Value>();
         tokio::spawn(async move {
-            let hear = |state: &str, said: &Value, problem: Option<String>| {
+            // The round trip that was last timed stays said until
+            // another is.
+            let mut trip: Option<daudio_core::live::Trip> = None;
+            let hear = |state: &str,
+                        said: &Value,
+                        problem: Option<String>,
+                        trip: &Option<daudio_core::live::Trip>| {
                 let mut held = listening.live.lock().expect("live lock");
                 if let Some(now) = held.as_mut() {
+                    let listens = said["listening"] == Value::Bool(true);
                     now.hear(Heard {
+                        input: input.clone().filter(|_| listens),
+                        in_peak: said["in_peak"].as_f64().filter(|_| listens),
+                        out_peak: said["out_peak"].as_f64(),
+                        in_clipped: said["in_clipped"].as_u64().unwrap_or(0),
+                        slips: said["slips"].as_u64().unwrap_or(0),
+                        #[allow(clippy::cast_possible_truncation)]
+                        delay: said["delay"].as_u64().unwrap_or(0) as u32,
+                        trip: trip.clone(),
+                        claimed: None,
+                        #[allow(clippy::cast_precision_loss)]
+                        recorded: said["recorded"]
+                            .as_u64()
+                            .map(|frames| frames as f64 / rate.max(1.0)),
                         serial,
                         state: state.to_owned(),
                         engine: "native".to_owned(),
@@ -190,10 +229,19 @@ impl Started {
                     continue;
                 };
                 if said["state"].is_string() {
-                    hear("playing", &said, None);
+                    hear("playing", &said, None, &trip);
                     last = said;
+                } else if said["trip"].is_object() {
+                    trip = serde_json::from_value(said["trip"].clone()).ok();
+                    hear("playing", &last, None, &trip);
                 } else if let Some(problem) = said["failed"].as_str() {
-                    hear("playing", &last, Some(problem.to_owned()));
+                    hear("playing", &last, Some(problem.to_owned()), &trip);
+                } else if said["kept"] == Value::Bool(true)
+                    || said["recording"] == Value::Bool(true)
+                {
+                    // Answers to what was asked of it: whoever asked
+                    // is told by the watch below.
+                    let _ = answers.send(said);
                 }
             }
             // It went. If that was not asked for, it is said.
@@ -201,6 +249,7 @@ impl Started {
                 "failed",
                 &last,
                 Some("the native engine stopped".to_owned()),
+                &trip,
             );
         });
         let old = shared.live_native.lock().await.replace(Native {
@@ -208,6 +257,7 @@ impl Started {
             serial,
             rate,
             shape: live.shape.clone(),
+            answered,
             child: self.child,
             stdin: self.stdin,
         });
@@ -245,6 +295,63 @@ pub async fn stop(shared: &Shared, project: Option<&ProjectPath>) {
     if let Some(native) = taken {
         native.end().await;
     }
+}
+
+/// Samples a second of the engine that plays a project's circuit; 48
+/// kHz where none does.
+pub fn rate(shared: &Shared, project: &ProjectPath) -> f64 {
+    shared
+        .live_native
+        .try_lock()
+        .ok()
+        .and_then(|native| {
+            native
+                .as_ref()
+                .filter(|one| one.project == *project)
+                .map(|one| one.rate)
+        })
+        .unwrap_or(48_000.0)
+}
+
+/// Tells the engine that plays a project's circuit something, and
+/// where it answers, waits for that. Nothing if no engine plays it.
+pub async fn tell(
+    shared: &Shared,
+    project: &ProjectPath,
+    line: &str,
+    answer: Option<&str>,
+) -> Option<Result<Value, String>> {
+    let mut native = shared.live_native.lock().await;
+    let engine = native.as_mut().filter(|one| one.project == *project)?;
+    // What was answered to nobody is not this one's answer.
+    while engine.answered.try_recv().is_ok() {}
+    let sent = async {
+        engine.stdin.write_all(line.as_bytes()).await?;
+        engine.stdin.write_all(b"\n").await?;
+        engine.stdin.flush().await
+    };
+    if let Err(error) = sent.await {
+        return Some(Err(format!("the native engine went: {error}")));
+    }
+    let Some(key) = answer else {
+        return Some(Ok(Value::Null));
+    };
+    Some(
+        match tokio::time::timeout(ANSWER, async {
+            while let Some(said) = engine.answered.recv().await {
+                if said[key] == Value::Bool(true) {
+                    return Some(said);
+                }
+            }
+            None
+        })
+        .await
+        {
+            Ok(Some(said)) => Ok(said),
+            Ok(None) => Err("the native engine stopped".to_owned()),
+            Err(_) => Err("the native engine did not answer".to_owned()),
+        },
+    )
 }
 
 /// A knob was turned or the circuit changed: the engine's knobs are

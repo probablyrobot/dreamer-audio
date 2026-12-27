@@ -98,6 +98,10 @@ impl Browser {
                 // A page that plays sound is never heard, and may play only
                 // after a click, as in a pane.
                 "--mute-audio",
+                // A sound input that is no microphone: the browser's own
+                // stand-in, given without asking anybody.
+                "--use-fake-device-for-media-stream",
+                "--use-fake-ui-for-media-stream",
                 "--autoplay-policy=document-user-activation-required",
                 // Nothing of the user's is asked for: no keychain, no store.
                 "--use-mock-keychain",

@@ -1436,6 +1436,22 @@ body.pane {
   display: none;
 }
 
+/* The sound input: what starts it, and what is said of the two ends. */
+.analysis-pane .live-in {
+  margin-top: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.analysis-pane .live-in[hidden] {
+  display: none;
+}
+
+.analysis-pane .live-in input[type="text"] {
+  width: 5.5rem;
+  font-family: var(--mono);
+}
+
 .analysis-pane .live-plots {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));

@@ -172,6 +172,30 @@ pub fn measure(samples: &[f64], rate: f64, frequency: f64, orders: usize) -> Opt
     tone::measure(samples, rate, frequency, orders).map(Tone)
 }
 
+/// The probe a round trip is timed with, at so many samples a second.
+#[wasm_bindgen]
+pub fn probe(rate: f64) -> Vec<f64> {
+    daudio_dsp::delay::probe(rate)
+}
+
+/// Where in what was heard the probe that was sent lies: how many
+/// samples after it went out, how well the two agree there from 0 to 1,
+/// how far that delay stands above the others, and 1 if that is clear
+/// enough to be the probe come back. Nothing
+/// where there is nothing to hold against it.
+#[wasm_bindgen]
+pub fn delay_of(sent: &[f64], heard: &[f64]) -> Vec<f64> {
+    #[allow(clippy::cast_precision_loss)]
+    daudio_dsp::delay::found(sent, heard).map_or_else(Vec::new, |found| {
+        vec![
+            found.samples as f64,
+            found.strength,
+            found.stands,
+            f64::from(u8::from(found.clear())),
+        ]
+    })
+}
+
 /// How large a signal is: highest, lowest, mean, root mean square, root
 /// mean square without the mean, peak, crest factor.
 #[wasm_bindgen]

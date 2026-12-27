@@ -34,6 +34,7 @@
 pub mod compile;
 pub mod deck;
 pub mod device;
+pub mod ends;
 pub mod linear;
 pub mod model;
 pub mod over;
@@ -42,5 +43,6 @@ pub mod runtime;
 pub use compile::{Knob, Wanted, compile};
 pub use deck::{Card, Deck, Element, Hints};
 pub use device::{Device, Part};
+pub use ends::{CEILING, Ends, Seen};
 pub use model::{Compiled, Control, Law, OVER, Taper};
 pub use runtime::{CAP, Runtime, Solved, WITHIN};

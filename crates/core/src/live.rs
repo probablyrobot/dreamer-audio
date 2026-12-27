@@ -10,13 +10,49 @@ use serde::{Deserialize, Serialize};
 
 use crate::ProjectPath;
 use crate::analysis::{Amount, Signal};
+use crate::circuit::Termination;
+
+/// A sound input of this computer, played through the circuit as it
+/// comes: a guitar in an audio interface.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    /// The voltage a full-scale sample of the input stands for. It is
+    /// the interface's and its gain knob's, which nothing here can
+    /// read: 1 V if it is not said, and said to be assumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_scale: Option<Amount>,
+    /// Which channel of the input, from 1; the first if it is not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u32>,
+    /// A sound input by a part of its name, for the native engine; the
+    /// computer's usual one if it is not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// What to model between the input and the circuit, as an analysis
+    /// writes a `driver`: a pickup and its cable. What the circuit's
+    /// own input says, if it is not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<Termination>,
+    /// What the circuit's output drives, as an analysis writes a `load`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<Termination>,
+}
+
+/// The voltage full scale of an input is taken to stand for when nobody
+/// says.
+pub const ASSUMED: f64 = 1.0;
 
 /// What goes into the circuit: a signal as an analysis writes it (the
 /// generator's, a sound of the library, a clip), gone round for as long
-/// as it plays.
+/// as it plays; or a sound input, as it comes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Asked {
-    pub signal: Signal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<Signal>,
+    /// A sound input in the signal's place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<Input>,
     /// How much of it is gone round; all of a sound, and what the
     /// generator makes for a render, if it is not said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,6 +81,31 @@ impl Asked {
 
     /// What is wrong with it, apart from its signal.
     pub fn problem(&self) -> Option<String> {
+        match (&self.signal, &self.input) {
+            (None, None) => {
+                return Some(
+                    "nothing is said to go in: a `signal`, or an `input` for this computer's \
+                     sound input"
+                        .to_owned(),
+                );
+            }
+            (Some(_), Some(_)) => {
+                return Some(
+                    "a `signal` and an `input` are both said: one goes into the circuit at a time"
+                        .to_owned(),
+                );
+            }
+            _ => {}
+        }
+        if self.input.is_some() && self.time.is_some() {
+            return Some("an input is played as it comes: it has no `time`".to_owned());
+        }
+        if let Some(Input {
+            channel: Some(0), ..
+        }) = &self.input
+        {
+            return Some("an input's channels are counted from 1".to_owned());
+        }
         match self.engine.as_deref() {
             Some(engine) if !ENGINES.contains(&engine) => Some(format!(
                 "the engine is {engine}, and there are {}",
@@ -61,10 +122,18 @@ impl Asked {
 
     /// `sine 1kHz -10dBV`, `the sound test-tone`, `the clip riff.wav`.
     pub fn said(&self) -> String {
-        let signal = match &self.signal {
-            Signal::Generator(generated) => generated.said(),
-            Signal::Sound { name, .. } => format!("the sound {name}"),
-            Signal::Clip { file, .. } => format!("the clip {file}"),
+        let signal = match (&self.signal, &self.input) {
+            (_, Some(input)) => match (&input.full_scale, input.channel) {
+                (Some(volts), Some(channel)) => {
+                    format!("the sound input, channel {channel}, full scale {}", volts.0)
+                }
+                (Some(volts), None) => format!("the sound input, full scale {}", volts.0),
+                (None, Some(channel)) => format!("the sound input, channel {channel}"),
+                (None, None) => "the sound input".to_owned(),
+            },
+            (Some(Signal::Generator(generated)), _) => generated.said(),
+            (Some(Signal::Sound { name, .. }), _) => format!("the sound {name}"),
+            (Some(Signal::Clip { file, .. }), _) => format!("the clip {file}"),
             _ => "a signal".to_owned(),
         };
         let by = if self.native() {
@@ -82,13 +151,81 @@ impl Asked {
 /// A change to what is played live.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
+// One at a time, on its way to the backend: its size is no matter.
+#[allow(clippy::large_enum_variant)]
 pub enum LiveOp {
     Start(Asked),
     Stop,
+    /// Time the round trip of what plays: a probe out of the sound
+    /// output, and how long until it is in the sound input.
+    Latency,
+    /// Start keeping what goes in and what comes out.
+    Record,
+    /// Stop, and write what was kept as two clips of the project,
+    /// `NAME-in.wav` and `NAME-out.wav`.
+    Keep {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+}
+
+/// The most that is recorded at once, in seconds.
+pub const RECORDED: f64 = 120.0;
+
+/// A round trip that was timed, or was not.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trip {
+    /// Which asking to time it is of.
+    pub of: u64,
+    /// How many samples after the probe went out it came in, where it
+    /// was found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub samples: Option<u32>,
+    /// How far the probe stood above the rest of what was heard, as
+    /// `daudio-dsp` says it (`delay::Delay::stands`), and how well what
+    /// was heard there agrees with the probe (`strength`).
+    #[serde(default)]
+    pub stands: f64,
+    #[serde(default)]
+    pub agrees: f64,
+    /// Why there is no figure, where something else stopped it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+}
+
+/// What a browser says of its own delays, in seconds. Said as what it
+/// says: none of it is measured.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Claimed {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<f64>,
+}
+
+/// What was written of a recording, or why nothing was.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    /// Which asking to keep it is of.
+    pub of: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    pub said: String,
+}
+
+/// `-12.3 dBFS`, or `silence`.
+pub fn dbfs(of_full_scale: f64) -> String {
+    if of_full_scale > 1e-6 {
+        format!("{:.1} dBFS", 20.0 * of_full_scale.log10())
+    } else {
+        "silence".to_owned()
+    }
 }
 
 /// What a pane says of what it plays, a few times a second.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Heard {
     /// Which asking it is of.
     pub serial: u64,
@@ -138,6 +275,36 @@ pub struct Heard {
     /// What went wrong, where something did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+    /// The sound input that is played, in the words of whoever plays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    /// The largest sample that came in and that went out of late, of
+    /// full scale, as the engine's meters have them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_peak: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_peak: Option<f64>,
+    /// Samples that came in at full scale since it started: the input
+    /// clipped.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub in_clipped: u64,
+    /// Blocks for which the input had too little or too much ready
+    /// since it started, and silence went in or samples were dropped.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub slips: u64,
+    /// How many samples later a sound comes out of the model than it
+    /// went in: its filters either side of stepping more often.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub delay: u32,
+    /// The round trip that was last timed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trip: Option<Trip>,
+    /// What a browser says of its own delays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed: Option<Claimed>,
+    /// How many seconds are recorded so far, while it records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<f64>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -218,12 +385,106 @@ impl Heard {
             ));
         }
         if self.clipped > 0 {
-            told.push_str(&format!("; {} samples held to full scale", self.clipped));
+            told.push_str(&format!(
+                "; {} samples held under full scale by the limiter",
+                self.clipped
+            ));
+        }
+        for more in [self.levels(), self.round_trip(), self.claims()]
+            .into_iter()
+            .flatten()
+        {
+            told.push_str(&format!("; {more}"));
+        }
+        if let Some(seconds) = self.recorded {
+            told.push_str(&format!("; recording, {seconds:.1} s so far"));
         }
         if let Some(said) = &self.said {
             told.push_str(&format!("; {said}"));
         }
         told
+    }
+
+    /// `in -18.2 dBFS peak from the sound input, out -6.0 dBFS`.
+    pub fn levels(&self) -> Option<String> {
+        let out = self.out_peak.map(|peak| format!("out {} peak", dbfs(peak)));
+        let Some(name) = &self.input else {
+            return out;
+        };
+        let mut said = match self.in_peak {
+            Some(peak) => format!("in {} peak from {name}", dbfs(peak)),
+            None => format!("in from {name}"),
+        };
+        if self.in_clipped > 0 {
+            said.push_str(&format!(
+                ", THE INPUT CLIPPED ({} samples at full scale): turn the interface's gain down",
+                self.in_clipped
+            ));
+        }
+        if let Some(out) = out {
+            said.push_str(&format!(", {out}"));
+        }
+        if self.slips > 0 {
+            said.push_str(&format!(
+                ", {} blocks for which the input was not in step",
+                self.slips
+            ));
+        }
+        Some(said)
+    }
+
+    /// `round trip 12.67 ms (608 samples), measured; the model adds 0.81 ms`.
+    pub fn round_trip(&self) -> Option<String> {
+        let trip = self.trip.as_ref()?;
+        let rate = self.rate.max(1.0);
+        Some(match (trip.samples, &trip.said) {
+            (Some(samples), _) => {
+                let mut said = format!(
+                    "round trip {:.2} ms ({samples} samples), measured out of the sound output \
+                     and back in",
+                    1e3 * f64::from(samples) / rate
+                );
+                if self.delay > 0 {
+                    said.push_str(&format!(
+                        "; the model adds {:.2} ms ({} samples)",
+                        1e3 * f64::from(self.delay) / rate,
+                        self.delay
+                    ));
+                }
+                said
+            }
+            (None, Some(why)) => format!("no round trip was measured: {why}"),
+            (None, None) => format!(
+                "no round trip was measured: the probe did not come back clearly (what was \
+                 heard agrees with it by {:.2} of 1 where a half is asked, and stood {:.1} \
+                 above the rest where 8 is asked). Is the sound output connected to the \
+                 input, and loud enough?",
+                trip.agrees, trip.stands
+            ),
+        })
+    }
+
+    /// `the browser says: 2.7 ms its own, 12.0 ms the output's`.
+    pub fn claims(&self) -> Option<String> {
+        let claimed = self.claimed?;
+        let parts: Vec<String> = [
+            (claimed.base, "its own"),
+            (claimed.output, "the output's"),
+            (claimed.input, "the input's"),
+        ]
+        .into_iter()
+        .filter_map(|(seconds, whose)| {
+            seconds
+                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+                .map(|seconds| format!("{:.1} ms {whose}", 1e3 * seconds))
+        })
+        .collect();
+        (!parts.is_empty()).then(|| {
+            format!(
+                "the browser says of its delays, unmeasured: {}",
+                parts.join(", ")
+            )
+        })
     }
 }
 
@@ -239,6 +500,72 @@ pub struct LiveState {
     pub asked: Option<Asked>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heard: Option<Heard>,
+    /// One more with each asking to time the round trip.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub latency: u64,
+    /// Whether what goes in and comes out is being kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recording: bool,
+    /// One more with each asking to write what was kept, and the name
+    /// asked for it.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub keep: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_as: Option<String>,
+    /// What came of the last of those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Kept>,
+}
+
+impl LiveOp {
+    /// Why it cannot be done to what is played now.
+    pub fn problem(&self, before: Option<&LiveState>) -> Option<String> {
+        let playing = before.is_some_and(|state| state.playing);
+        let recording = before.is_some_and(|state| state.recording);
+        match self {
+            Self::Start(asked) => asked.problem(),
+            Self::Stop => None,
+            Self::Latency if !playing => Some(
+                "nothing is played live: a round trip is timed of what plays (`daudio live \
+                 start --input`)"
+                    .to_owned(),
+            ),
+            Self::Latency
+                if before
+                    .and_then(|state| state.asked.as_ref())
+                    .is_none_or(|asked| asked.input.is_none()) =>
+            {
+                Some(
+                    "what plays has no sound input, and a round trip ends in one: start with \
+                     an input (`daudio live start --input`)"
+                        .to_owned(),
+                )
+            }
+            Self::Latency if recording => {
+                Some("it is recording: the probe would be in it. Keep it first".to_owned())
+            }
+            Self::Record if !playing => {
+                Some("nothing is played live: there is nothing to record".to_owned())
+            }
+            Self::Record if recording => Some("it is recording already".to_owned()),
+            Self::Keep { .. } if !recording => {
+                Some("nothing is being recorded (`daudio live record` starts)".to_owned())
+            }
+            Self::Keep { name: Some(name) } if !clip_name(name) => Some(format!(
+                "`{name}` is not a name for clips: letters, digits, `-` and `_`, 40 at most"
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// Whether clips may be named after it.
+pub fn clip_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 impl LiveState {
@@ -252,14 +579,53 @@ impl LiveState {
                 playing: true,
                 asked: Some(asked.clone()),
                 heard: None,
+                latency: 0,
+                recording: false,
+                keep: 0,
+                keep_as: None,
+                kept: None,
             },
+            // What was being recorded goes with the playing: it is
+            // kept before it is stopped, or not at all.
             LiveOp::Stop => Self {
                 project: project.clone(),
                 serial,
                 playing: false,
                 asked: before.and_then(|state| state.asked.clone()),
                 heard: None,
+                latency: 0,
+                recording: false,
+                keep: 0,
+                keep_as: None,
+                kept: before.and_then(|state| state.kept.clone()),
             },
+            // The same playing goes on: its serial is the same.
+            LiveOp::Latency | LiveOp::Record | LiveOp::Keep { .. } => {
+                let mut next = before.cloned().unwrap_or(Self {
+                    project: project.clone(),
+                    serial,
+                    playing: false,
+                    asked: None,
+                    heard: None,
+                    latency: 0,
+                    recording: false,
+                    keep: 0,
+                    keep_as: None,
+                    kept: None,
+                });
+                match op {
+                    LiveOp::Latency => next.latency += 1,
+                    LiveOp::Record => next.recording = true,
+                    LiveOp::Keep { name } => {
+                        next.recording = false;
+                        next.keep += 1;
+                        next.keep_as.clone_from(name);
+                        next.kept = None;
+                    }
+                    _ => {}
+                }
+                next
+            }
         }
     }
 
@@ -322,6 +688,7 @@ mod tests {
             most: 0,
             held: 0,
             said: None,
+            ..Heard::default()
         };
         assert!(!state.hear(said(7)));
         assert!(state.hear(said(1)));
@@ -364,5 +731,195 @@ mod tests {
         assert!(!stopped.playing && stopped.serial == 2 && stopped.asked.is_some());
         let mut stopped = stopped;
         assert!(!stopped.hear(said(2)));
+    }
+
+    fn input(more: serde_json::Value) -> Asked {
+        serde_json::from_value(serde_json::json!({ "input": more })).unwrap()
+    }
+
+    #[test]
+    fn an_input_goes_in_in_a_signals_place_and_not_beside_one() {
+        assert_eq!(input(serde_json::json!({})).problem(), None);
+        assert_eq!(input(serde_json::json!({})).said(), "the sound input");
+        let asked = input(serde_json::json!({ "full_scale": "1.5V", "channel": 2 }));
+        assert_eq!(asked.said(), "the sound input, channel 2, full scale 1.5V");
+        let neither: Asked = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(
+            neither
+                .problem()
+                .unwrap()
+                .contains("nothing is said to go in")
+        );
+        let both: Asked = serde_json::from_value(serde_json::json!({
+            "signal": {"kind": "generator", "wave": "sine", "frequency": "1kHz"},
+            "input": {},
+        }))
+        .unwrap();
+        assert!(both.problem().unwrap().contains("are both said"));
+        let mut timed = input(serde_json::json!({}));
+        timed.time = Some(Amount("2s".to_owned()));
+        assert!(timed.problem().unwrap().contains("it has no `time`"));
+        assert!(
+            input(serde_json::json!({ "channel": 0 }))
+                .problem()
+                .unwrap()
+                .contains("counted from 1")
+        );
+        // What an input does not have is refused, not ignored.
+        assert!(
+            serde_json::from_value::<Asked>(serde_json::json!({ "input": { "gain": 2 } })).is_err()
+        );
+    }
+
+    #[test]
+    fn what_goes_on_is_timed_recorded_and_kept_without_starting_again() {
+        let project = ProjectPath::root();
+        let start = LiveOp::Start(input(serde_json::json!({})));
+        // Nothing plays: nothing to time, record or keep.
+        assert!(
+            LiveOp::Latency
+                .problem(None)
+                .unwrap()
+                .contains("nothing is played live")
+        );
+        assert!(
+            LiveOp::Record
+                .problem(None)
+                .unwrap()
+                .contains("nothing to record")
+        );
+        let keep = LiveOp::Keep { name: None };
+        assert!(
+            keep.problem(None)
+                .unwrap()
+                .contains("nothing is being recorded")
+        );
+
+        let playing = LiveState::changed_by(&project, None, &start);
+        assert_eq!(LiveOp::Latency.problem(Some(&playing)), None);
+        let timed = LiveState::changed_by(&project, Some(&playing), &LiveOp::Latency);
+        assert_eq!(
+            (timed.serial, timed.latency, timed.playing),
+            (playing.serial, 1, true)
+        );
+        let recording = LiveState::changed_by(&project, Some(&timed), &LiveOp::Record);
+        assert!(recording.recording && recording.serial == playing.serial);
+        assert!(
+            LiveOp::Record
+                .problem(Some(&recording))
+                .unwrap()
+                .contains("already")
+        );
+        assert!(
+            LiveOp::Latency
+                .problem(Some(&recording))
+                .unwrap()
+                .contains("the probe would be in it")
+        );
+        let named = LiveOp::Keep {
+            name: Some("../x".to_owned()),
+        };
+        assert!(
+            named
+                .problem(Some(&recording))
+                .unwrap()
+                .contains("not a name for clips")
+        );
+        let named = LiveOp::Keep {
+            name: Some("riff_2".to_owned()),
+        };
+        assert_eq!(named.problem(Some(&recording)), None);
+        let kept = LiveState::changed_by(&project, Some(&recording), &named);
+        assert!(!kept.recording && kept.keep == 1 && kept.kept.is_none());
+        assert_eq!(kept.keep_as.as_deref(), Some("riff_2"));
+        // A signal that goes round has no input for a round trip.
+        let round: Asked = serde_json::from_value(serde_json::json!({
+            "signal": {"kind": "generator", "wave": "sine", "frequency": "1kHz"},
+        }))
+        .unwrap();
+        let round = LiveState::changed_by(&project, None, &LiveOp::Start(round));
+        assert!(
+            LiveOp::Latency
+                .problem(Some(&round))
+                .unwrap()
+                .contains("has no sound input")
+        );
+        // Stopped, what was being recorded goes with it.
+        let stopped = LiveState::changed_by(&project, Some(&recording), &LiveOp::Stop);
+        assert!(!stopped.recording && !stopped.playing);
+    }
+
+    #[test]
+    fn the_two_ends_are_said_in_words() {
+        let mut heard = Heard {
+            state: "playing".to_owned(),
+            engine: "native".to_owned(),
+            rate: 48_000.0,
+            block: 128,
+            input: Some("an interface, channel 1".to_owned()),
+            in_peak: Some(0.1),
+            out_peak: Some(0.5),
+            ..Heard::default()
+        };
+        assert_eq!(
+            heard.levels().unwrap(),
+            "in -20.0 dBFS peak from an interface, channel 1, out -6.0 dBFS peak"
+        );
+        heard.in_clipped = 12;
+        heard.slips = 2;
+        heard.in_peak = Some(0.0);
+        let said = heard.levels().unwrap();
+        assert!(said.starts_with("in silence peak from an interface, channel 1, THE INPUT CLIPPED (12 samples at full scale)"), "{said}");
+        assert!(
+            said.ends_with(", 2 blocks for which the input was not in step"),
+            "{said}"
+        );
+        // A round trip, with what the model adds; one that was not
+        // found; and one that could not be tried.
+        heard.delay = 37;
+        heard.trip = Some(Trip {
+            of: 1,
+            samples: Some(672),
+            stands: 40.0,
+            agrees: 0.99,
+            said: None,
+        });
+        assert_eq!(
+            heard.round_trip().unwrap(),
+            "round trip 14.00 ms (672 samples), measured out of the sound output and back in; \
+             the model adds 0.77 ms (37 samples)"
+        );
+        heard.trip = Some(Trip {
+            of: 2,
+            samples: None,
+            stands: 3.1,
+            agrees: 0.04,
+            said: None,
+        });
+        let none = heard.round_trip().unwrap();
+        assert!(
+            none.starts_with("no round trip was measured: the probe did not come back clearly")
+        );
+        assert!(
+            none.contains("0.04 of 1") && none.contains("stood 3.1"),
+            "{none}"
+        );
+        heard.trip.as_mut().unwrap().said = Some("the input is silent".to_owned());
+        assert_eq!(
+            heard.round_trip().unwrap(),
+            "no round trip was measured: the input is silent"
+        );
+        // What a browser says of itself is said as that.
+        heard.claimed = Some(Claimed {
+            base: Some(0.0058),
+            output: Some(0.066),
+            input: None,
+        });
+        assert_eq!(
+            heard.claims().unwrap(),
+            "the browser says of its delays, unmeasured: 5.8 ms its own, 66.0 ms the output's"
+        );
+        assert!(heard.told().contains("round trip") && heard.told().contains("the browser says"));
+        assert_eq!(dbfs(1.0), "0.0 dBFS");
     }
 }
