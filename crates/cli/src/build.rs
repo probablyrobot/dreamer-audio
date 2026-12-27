@@ -71,6 +71,26 @@ pub enum BuildCommand {
         #[arg(long)]
         no_run: bool,
     },
+    /// Write everything the design is into one directory and one
+    /// archive beside it in there: the schematic, the bill of materials,
+    /// the board's files for a maker, the enclosure's drawings, solids
+    /// and artwork, pictures of the box, the plan, a cover and a
+    /// manifest of every file with its hash. A design that is not ready
+    /// is packaged all the same, and says so on its cover.
+    #[command(after_help = ABOUT)]
+    Package {
+        /// The directory, which is made if it is not there and must be
+        /// empty. Never one inside a projects repository.
+        #[arg(long, value_name = "DIR")]
+        to: PathBuf,
+        /// Run nothing: the plan then lacks its figures, and says so.
+        #[arg(long)]
+        no_run: bool,
+        /// How the artwork is put on the box: uv, waterslide,
+        /// waterslide-mirrored, etch or screen.
+        #[arg(long, value_name = "PROCESS", default_value = "uv")]
+        art: String,
+    },
     /// Say whether a plan written before is still of the project: give
     /// its plan.json. Fails when it is out of date.
     Check {
@@ -160,19 +180,346 @@ pub(crate) async fn planned(
     Ok((project, circuit, catalogue, planned))
 }
 
-/// Writes a plan's files into a directory, which may not be in a
-/// projects repository. The names written.
-pub(crate) fn write(
+/// Where the finished box is seen from, in a package's pictures.
+pub(crate) const SIDES: [&str; 5] = ["three-quarter", "top", "front", "back", "left"];
+
+/// Writes everything a design is into a directory of its own, with a
+/// cover, a manifest and one archive of it all: each file by the writer
+/// there is for it. The package, and the archive's name.
+pub(crate) async fn package(
     projects: &Path,
+    chosen: Option<&ProjectPath>,
     to: &Path,
-    planned: &Planned,
-    circuit: &Circuit,
-    catalogue: &[Part],
-) -> Result<Vec<String>, Failure> {
-    let files = build::files(planned, circuit, catalogue)?;
-    // Where it would be, asked before anything is made: the nearest
-    // directory above it that is there, as it really is, and the rest
-    // of the path under that.
+    run: bool,
+    art: &str,
+) -> Result<(ProjectPath, daudio_core::package::Package, String), Failure> {
+    use daudio_core::circuit::Arrangement;
+    use daudio_core::package::{Entry, MANIFEST, Package, tar};
+    use daudio_core::view::Overlays;
+    use daudio_server::render;
+    daudio_core::enclosure::art::process_named(art)?;
+    let (project, circuit, catalogue, planned) = planned(projects, chosen, run).await?;
+    outside(projects, to, "a package")?;
+    if std::fs::read_dir(to).is_ok_and(|mut entries| entries.next().is_some()) {
+        return Err(format!(
+            "{} is not empty: a package is written into a directory of its own",
+            to.display()
+        )
+        .into());
+    }
+    let (store, _, _) = circuit::on_disk(projects, Some(&project)).await?;
+    let name = project.name().unwrap_or("design").to_owned();
+    let (commit, changed) = build::revision(
+        &daudio_server::git::Git::new(),
+        store.repository(),
+        &project,
+    );
+    let mut package = Package::of(&planned.plan, &commit, changed);
+    package.name.clone_from(&name);
+    // Each file as it is written: where, what it was made from, what it
+    // is.
+    let mut listed: Vec<(String, String, String)> = Vec::new();
+    let put = |folder: &str, file: &str, bytes: &[u8]| -> Result<String, Failure> {
+        let directory = to.join(folder);
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("{} cannot be made: {error}", directory.display()))?;
+        let path = directory.join(file);
+        std::fs::write(&path, bytes)
+            .map_err(|error| format!("{} cannot be written: {error}", path.display()))?;
+        Ok(if folder.is_empty() {
+            file.to_owned()
+        } else {
+            format!("{folder}/{file}")
+        })
+    };
+    // What an exporter wrote into a folder, by the names it gave back.
+    let under =
+        |folder: &str, wrote: Vec<(String, String)>, of: &str| -> Vec<(String, String, String)> {
+            wrote
+                .into_iter()
+                .map(|(path, about)| {
+                    let file = Path::new(&path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or(path);
+                    (format!("{folder}/{file}"), of.to_owned(), about)
+                })
+                .collect()
+        };
+
+    // The schematic, both ways it is arranged.
+    for (arrangement, ending, about) in [
+        (Arrangement::Staged, "", "the schematic, by stage"),
+        (
+            Arrangement::Single,
+            "-single",
+            "the schematic, as a single sheet",
+        ),
+    ] {
+        let wanted = circuit::Wanted {
+            arrangement,
+            stage: None,
+            dark: false,
+            title: true,
+            overlays: Overlays::default(),
+        };
+        let (_, picture) = circuit::pictured(projects, Some(&project), wanted).await?;
+        for (file, bytes) in [
+            (
+                format!("{name}{ending}.svg"),
+                picture.svg.clone().into_bytes(),
+            ),
+            (format!("{name}{ending}.pdf"), render::pdf(&picture)?),
+        ] {
+            listed.push((
+                put("schematic", &file, &bytes)?,
+                "circuit.json".to_owned(),
+                about.to_owned(),
+            ));
+        }
+    }
+
+    // The bill of materials, and what to buy where as far as pages said.
+    let (_, list) = crate::bom::shown(projects, Some(&project), run).await?;
+    let from = "circuit.json, bom.json, the catalogue and, where there is one, the run at rest";
+    for (file, text, about) in [
+        (
+            format!("{name}-bom.csv"),
+            list.csv(),
+            "the bill of materials, for a spreadsheet",
+        ),
+        (
+            format!("{name}-bom.md"),
+            list.table(),
+            "the bill of materials, as a table",
+        ),
+    ] {
+        listed.push((
+            put("bom", &file, text.as_bytes())?,
+            from.to_owned(),
+            about.to_owned(),
+        ));
+    }
+    match &planned.buying {
+        Some(buying) => listed.push((
+            put(
+                "bom",
+                &format!("{name}-buying.txt"),
+                buying.text().as_bytes(),
+            )?,
+            "the bill of materials and the offers kept, for the units of the plan".to_owned(),
+            "what to buy where, as far as pages said".to_owned(),
+        )),
+        None => package
+            .lacks
+            .push("where to buy: no offer is kept for any line of the bill".to_owned()),
+    }
+
+    // The board, as a maker is given it.
+    if planned.board.is_some() {
+        let (_, wrote) = crate::board::export(projects, Some(&project), &to.join("board")).await?;
+        listed.extend(under("board", wrote, "board.json and circuit.json"));
+    } else {
+        package
+            .lacks
+            .push("the board's files: the project has no board (`daudio board new`)".to_owned());
+    }
+
+    // The enclosure: drawings, templates, artwork, solids; and how the
+    // finished box looks.
+    let (_, found, _, _) = crate::enclosure::shown(projects, Some(&project), &[]).await?;
+    if found.shape.is_some() && !found.items.is_empty() {
+        let (_, wrote) =
+            crate::enclosure::export(projects, Some(&project), &to.join("enclosure"), art).await?;
+        listed.extend(under(
+            "enclosure",
+            wrote,
+            "enclosure.json and, for the box as solids, board.json",
+        ));
+        for side in SIDES {
+            let look = crate::enclosure::look_of(Some(side), None, None, false)?;
+            let (_, picture) = crate::enclosure::shaded_picture(
+                projects,
+                Some(&project),
+                &look,
+                [1200, 900],
+                false,
+            )
+            .await?;
+            listed.push((
+                put("pictures", &format!("{name}-{side}.png"), &picture.bytes)?,
+                "enclosure.json and board.json".to_owned(),
+                format!("the finished box, seen {}", look.said()),
+            ));
+        }
+        // The artwork as its designer looks at it, panel by panel, and
+        // what is said of it: the brief, the marks, the measure.
+        let panels: Vec<String> = found
+            .art_panels()
+            .iter()
+            .map(|panel| (*panel).to_owned())
+            .collect();
+        for panel in &panels {
+            let (_, picture) = crate::enclosure::looked(projects, Some(&project), panel).await?;
+            listed.push((
+                put(
+                    "pictures",
+                    &format!("{name}-art-{panel}.png"),
+                    &picture.bytes,
+                )?,
+                "enclosure.json".to_owned(),
+                format!("the {panel}'s artwork, with what is on the panel drawn over it"),
+            ));
+        }
+        if !panels.is_empty() || found.artwork.brief.is_some() {
+            let seen = daudio_server::enclosure::seen(&found);
+            let said = format!(
+                "{}\n{}",
+                crate::enclosure::art_text(&project, &found),
+                seen.text()
+            );
+            listed.push((
+                put("enclosure", &format!("{name}-artwork.txt"), said.as_bytes())?,
+                "enclosure.json and the pictures of the project's art/".to_owned(),
+                "the artwork: what was asked for, its marks from the back, and how much of \
+                 what is seen each family of colour takes"
+                    .to_owned(),
+            ));
+            if let Some(brief) = &found.artwork.brief {
+                if let Some(words) = &brief.said {
+                    package.artwork.push(format!("Asked for: \"{words}\""));
+                }
+                for (what, kept) in [
+                    ("The subject", &brief.subject),
+                    ("The mood", &brief.mood),
+                    ("To dominate", &brief.dominant),
+                ] {
+                    if let Some(kept) = kept {
+                        package.artwork.push(format!("{what}: {kept}"));
+                    }
+                }
+            }
+            if let Some(first) = seen.text().lines().next() {
+                package.artwork.push(format!("Measured: {first}"));
+            }
+            package
+                .artwork
+                .extend(seen.faults.iter().map(|fault| format!("Wrong: {fault}")));
+        }
+    } else {
+        package.lacks.push(
+            "the enclosure's files and the pictures of the box: the project has no box with \
+             anything on it (`daudio enclosure box`, `daudio enclosure place-all`)"
+                .to_owned(),
+        );
+    }
+
+    // The plan.
+    let made_from = format!("the project as plan {} has it", planned.plan.of);
+    for (file, bytes) in build::files(&planned, &circuit, &catalogue)? {
+        let about = match file.as_str() {
+            "plan.md" => "the production plan".to_owned(),
+            "plan.pdf" => "the production plan, to print".to_owned(),
+            "checklist.md" => "the plan as lists to tick".to_owned(),
+            "plan.json" => "the plan as data, which says what it was made from".to_owned(),
+            other if other.starts_with("order-") => "what to give one seller".to_owned(),
+            _ => "a picture of the plan".to_owned(),
+        };
+        listed.push((put("plan", &file, &bytes)?, made_from.clone(), about));
+    }
+
+    // The manifest is of the files as they are in the directory.
+    for (file, of, about) in listed {
+        let bytes = std::fs::read(to.join(&file))
+            .map_err(|error| format!("{file} cannot be read back: {error}"))?;
+        package.files.push(Entry {
+            sha256: build::sha256(&bytes),
+            bytes: bytes.len() as u64,
+            file,
+            of,
+            about,
+        });
+    }
+    package.put_in_order();
+    // The cover says what is in the folders, and is listed too.
+    let pages = package.pages(&daudio_core::scene::PAPER);
+    for (file, bytes, about) in [
+        (
+            "cover.md",
+            package.cover().into_bytes(),
+            "the cover: the design, its version, the commit, and whether it is ready",
+        ),
+        ("cover.pdf", build::pdf(&pages)?, "the cover, to print"),
+    ] {
+        put("", file, &bytes)?;
+        package.files.push(Entry {
+            file: file.to_owned(),
+            sha256: build::sha256(&bytes),
+            bytes: bytes.len() as u64,
+            of: "the plan's gates and this manifest's list".to_owned(),
+            about: about.to_owned(),
+        });
+    }
+    package.put_in_order();
+    put("", MANIFEST, package.manifest().as_bytes())?;
+
+    // One archive of it all, the manifest first.
+    let mut kept: Vec<(String, Vec<u8>)> = vec![(
+        format!("{name}/{MANIFEST}"),
+        package.manifest().into_bytes(),
+    )];
+    for entry in &package.files {
+        let bytes = std::fs::read(to.join(&entry.file))
+            .map_err(|error| format!("{} cannot be read back: {error}", entry.file))?;
+        kept.push((format!("{name}/{}", entry.file), bytes));
+    }
+    let held: Vec<(String, &[u8])> = kept
+        .iter()
+        .map(|(file, bytes)| (file.clone(), bytes.as_slice()))
+        .collect();
+    let archive = format!("{name}.tar");
+    put("", &archive, &tar(&held)?)?;
+    Ok((project, package, archive))
+}
+
+/// A package as a command and a tool say it.
+pub(crate) fn packaged_text(
+    project: &ProjectPath,
+    to: &Path,
+    package: &daudio_core::package::Package,
+    archive: &str,
+) -> String {
+    let mut text = format!(
+        "{project}: packaged into {}: {} files, the manifest, and {archive} of them all\n\
+         version {}, {}\n{}\n",
+        to.display(),
+        package.files.len(),
+        package.version,
+        if package.commit.is_empty() {
+            "no commit".to_owned()
+        } else if package.changed {
+            format!("commit {} with changes not committed", package.commit)
+        } else {
+            format!("commit {}", package.commit)
+        },
+        package.standing()
+    );
+    for gate in package.gates.iter().filter(|gate| gate.state != "pass") {
+        text.push_str(&format!(
+            "  {}: {} ({}); `{}` shows it\n",
+            gate.name, gate.state, gate.said, gate.command
+        ));
+    }
+    for lack in &package.lacks {
+        text.push_str(&format!("  not here: {lack}\n"));
+    }
+    text
+}
+
+/// Refuses a directory inside the projects repository, asked before
+/// anything is made: the nearest directory above it that is there, as
+/// it really is, and the rest of the path under that.
+fn outside(projects: &Path, to: &Path, what: &str) -> Result<(), Failure> {
     let whole = std::path::absolute(to)?;
     let mut there = whole.as_path();
     while !there.exists() {
@@ -185,11 +532,25 @@ pub(crate) fn write(
     let (inside, repository) = (there.canonicalize()?.join(rest), projects.canonicalize()?);
     if inside.starts_with(&repository) {
         return Err(format!(
-            "{} is inside the projects repository: a plan is written somewhere else",
+            "{} is inside the projects repository: {what} is written somewhere else",
             to.display()
         )
         .into());
     }
+    Ok(())
+}
+
+/// Writes a plan's files into a directory, which may not be in a
+/// projects repository. The names written.
+pub(crate) fn write(
+    projects: &Path,
+    to: &Path,
+    planned: &Planned,
+    circuit: &Circuit,
+    catalogue: &[Part],
+) -> Result<Vec<String>, Failure> {
+    let files = build::files(planned, circuit, catalogue)?;
+    outside(projects, to, "a plan")?;
     std::fs::create_dir_all(to).map_err(|error| format!("{}: {error}", to.display()))?;
     let mut names = Vec::new();
     for (name, bytes) in files {
@@ -352,6 +713,19 @@ pub async fn run(
                 );
             } else {
                 print!("{project}:\n{}", planned.plan.text());
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BuildCommand::Package { to, no_run, art } => {
+            let (project, package, archive) =
+                package(&projects, chosen, &to, !no_run, &art).await?;
+            if target.json {
+                println!(
+                    "{:#}",
+                    json!({ "project": project, "to": to, "archive": archive, "package": package })
+                );
+            } else {
+                print!("{}", packaged_text(&project, &to, &package, &archive));
             }
             return Ok(ExitCode::SUCCESS);
         }

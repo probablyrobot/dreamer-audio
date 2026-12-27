@@ -287,6 +287,7 @@ daudio build                                 # the plan: its gates first
 daudio build units 10                        # ten are built: quantities with spares
 daudio build plan --to ~/builds/overdrive    # plan.md, checklist.md, plan.pdf, pictures, orders
 daudio build check ~/builds/overdrive/plan.json   # fails once the project has changed
+daudio build package --to ~/builds/overdrive-all  # the whole design: every file, a cover, a manifest, one archive
 daudio build unit OD-0001 --reading vref=4.48 --result pass
 ```
 

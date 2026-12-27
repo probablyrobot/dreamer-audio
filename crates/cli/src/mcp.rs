@@ -551,6 +551,33 @@ fn build_tools() -> Value {
             },
         },
         {
+            "name": "build_package",
+            "description": "Writes everything a design is into a directory of its own, with \
+                one archive of it all beside it: the schematic by stage and as a single sheet, \
+                the bill of materials with where to buy, the board's files for a maker, the \
+                enclosure's drawings, drilling templates, solids and the artwork's print \
+                files, pictures of the finished box from several sides and of each painted \
+                panel, the production plan, a cover and a manifest of every file with its \
+                hash and what it was made from. Every file is written by the writer of its \
+                own command. A design that is not ready is packaged all the same and says so \
+                on its cover, with each gate and what is not there. The directory is made if \
+                it is not there, must be empty, and is never inside a projects repository.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "to": { "type": "string", "description":
+                        "The directory to write the package into, by its whole path." },
+                    "no_run": { "type": "boolean", "description":
+                        "Run nothing: the plan then lacks its figures, and says so." },
+                    "art": { "enum": ["uv", "waterslide", "waterslide-mirrored", "etch", "screen"],
+                        "description": "How the artwork is put on the box; uv unless said." },
+                },
+                "required": ["to"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "build_check",
             "description": "Whether a plan written before is still of the project: give the \
                 plan.json that was written with it. It is out of date when the circuit, the \
@@ -3729,6 +3756,23 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     None => String::new(),
                 };
                 format!("{project}:\n{written}{}", planned.plan.text())
+            }
+            "build_package" => {
+                let project = project_of(arguments)?;
+                let to = arguments["to"]
+                    .as_str()
+                    .filter(|to| !to.is_empty())
+                    .ok_or("`to` is needed: the directory to write the package into")?;
+                let to = std::path::Path::new(to);
+                let (project, package, archive) = build::package(
+                    projects,
+                    project.as_ref(),
+                    to,
+                    arguments["no_run"] != true,
+                    arguments["art"].as_str().unwrap_or("uv"),
+                )
+                .await?;
+                build::packaged_text(&project, to, &package, &archive)
             }
             "build_check" => {
                 let project = project_of(arguments)?;

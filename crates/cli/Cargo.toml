@@ -30,6 +30,7 @@ toml = "1.2.3"
 workspace = true
 
 [dev-dependencies]
+sha2 = "0.11.3"
 # To read a picture a command wrote, in a test that looks at it.
 resvg = { version = "0.45", default-features = false }
 tempfile = "3.27.0"

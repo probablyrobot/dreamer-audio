@@ -118,6 +118,34 @@ A built unit is logged with `daudio build unit SERIAL --reading NAME=VALUE ... -
 
 The same project gives the same bytes: no date, path or version is in any of them. In the PDF the text is written as its outlines, and each page's list of what it uses is put in order, because the PDF writer names fonts and lists resources in an order that is another each time it runs. The text of the PDF can therefore not be searched or copied; the Markdown can.
 
+## The package
+
+`daudio build package --to DIR` (and `build_package`) writes everything a finished design is into one folder, and one archive of that folder beside it, from the project as it stands:
+
+| In it | What | Written by |
+| --- | --- | --- |
+| `cover.md`, `cover.pdf` | the design's name, its version, the commit of the projects repository, whether it is ready, each gate, what is not there, the artwork's brief and measure, and what each folder holds | the package |
+| `schematic/` | the schematic by stage and as a single sheet, each as SVG and PDF | `daudio circuit render` |
+| `bom/` | the bill of materials as CSV and as a table, and what to buy where as far as pages said | `daudio bom`, `daudio bom buy` |
+| `board/` | the board's Gerber, drill and placement files and its KiCad board (`docs/fabrication.md`) | `daudio board export` |
+| `enclosure/` | each panel's drilling template, the legends, the artwork's print files and proofs for every panel that has any, the box as STL and STEP with what is on it, a flat pattern where there is one (`docs/enclosures.md`), and `NAME-artwork.txt`: the brief, the marks and the measure of the colours | `daudio enclosure export`, `daudio enclosure art`, `art measure` |
+| `pictures/` | the finished box as a shaded solid from three-quarter, the top, the front, the back and the left, and each panel's artwork with what is on the panel drawn over | `daudio enclosure render --shaded`, `daudio enclosure art look` |
+| `plan/` | the production plan, as above | `daudio build plan` |
+| `manifest.json` | the same as the cover as data, and each file with its SHA-256, its size, what it is and what of the project it was made from | the package |
+| `NAME.tar` | all of it under `NAME/`, the manifest first and then each file in the manifest's order | the package |
+
+Every file comes from the writer its own command has: nothing is made a second way, so a file in a package is the file that command gives. `--art` says how the artwork is put on the box (`uv` unless said), and `--no-run` runs nothing, as for a plan.
+
+**The version** is the plan's `of`: a hash of the project's files, the pictures its artwork places among them, and of what is bought where. Another version is another design. **The commit** is the projects repository's, with whether the project's files were other than that commit's; a repository with no commit says so. The package commits nothing.
+
+**A design that is not ready is packaged all the same**, and its cover begins `NOT READY` with how many gates do not pass and how many parts of a finished design are not there (a project with no board has no board's files; one with no offers kept has no buying). A gate that is `unknown` is not a pass.
+
+**The same project gives the same bytes.** No date, path or program's version is in any file. The archive is a tar written here: every file nobody's, of no time, readable by all. A PDF's objects are numbered and written in the order they are come to from its root (`render::settled`), because the PDF writer numbers and orders them otherwise each time it runs; nothing of an object is changed but its number.
+
+**It is written only where somebody names**: into a directory that is made if it is not there and must be empty, and never one inside a projects repository.
+
+A test packages the overdrive with a painting on it, holds the manifest to the files and the archive to the folder with a reader of its own, and packages it again to the same bytes (`crates/cli/tests/build.rs`).
+
 ## What it does not do
 
 - It orders nothing, and asks no maker for a price.

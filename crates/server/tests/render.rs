@@ -121,3 +121,54 @@ fn the_title_block_names_the_project_the_commit_and_the_day() {
         Some(format!("{}, changed since", head()))
     );
 }
+
+/// The same picture is the same PDF, byte for byte, however often it is
+/// written: the writer numbers its objects in an order that is another
+/// each time, and `settled` puts them in one. What it gives is still a
+/// PDF as one is laid out: each line of its table says where an object
+/// begins, and the table is where the file's end says.
+#[test]
+fn the_same_picture_is_the_same_pdf_every_time() {
+    let circuit = Circuit::from_json(&booster()).unwrap();
+    let sheet = Sheet {
+        stage: None,
+        palette: PAPER,
+        title: None,
+    };
+    let picture = render::picture(&circuit, &sheet).unwrap();
+    let first = render::pdf(&picture).unwrap();
+    for _ in 0..8 {
+        assert!(
+            render::pdf(&picture).unwrap() == first,
+            "the PDF is another"
+        );
+    }
+    assert!(first.starts_with(b"%PDF-"));
+    // The file's end is plain text: where its table is.
+    let word = b"startxref";
+    let end = first
+        .windows(word.len())
+        .rposition(|window| window == word)
+        .unwrap();
+    let table: usize = String::from_utf8_lossy(&first[end + word.len()..])
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(first[table..].starts_with(b"xref"));
+    let text = String::from_utf8_lossy(&first[table..]);
+    let lines: Vec<&str> = text.lines().collect();
+    let count: usize = lines[1].split_whitespace().nth(1).unwrap().parse().unwrap();
+    assert!(count > 5, "{count}");
+    for (number, line) in lines[2..2 + count].iter().enumerate().skip(1) {
+        let at: usize = line.split_whitespace().next().unwrap().parse().unwrap();
+        let head = format!("{number} 0 obj");
+        assert!(
+            first[at..].starts_with(head.as_bytes()),
+            "object {number} is not at {at}"
+        );
+    }
+    // What is no PDF of that writer's is given back as it was.
+    assert_eq!(render::settled(b"not a pdf"), b"not a pdf");
+}
