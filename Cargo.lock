@@ -441,6 +441,13 @@ name = "daudio-live"
 version = "0.1.0"
 
 [[package]]
+name = "daudio-live-wasm"
+version = "0.1.0"
+dependencies = [
+ "daudio-live",
+]
+
+[[package]]
 name = "daudio-server"
 version = "0.1.0"
 dependencies = [

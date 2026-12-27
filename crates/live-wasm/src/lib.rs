@@ -1,0 +1,174 @@
+//! The live engine for an audio worklet: a WebAssembly module with a
+//! handful of plain exports and no glue, so that a worklet can load it
+//! with nothing but `WebAssembly.Instance`.
+//!
+//! The page and the module share the module's memory. The worklet asks
+//! where to write (`live_model`, `live_input`), writes there, and calls
+//! (`live_load`, `live_process`); it reads what came out where
+//! `live_output` says. Everything is made when a model is loaded:
+//! `live_process` allocates nothing.
+//!
+//! See `Cargo.toml` for why this one crate may say `unsafe`: only for
+//! the attribute that keeps an export's name.
+
+use std::cell::RefCell;
+
+use daudio_live::{Compiled, Runtime};
+
+/// The most samples one call plays: a worklet's block is 128.
+pub const MOST: usize = 4096;
+
+struct Held {
+    /// Where a model's bytes are written before it is loaded.
+    model: Vec<u8>,
+    input: Vec<f64>,
+    output: Vec<f64>,
+    playing: Option<Runtime>,
+}
+
+thread_local! {
+    static HELD: RefCell<Held> = RefCell::new(Held {
+        model: Vec::new(),
+        input: vec![0.0; MOST],
+        output: vec![0.0; MOST],
+        playing: None,
+    });
+}
+
+/// Room for a model of so many bytes; where to write them.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_model(length: usize) -> *mut u8 {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        held.model.clear();
+        held.model.resize(length.min(1 << 24), 0);
+        held.model.as_mut_ptr()
+    })
+}
+
+/// Loads the model that was written, in place of the one that plays:
+/// 0, or a number for what is wrong with it. The one that plays stays
+/// if the new one is refused. Every control stands where the model was
+/// compiled; the capacitors start charged as the supplies charge them.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_load() -> i32 {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        match Compiled::from_bytes(&held.model) {
+            Ok(model) => {
+                held.playing = Some(Runtime::new(model));
+                0
+            }
+            Err(_) => 1,
+        }
+    })
+}
+
+/// How many controls the model that plays has; -1 with none loaded.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_controls() -> i32 {
+    HELD.with(|held| {
+        held.borrow().playing.as_ref().map_or(-1, |runtime| {
+            i32::try_from(runtime.controls()).unwrap_or(i32::MAX)
+        })
+    })
+}
+
+/// Turns a control: it is followed over the next blocks.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_set_param(control: usize, position: f64) {
+    HELD.with(|held| {
+        if let Some(runtime) = held.borrow_mut().playing.as_mut() {
+            runtime.set(control, position);
+        }
+    });
+}
+
+/// Puts every control where it was set, with nothing followed: for a
+/// model that takes the place of another whose knobs were turned.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_settle() {
+    HELD.with(|held| {
+        if let Some(runtime) = held.borrow_mut().playing.as_mut() {
+            runtime.settle();
+            runtime.rest();
+        }
+    });
+}
+
+/// Where the samples that go in are written: `MOST` of 64 bits each.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_input() -> *mut f64 {
+    HELD.with(|held| held.borrow_mut().input.as_mut_ptr())
+}
+
+/// Where the samples that came out are read.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_output() -> *const f64 {
+    HELD.with(|held| held.borrow().output.as_ptr())
+}
+
+/// Plays so many samples of what was written. With no model loaded
+/// what comes out is nothing. Answers how many were played.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_process(frames: usize) -> usize {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let frames = frames.min(MOST);
+        let Held {
+            input,
+            output,
+            playing,
+            ..
+        } = &mut *held;
+        match playing {
+            Some(runtime) => runtime.process(&input[..frames], &mut output[..frames]),
+            None => output[..frames].fill(0.0),
+        }
+        frames
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daudio_live::{Deck, Hints, Wanted, compile};
+
+    /// The exports, called as a worklet calls them, play what the
+    /// runtime plays.
+    #[test]
+    fn the_exports_load_a_model_and_play_it() {
+        let deck = Deck::read(
+            "V_in in 0 DC 0 AC 1\nR1 in out 1e4\nR2 out 0 1e4\nC1 out 0 1e-9\n",
+            &Hints {
+                input: "V_in",
+                ..Hints::default()
+            },
+        );
+        let model = compile(
+            &deck,
+            &Wanted {
+                rate: 48_000.0,
+                output: "out".to_owned(),
+                knobs: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(live_controls(), -1);
+        assert_eq!(live_process(128), 128);
+        let bytes = model.to_bytes();
+        live_model(bytes.len());
+        HELD.with(|held| held.borrow_mut().model.copy_from_slice(&bytes));
+        assert_eq!(live_load(), 0);
+        assert_eq!(live_controls(), 0);
+        HELD.with(|held| held.borrow_mut().input[..128].fill(1.0));
+        assert_eq!(live_process(128), 128);
+        // A steady volt through two equal resistors comes to half.
+        let last = HELD.with(|held| held.borrow().output[127]);
+        assert!((last - 0.5).abs() < 1e-6, "{last}");
+        // Bytes that are no model are refused, and the one that plays stays.
+        live_model(3);
+        assert_eq!(live_load(), 1);
+        assert_eq!(live_controls(), 0);
+    }
+}

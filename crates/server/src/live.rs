@@ -503,3 +503,176 @@ pub async fn check(
     }
     Ok(held)
 }
+
+/// The most of a signal that is gone round, in seconds.
+pub const MOST: f64 = 30.0;
+
+/// What goes into a live model: the source's voltage, a sample at a
+/// time, at its own rate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    pub volts: Vec<f64>,
+    pub rate: f64,
+    /// The voltage that is full scale going out: four times the
+    /// largest that goes in, so that a circuit with gain has room.
+    pub scale: f64,
+    pub said: String,
+}
+
+/// Makes what is asked into samples. A sound of the library brings the
+/// source to model behind it, as it does for a run: the circuit's input
+/// is given it. `rate` is for a signal that has none of its own.
+pub fn source(
+    asked: &daudio_core::live::Asked,
+    directory: &std::path::Path,
+    sounds: &crate::sounds::Library,
+    circuit: &mut Circuit,
+    rate: f64,
+) -> Result<Source, Vec<String>> {
+    use daudio_core::analysis::Signal;
+    use daudio_core::circuit::{Unit, parse_quantity};
+    let one = |problem: String| vec![problem];
+    let seconds = match &asked.time {
+        Some(time) => Some(
+            parse_quantity(&time.0, Unit::Second)
+                .filter(|seconds| *seconds > 0.0)
+                .ok_or_else(|| {
+                    one(format!(
+                        "the time is {}, which is not a time; write it like 500ms or 2s",
+                        time.0
+                    ))
+                })?,
+        ),
+        None => None,
+    };
+    let volts_of = |full_scale: &Option<daudio_core::analysis::Amount>, usual: f64| match full_scale
+    {
+        Some(written) => parse_quantity(&written.0, Unit::Volt)
+            .filter(|volts| *volts > 0.0)
+            .ok_or_else(|| {
+                one(format!(
+                    "full scale is {}, which is not a voltage",
+                    written.0
+                ))
+            }),
+        None => Ok(usual),
+    };
+    let (volts, rate, said): (Vec<f64>, f64, String) = match &asked.signal {
+        Signal::Generator(generated) => {
+            let made = crate::generator::generator(generated)?;
+            let length = seconds
+                .unwrap_or_else(|| generated.seconds().max(2.0))
+                .min(MOST);
+            (
+                crate::generator::volts(&made, rate, length)?,
+                rate,
+                generated.said(),
+            )
+        }
+        Signal::Clip { file, full_scale } => {
+            // A name and nothing of a path.
+            if std::path::Path::new(file)
+                .file_name()
+                .and_then(|name| name.to_str())
+                != Some(file.as_str())
+            {
+                return Err(one(format!("{file} is not the name of a clip")));
+            }
+            let scale = volts_of(full_scale, 1.0)?;
+            let bytes = std::fs::read(directory.join("audio").join(file))
+                .map_err(|error| one(format!("the clip audio/{file} cannot be read: {error}")))?;
+            let clip = daudio_dsp::wav::read(&bytes)
+                .map_err(|error| one(format!("the clip audio/{file}: {error}")))?;
+            let samples = clip.channels.first().cloned().unwrap_or_default();
+            (
+                samples
+                    .iter()
+                    .map(|sample| f64::from(*sample) * scale)
+                    .collect(),
+                f64::from(clip.rate),
+                format!("the clip {file}"),
+            )
+        }
+        Signal::Sound { name, full_scale } => {
+            let record = sounds.find(name).map_err(|error| one(error.to_string()))?;
+            let sound = sounds
+                .audio(record)
+                .map_err(|error| one(error.to_string()))?;
+            let scale = volts_of(full_scale, record.volts().unwrap_or(1.0))?;
+            if let Some(behind) = &record.source
+                && let Some(port) = circuit.ports.iter_mut().find(|port| port.kind == "input")
+            {
+                port.source = Some(behind.clone());
+            }
+            let samples = sound.channels.first().cloned().unwrap_or_default();
+            (
+                samples
+                    .iter()
+                    .map(|sample| f64::from(*sample) * scale)
+                    .collect(),
+                f64::from(sound.rate),
+                format!("the sound {name}"),
+            )
+        }
+        _ => {
+            return Err(one(
+                "live play takes the generator, a sound of the library or a clip".to_owned(),
+            ));
+        }
+    };
+    if !RATES.contains(&rate) {
+        return Err(one(format!(
+            "{said} is at {rate} samples a second; live play is at 44100, 48000, 88200 or 96000"
+        )));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let most = (seconds.unwrap_or(MOST).min(MOST) * rate).ceil() as usize;
+    let volts: Vec<f64> = volts.into_iter().take(most.max(1)).collect();
+    if volts.len() < 2 {
+        return Err(one(format!("{said} has nothing in it to play")));
+    }
+    let peak = volts
+        .iter()
+        .fold(0.0_f64, |peak, volt| peak.max(volt.abs()));
+    Ok(Source {
+        scale: (4.0 * peak).max(1e-3),
+        volts,
+        rate,
+        said,
+    })
+}
+
+/// What a check found, in a sentence or two.
+pub fn held_said(held: &[Held], rate: f64) -> String {
+    let worst = |of: fn(&Held) -> f64| held.iter().map(of).fold(0.0, f64::max);
+    let over: Vec<String> = held
+        .iter()
+        .filter(|one| !one.meets)
+        .map(|one| {
+            if one.control.is_empty() {
+                "as it stands".to_owned()
+            } else {
+                format!("{} at {}", one.control, one.position)
+            }
+        })
+        .collect();
+    let mut said = format!(
+        "At {rate} samples a second the live model is within {:.2} dB of ngspice from 20 Hz to \
+         10 kHz and within {:.2} dB from there to 20 kHz, over {} position{} of its controls.",
+        worst(|one| one.to_10k),
+        worst(|one| one.to_20k),
+        held.len(),
+        if held.len() == 1 { "" } else { "s" },
+    );
+    if over.is_empty() {
+        said.push_str(&format!(
+            " It meets the limit of {LIMIT} dB to 10 kHz everywhere."
+        ));
+    } else {
+        said.push_str(&format!(
+            " It does not meet the limit of {LIMIT} dB to 10 kHz with {}.",
+            over.join(", ")
+        ));
+    }
+    said
+}

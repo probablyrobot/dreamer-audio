@@ -1,0 +1,183 @@
+//! Live play (`docs/live.md`): what is asked to be played through the
+//! circuit's live model, and what whoever plays it says of it.
+//!
+//! As with a playback, the backend holds what is asked, in memory only,
+//! and the analysis pane does it: a command and a button send the same
+//! [`LiveOp`], so what a command says is playing is what the pane was
+//! asked.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ProjectPath;
+use crate::analysis::{Amount, Signal};
+
+/// What goes into the circuit: a signal as an analysis writes it (the
+/// generator's, a sound of the library, a clip), gone round for as long
+/// as it plays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Asked {
+    pub signal: Signal,
+    /// How much of it is gone round; all of a sound, and what the
+    /// generator makes for a render, if it is not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Amount>,
+}
+
+/// A change to what is played live.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum LiveOp {
+    Start(Asked),
+    Stop,
+}
+
+/// What a pane says of what it plays, a few times a second.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Heard {
+    /// Which asking it is of.
+    pub serial: u64,
+    /// `loading`, `playing`, `waiting for a click`, `failed`.
+    pub state: String,
+    /// What plays it: `wasm` in a page.
+    pub engine: String,
+    /// Samples a second.
+    pub rate: f64,
+    /// How many samples a block is, and so how long it may take.
+    pub block: u32,
+    /// How long a block took, in microseconds: the mean and the longest
+    /// of the last second or so.
+    pub mean: f64,
+    pub worst: f64,
+    /// Blocks that took longer than they last, since it started.
+    pub overruns: u64,
+    /// Samples that were over full scale and were held to it.
+    pub clipped: u64,
+    /// What went wrong, where something did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+}
+
+impl Heard {
+    /// How long a block lasts, in microseconds: what its time is held to.
+    pub fn budget(&self) -> f64 {
+        f64::from(self.block) / self.rate.max(1.0) * 1e6
+    }
+
+    /// `playing at 48000 Hz: a block of 128 samples takes 3.1 us of 2667 (0.1 %), the
+    /// longest 40 us; no overruns`.
+    pub fn told(&self) -> String {
+        let budget = self.budget();
+        let mut told = format!(
+            "{} at {} Hz by {}: a block of {} samples takes {:.1} us of the {:.0} us it lasts \
+             ({:.2} %), the longest {:.0} us; {}",
+            self.state,
+            self.rate,
+            self.engine,
+            self.block,
+            self.mean,
+            budget,
+            100.0 * self.mean / budget.max(1e-9),
+            self.worst,
+            match self.overruns {
+                0 => "no overruns".to_owned(),
+                1 => "1 overrun".to_owned(),
+                n => format!("{n} overruns"),
+            }
+        );
+        if self.clipped > 0 {
+            told.push_str(&format!("; {} samples held to full scale", self.clipped));
+        }
+        if let Some(said) = &self.said {
+            told.push_str(&format!("; {said}"));
+        }
+        told
+    }
+}
+
+/// What is asked to be played live, and what was last said of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveState {
+    pub project: ProjectPath,
+    /// One more with each asking, so that what is said can be told to
+    /// be of this one.
+    pub serial: u64,
+    pub playing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Asked>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<Heard>,
+}
+
+impl LiveState {
+    /// The state after a change.
+    pub fn changed_by(project: &ProjectPath, before: Option<&Self>, op: &LiveOp) -> Self {
+        let serial = before.map_or(0, |state| state.serial) + 1;
+        match op {
+            LiveOp::Start(asked) => Self {
+                project: project.clone(),
+                serial,
+                playing: true,
+                asked: Some(asked.clone()),
+                heard: None,
+            },
+            LiveOp::Stop => Self {
+                project: project.clone(),
+                serial,
+                playing: false,
+                asked: before.and_then(|state| state.asked.clone()),
+                heard: None,
+            },
+        }
+    }
+
+    /// What is said of it is kept if it is of this asking.
+    pub fn hear(&mut self, said: Heard) -> bool {
+        if said.serial != self.serial || !self.playing {
+            return false;
+        }
+        self.heard = Some(said);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_asking_is_numbered_and_what_is_said_of_another_is_not_kept() {
+        let project = ProjectPath::root();
+        let start: LiveOp = serde_json::from_str(
+            r#"{"op":"start","signal":{"kind":"generator","wave":"sine","frequency":"1kHz"}}"#,
+        )
+        .unwrap();
+        let mut state = LiveState::changed_by(&project, None, &start);
+        assert!(state.playing && state.serial == 1);
+        let said = |serial| Heard {
+            serial,
+            state: "playing".to_owned(),
+            engine: "wasm".to_owned(),
+            rate: 48_000.0,
+            block: 128,
+            mean: 3.1,
+            worst: 40.0,
+            overruns: 0,
+            clipped: 0,
+            said: None,
+        };
+        assert!(!state.hear(said(7)));
+        assert!(state.hear(said(1)));
+        // 128 samples at 48 kHz last 2667 microseconds.
+        let heard = state.heard.clone().unwrap();
+        assert!((heard.budget() - 2666.67).abs() < 0.01);
+        assert_eq!(
+            heard.told(),
+            "playing at 48000 Hz by wasm: a block of 128 samples takes 3.1 us of the 2667 us it \
+             lasts (0.12 %), the longest 40 us; no overruns"
+        );
+        let stopped = LiveState::changed_by(&project, Some(&state), &LiveOp::Stop);
+        assert!(!stopped.playing && stopped.serial == 2 && stopped.asked.is_some());
+        let mut stopped = stopped;
+        assert!(!stopped.hear(said(2)));
+    }
+}

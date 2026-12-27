@@ -11,6 +11,7 @@ pub mod generator;
 pub mod heat;
 pub mod import;
 pub mod layout;
+pub mod live;
 pub mod measure;
 pub mod models;
 pub mod netlist;

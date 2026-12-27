@@ -161,6 +161,10 @@ pub(crate) struct Shared {
     /// What is asked to be played, and what the pane that plays it last
     /// said. In memory only.
     pub playback: Mutex<Option<daudio_core::playback::Playback>>,
+    /// What is asked to be played live, what the pane that plays it
+    /// last said, and the samples that go in. In memory only.
+    pub live: Mutex<Option<daudio_core::live::LiveState>>,
+    pub live_input: Mutex<Option<(ProjectPath, Vec<u8>)>>,
     pub stop: watch::Sender<bool>,
     /// How many WebSocket connections are open.
     pub connections: AtomicUsize,
@@ -393,6 +397,8 @@ impl Server {
             at_rest: Mutex::new(BTreeMap::new()),
             laid_single: Mutex::new(None),
             playback: Mutex::new(None),
+            live: Mutex::new(None),
+            live_input: Mutex::new(None),
             stop,
             connections: AtomicUsize::new(0),
         });

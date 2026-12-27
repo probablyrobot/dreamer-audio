@@ -63,6 +63,11 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/play", get(play_state).post(play_change))
         .route("/api/play/heard", post(play_heard))
         .route("/api/play/sound", get(play_sound))
+        .route("/api/live", get(live_state).post(live_change))
+        .route("/api/live/model", get(live_model))
+        .route("/api/live/input", get(live_input))
+        .route("/api/live/heard", post(live_heard))
+        .route("/api/live/check", get(live_check))
         .route("/api/sim/report", get(sim_report))
         .route("/api/models", get(models_list))
         .route("/api/models/import", post(models_import))
@@ -1151,6 +1156,224 @@ async fn play_change(
     };
     shared.emit(Event::PlaybackChanged { project });
     Ok(Json(said(&next)))
+}
+
+/// What is asked to be played live through a project's circuit.
+async fn live_state(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, _) = circuit_file(&shared, of.project)?;
+    let state = shared
+        .live
+        .lock()
+        .expect("live lock")
+        .clone()
+        .filter(|state| state.project == project);
+    Ok(Json(json!({
+        "project": project,
+        "live": state,
+        "told": state.as_ref().and_then(|state| state.heard.as_ref()).map(daudio_core::live::Heard::told),
+    })))
+}
+
+#[derive(Deserialize)]
+struct LiveChange {
+    project: Option<ProjectPath>,
+    #[serde(flatten)]
+    op: daudio_core::live::LiveOp,
+}
+
+/// Starts or stops live play: the circuit is compiled first, so that a
+/// start that cannot be is refused here and not found out by the pane.
+async fn live_change(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<LiveChange>,
+) -> Result<Json<Value>, Response> {
+    let (project, file) = circuit_file(&shared, body.project)?;
+    if let daudio_core::live::LiveOp::Start(asked) = &body.op {
+        live_made(&shared, &project, &file, asked, crate::live::RATES[1])?;
+    }
+    let next = {
+        let mut live = shared.live.lock().expect("live lock");
+        let before = live.as_ref().filter(|state| state.project == project);
+        let next = daudio_core::live::LiveState::changed_by(&project, before, &body.op);
+        *live = Some(next.clone());
+        next
+    };
+    shared.emit(Event::LiveChanged {
+        project: project.clone(),
+    });
+    Ok(Json(json!({ "project": project, "live": next })))
+}
+
+/// A project's circuit as it is tried, compiled for what is asked.
+fn live_made(
+    shared: &Shared,
+    project: &ProjectPath,
+    file: &std::path::Path,
+    asked: &daudio_core::live::Asked,
+    rate: f64,
+) -> Result<(crate::live::Live, crate::live::Source), Response> {
+    let refused = |problems: Vec<String>| {
+        refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            &problems.join("\n"),
+        )
+    };
+    let io = |problem: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem);
+    let library = shared.library().map_err(io)?;
+    let sounds = shared.sounds().map_err(io)?;
+    let (_, circuit) =
+        circuits::read(file).map_err(|error| io(format!("the circuit cannot be read: {error}")))?;
+    let mut circuit = shared.tried(project, &circuit);
+    let directory = file.parent().unwrap_or(file);
+    let source =
+        crate::live::source(asked, directory, &sounds, &mut circuit, rate).map_err(refused)?;
+    let live =
+        crate::live::compile(&circuit, &library, source.rate, None, None).map_err(refused)?;
+    Ok((live, source))
+}
+
+#[derive(Deserialize)]
+struct LiveModel {
+    project: Option<ProjectPath>,
+    /// Samples a second, for a signal that has no rate of its own.
+    rate: Option<f64>,
+}
+
+/// The model of what is asked, compiled now from the circuit as it is
+/// tried, as bytes written in hexadecimal; what it was taken from and
+/// leaves out; and how to read the samples that go in.
+async fn live_model(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<LiveModel>,
+) -> Result<Json<Value>, Response> {
+    let (project, file) = circuit_file(&shared, of.project)?;
+    let state = shared
+        .live
+        .lock()
+        .expect("live lock")
+        .clone()
+        .filter(|state| state.project == project);
+    let Some((state, asked)) = state.and_then(|state| Some((state.clone(), state.asked?))) else {
+        return Err(refuse(
+            StatusCode::NOT_FOUND,
+            "nothing",
+            "Nothing is asked to be played live.",
+        ));
+    };
+    let rate = of
+        .rate
+        .filter(|rate| crate::live::RATES.contains(rate))
+        .unwrap_or(crate::live::RATES[1]);
+    let (live, source) = live_made(&shared, &project, &file, &asked, rate)?;
+    let bytes: Vec<u8> = source
+        .volts
+        .iter()
+        .flat_map(|volt| {
+            #[allow(clippy::cast_possible_truncation)]
+            (*volt as f32).to_le_bytes()
+        })
+        .collect();
+    *shared.live_input.lock().expect("live lock") = Some((project.clone(), bytes));
+    let model: String = live
+        .model
+        .to_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(Json(json!({
+        "project": project,
+        "serial": state.serial,
+        "rate": source.rate,
+        "model": model,
+        "netlist": live.netlist,
+        "input": live.input,
+        "output": live.output,
+        "frames": source.volts.len(),
+        "scale": source.scale,
+        "said": source.said,
+        "controls": live.controls,
+        "taken": live.taken,
+        "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
+        "states": live.model.states,
+    })))
+}
+
+/// The samples that go in, as the model asked for last has them: volts,
+/// 32 bits each, the low byte first.
+async fn live_input(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Response, Response> {
+    let (project, _) = circuit_file(&shared, of.project)?;
+    let kept = shared.live_input.lock().expect("live lock").clone();
+    match kept {
+        Some((of, bytes)) if of == project => Ok(Response::builder()
+            .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
+            .header(axum::http::header::CACHE_CONTROL, "no-store")
+            .body(axum::body::Body::from(bytes))
+            .expect("a response")),
+        _ => Err(refuse(
+            StatusCode::NOT_FOUND,
+            "nothing",
+            "No live model was asked for: ask for the model first.",
+        )),
+    }
+}
+
+/// What a pane says of what it plays live. Kept, and told to nobody.
+async fn live_heard(
+    State(shared): State<Arc<Shared>>,
+    Json(said): Json<daudio_core::live::Heard>,
+) -> Json<Value> {
+    let mut live = shared.live.lock().expect("live lock");
+    let kept = live.as_mut().is_some_and(|state| state.hear(said));
+    Json(json!({ "kept": kept }))
+}
+
+/// A project's live model held to ngspice at five positions of each of
+/// its knobs.
+async fn live_check(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<LiveModel>,
+) -> Result<Json<Value>, Response> {
+    let (project, file) = circuit_file(&shared, of.project)?;
+    let io = |problem: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem);
+    let library = shared.library().map_err(io)?;
+    let sounds = shared.sounds().map_err(io)?;
+    let (_, circuit) = circuits::read(&file)
+        .map_err(|error| io(format!("the circuit cannot be read: {error}")))?;
+    let rate = of
+        .rate
+        .filter(|rate| crate::live::RATES.contains(rate))
+        .unwrap_or(crate::live::RATES[1]);
+    let held = crate::live::check(
+        &shared.runner,
+        &library,
+        &sounds,
+        &circuit,
+        file.parent().unwrap_or(&file),
+        &project,
+        rate,
+    )
+    .await
+    .map_err(|problems| {
+        refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            &problems.join("\n"),
+        )
+    })?;
+    Ok(Json(json!({
+        "project": project,
+        "rate": rate,
+        "limit": crate::live::LIMIT,
+        "held": held,
+        "said": crate::live::held_said(&held, rate),
+    })))
 }
 
 /// What a pane says of what it plays. Kept, and told to nobody: a pane

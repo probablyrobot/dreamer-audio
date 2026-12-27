@@ -7,6 +7,7 @@ members = [
     "crates/dsp",
     "crates/dsp-wasm",
     "crates/live",
+    "crates/live-wasm",
 ]
 
 [workspace.package]

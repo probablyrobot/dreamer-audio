@@ -29,4 +29,8 @@ out="$root/web/pkg"
 rm -rf "$out"
 "$bindgen" --target web --no-typescript --out-dir "$out" \
     "$root/target/wasm32-unknown-unknown/release/daudio_dsp_wasm.wasm"
+# The live engine has no glue: its module is copied as it is, for the
+# audio worklet to load.
+cargo build --release --locked -p daudio-live-wasm --target wasm32-unknown-unknown
+cp "$root/target/wasm32-unknown-unknown/release/daudio_live_wasm.wasm" "$out/daudio_live.wasm"
 ls -l "$out"

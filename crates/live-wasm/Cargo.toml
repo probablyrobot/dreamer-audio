@@ -1,0 +1,28 @@
+[package]
+name = "daudio-live-wasm"
+description = "The live engine as a WebAssembly module with raw exports, for an audio worklet."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+daudio-live.workspace = true
+
+# `unsafe` is forbidden in the workspace. It is allowed in this crate for
+# one thing only: an export has to keep its name, and Rust calls the
+# attribute that says so unsafe (`#[unsafe(no_mangle)]`), because two
+# things of one name would clash. The names here all begin `live_`. There
+# is no unsafe block, no raw pointer read or written, and no `static mut`
+# in it: the page writes into the module's memory from outside, and the
+# code reads its own vectors.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
