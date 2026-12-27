@@ -3,6 +3,7 @@
 pub mod analysis;
 pub mod board;
 pub mod bom;
+pub mod build;
 pub mod buying;
 pub mod circuit;
 pub mod enclosure;

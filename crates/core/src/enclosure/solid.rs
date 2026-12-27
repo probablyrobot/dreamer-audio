@@ -406,6 +406,15 @@ fn opening(mesh: &mut Mesh, axis: usize, outward: bool, outer: &[Point], inner: 
     }
 }
 
+impl Enclosure {
+    /// Where a thing on a panel is in the box's space, at the panel's
+    /// outside. None while the box has no size.
+    pub fn spot(&self, item: &super::Item) -> Option<Point> {
+        let size = self.shape.as_ref()?.size()?;
+        Some(on_panel(&item.panel, size, item.at[0], item.at[1], 0))
+    }
+}
+
 /// A panel's own place and a distance out from its outside, in the
 /// box's space.
 fn on_panel(panel: &str, [x, y, z]: [i32; 3], u: i32, v: i32, out: i32) -> Point {

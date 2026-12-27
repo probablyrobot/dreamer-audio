@@ -94,6 +94,21 @@ pub(crate) fn start(shared: Arc<Shared>) -> io::Result<Watcher> {
             for project in bills {
                 shared.emit(Event::BomChanged { project });
             }
+            // And those whose choices for building were.
+            let mut builds: Vec<ProjectPath> = paths
+                .iter()
+                .filter(|path| {
+                    path.file_name()
+                        .is_some_and(|name| name == daudio_core::build::FILE)
+                })
+                .filter_map(|path| path.parent()?.strip_prefix(&directory).ok())
+                .filter_map(|inside| ProjectPath::parse(inside.to_str()?).ok())
+                .collect();
+            builds.sort();
+            builds.dedup();
+            for project in builds {
+                shared.emit(Event::BuildChanged { project });
+            }
             // And those whose board was.
             let mut boards: Vec<ProjectPath> = paths
                 .iter()

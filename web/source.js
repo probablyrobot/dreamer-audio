@@ -7,7 +7,8 @@
 // it: so what an agent starts shows here, and what is started here an
 // agent can stop. The level it shows is the DSP crate's, of the samples
 // that are sounding.
-import { request } from "./lib/bench.js";
+import { able } from "./lib/able.js";
+import { cancel as cancelRuns, request, run as runIt } from "./lib/bench.js";
 
 const REMEMBERED = "/api/ui/source";
 const KINDS = ["generator", "sound", "clip"];
@@ -101,19 +102,28 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     const { playback } = player?.state() ?? {};
     const playing = playback?.playing === true;
     const busy = rendering !== null;
-    through.disabled = alone.disabled = busy || what.settings === undefined || !player;
-    alone.title = what.needsRender ? "The generator's signal is made by the same run: it is rendered first, and then heard as it went in." : "";
-    stop.disabled = !playing;
+    // What can be pressed, each with its reason where it cannot: said
+    // here from the state, and nowhere else.
+    const unbuilt = player ? "" : "There is no sound: the analysis code is not built. Run tools/build-web.sh and reload.";
+    const cannot = unbuilt || (busy ? "A render is going: wait for it, or press Cancel." : (what.why ?? ""));
+    able(through, cannot);
+    able(
+      alone,
+      cannot,
+      what.needsRender ? "The generator's signal is made by the same run: it is rendered first, and then heard as it went in." : "",
+    );
+    able(stop, unbuilt || (playing ? "" : "Nothing is playing."));
     cancel.hidden = !busy;
     const both = Boolean(playback?.b);
+    const one = unbuilt || (both ? "" : "There is one sound only: Play through the circuit gives what went in and what came out.");
     for (const button of sides) {
-      button.disabled = !both;
+      able(button, one);
       button.setAttribute("aria-pressed", String(both && button.dataset.sourceHear === playback.hear));
     }
-    matched.disabled = !both;
+    able(matched, one);
     matched.checked = playback?.matched === true;
-    loopShown.disabled = !player?.canLoopShown();
-    loopAll.disabled = !playback?.loop;
+    able(loopShown, unbuilt || (player.loopShownWhy() ?? ""));
+    able(loopAll, unbuilt || (playback?.loop ? "" : "No stretch is gone round: the whole sound plays."));
     if (busy) {
       lamp.dataset.lamp = "run";
       lamp.textContent = `rendering, ${Math.round((performance.now() - rendering.began) / 1000)} s`;
@@ -128,7 +138,7 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
       lamp.textContent = "no sound: the analysis code is not built";
     }
     lamp.dataset.doing = busy ? "rendering" : failed ? "failed" : (player?.state().state ?? "");
-    clipPreview.disabled = !clip()?.plays || !player;
+    able(clipPreview, unbuilt || (clip()?.plays ? "" : (clip()?.line ?? "This project has no clip to play.")));
     readout.textContent = playing ? (playback.says ?? []).slice(1).join(" · ") : "";
   }
 
@@ -139,7 +149,7 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     failed = null;
     show();
     try {
-      await request("/api/sim/run", {
+      await runIt({
         project: project(),
         settings: {
           name: "play",
@@ -156,6 +166,7 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     } finally {
       clearInterval(rendering.clock);
       rendering = null;
+      show();
     }
   }
 
@@ -163,7 +174,7 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     // Inside the click, so that the browser lets the sound out.
     sound()?.engine.unlock();
     const what = chosen();
-    if (!what.settings) return;
+    if (!what.settings || rendering !== null) return;
     try {
       if (side === "alone" && what.alone) {
         await sound().change({ op: "start", a: what.alone });
@@ -186,7 +197,7 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
   through.addEventListener("click", () => play("through"));
   alone.addEventListener("click", () => play("alone"));
   stop.addEventListener("click", () => sound().change({ op: "stop" }));
-  cancel.addEventListener("click", () => request("/api/sim/cancel", { project: project() }).catch(() => {}));
+  cancel.addEventListener("click", () => cancelRuns(project()));
   for (const button of sides) {
     button.addEventListener("click", () => sound().change({ op: "hear", side: button.dataset.sourceHear }));
   }
@@ -254,7 +265,6 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
   const remembered = await request(REMEMBERED).catch(() => null);
   if (KINDS.includes(remembered?.value?.kind)) kind = remembered.value.kind;
   if (typeof remembered?.value?.time === "string") time.value = remembered.value.time;
-  clipPreview.disabled = true;
   root.hidden = false;
   await readClips();
 

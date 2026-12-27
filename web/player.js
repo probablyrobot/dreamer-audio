@@ -5,6 +5,7 @@
 // can start and stop it too; this panel does what the backend says and
 // tells it what it is doing. What is said of a sound's level comes from
 // the backend, and the samples are read by the DSP crate.
+import { able } from "./lib/able.js";
 import { request, requestBytes } from "./lib/bench.js";
 import { Player } from "./lib/player.js";
 
@@ -72,14 +73,16 @@ export function player(root, { project, dsp, shown, onRegion, onChange = () => {
     };
     fill(soundA, playback?.a.id, []);
     fill(soundB, playback ? (playback.b?.id ?? "") : undefined, [new Option("nothing", "")]);
+    const noB = soundB.value === "" ? "Nothing is chosen as B: choose a second sound to hear it." : "";
     for (const button of sides) {
       button.setAttribute("aria-pressed", String(button.dataset.hear === state.hear));
-      button.disabled = button.dataset.hear === "b" && soundB.value === "";
+      able(button, button.dataset.hear === "b" ? noB : "");
     }
     matched.checked = state.matched;
-    matched.disabled = soundB.value === "";
-    stop.disabled = !playing;
-    loopAll.disabled = state.region === null;
+    able(matched, noB);
+    able(stop, playing ? "" : "Nothing is playing.");
+    able(loopAll, state.region === null ? "No stretch is gone round: the whole sound plays." : "");
+    able(loopShown, loopShownWhy() ?? "");
     onRegion(state.region);
     told();
   }
@@ -165,8 +168,8 @@ export function player(root, { project, dsp, shown, onRegion, onChange = () => {
       sounds = answer.sounds;
       playback = answer.playback;
     } catch {
-      sounds = [];
-      playback = null;
+      // No answer this once: what was listed and what was playing are
+      // still so, and are asked about again with the next event.
     }
     // A sound that is no longer listed or played is no longer held.
     const played = [playback?.a.id, playback?.b?.id];
@@ -235,10 +238,18 @@ export function player(root, { project, dsp, shown, onRegion, onChange = () => {
 
   // Whether the scope shows a stretch of the sound that is A: only then
   // is what it shows a stretch to go round.
-  function scopeMoved() {
+  // Why it cannot be gone round, or null: worked out from what is
+  // shown and what is A each time it is asked, and kept nowhere.
+  function loopShownWhy() {
     const { run, range } = shown();
     const a = sounds.find((one) => one.id === soundA.value);
-    loopShown.disabled = !(range && a && run !== undefined && a.id.split(/[.:]/)[0] === String(run));
+    if (!a) return "There is no sound yet: play something through the circuit.";
+    if (!range || run === undefined) return "The scope shows nothing: open the scope's view of the sound.";
+    if (a.id.split(/[.:]/)[0] !== String(run)) return "The scope shows another run than the sound that is A.";
+    return null;
+  }
+  function scopeMoved() {
+    able(loopShown, loopShownWhy() ?? "");
     onChange();
   }
 
@@ -249,8 +260,11 @@ export function player(root, { project, dsp, shown, onRegion, onChange = () => {
     engine,
     // For the source bar: the same askings the panel's own buttons make.
     change,
-    canLoopShown: () => !loopShown.disabled,
-    loopShown: () => loopShown.click(),
+    loopShownWhy,
+    loopShown: () => {
+      const { range } = shown();
+      if (range && loopShownWhy() === null) loop([Math.max(0, range[0]), range[1]]);
+    },
     word: () => lamp.textContent,
     lampKind: () => lamp.dataset.lamp,
     state: () => ({ playback, sounds, state: lamp.dataset.state }),

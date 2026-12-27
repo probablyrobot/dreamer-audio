@@ -8,7 +8,7 @@
 // Every number read out here is worked out by the DSP crate, built to
 // WebAssembly (web/pkg/, from tools/build-web.sh): the same code the
 // backend runs. Re-windowing, zooming and the cursors need no new run.
-import { events, hasToken, request, requestBytes } from "./lib/bench.js";
+import { events, hasToken, request, requestBytes, words } from "./lib/bench.js";
 import { Picture, Plot, between, traceColour } from "./lib/plot.js";
 import { generator } from "./generator.js";
 import { player } from "./player.js";
@@ -692,6 +692,10 @@ async function draw() {
   drawing += 1;
   try {
     await drawViews();
+  } catch (error) {
+    // A run's report that could not be fetched: said, and drawn when
+    // the next thing happens.
+    state.textContent = error.message;
   } finally {
     drawing -= 1;
   }
@@ -717,11 +721,13 @@ async function drawViews() {
       console.error(error);
     }
   }
+  // What can be gone round depends on what the scope shows now.
+  sound?.scopeMoved();
 }
 
 function line(text, kind) {
   const item = document.createElement("li");
-  item.textContent = text;
+  item.textContent = words(text);
   if (kind) item.className = kind;
   return item;
 }
@@ -921,7 +927,13 @@ async function start() {
   };
   // The pane grows with what is above the views, and the window is
   // made taller or shorter.
-  new ResizeObserver(fit).observe(root);
+  // In the next frame: an arrangement changed while sizes are being
+  // told is a loop the browser gives up on and reports.
+  let fitting = 0;
+  new ResizeObserver(() => {
+    cancelAnimationFrame(fitting);
+    fitting = requestAnimationFrame(fit);
+  }).observe(root);
   window.addEventListener("resize", fit);
   // For looking in from outside: a test, or the console.
   window.daudioAnalysis = { plots, drawn, dsp, sound, controls, settled: () => drawing === 0 };

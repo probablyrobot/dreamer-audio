@@ -461,6 +461,7 @@ dependencies = [
  "getrandom 0.4.4",
  "include_dir",
  "notify",
+ "pdf-writer",
  "reqwest",
  "resvg",
  "rusqlite",

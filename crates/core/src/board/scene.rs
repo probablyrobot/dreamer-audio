@@ -1207,6 +1207,64 @@ pub fn picture_with(
     )
 }
 
+/// The picture of a board with some of its parts marked: a ring round
+/// each, and its reference beside it. What a step of a build solders.
+pub fn picture_marked(
+    board: &Board,
+    circuit: &Circuit,
+    catalogue: &[Part],
+    sheet: &Sheet<'_>,
+    references: &[&str],
+) -> Picture {
+    let drawing = drawing(board, circuit, catalogue, sheet.seen);
+    let pen = Pen {
+        back: sheet.seen.back,
+    };
+    let marks: Vec<String> = references
+        .iter()
+        .filter_map(|reference| {
+            let [x, y] = pen.at(board.placed(Key::Part(reference))?.at?);
+            // As large as the part's piece, where the drawing has it.
+            let radius = drawing
+                .items
+                .iter()
+                .find(|item| item.key == format!("part:{reference}"))
+                .map_or(3.0, |item| {
+                    let [l, t, r, b] = item.bounds;
+                    ((r - l).min(b - t) / 2.0 + 1.2).clamp(2.0, 9.0)
+                });
+            Some(format!(
+                "<g class=\"pcb step\"><circle cx=\"{}\" cy=\"{}\" r=\"{}\"/>\
+                 <text x=\"{}\" y=\"{}\">{}</text></g>",
+                n(x),
+                n(y),
+                n(radius),
+                n(x + radius + 0.4),
+                n(y - radius * 0.6),
+                esc(reference)
+            ))
+        })
+        .collect();
+    let style = format!(
+        "{STYLE}.pcb.step circle{{fill:none;stroke:{mark};stroke-width:0.45}}\
+         .pcb.step text{{fill:{mark};font-family:ui-monospace,monospace;font-size:1.9px;\
+         font-weight:600;paint-order:stroke;stroke:{paper};stroke-width:0.5}}",
+        mark = sheet.palette.mark,
+        paper = sheet.palette.paper
+    );
+    on_sheet(
+        drawing.bounds,
+        &style_in(&style, &sheet.palette),
+        &sheet.palette,
+        sheet.title,
+        drawing
+            .items
+            .iter()
+            .map(|item| item.svg.as_str())
+            .chain(marks.iter().map(String::as_str)),
+    )
+}
+
 /// Where the board is warm, as pieces to lay over its drawing: a spot on
 /// each part that has a temperature in the network, larger the more it
 /// rises over the room, in its state's colour, with its temperature and

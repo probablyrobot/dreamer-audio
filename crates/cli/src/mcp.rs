@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::audio;
 use crate::board;
 use crate::bom;
+use crate::build;
 use crate::buying;
 use crate::circuit;
 use crate::enclosure;
@@ -483,6 +484,13 @@ pub fn tools() -> Value {
             .unwrap_or(all.len());
         all.splice(at..at, more);
     }
+    if let (Some(all), Value::Array(more)) = (tools.as_array_mut(), build_tools()) {
+        let at = all
+            .iter()
+            .position(|tool| tool["name"] == "import_spice")
+            .unwrap_or(all.len());
+        all.splice(at..at, more);
+    }
     // The web is searched only where a provider has a key: without one
     // the tools are not offered, and the agent uses its own.
     if !search::available().is_empty()
@@ -493,6 +501,100 @@ pub fn tools() -> Value {
         all.extend(buying);
     }
     tools
+}
+
+/// The tools of the production plan.
+fn build_tools() -> Value {
+    let project = json!({ "type": "string", "description":
+        "The project's path; without it, the selected project." });
+    json!([
+        {
+            "name": "build_plan",
+            "description": format!("The production plan of a project, worked out now: the gates \
+                of readiness each with the command that shows it, the orders by seller for the \
+                batch, the assembly steps, the wires, the test sheet and what is said of \
+                safety. With `to`, also written into that directory as plan.md, checklist.md, \
+                plan.pdf, plan.json, the pictures of each step and of the wiring, and each \
+                seller's order; never into a projects repository. {}", build::ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "to": { "type": "string", "description":
+                        "A directory to write the plan's files into." },
+                    "no_run": { "type": "boolean", "description":
+                        "Run nothing: the test sheet then has no figures and the targets are \
+                         not measured." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "build_check",
+            "description": "Whether a plan written before is still of the project: give the \
+                plan.json that was written with it. It is out of date when the circuit, the \
+                board, the enclosure, the bill, the offers or what is kept for building has \
+                changed since.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "plan": { "type": "string", "description": "The path of a plan.json." },
+                    "no_run": { "type": "boolean" },
+                },
+                "required": ["plan"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "build_edit",
+            "description": "Changes what a project keeps for building (build.json), all of the \
+                changes or none: {\"op\": \"units\", \"units\": 10} for how many are built; \
+                {\"op\": \"board\", \"thickness\": \"1.6\", \"finish\": \"ENIG\"} for how the \
+                board is ordered (an empty one is the usual again); {\"op\": \"serial\", \
+                \"prefix\": \"OD\"} for what a serial number starts with.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "ops": { "type": "array", "minItems": 1, "items": { "type": "object" } },
+                },
+                "required": ["ops"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "build_unit",
+            "description": "Logs a unit that was built, in place of the record of its serial \
+                number: the day, what was measured by the test sheet's names, and how it came \
+                out. Says which readings are outside what the plan's test sheet allows. The \
+                backend must be running: it is the one that writes the log.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "serial": { "type": "string" },
+                    "readings": { "type": "object", "additionalProperties": { "type": "string" },
+                        "description": "What was read, by the test sheet's name: {\"vref\": \"4.48\"}." },
+                    "result": { "type": "string", "enum": ["pass", "fail"] },
+                    "note": { "type": "string" },
+                    "built": { "type": "string", "description": "The day: 2027-01-31. Today if not said." },
+                },
+                "required": ["serial"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "build_built",
+            "description": "The units that were built of a project, with what was measured on \
+                each and the plan each was built to.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": project },
+                "additionalProperties": false,
+            },
+        },
+    ])
 }
 
 /// The tools of buying that ask nobody.
@@ -2903,6 +3005,82 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let (project, found, thermal, tried) =
                     heat::shown(projects, project.as_ref(), at_rest, &tries).await?;
                 heat::shown_text(&project, &found, thermal.as_ref(), &tried)
+            }
+            "build_plan" => {
+                let project = project_of(arguments)?;
+                let run = arguments["no_run"] != true;
+                let (project, circuit, catalogue, planned) =
+                    build::planned(projects, project.as_ref(), run).await?;
+                let written = match arguments["to"].as_str() {
+                    Some(to) => format!(
+                        "written to {to}: {}\n",
+                        build::write(
+                            projects,
+                            std::path::Path::new(to),
+                            &planned,
+                            &circuit,
+                            &catalogue
+                        )?
+                        .join(", ")
+                    ),
+                    None => String::new(),
+                };
+                format!("{project}:\n{written}{}", planned.plan.text())
+            }
+            "build_check" => {
+                let project = project_of(arguments)?;
+                let file = arguments["plan"].as_str().unwrap_or_default();
+                let text =
+                    std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+                let (project, _, _, planned) =
+                    build::planned(projects, project.as_ref(), arguments["no_run"] != true).await?;
+                if daudio_server::build::out_of_date(&text, &planned.plan)? {
+                    format!(
+                        "{project}: {file} is out of date: the project has changed since it \
+                         was written\n"
+                    )
+                } else {
+                    format!("{project}: {file} is of the project as it is\n")
+                }
+            }
+            "build_edit" => {
+                let project = project_of(arguments)?;
+                let ops: Vec<daudio_core::build::BuildOp> =
+                    serde_json::from_value(arguments["ops"].clone())
+                        .map_err(|error| format!("`ops` is not a list of changes: {error}"))?;
+                let (project, said) = build::edit(projects, project.as_ref(), &ops).await?;
+                format!("{project}: {}\n", said.join("; "))
+            }
+            "build_unit" => {
+                let project = project_of(arguments)?;
+                let unit = daudio_core::build::Unit {
+                    serial: arguments["serial"].as_str().unwrap_or_default().to_owned(),
+                    built: arguments["built"]
+                        .as_str()
+                        .map_or_else(buying::today, str::to_owned),
+                    of: String::new(),
+                    readings: arguments["readings"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(name, value)| {
+                            (
+                                name.clone(),
+                                value
+                                    .as_str()
+                                    .map_or_else(|| value.to_string(), str::to_owned),
+                            )
+                        })
+                        .collect(),
+                    result: arguments["result"].as_str().unwrap_or_default().to_owned(),
+                    note: arguments["note"].as_str().unwrap_or_default().to_owned(),
+                };
+                build::logged_text(&build::log(projects, project.as_ref(), &unit).await?)
+            }
+            "build_built" => {
+                let project = project_of(arguments)?;
+                let (project, units) = build::built(projects, project.as_ref()).await?;
+                build::built_text(&project, &units)
             }
             "heat_edit" => {
                 let project = project_of(arguments)?;

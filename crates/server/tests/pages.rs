@@ -2164,7 +2164,7 @@ async fn the_generator_panel_shows_its_signal_and_runs_it_through_the_circuit() 
     assert!(
         said.as_str()
             .unwrap()
-            .contains("`signal.level` is `louddBV`"),
+            .starts_with("level is louddBV; write a peak (100mV)"),
         "{said}"
     );
     assert_eq!(
@@ -4286,7 +4286,7 @@ async fn a_source_is_picked_and_played_through_the_circuit_from_the_pane() {
         makes
             .as_str()
             .unwrap()
-            .starts_with("Run a transient makes the analysis `generator`"),
+            .starts_with("Run a transient makes the analysis named generator"),
         "{makes}"
     );
     page.click("[data-play-through]").await;
@@ -5524,5 +5524,758 @@ async fn no_text_of_a_pane_is_over_another_or_outside_its_panel_at_any_width() {
             );
         }
     }
+    server.shutdown().await.unwrap();
+}
+
+/// What goes into the page for the fuzz: a generator of numbers that a
+/// seed fixes, a press of one control chosen by it, and what is held
+/// after every press. `SEED` is put in its place.
+const FUZZ: &str = r#"window.fuzz = (() => {
+  const faults = [];
+  addEventListener('error', (event) => faults.push(`an uncaught error: ${event.message}`));
+  addEventListener('unhandledrejection', (event) =>
+    faults.push(`a rejected promise nobody caught: ${event.reason?.message ?? event.reason} ${String(event.reason?.stack ?? '').split('\n').slice(1, 5).join(' ')}`));
+  const was = console.error;
+  console.error = (...said) => {
+    faults.push(`console.error: ${said.map((one) => one?.message ?? String(one)).join(' ')}`);
+    was(...said);
+  };
+  let seed = SEED;
+  const random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (list) => list[Math.floor(random() * list.length)];
+  // A run is kept short: the test is of the pane, not of the circuit.
+  const TIMES = ['20ms', '10ms', 'abc'];
+  const WORDS = ['', '1kHz', 'abc', '0.5', '-3', '2', '100Hz, 2kHz -6', 'A4', '5ms', '0'];
+  const KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
+  const root = () => document.querySelector('#page');
+  const said = (one) =>
+    `${one.tagName.toLowerCase()}[${Object.keys(one.dataset).join(',')}] "${(one.textContent ?? '').trim().slice(0, 24)}"`;
+  const changed = (one) => {
+    one.dispatchEvent(new Event('input', { bubbles: true }));
+    one.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  let since = null;
+  const busyWith = () => {
+    const pane = window.daudioAnalysis ?? {};
+    return [
+      pane.generator?.busy() && 'the generator',
+      pane.library?.busy() && 'the sound library',
+      document.querySelector('[data-source-state]').dataset.doing === 'rendering' && 'the source bar',
+      ['quick', 'slow'].includes(document.querySelector('[data-controls]').dataset.doing) &&
+        `the controls strip (${document.querySelector('[data-controls]').dataset.doing})`,
+    ].filter(Boolean);
+  };
+  const busy = () => busyWith().length > 0;
+  // Presses one control that can be pressed, and says which.
+  function step() {
+    const all = [...root().querySelectorAll('button, select, input, [data-knobs] [aria-valuenow]')].filter(
+      (one) => one.offsetParent !== null && !one.disabled && one.type !== 'file',
+    );
+    const one = pick(all);
+    let did = said(one);
+    if (one.matches('select')) {
+      const option = pick([...one.options]);
+      if (option) one.value = option.value;
+      changed(one);
+      did += ` = ${one.value}`;
+    } else if (one.matches('input[type=checkbox]')) {
+      one.click();
+    } else if (one.matches('input')) {
+      one.value = pick(one.matches('[data-time], [data-source-time]') ? TIMES : WORDS);
+      changed(one);
+      did += ` = ${one.value}`;
+    } else if (one.matches('[aria-valuenow]')) {
+      const key = pick(KEYS);
+      one.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      did += ` ${key}`;
+    } else {
+      one.click();
+    }
+    return did;
+  }
+  // What is wrong now: nothing, when the pane is as it must be.
+  function check(limit) {
+    const found = faults.splice(0);
+    const text = root().innerText;
+    const raw = /`|\{"|\[\{|signal\.|Failed to fetch|TypeError|undefined|\bNaN\b|\[object/.exec(text);
+    if (raw) found.push(`the pane shows what nobody should read: …${text.slice(Math.max(0, raw.index - 80), raw.index + 80)}…`);
+    for (const one of root().querySelectorAll('button:disabled, select:disabled, input:disabled')) {
+      if (!one.title) found.push(`${said(one)} is disabled and does not say why`);
+    }
+    if (busy()) {
+      since ??= performance.now();
+      const long = performance.now() - since;
+      // A run that is long is cancelled, as a person would: whatever is
+      // busy shows a Cancel, and after it the pane is busy no more.
+      if (long > 8000) {
+        const cancels = [...root().querySelectorAll('[data-run-cancel], [data-sound-cancel], [data-source-cancel], [data-controls-cancel]')].filter(
+          (one) => one.offsetParent !== null,
+        );
+        if (cancels.length === 0) found.push('the pane is busy and shows no Cancel');
+        for (const one of cancels) one.click();
+      }
+      if (long > limit) found.push(`the pane has been busy for more than ${limit / 1000} s, Cancel pressed and all: ${busyWith().join(', ')}; ${document.querySelector('[data-source-state]').textContent}; ${document.querySelector('[data-play-state]')?.textContent ?? ''}`);
+    } else {
+      since = null;
+    }
+    return found;
+  }
+  // The backend as the pane sees it: slow, or failing every nth time.
+  const fetched = window.fetch.bind(window);
+  let count = 0;
+  let how = { slow: 0, every: 0 };
+  window.fetch = async (...asked) => {
+    count += 1;
+    if (how.slow) await new Promise((done) => setTimeout(done, how.slow));
+    if (how.every && count % how.every === 0) {
+      if (count % (2 * how.every) === 0) throw new TypeError('made to fail');
+      return new Response(JSON.stringify({ error: { code: 'failed', message: 'The backend was made to fail this once.' } }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return fetched(...asked);
+  };
+  return { step, check, busy, backend: (next) => (how = next) };
+})(); true"#;
+
+/// Some hundreds of random presses over every control of the analysis
+/// pane, with runs really made: with the backend as it is, slow,
+/// failing every few requests, and stopped and started again. After
+/// every press nothing is shown that is a raw refusal, nothing is
+/// thrown or rejected unseen, nothing is disabled without saying why,
+/// nothing overlaps, and the pane is not busy for ever; after each part
+/// the pane can still run and play.
+///
+/// `DAUDIO_FUZZ_SEEDS` is the seeds, with commas between (`1` if it is
+/// not set); `DAUDIO_FUZZ_PRESSES` how many presses each of the four parts has (60).
+#[tokio::test]
+async fn the_analysis_pane_stays_usable_under_random_presses() {
+    if !ngspice() || !dsp_for_pages() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let seeds: Vec<u32> = std::env::var("DAUDIO_FUZZ_SEEDS")
+        .unwrap_or_else(|_| "1".to_owned())
+        .split(',')
+        .map(|seed| seed.trim().parse().expect("a seed is a whole number"))
+        .collect();
+    let presses: usize = std::env::var("DAUDIO_FUZZ_PRESSES")
+        .ok()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(60);
+    // How long the pane may be busy: a run of the test is short.
+    const BUSY: u32 = 45_000;
+    for seed in seeds {
+        let bench = Bench::empty();
+        let store = bench.store();
+        let made = store
+            .create(&ProjectPath::root(), "booster", &Start::Empty)
+            .unwrap();
+        fs::write(
+            store.directory(&made).join("circuit.json"),
+            fixture("booster.json"),
+        )
+        .unwrap();
+        let mut server = Some(bench.start_with_pages().await);
+        let mut info = server.as_ref().unwrap().info().clone();
+        let prepare = |info: daudio_core::ServerInfo| async move {
+            client::post(
+                &info,
+                "/api/project/select",
+                &json!({ "project": "booster" }),
+            )
+            .await
+            .unwrap();
+        };
+        prepare(info.clone()).await;
+        for settings in [
+            json!({ "name": "response", "kind": "ac" }),
+            json!({ "name": "wave", "kind": "tran", "time": "20ms" }),
+        ] {
+            client::post(&info, "/api/sim/run", &json!({ "settings": settings }))
+                .await
+                .unwrap();
+        }
+        let url = format!(
+            "http://127.0.0.1:{}/analysis#token={}",
+            info.port, info.token
+        );
+        let mut page = browser.open(&url, 900, 1000).await;
+        let ready = "Boolean(window.daudioAnalysis?.sound && window.daudioAnalysis.generator \
+                     && window.daudioAnalysis.library && window.daudioAnalysis.source) \
+                     && window.daudioAnalysis.settled()";
+        page.wait_for(ready).await;
+        let short = "(() => { for (const [name, value] of [['[data-time]', '20ms'], \
+                     ['[data-source-time]', '20ms']]) { const one = document.querySelector(name); \
+                     one.value = value; one.dispatchEvent(new Event('input', { bubbles: true })); \
+                     one.dispatchEvent(new Event('change', { bubbles: true })); } return true; })()";
+        page.eval(short).await;
+        page.eval(&FUZZ.replace("SEED", &seed.to_string())).await;
+
+        let mut done: Vec<String> = Vec::new();
+        for (part, backend) in [
+            ("as it is", "{ slow: 0, every: 0 }"),
+            ("slow", "{ slow: 300, every: 0 }"),
+            ("failing every fifth request", "{ slow: 0, every: 5 }"),
+            ("stopped and started again", "{ slow: 0, every: 0 }"),
+        ] {
+            page.eval(&format!("window.fuzz.backend({backend}); true"))
+                .await;
+            let restarted = part == "stopped and started again";
+            for press in 0..presses {
+                if restarted && press == presses / 3 {
+                    server.take().unwrap().shutdown().await.unwrap();
+                }
+                if restarted && press == 2 * presses / 3 {
+                    // As `daudio up` does after the backend is started
+                    // again: the pane is opened with the new token.
+                    server = Some(bench.start_with_pages_on(info.port).await);
+                    info = server.as_ref().unwrap().info().clone();
+                    prepare(info.clone()).await;
+                    page.eval(&format!(
+                        "location.hash = '#token={}'; location.reload(); true",
+                        info.token
+                    ))
+                    .await;
+                    page.wait_for(&format!("window.fuzz === undefined && {ready}"))
+                        .await;
+                    page.eval(short).await;
+                    page.eval(&FUZZ.replace("SEED", &(seed + 1).to_string()))
+                        .await;
+                }
+                let did = page.eval("window.fuzz.step()").await;
+                done.push(did.as_str().unwrap_or_default().to_owned());
+                // What the press started has begun, and a draw is over.
+                page.eval("new Promise((done) => setTimeout(() => done(true), 40))")
+                    .await;
+                let found = page.eval(&format!("window.fuzz.check({BUSY})")).await;
+                let last: Vec<&String> = done.iter().rev().take(12).rev().collect();
+                assert_eq!(
+                    found,
+                    json!([]),
+                    "seed {seed}, the backend {part}, press {press}: after {last:#?}"
+                );
+                if press % 10 == 9 {
+                    // Nothing is over anything else, as issue 142 holds.
+                    page.wait_for("window.daudioAnalysis.settled()").await;
+                    assert_eq!(
+                        page.eval(TEXTS).await,
+                        json!([]),
+                        "seed {seed}, the backend {part}, press {press}: after {last:#?}"
+                    );
+                }
+            }
+            // What was started comes to an end by itself, in time.
+            let started = std::time::Instant::now();
+            while page.eval("window.fuzz.busy()").await == json!(true) {
+                assert_eq!(
+                    page.eval(&format!("window.fuzz.check({BUSY})")).await,
+                    json!([]),
+                    "seed {seed}, the backend {part}: while what was started ends"
+                );
+                assert!(
+                    started.elapsed() < std::time::Duration::from_millis(u64::from(BUSY)),
+                    "seed {seed}, the backend {part}: the pane stayed busy after the presses"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            page.eval("window.fuzz.backend({ slow: 0, every: 0 }); true")
+                .await;
+            // And the pane can still be used: a preset's signal runs,
+            // whatever was typed into the settings before.
+            page.eval(
+                "document.querySelector('[data-kind=\"generator\"]').click(); \
+                 (() => { const preset = document.querySelector('[data-preset]'); \
+                 preset.value = preset.options[1].value; \
+                 preset.dispatchEvent(new Event('change', { bubbles: true })); })(); true",
+            )
+            .await;
+            page.eval(short).await;
+            // The settings are looked at a moment after they change;
+            // the lamp says `ready` again then, whatever it said.
+            page.eval("new Promise((done) => setTimeout(() => done(true), 400))")
+                .await;
+            let usable = "!document.querySelector('[data-play-through]').disabled \
+                 && !document.querySelector('[data-run-signal]').disabled \
+                 && document.querySelector('[data-signal-state]').textContent === 'ready'";
+            let started = std::time::Instant::now();
+            while page.eval(usable).await != json!(true) {
+                if started.elapsed() > std::time::Duration::from_secs(15) {
+                    let why = page
+                        .eval(
+                            "[document.querySelector('[data-play-through]').title, \
+                             document.querySelector('[data-run-signal]').title, \
+                             document.querySelector('[data-signal-state]').textContent, \
+                             document.querySelector('[data-signal-says]').textContent, \
+                             document.querySelector('[data-source-state]').textContent]",
+                        )
+                        .await;
+                    let last: Vec<&String> = done.iter().rev().take(12).rev().collect();
+                    panic!(
+                        "seed {seed}, the backend {part}: the pane cannot be used after the \
+                         presses: {why}\nafter {last:#?}"
+                    );
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            page.click("[data-run-signal]").await;
+            page.wait_for("document.querySelector('[data-signal-state]').textContent === 'ran'")
+                .await;
+            assert_eq!(
+                page.eval(&format!("window.fuzz.check({BUSY})")).await,
+                json!([]),
+                "seed {seed}, the backend {part}: after the presses"
+            );
+        }
+        server.take().unwrap().shutdown().await.unwrap();
+    }
+}
+
+/// Every waveform's button and every preset gives a signal that runs
+/// as it is: one press, then Run, and no refusal on the way.
+#[tokio::test]
+async fn every_waveform_and_every_preset_runs_from_one_press() {
+    if !ngspice() || !dsp_for_pages() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("booster.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "booster" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 900, 1000).await;
+    page.wait_for(
+        "Boolean(window.daudioAnalysis?.generator) \
+         && document.querySelector('[data-signal-state]').textContent === 'ready'",
+    )
+    .await;
+    let state = "document.querySelector('[data-signal-state]').textContent";
+    let says = "document.querySelector('[data-signal-says]')";
+    let waves = page
+        .eval("[...document.querySelectorAll('[data-wave-is]')].map((b) => b.dataset.waveIs)")
+        .await;
+    let waves: Vec<String> = serde_json::from_value(waves).unwrap();
+    assert_eq!(waves.len(), 16, "{waves:?}");
+    let presets = page
+        .eval("[...document.querySelector('[data-preset]').options].map((o) => o.value).filter(Boolean)")
+        .await;
+    let presets: Vec<String> = serde_json::from_value(presets).unwrap();
+    assert_eq!(presets.len(), 9, "{presets:?}");
+    // The run is kept short: what is held is that it runs.
+    let short = "(() => { const one = document.querySelector('[data-time]'); one.value = '20ms'; \
+                 one.dispatchEvent(new Event('input', { bubbles: true })); return true; })()";
+    let mut ran = 0;
+    for (what, press) in waves
+        .iter()
+        .map(|wave| {
+            (
+                format!("the waveform {wave}"),
+                format!("document.querySelector('[data-wave-is=\"{wave}\"]').click(); true"),
+            )
+        })
+        .chain(presets.iter().map(|preset| {
+            (
+                format!("the preset {preset}"),
+                format!(
+                    "(() => {{ const one = document.querySelector('[data-preset]'); one.value = {}; \
+                     one.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()",
+                    json!(preset)
+                ),
+            )
+        }))
+    {
+        page.eval(&press).await;
+        page.eval(short).await;
+        // What the press made is looked at: the lamp leaves `ran`, and
+        // comes to `ready` or to a refusal.
+        page.eval("new Promise((done) => setTimeout(() => done(true), 250))")
+            .await;
+        page.wait_for(&format!("['ready', 'not a signal'].includes({state})"))
+            .await;
+        assert_eq!(
+            page.eval(&format!("[{state}, {says}.classList.contains('bad')]"))
+                .await,
+            json!(["ready", false]),
+            "{what}: {}",
+            page.eval(&format!("{says}.textContent")).await
+        );
+        // Every setting the waveform cannot do without is shown, filled.
+        assert_eq!(
+            page.eval(
+                "[...document.querySelectorAll('[data-fields] select')].filter((one) => \
+                 one.dataset.setting === 'chord' && one.value === '').length"
+            )
+            .await,
+            json!(0),
+            "{what}"
+        );
+        assert_eq!(
+            page.eval("document.querySelector('[data-run-signal]').disabled")
+                .await,
+            json!(false),
+            "{what}"
+        );
+        page.click("[data-run-signal]").await;
+        page.wait_for(&format!("['ran', 'did not run'].includes({state})"))
+            .await;
+        assert_eq!(
+            page.eval(state).await,
+            json!("ran"),
+            "{what}: {}",
+            page.eval(&format!("{says}.textContent")).await
+        );
+        ran += 1;
+    }
+    assert_eq!(ran, 25);
+    // A multitone starts with a usual set, shown; tones of one's own
+    // are written beside it, and an empty line of them still runs.
+    page.eval("document.querySelector('[data-wave-is=\"multitone\"]').click(); true")
+        .await;
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-setting=\"set\"]').value, \
+             document.querySelector('[data-setting=\"tones\"]').closest('label').hidden]"
+        )
+        .await,
+        json!(["octaves", true])
+    );
+    page.eval(
+        "(() => { const one = document.querySelector('[data-setting=\"set\"]'); one.value = ''; \
+         one.dispatchEvent(new Event('input', { bubbles: true })); return true; })()",
+    )
+    .await;
+    page.eval("new Promise((done) => setTimeout(() => done(true), 250))")
+        .await;
+    page.wait_for(&format!("['ready', 'not a signal'].includes({state})"))
+        .await;
+    assert_eq!(
+        page.eval(&format!(
+            "[{state}, document.querySelector('[data-setting=\"tones\"]').closest('label').hidden, \
+             window.daudioAnalysis.generator.signal().tones.length]"
+        ))
+        .await,
+        json!(["ready", false, 3])
+    );
+    // What is typed wrong is said in words, with no field's name in
+    // code marks and no JSON.
+    page.eval(
+        "(() => { const one = document.querySelector('[data-level]'); one.value = 'loud'; \
+         one.dispatchEvent(new Event('input', { bubbles: true })); return true; })()",
+    )
+    .await;
+    page.wait_for(&format!("{state} === 'not a signal'")).await;
+    let said = page.eval(&format!("{says}.textContent")).await;
+    let said = said.as_str().unwrap();
+    assert!(said.starts_with("level is loud"), "{said}");
+    assert!(!said.contains('`') && !said.contains("signal."), "{said}");
+    let why = page
+        .eval("document.querySelector('[data-run-signal]').title")
+        .await;
+    assert_eq!(
+        why,
+        json!("The settings make no signal: see the line under the picture.")
+    );
+    server.shutdown().await.unwrap();
+}
+
+/// No script of the analysis pane enables or disables a control by
+/// hand: that is `able`'s, called from the function that draws a panel.
+#[test]
+fn the_analysis_panes_scripts_enable_a_control_only_through_able() {
+    let web = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web"));
+    for file in [
+        "analysis.js",
+        "generator.js",
+        "sounds.js",
+        "source.js",
+        "player.js",
+        "strip.js",
+        "lib/knobs.js",
+        "lib/plot.js",
+        "lib/player.js",
+    ] {
+        let text = fs::read_to_string(web.join(file)).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            assert!(
+                !line.contains(".disabled =") && !line.contains("\"disabled\""),
+                "web/{file}:{}: `{}` sets a control off by hand; say why through `able`",
+                number + 1,
+                line.trim()
+            );
+        }
+        // And no request goes round the one helper.
+        assert!(
+            !text.contains("fetch("),
+            "web/{file} fetches by itself; ask through lib/bench.js"
+        );
+    }
+    // Every control that starts off says why until its panel is drawn.
+    let page = fs::read_to_string(web.join("analysis.html")).unwrap();
+    for line in page.lines().filter(|line| line.contains(" disabled")) {
+        assert!(line.contains("title=\""), "{}", line.trim());
+    }
+}
+
+/// The plan's page shows the production plan as the backend works it
+/// out, with its pictures, and asks again when the project changes: a
+/// plan on the page is never of an earlier circuit.
+#[tokio::test]
+async fn the_plan_page_shows_the_gates_the_steps_with_their_pictures_and_the_wires() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
+    fs::write(directory.join("circuit.json"), fixture("overdrive.json")).unwrap();
+    for (file, from) in [
+        ("board.json", "boards/placed/overdrive-125B-routed.json"),
+        ("enclosure.json", "enclosures/overdrive-125B.json"),
+    ] {
+        fs::copy(format!("{fixtures}/{from}"), directory.join(file)).unwrap();
+    }
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!("http://127.0.0.1:{}/plan#token={}", info.port, info.token);
+    let mut page = browser.open(&url, 900, 1000).await;
+    page.wait_for("document.querySelectorAll('[data-gates] tr').length === 9")
+        .await;
+    let answer = client::get(&info, "/api/build?project=overdrive")
+        .await
+        .unwrap();
+    let plan = &answer["plan"];
+
+    // The head: not ready, with its word beside its lamp, and what the
+    // plan was made from.
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-ready]').dataset.lamp, \
+              document.querySelector('[data-ready]').textContent, \
+              document.querySelector('[data-project]').textContent]"
+        )
+        .await,
+        json!(["bad", "not ready: 4 of 9 gates do not pass", "overdrive"])
+    );
+    let of = plan["of"].as_str().unwrap();
+    assert_eq!(
+        page.eval("document.querySelector('[data-of]').textContent")
+            .await,
+        format!("1 unit · plan {of}")
+    );
+
+    // Each gate as the backend says it: its state in a word beside its
+    // lamp, what it found, and the command that shows it.
+    let shown = page
+        .eval(
+            "[...document.querySelectorAll('[data-gates] tr')].map((row) => \
+               [row.dataset.gate, row.querySelector('.lamp').dataset.lamp, \
+                row.querySelector('.lamp').textContent, row.children[2].textContent, \
+                row.querySelector('code').textContent])",
+        )
+        .await;
+    let expected: Vec<serde_json::Value> = plan["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gate| {
+            let (lamp, word) = match gate["state"].as_str().unwrap() {
+                "pass" => ("ok", "pass"),
+                "fail" => ("bad", "fail"),
+                _ => ("warn", "not known"),
+            };
+            json!([gate["name"], lamp, word, gate["said"], gate["command"]])
+        })
+        .collect();
+    assert_eq!(shown, json!(expected));
+    // The one made to fail here is the bill: no line is a real part.
+    assert_eq!(
+        page.eval(
+            "document.querySelector('[data-gate=\"bill\"] .lamp').textContent + ': ' + \
+             document.querySelector('[data-gate=\"bill\"]').children[2].textContent"
+        )
+        .await
+        .as_str()
+        .unwrap()
+        .split(':')
+        .next(),
+        Some("fail")
+    );
+
+    // Every step, and under each that has parts on the board the
+    // backend's picture of the board with them marked, put in as it is.
+    let steps = plan["assembly"].as_array().unwrap();
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-steps] > li')].map((step) => \
+               [step.querySelector('h3').textContent, \
+                step.querySelectorAll('.plan-picture svg').length, \
+                step.querySelectorAll('.plan-step-parts tr').length])"
+        )
+        .await,
+        json!(
+            steps
+                .iter()
+                .map(|step| json!([
+                    step["title"],
+                    u8::from(step["picture"] == true),
+                    step["parts"].as_array().map_or(0, Vec::len)
+                ]))
+                .collect::<Vec<_>>()
+        )
+    );
+    // A part is in one step only, by its reference with where it is.
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-steps] tr[data-ref=\"R1\"]')].map((row) => \
+               [...row.children].map((cell) => cell.textContent))"
+        )
+        .await,
+        json!([["R1", "10k", "47.6, 55.2 mm"]])
+    );
+    // The picture is drawn, and as wide as its frame.
+    assert_eq!(
+        page.eval(
+            "(() => { const s = document.querySelector('[data-step=\"1\"] .plan-picture svg')\
+               .getBoundingClientRect(); return s.width > 200 && s.height > 200; })()"
+        )
+        .await,
+        true
+    );
+
+    // The wires, each with its length, and their diagram.
+    let wires = plan["wiring"].as_array().unwrap();
+    assert_eq!(wires.len(), 12);
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-wires] > li').length")
+            .await,
+        12
+    );
+    let first = page
+        .eval("document.querySelector('[data-wires] > li').textContent")
+        .await;
+    assert_eq!(
+        first,
+        "the socket 9V, its positive pole to the board's pad 9V: 9V · 120 mm"
+    );
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-wiring-picture] svg').length")
+            .await,
+        1
+    );
+    // Nothing was run, and the sheet says so; nothing is logged.
+    assert!(
+        page.eval("document.querySelector('[data-tests]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("No figures: there is no run at rest of the circuit as it is"),
+    );
+    assert!(
+        page.eval("document.querySelector('[data-units]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .starts_with("No unit is logged"),
+    );
+    // A page takes its colours from the tokens: the lamp of a failing
+    // gate is the colour of what is wrong.
+    assert_eq!(
+        page.eval(
+            "(() => { const probe = document.createElement('i'); \
+               probe.style.color = 'var(--bad)'; document.body.append(probe); \
+               const bad = getComputedStyle(probe).color; probe.remove(); \
+               return getComputedStyle(document.querySelector('[data-gate=\"bill\"]').children[2])\
+                 .color === bad; })()"
+        )
+        .await,
+        true
+    );
+    page.shot("plan-overdrive").await;
+
+    // A resistor is changed: the page asks again, and the plan it shows
+    // is of the circuit as it is now.
+    client::post(
+        &info,
+        "/api/circuit/edit",
+        &json!({ "project": "overdrive",
+                 "ops": [{ "op": "set", "ref": "R1", "field": "value", "value": "12k" }] }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(
+        "document.querySelector('[data-steps] tr[data-ref=\"R1\"]')?.children[1].textContent \
+         === '12k'",
+    )
+    .await;
+    let changed = client::get(&info, "/api/build?project=overdrive")
+        .await
+        .unwrap();
+    let now = changed["plan"]["of"].as_str().unwrap();
+    assert_ne!(now, of);
+    page.wait_for(&format!(
+        "document.querySelector('[data-of]').textContent === '1 unit · plan {now}'"
+    ))
+    .await;
+
+    // A unit logged shows in the log, with what was read on it.
+    client::post(
+        &info,
+        "/api/build/unit",
+        &json!({ "project": "overdrive",
+                 "unit": { "serial": "OD-0001", "built": "2027-01-31", "result": "pass",
+                           "readings": { "vref": "4.48" } } }),
+    )
+    .await
+    .unwrap();
+    page.wait_for("document.querySelector('[data-units] tr[data-unit=\"OD-0001\"]') !== null")
+        .await;
+    assert_eq!(
+        page.eval(
+            "[...document.querySelector('[data-units] tr[data-unit=\"OD-0001\"]').children]\
+               .map((cell) => cell.textContent)"
+        )
+        .await,
+        json!(["OD-0001", "2027-01-31", "pass", "", "vref 4.48", ""])
+    );
     server.shutdown().await.unwrap();
 }

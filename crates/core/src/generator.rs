@@ -104,7 +104,14 @@ pub struct WaveKind {
     pub name: &'static str,
     pub about: &'static str,
     pub settings: &'static [&'static str],
+    /// The settings a signal of it starts with, as they are written:
+    /// with these and nothing else it is a signal that runs, so a
+    /// waveform chosen by a press is never one that is refused.
+    pub starts: &'static str,
 }
+
+/// The lowest frequency a waveform with edges is made at, in hertz.
+pub const LOWEST_WITH_EDGES: f64 = 10.0;
 
 /// The settings every waveform has.
 pub const ALWAYS: [&str; 5] = ["level", "offset", "fade_in", "fade_out", "full_scale"];
@@ -114,83 +121,99 @@ pub const WAVES: [WaveKind; 16] = [
         name: "sine",
         about: "a sine",
         settings: &["frequency", "note", "phase"],
+        starts: r#"{"frequency":"1kHz"}"#,
     },
     WaveKind {
         name: "square",
         about: "a square, high for `duty` of each cycle (a half)",
         settings: &["frequency", "note", "duty", "phase"],
+        starts: r#"{"frequency":"1kHz","duty":0.5}"#,
     },
     WaveKind {
         name: "triangle",
         about: "a triangle",
         settings: &["frequency", "note", "phase"],
+        starts: r#"{"frequency":"1kHz"}"#,
     },
     WaveKind {
         name: "sawtooth",
         about: "a sawtooth, rising",
         settings: &["frequency", "note", "phase"],
+        starts: r#"{"frequency":"1kHz"}"#,
     },
     WaveKind {
         name: "pulse",
         about: "a pulse, high for `width` seconds of each cycle",
         settings: &["frequency", "note", "width", "phase"],
+        starts: r#"{"frequency":"1kHz","width":"100us"}"#,
     },
     WaveKind {
         name: "white",
         about: "white noise; its level is its root mean square",
         settings: &["seed"],
+        starts: r#"{"seed":1}"#,
     },
     WaveKind {
         name: "pink",
         about: "pink noise, as much in each octave; its level is its root mean square",
         settings: &["seed"],
+        starts: r#"{"seed":1}"#,
     },
     WaveKind {
         name: "multitone",
         about: "sines together: `tones`, or a usual `set` (`octaves`, `thirds`)",
         settings: &["tones", "set"],
+        starts: r#"{"set":"octaves"}"#,
     },
     WaveKind {
         name: "smpte",
         about: "60 Hz and 7 kHz, four to one: intermodulation as SMPTE measures it",
         settings: &[],
+        starts: r#"{}"#,
     },
     WaveKind {
         name: "ccif",
         about: "19 kHz and 20 kHz, equal: intermodulation by the difference tone at 1 kHz",
         settings: &[],
+        starts: r#"{}"#,
     },
     WaveKind {
         name: "sweep",
         about: "a sine rising from `start` to `stop` (20 Hz to 20 kHz) over the run, an equal \
                 time in each octave, or with `linear` in each hertz: the response from one run",
         settings: &["start", "stop", "linear"],
+        starts: r#"{"start":"20Hz","stop":"20kHz"}"#,
     },
     WaveKind {
         name: "burst",
         about: "`cycles` of a sine and then silence, coming in and going out over `edge` cycles",
         settings: &["frequency", "note", "cycles", "edge", "phase"],
+        starts: r#"{"frequency":"1kHz","cycles":10,"edge":2}"#,
     },
     WaveKind {
         name: "impulse",
         about: "one sample of the level at `at`",
         settings: &["at"],
+        starts: r#"{"at":"1ms"}"#,
     },
     WaveKind {
         name: "step",
         about: "from nothing to the level at `at`, over `rise`",
         settings: &["at", "rise"],
+        starts: r#"{"at":"1ms","rise":"0"}"#,
     },
     WaveKind {
         name: "pluck",
         about: "a plucked string at a note, heard by a pickup at `position` along it (0 at \
                 the bridge to 0.5), dying away over `decay`; its level is its largest sample",
         settings: &["frequency", "note", "position", "decay", "seed"],
+        starts: r#"{"note":"E2","position":0.15,"decay":"2s"}"#,
     },
     WaveKind {
         name: "strum",
         about: "the strings of a guitar `chord` plucked `apart` seconds one after another",
         settings: &["chord", "apart", "position", "decay", "seed"],
+        starts: r#"{"chord":"E","apart":"30ms","position":0.15,"decay":"2s"}"#,
     },
 ];
 
@@ -527,6 +550,24 @@ impl Generated {
         if self.edge.is_some_and(|edge| edge < 0.0) {
             found.push("`signal.edge` cannot be less than nothing".to_owned());
         }
+        // A waveform with edges is the sum of its harmonics up to half
+        // the rate: a hundred times more of them at 1 Hz than at 100 Hz,
+        // each worked out for every sample.
+        if matches!(kind.name, "square" | "triangle" | "sawtooth" | "pulse")
+            && let Some(hertz) = self
+                .frequency
+                .as_ref()
+                .and_then(|written| parse_quantity(&written.0, Unit::Hertz))
+            && hertz > 0.0
+            && hertz < LOWEST_WITH_EDGES
+        {
+            found.push(format!(
+                "`signal.frequency` is under {LOWEST_WITH_EDGES} Hz, the lowest a {} is made at: \
+                 it is made of its harmonics, and so low there are too many of them. A sine \
+                 goes as low as is wanted",
+                kind.name
+            ));
+        }
         match kind.name {
             "multitone" => match (&self.tones, &self.set) {
                 (Some(_), Some(_)) => {
@@ -600,6 +641,49 @@ impl Generated {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_waveform_starts_as_a_signal_that_runs_and_so_does_every_preset() {
+        for kind in &WAVES {
+            let mut written: serde_json::Value = serde_json::from_str(kind.starts).unwrap();
+            // Only settings the waveform has, each shown by the pane.
+            for name in written.as_object().unwrap().keys() {
+                assert!(
+                    kind.settings.contains(&name.as_str()),
+                    "{}: {name}",
+                    kind.name
+                );
+            }
+            written["wave"] = kind.name.into();
+            let signal: Generated = serde_json::from_value(written).unwrap();
+            assert_eq!(signal.problems(), Vec::<String>::new(), "{}", kind.name);
+        }
+        // A square of half a hertz would be a hundred thousand harmonics
+        // for every sample: it is refused, and a sine so low is not.
+        let of = |written: &str| {
+            serde_json::from_str::<Generated>(written)
+                .unwrap()
+                .problems()
+        };
+        let refused = of(r#"{"wave":"square","frequency":"0.5"}"#);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].contains("under 10 Hz"), "{refused:?}");
+        assert_eq!(
+            of(r#"{"wave":"square","frequency":"10Hz"}"#),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            of(r#"{"wave":"sine","frequency":"0.5"}"#),
+            Vec::<String>::new()
+        );
+        for (name, _, written) in PRESETS {
+            // A preset is written as an analysis has it, with its kind.
+            let mut written: serde_json::Value = serde_json::from_str(written).unwrap();
+            written.as_object_mut().unwrap().remove("kind");
+            let signal: Generated = serde_json::from_value(written).unwrap();
+            assert_eq!(signal.problems(), Vec::<String>::new(), "{name}");
+        }
+    }
 
     #[test]
     fn a_level_is_a_peak_a_root_mean_square_or_against_full_scale() {
