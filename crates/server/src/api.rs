@@ -69,6 +69,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/play/sound", get(play_sound))
         .route("/api/live", get(live_state).post(live_change))
         .route("/api/live/model", get(live_model))
+        .route("/api/live/made", get(live_made_of))
         .route("/api/live/input", get(live_input))
         .route("/api/live/heard", post(live_heard))
         .route("/api/live/check", get(live_check))
@@ -1375,6 +1376,13 @@ async fn live_change(
 ) -> Result<Json<Value>, Response> {
     let (project, file) = circuit_file(&shared, body.project)?;
     if let daudio_core::live::LiveOp::Start(asked) = &body.op {
+        if let Some(problem) = asked.problem() {
+            return Err(refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "refused",
+                &problem,
+            ));
+        }
         live_made(&shared, &project, &file, asked, crate::live::RATES[1])?;
     }
     let next = {
@@ -1502,6 +1510,41 @@ async fn live_model(
         "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
         "states": live.model.states,
         "shape": crate::live::shape(&live.model),
+    })))
+}
+
+/// What the model of what is asked is made of: what each part is taken
+/// from, and what is left out of each kind. Nothing is kept.
+async fn live_made_of(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, file) = circuit_file(&shared, of.project)?;
+    let asked = shared
+        .live
+        .lock()
+        .expect("live lock")
+        .clone()
+        .filter(|state| state.project == project)
+        .and_then(|state| state.asked);
+    let Some(asked) = asked else {
+        return Err(refuse(
+            StatusCode::NOT_FOUND,
+            "nothing",
+            "Nothing is asked to be played live.",
+        ));
+    };
+    let (live, source) = live_made(&shared, &project, &file, &asked, crate::live::RATES[1])?;
+    Ok(Json(json!({
+        "project": project,
+        "rate": source.rate,
+        "input": live.input,
+        "output": live.output,
+        "said": source.said,
+        "controls": live.controls,
+        "taken": live.taken,
+        "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
+        "states": live.model.states,
     })))
 }
 

@@ -21,6 +21,50 @@ pub struct Asked {
     /// generator makes for a render, if it is not said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<Amount>,
+    /// What plays it: `wasm`, the analysis pane, if it is not said; or
+    /// `native`, a process of the backend's through this computer's
+    /// sound output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+}
+
+/// The engines there are.
+pub const ENGINES: [&str; 2] = ["wasm", "native"];
+
+impl Asked {
+    pub fn native(&self) -> bool {
+        self.engine.as_deref() == Some("native")
+    }
+
+    /// What is wrong with it, apart from its signal.
+    pub fn problem(&self) -> Option<String> {
+        match self.engine.as_deref() {
+            Some(engine) if !ENGINES.contains(&engine) => Some(format!(
+                "the engine is {engine}, and there are {}",
+                ENGINES.join(" and ")
+            )),
+            _ => None,
+        }
+    }
+
+    /// `sine 1kHz -10dBV`, `the sound test-tone`, `the clip riff.wav`.
+    pub fn said(&self) -> String {
+        let signal = match &self.signal {
+            Signal::Generator(generated) => generated.said(),
+            Signal::Sound { name, .. } => format!("the sound {name}"),
+            Signal::Clip { file, .. } => format!("the clip {file}"),
+            _ => "a signal".to_owned(),
+        };
+        let by = if self.native() {
+            " by the native engine"
+        } else {
+            ""
+        };
+        match &self.time {
+            Some(time) => format!("{signal} for {}{by}", time.0),
+            None => format!("{signal}{by}"),
+        }
+    }
 }
 
 /// A change to what is played live.

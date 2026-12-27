@@ -53,6 +53,9 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | see the sounds there are to play: what the renders gave | `play_list` | `daudio play` |
 | play one to the user, or two to switch between (input against output, two settings, before against after), matched in level, round a stretch; or a sound of the library or a clip as it is, through nothing | `play_start` | `daudio play start 1:out --against 1:in --match --loop 0.5..1.2`, `daudio play start sound:NAME`, `daudio play start clip:FILE` |
 | stop it, or see what is played and whether the pane is playing it | `play_stop`, `play_status` | `daudio play stop`, `daudio play status` |
+| play a signal through the circuit's live model so that the user hears a knob as they turn it, with nothing rendered | `live_start` | `daudio live start`, `daudio live start sound:NAME`, `daudio live start '{"wave": "sine", "frequency": "440Hz"}' --native` |
+| turn a knob while it plays, stop it, or see what plays it says (how long a block takes, how many came late) and what the live model is made of and leaves out | `live_set`, `live_stop`, `live_status` | `daudio live set RV1 0.7`, `daudio live stop`, `daudio live status` |
+| hold the live model to ngspice at five positions of each knob | `live_check` | `daudio live check` |
 | see the device models a component can name, or one of them | `models_list`, `models_show` | `daudio models list [--for KIND]`, `daudio models show NAME` |
 | bring in a part's own model, or make one of a measured JFET | `models_import`, `models_jfet` | `daudio models import FILE --trust ...`, `daudio models jfet NAME --vp V --idss I` |
 | take an imported model out | `models_remove` | `daudio models remove NAME` |
