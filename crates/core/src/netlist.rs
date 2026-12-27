@@ -15,15 +15,15 @@ use crate::circuit::{
 use crate::models::{Library, ModelKind};
 
 /// The least resistance of a potentiometer's track, at either end.
-const POT_END: f64 = 1.0;
+pub const POT_END: f64 = 1.0;
 /// A closed and an open switch contact.
-const SWITCH_ON: f64 = 0.01;
-const SWITCH_OFF: f64 = 1e9;
+pub const SWITCH_ON: f64 = 0.01;
+pub const SWITCH_OFF: f64 = 1e9;
 /// What holds a pin that is left unconnected on purpose.
 const OPEN_PIN: f64 = 1e9;
 /// A logarithmic potentiometer has a tenth of its resistance at half its
 /// rotation.
-const LOG_BASE: f64 = 81.0;
+pub const LOG_BASE: f64 = 81.0;
 /// A transformer whose value gives only its impedances: its primary
 /// inductance puts the low corner here, its windings lose this share of
 /// each impedance, and this much of the flux is shared.

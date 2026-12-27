@@ -449,6 +449,7 @@ dependencies = [
  "claxon",
  "daudio-core",
  "daudio-dsp",
+ "daudio-live",
  "futures-util",
  "getrandom 0.4.4",
  "include_dir",
