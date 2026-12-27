@@ -1,0 +1,65 @@
+# Changelog
+
+## 0.1.0 (2026-12-27)
+
+The first version: an analog electronics workbench for Dreamer, for pedals, amplifiers and hi-fi circuits. It is built from source; no built programs are published.
+
+### The workbench
+
+- `daudio up` opens one Dreamer window: the projects, a terminal running your harness, the bill of materials, the circuit and the analysis. `daudio serve` is the backend they talk to, and `daudio doctor` says what a machine is missing.
+- `daudio mcp` gives an agent the workbench as tools, with instructions written into the projects repository.
+- The panes share one look, drawn from one set of tokens.
+
+### Projects
+
+- Circuits live in a projects repository apart from the app: an ordinary git repository with one SQLite database that `git diff` shows as text. `daudio projects` makes, renames, moves, duplicates, deletes, searches, commits and syncs; nothing is committed or pushed unless you ask.
+- New projects can start from a template, and the selected project is remembered across a restart.
+
+### Circuits
+
+- A circuit file with a symbol library, a canvas drawn as SVG, and typed changes one at a time, for the agent and by hand.
+- Placement, routing and a linter; pictures of a circuit for the agent and for export.
+- The schematic by stage or on a single sheet, with a page of its own (`daudio url sheet`).
+- Import of SPICE netlists, LTspice schematics and KiCad schematics, and of published circuits with their origin recorded.
+
+### Simulation and analysis
+
+- Netlists for ngspice, run by the backend: operating point, AC, transient, DC, transfer, noise and dissipation, over sweeps of a control too, with a library of device models, held to answers worked out by hand.
+- Results on the canvas and in the analysis pane: scope, response, spectrum, distortion and spectrogram.
+- A signal generator of sixteen waveforms, clips, and a sound library of guitar, piano and other sounds with their sources and licences.
+- Rendering sound through a circuit, playing it in the pane, and comparing two sounds.
+- Controls turned from the pane or a page of their own (`daudio url controls`), tried and not stored until kept.
+- Measurements for the agent, kept with their history and held against a project's targets.
+
+### Live play
+
+- A live engine in Rust, compiled for the pane as WebAssembly and natively, held to ngspice: linear circuits, diodes, LEDs, zeners, bipolar transistors and JFETs, with oversampling of 2, 4 and 8 times. Tubes, real op-amp models and instrument input are not in this version.
+
+### Parts and buying
+
+- A catalogue of real parts with what each withstands and the model that simulates it, and references fetched from the web and recorded.
+- Web search through Parallel or Exa when a key is in the environment.
+- The bill of materials derived from the circuit, with its pane and export.
+- Where to buy: a region for a project or the repository, sellers, offers read from sellers' pages, a plan by seller, and baskets. Nothing is ordered.
+
+### Board
+
+- A board file with footprints, shown in the circuit pane; placing and routing by the agent or all at once; a rule check.
+- Stripboard layouts held to the circuit.
+- What a maker needs: Gerber, drill and placement files, a KiCad board, and a drilling template.
+
+### Heat and enclosures
+
+- Dissipation, junction temperature and heatsinks for each part, on the board and in the enclosure.
+- Standard boxes with their makers' dimensions, and jacks, switches, pots and lamps from their makers' sheets, checked for fit.
+- The enclosure as a shaded solid that turns, with STL and STEP files, materials, finishes and artwork.
+
+### Production
+
+- A production plan (`daudio build plan`): readiness gates, orders, assembly steps with pictures, wiring, a test sheet, and a log of built units.
+
+### Known limits
+
+- Sound in a Dreamer pane starts only after a click in it, and live play there has little time to spare on larger circuits.
+- The files written for board makers and for CAD programs have been read back by the project's own tests, not yet opened in the makers' tools.
+- Linux is built and tested in CI; the panes have been used on macOS only.
