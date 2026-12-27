@@ -215,7 +215,8 @@ An audio worklet has no fine clock in every browser. Where it has only the calen
 | --- | --- | --- |
 | The native engine | 1462 µs (55 %), the longest 1704 µs | no overruns; 2.2 steps of the solver for a step of the model, 6 at most, none without an answer |
 | WebAssembly, in headless Chrome 156 | about 1752 µs (66 %), by a clock of milliseconds | no overruns; none without an answer |
+| The native engine on the runner of this repository's checks, the same day | 2350 µs (88 %) | 54 overruns; none without an answer |
 
-So it plays in both, with a third of the time to spare in the browser on this computer and not much more: a slower computer, or a fourth valve in the same group, would not keep time there at four steps a sample, and the pane would say so by its overruns. Driven hard with its gain full up the solver takes more steps and the offline measure rises from 41 % to 69 % of real time.
+So it plays in both, with a third of the time to spare in the browser on this computer and not much more: a slower computer, or a fourth valve in the same group, would not keep time there at four steps a sample, and the pane would say so by its overruns. The runner of the checks is such a computer: it did not keep time natively, which is why no test holds a figure of this table or a count of overruns. Driven hard with its gain full up the solver takes more steps and the offline measure rises from 41 % to 69 % of real time.
 
 Full scale going out is four times the largest voltage that goes in, so that a circuit with gain has room; more than that is held to full scale and counted.
