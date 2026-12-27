@@ -57,6 +57,16 @@
   },
   "artwork": {
    "$ref": "#/$defs/artwork"
+  },
+  "variants": {
+   "type": "object",
+   "description": "Other artwork for the same box, kept by name.",
+   "propertyNames": {
+    "pattern": "^[A-Za-z0-9_-]{1,40}$"
+   },
+   "additionalProperties": {
+    "$ref": "#/$defs/artwork"
+   }
   }
  },
  "$defs": {
@@ -383,7 +393,18 @@
      "items": {
       "$ref": "#/$defs/mark"
      },
-     "description": "In the order they are printed."
+     "description": "The first of them lowest: a later one lies over an earlier."
+    },
+    "palette": {
+     "type": "object",
+     "description": "Colours by name, for whoever designs it.",
+     "propertyNames": {
+      "pattern": "^[a-z][a-z0-9-]{0,23}$"
+     },
+     "additionalProperties": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$"
+     }
     }
    }
   },
@@ -465,6 +486,13 @@
        "minimum": -360,
        "maximum": 360,
        "description": "Turned clockwise, in degrees."
+      },
+      "font": {
+       "enum": [
+        "sans",
+        "deco"
+       ],
+       "description": "The lettering: the computer's sans-serif unless said; `deco` is ours, drawn as strokes."
       }
      }
     },
@@ -681,6 +709,82 @@
        "type": "string",
        "maxLength": 120,
        "description": "The file it was read from, by its name."
+      }
+     }
+    },
+    {
+     "description": "A pattern over the whole panel in the mark's ink, its lines or dots `pitch` apart and `weight` wide. With `clear` it keeps that far from everything on its panel and every other mark.",
+     "type": "object",
+     "required": [
+      "kind",
+      "pattern",
+      "pitch",
+      "weight"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "pattern"
+      },
+      "pattern": {
+       "enum": [
+        "stripes",
+        "waves",
+        "chevrons",
+        "diamonds",
+        "dots",
+        "noise"
+       ]
+      },
+      "pitch": {
+       "type": "integer",
+       "minimum": 300,
+       "maximum": 100000
+      },
+      "weight": {
+       "type": "integer",
+       "minimum": 50,
+       "maximum": 50000
+      },
+      "turn": {
+       "type": "integer",
+       "minimum": -360,
+       "maximum": 360,
+       "description": "Degrees clockwise."
+      },
+      "seed": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 4294967295,
+       "description": "Makes what is drawn by chance the same every time."
+      },
+      "clear": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 20000
+      }
+     }
+    },
+    {
+     "description": "The whole panel going from the mark's ink to another colour, down the panel or `turn` degrees from that.",
+     "type": "object",
+     "required": [
+      "kind",
+      "to"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "gradient"
+      },
+      "to": {
+       "type": "string",
+       "pattern": "^#[0-9a-fA-F]{6}$"
+      },
+      "turn": {
+       "type": "integer",
+       "minimum": -360,
+       "maximum": 360
       }
      }
     }

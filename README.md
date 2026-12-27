@@ -321,6 +321,7 @@ daudio enclosure place-all                   # the circuit's controls, jacks, tu
 daudio enclosure refit                       # an older enclosure: the board and those, where they go in the box now
 daudio enclosure                             # the panels, the weight, what is left to do and wrong
 daudio enclosure art first --title OVERDRIVE # artwork: a scale round each control, its name, a title
+daudio enclosure art pattern waves top waves --clear 1.5   # a ground of waves, clear of every hole and word
 daudio enclosure finish --colour '#7a1f1f' --gloss gloss      # the look of the box
 daudio enclosure finish RV1 --colour '#f2e8c9' --made-of plastic   # and of a knob, a lever, a lamp's lens
 daudio enclosure hardware                    # the knobs and shafts there are, and whose figures they are

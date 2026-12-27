@@ -436,8 +436,8 @@
     },
     "colour": {
      "type": "string",
-     "pattern": "^#[0-9a-fA-F]{6}$",
-     "description": "Its ink, where it is not the artwork's."
+     "pattern": "^(#[0-9a-fA-F]{6}|[a-z][a-z0-9-]{0,23})$",
+     "description": "Its ink, where it is not the artwork's: `#rrggbb` or a name of the palette."
     },
     "mark": {
      "description": "What a mark is. Lengths are micrometres on its panel, from the top left corner as the panel is seen from outside.",
@@ -489,6 +489,13 @@
          "minimum": -360,
          "maximum": 360,
          "description": "Turned clockwise, in degrees."
+        },
+        "font": {
+         "enum": [
+          "sans",
+          "deco"
+         ],
+         "description": "The lettering: the computer's sans-serif unless said; `deco` is ours, drawn as strokes."
         }
        }
       },
@@ -707,6 +714,82 @@
          "description": "The file it was read from, by its name."
         }
        }
+      },
+      {
+       "description": "A pattern over the whole panel in the mark's ink, its lines or dots `pitch` apart and `weight` wide. With `clear` it keeps that far from everything on its panel and every other mark.",
+       "type": "object",
+       "required": [
+        "kind",
+        "pattern",
+        "pitch",
+        "weight"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "const": "pattern"
+        },
+        "pattern": {
+         "enum": [
+          "stripes",
+          "waves",
+          "chevrons",
+          "diamonds",
+          "dots",
+          "noise"
+         ]
+        },
+        "pitch": {
+         "type": "integer",
+         "minimum": 300,
+         "maximum": 100000
+        },
+        "weight": {
+         "type": "integer",
+         "minimum": 50,
+         "maximum": 50000
+        },
+        "turn": {
+         "type": "integer",
+         "minimum": -360,
+         "maximum": 360,
+         "description": "Degrees clockwise."
+        },
+        "seed": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 4294967295,
+         "description": "Makes what is drawn by chance the same every time."
+        },
+        "clear": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 20000
+        }
+       }
+      },
+      {
+       "description": "The whole panel going from the mark's ink to another colour, down the panel or `turn` degrees from that.",
+       "type": "object",
+       "required": [
+        "kind",
+        "to"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "const": "gradient"
+        },
+        "to": {
+         "type": "string",
+         "pattern": "^(#[0-9a-fA-F]{6}|[a-z][a-z0-9-]{0,23})$"
+        },
+        "turn": {
+         "type": "integer",
+         "minimum": -360,
+         "maximum": 360
+        }
+       }
       }
      ]
     }
@@ -833,6 +916,113 @@
      "type": "string",
      "minLength": 1,
      "maxLength": 60
+    },
+    "font": {
+     "enum": [
+      "sans",
+      "deco"
+     ]
+    }
+   }
+  },
+  {
+   "description": "A colour by a name, to say in place of `#rrggbb` afterwards. Given again, everything that was the colour it stood for is the new one; `none` forgets the name.",
+   "type": "object",
+   "required": [
+    "op",
+    "name",
+    "colour"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_palette"
+    },
+    "name": {
+     "type": "string",
+     "pattern": "^[a-z][a-z0-9-]{0,23}$"
+    },
+    "colour": {
+     "type": "string",
+     "pattern": "^(#[0-9a-fA-F]{6}|none)$"
+    }
+   }
+  },
+  {
+   "description": "Which marks lie over which: a mark to the front of them all, to the back, or one up or down.",
+   "type": "object",
+   "required": [
+    "op",
+    "id",
+    "to"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_order"
+    },
+    "id": {
+     "type": "string"
+    },
+    "to": {
+     "enum": [
+      "front",
+      "back",
+      "up",
+      "down"
+     ]
+    }
+   }
+  },
+  {
+   "description": "Keeps the artwork as it is under a name, beside the one the box has.",
+   "type": "object",
+   "required": [
+    "op",
+    "name"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_keep"
+    },
+    "name": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{1,40}$"
+    }
+   }
+  },
+  {
+   "description": "Makes a kept artwork the box's. The one it had is gone unless it was kept.",
+   "type": "object",
+   "required": [
+    "op",
+    "name"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_take"
+    },
+    "name": {
+     "type": "string"
+    }
+   }
+  },
+  {
+   "description": "Forgets a kept artwork.",
+   "type": "object",
+   "required": [
+    "op",
+    "name"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_drop"
+    },
+    "name": {
+     "type": "string"
     }
    }
   }

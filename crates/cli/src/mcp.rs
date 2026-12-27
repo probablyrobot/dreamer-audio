@@ -1763,7 +1763,17 @@ fn catalogue_tools() -> Value {
                 control, its name over it, a title), `art` puts a mark on a panel or changes \
                 the one of that `id` (a `text`, a `scale` round a control, a `line`, a `rect`, \
                 a `circle`), `art_move` and `art_align` move marks, `art_colours` says the \
-                box's colour and the ink, `unart` takes marks off. A graphic from an SVG file \
+                box's colour and the ink, `unart` takes marks off. From a description of \
+                colours and patterns: name the colours with `art_palette` and say the names \
+                wherever a colour is asked; a ground over a whole panel is an `art` whose mark \
+                is a `pattern` (stripes, waves, chevrons, diamonds, dots, noise; `pitch`, \
+                `weight`, `turn`, a `seed` for what is drawn by chance, and `clear` to keep it \
+                that far from every hole, knob and word) or a `gradient` (from its colour `to` \
+                another), and goes under the rest; a `text` or `art_first` with `font` `deco` \
+                is in lettering of ours drawn as strokes, with capitals, figures and a few \
+                signs only. `art_order` says which mark lies over which. `art_keep` keeps the \
+                artwork under a name, `art_take` makes a kept one the box's, `art_drop` \
+                forgets one. A graphic from an SVG file \
                 is enclosure_art_graphic. How it looks is `finish`: with `what`, the colour, \
                 what it is made of (plastic, metal) and the gloss (matte, satin, gloss) of \
                 what of a thing stands out of its panel, a knob, a lever, a lamp's lens; \
@@ -1829,13 +1839,24 @@ fn catalogue_tools() -> Value {
         },
         {
             "name": "enclosure_art",
-            "description": "The artwork printed on a project's box: its colour and ink, and \
-                each mark with its name, its panel and what it is. Change it with \
+            "description": "The artwork printed on a project's box: its colour and ink, its \
+                palette, what is kept beside it, and each mark from the back with its name, \
+                its panel and what it is. With `compare`, how a kept artwork differs from \
+                another or from the box's own, and what the check says of each. With `suits`, \
+                what each way of putting it on a box (uv, waterslide, etch, screen) cannot \
+                make of it: the figures are round ones of ours, no shop's. Change it with \
                 enclosure_edit; what is wrong with it (a mark under a knob or a nut, over an \
-                edge, too small to print, too like the box to read) is in enclosure_show.",
+                edge, too small to print, too like what it lies on to read, a pattern too \
+                fine) is in enclosure_show.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "project": project },
+                "properties": {
+                    "project": project,
+                    "compare": { "type": "array", "items": { "type": "string" },
+                        "minItems": 1, "maxItems": 2, "description":
+                        "A kept artwork's name, and another's; with one, against the box's." },
+                    "suits": { "type": "boolean" },
+                },
                 "additionalProperties": false,
             },
         },
@@ -1939,7 +1960,8 @@ fn catalogue_tools() -> Value {
             "description": "Write the drawings a project's enclosure is made from into a \
                 directory on this computer: each panel's drilling template as a PDF at full \
                 size, the legends, the artwork of each panel that has any (an SVG in named \
-                layers with the holes to lay it by, and a proof to print on paper), for a box \
+                layers with the holes to lay it by, the same as a PDF, and a proof to print on \
+                paper; what the way it is put on cannot make is said with the file), for a box \
                 cut from sheet or board its flat pattern as SVG and DXF (cuts on the layer CUT, \
                 bends on BEND), and the box itself as solids with every hole through them (STL \
                 of the body and the lid, and STEP). Read \
@@ -1950,7 +1972,7 @@ fn catalogue_tools() -> Value {
                     "project": project,
                     "directory": { "type": "string", "description":
                         "Where the files go, by its whole path; it is made if it is not there." },
-                    "art": { "enum": ["uv", "waterslide", "waterslide-mirrored", "etch"],
+                    "art": { "enum": ["uv", "waterslide", "waterslide-mirrored", "etch", "screen"],
                         "description": "How the artwork is put on the box, which decides the \
                             layers of its files: `uv` (a white layer under the colour) unless \
                             said." },
@@ -2531,7 +2553,20 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let project = project_of(arguments)?;
                 let (project, found, _, _) =
                     enclosure::shown(projects, project.as_ref(), &[]).await?;
-                enclosure::art_text(&project, &found)
+                let names: Vec<&str> = arguments["compare"]
+                    .as_array()
+                    .map(|names| names.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                if let Some(one) = names.first() {
+                    format!(
+                        "{project}: {}",
+                        enclosure::compared_text(&found, one, names.get(1).copied())?
+                    )
+                } else if arguments["suits"].as_bool() == Some(true) {
+                    format!("{project}:\n{}", enclosure::suits_text(&found))
+                } else {
+                    enclosure::art_text(&project, &found)
+                }
             }
             "enclosure_art_graphic" => {
                 let project = project_of(arguments)?;
