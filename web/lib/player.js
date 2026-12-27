@@ -48,6 +48,61 @@ class WorkletEngine {
   }
 }
 
+// A circuit's live model on the audio thread: lib/live-worklet.js, which
+// runs the live engine's WebAssembly module. It makes its sound as it
+// goes; it is given a compiled circuit and the source's samples.
+class LiveEngine {
+  // `module()` gives the engine's WebAssembly module as bytes: the
+  // page asks the backend for it, as it asks for everything.
+  static async make(context, out, module) {
+    const [bytes] = await Promise.all([
+      module(),
+      context.audioWorklet.addModule(new URL("./live-worklet.js", import.meta.url)),
+    ]);
+    // A copy of its own to hand over to the audio thread.
+    return new LiveEngine(context, out, bytes.slice().buffer);
+  }
+
+  constructor(context, out, module) {
+    this.name = "wasm";
+    this.live = true;
+    this.context = context;
+    this.node = new AudioWorkletNode(context, "daudio-live", { numberOfInputs: 0, outputChannelCount: [2] });
+    this.node.connect(out);
+    this.at = 0;
+    this.stats = null;
+    this.failed = null;
+    this.node.port.onmessage = (event) => {
+      if (event.data.failed) this.failed = event.data.failed;
+      else {
+        this.stats = { ...(this.stats ?? {}), ...event.data };
+        if (event.data.position !== undefined) this.at = event.data.position;
+      }
+    };
+    this.node.port.postMessage({ module }, [module]);
+  }
+
+  load() {}
+
+  tell(asked) {
+    this.node.port.postMessage(asked);
+  }
+
+  // Of what a player asks of an engine, this one has only `playing`.
+  set(asked) {
+    if (asked.playing !== undefined) this.node.port.postMessage({ playing: asked.playing });
+  }
+
+  position() {
+    return this.at;
+  }
+
+  close() {
+    this.node.port.postMessage({ playing: false });
+    this.node.disconnect();
+  }
+}
+
 // Whole buffers, looped by the browser.
 class BufferEngine {
   constructor(context, out) {
@@ -159,22 +214,88 @@ export class Player {
     this.onState(state);
   }
 
+  // A context at `rate`, with what is heard passing through a tap.
+  async ready(rate) {
+    if (this.context && this.context.sampleRate === rate) return;
+    this.engine?.close();
+    await this.context?.close();
+    // At the sounds' own rate, so that nothing here resamples them.
+    this.context = new AudioContext({ sampleRate: rate, latencyHint: "interactive" });
+    this.engine = null;
+    // What is heard passes through here on its way out, so that a
+    // meter can be given the samples that are sounding.
+    this.tap = this.context.createAnalyser();
+    this.tap.fftSize = 2048;
+    this.tap.connect(this.context.destination);
+    this.held = new Float32Array(this.tap.fftSize);
+    // And a longer stretch of the same, for a spectrum of what is
+    // played live.
+    this.wide = this.context.createAnalyser();
+    this.wide.fftSize = 8192;
+    this.tap.connect(this.wide);
+    this.long = new Float32Array(this.wide.fftSize);
+  }
+
+  // Plays a circuit's live model: `model` its bytes, `positions` where
+  // its controls stand, `input` the source's volts at `rate`, gone
+  // round, `scale` the volts that are full scale going out, `module()`
+  // the engine's WebAssembly module as bytes. What was playing stops.
+  async live({ model, positions, input, scale, rate, module }) {
+    try {
+      await this.ready(rate);
+      if (!this.engine?.live) {
+        this.engine?.close();
+        this.engine = null;
+        if (!this.context.audioWorklet) throw new Error("this browser has no audio worklet, which live play needs");
+        this.engine = await LiveEngine.make(this.context, this.tap, module);
+      }
+      this.scale = scale;
+      this.engine.failed = null;
+      this.engine.stats = null;
+      this.engine.tell({ playing: false });
+      this.engine.tell({ model, positions });
+      this.engine.tell({ input, scale });
+      this.engine.tell({ measure: true });
+      this.wanted.playing = true;
+      this.engine.set({ playing: true });
+      this.settle();
+    } catch (error) {
+      this.tell("failed", error.message);
+      throw error;
+    }
+  }
+
+  // Turns the live model's controls: [[control, position], ..].
+  liveSet(pairs) {
+    if (this.engine?.live) this.engine.tell({ set: pairs });
+  }
+
+  // Puts another compiled circuit in the place of the one that plays.
+  liveSwap(model, positions) {
+    if (this.engine?.live) this.engine.tell({ model, positions });
+  }
+
+  // What the live engine last said of its blocks, or what went wrong.
+  liveStats() {
+    if (!this.engine?.live) return null;
+    return { ...(this.engine.stats ?? {}), failed: this.engine.failed, rate: this.context.sampleRate };
+  }
+
+  // The last stretch of what is played live, in volts, or null.
+  liveBlock() {
+    if (!this.engine?.live || !this.wide || this.state !== "playing") return null;
+    this.wide.getFloatTimeDomainData(this.long);
+    return { samples: this.long, scale: this.scale, rate: this.context.sampleRate };
+  }
+
   // Takes the sounds: Float32Arrays at one `rate`. What was playing
   // stops.
   async load(sounds, rate) {
     try {
-      if (!this.context || this.context.sampleRate !== rate) {
-        this.engine?.close();
-        await this.context?.close();
-        // At the sounds' own rate, so that nothing here resamples them.
-        this.context = new AudioContext({ sampleRate: rate, latencyHint: "interactive" });
+      await this.ready(rate);
+      if (this.engine?.live) {
+        this.engine.close();
         this.engine = null;
-        // What is heard passes through here on its way out, so that a
-        // meter can be given the samples that are sounding.
-        this.tap = this.context.createAnalyser();
-        this.tap.fftSize = 2048;
-        this.tap.connect(this.context.destination);
-        this.held = new Float32Array(this.tap.fftSize);
       }
       if (!this.engine) {
         this.engine =
@@ -229,6 +350,11 @@ export class Player {
   // Seconds into the sound.
   position() {
     return this.engine ? this.engine.position() : 0;
+  }
+
+  // Whether what plays is a circuit's live model.
+  get isLive() {
+    return this.engine?.live === true;
   }
 
   get engineName() {

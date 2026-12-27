@@ -16,7 +16,9 @@ path = "src/main.rs"
 base64 = "0.22"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
+cpal = { version = "0.18", optional = true }
 daudio-core.workspace = true
+daudio-live.workspace = true
 daudio-server.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -28,3 +30,9 @@ workspace = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[features]
+# The native live engine's way to this computer's sound output. Without
+# it `daudio live start --native` plays into nothing, and says so.
+default = ["device"]
+device = ["dep:cpal"]

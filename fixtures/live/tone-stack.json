@@ -1,0 +1,159 @@
+{
+  "format": 1,
+  "name": "Tone stack",
+  "description": "A passive treble, middle and bass network, as between the stages of a guitar amplifier.",
+  "stages": [
+    {
+      "id": "tone",
+      "name": "Tone stack"
+    }
+  ],
+  "components": [
+    {
+      "ref": "C1",
+      "kind": "capacitor",
+      "value": "250p",
+      "pins": {
+        "1": "in",
+        "2": "t"
+      },
+      "stage": "tone"
+    },
+    {
+      "ref": "C2",
+      "kind": "capacitor",
+      "value": "100n",
+      "pins": {
+        "1": "s",
+        "2": "b"
+      },
+      "stage": "tone"
+    },
+    {
+      "ref": "C3",
+      "kind": "capacitor",
+      "value": "47n",
+      "pins": {
+        "1": "s",
+        "2": "m"
+      },
+      "stage": "tone"
+    },
+    {
+      "ref": "R1",
+      "kind": "resistor",
+      "value": "100k",
+      "pins": {
+        "1": "in",
+        "2": "s"
+      },
+      "stage": "tone"
+    },
+    {
+      "ref": "RV1",
+      "kind": "potentiometer",
+      "value": "250k",
+      "pins": {
+        "1": "b",
+        "2": "out",
+        "3": "t"
+      },
+      "stage": "tone"
+    },
+    {
+      "ref": "RV2",
+      "kind": "potentiometer",
+      "value": "250k log",
+      "pins": {
+        "1": "m",
+        "2": "m",
+        "3": "b"
+      },
+      "stage": "tone"
+    },
+    {
+      "ref": "RV3",
+      "kind": "potentiometer",
+      "value": "10k",
+      "pins": {
+        "1": "gnd",
+        "2": "gnd",
+        "3": "m"
+      },
+      "stage": "tone"
+    }
+  ],
+  "nets": [
+    {
+      "name": "b",
+      "class": "signal"
+    },
+    {
+      "name": "gnd",
+      "class": "ground"
+    },
+    {
+      "name": "in",
+      "class": "signal"
+    },
+    {
+      "name": "m",
+      "class": "signal"
+    },
+    {
+      "name": "out",
+      "class": "signal"
+    },
+    {
+      "name": "s",
+      "class": "signal"
+    },
+    {
+      "name": "t",
+      "class": "signal"
+    }
+  ],
+  "controls": [
+    {
+      "ref": "RV1",
+      "name": "Treble",
+      "setting": 0.5
+    },
+    {
+      "ref": "RV2",
+      "name": "Bass",
+      "setting": 0.5
+    },
+    {
+      "ref": "RV3",
+      "name": "Middle",
+      "setting": 0.5
+    }
+  ],
+  "ports": [
+    {
+      "name": "in",
+      "kind": "input",
+      "net": "in",
+      "source": {
+        "kind": "line",
+        "resistance": "38k"
+      }
+    },
+    {
+      "name": "out",
+      "kind": "output",
+      "net": "out",
+      "load": {
+        "kind": "resistive",
+        "resistance": "1M"
+      }
+    }
+  ],
+  "probes": [
+    {
+      "name": "out",
+      "net": "out"
+    }
+  ]
+}

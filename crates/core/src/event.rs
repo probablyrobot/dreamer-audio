@@ -42,6 +42,11 @@ pub enum Event {
     /// played again; the analysis pane does what it says.
     #[serde(rename = "playback.changed")]
     PlaybackChanged { project: ProjectPath },
+    /// What is asked to be played live through a project's circuit
+    /// changed: it started, with another signal, or stopped. Ask what
+    /// is asked again; the analysis pane does what it says.
+    #[serde(rename = "live.changed")]
+    LiveChanged { project: ProjectPath },
     /// The trial positions of a project's controls changed: a knob was
     /// turned, or the positions were kept or dropped. Ask for the
     /// controls again; what was run at other positions is stale.

@@ -14,6 +14,7 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 claxon = "0.4.3"
 daudio-core.workspace = true
 daudio-dsp.workspace = true
+daudio-live.workspace = true
 futures-util = "0.3.34"
 getrandom = "0.4.4"
 include_dir = "0.7.4"

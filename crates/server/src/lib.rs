@@ -20,6 +20,8 @@ pub mod generator;
 pub mod git;
 mod guard;
 pub mod heat;
+pub mod live;
+pub(crate) mod live_native;
 pub mod measure;
 pub mod models;
 pub mod parts;
@@ -161,6 +163,12 @@ pub(crate) struct Shared {
     /// What is asked to be played, and what the pane that plays it last
     /// said. In memory only.
     pub playback: Mutex<Option<daudio_core::playback::Playback>>,
+    /// What is asked to be played live, what the pane that plays it
+    /// last said, and the samples that go in. In memory only.
+    pub live: Mutex<Option<daudio_core::live::LiveState>>,
+    pub live_input: Mutex<Option<(ProjectPath, Vec<u8>)>>,
+    /// The native live engine, while one runs.
+    pub live_native: tokio::sync::Mutex<Option<live_native::Native>>,
     pub stop: watch::Sender<bool>,
     /// How many WebSocket connections are open.
     pub connections: AtomicUsize,
@@ -393,11 +401,15 @@ impl Server {
             at_rest: Mutex::new(BTreeMap::new()),
             laid_single: Mutex::new(None),
             playback: Mutex::new(None),
+            live: Mutex::new(None),
+            live_input: Mutex::new(None),
+            live_native: tokio::sync::Mutex::new(None),
             stop,
             connections: AtomicUsize::new(0),
         });
 
         shared.reindex();
+        live_native::watch(&shared);
         let watcher = tree_watch::start(shared.clone())?;
         files.write_info(&info)?;
         let app = api::router(shared.clone());

@@ -4792,6 +4792,24 @@ async fn the_analysis_pane_holds_still_while_a_press_starts_a_run() {
         })()"#,
     )
     .await;
+    // A key is as wide when it cannot be pressed as when it can: a row
+    // that wraps would else be laid out anew by a press that disables
+    // one, at whatever width of pane and of letters puts it at the edge.
+    let widths = page
+        .eval(
+            "[...document.querySelectorAll('[data-source] button, [data-controls] button')]\
+             .filter((key) => !key.hidden).map((key) => { const was = key.disabled; \
+             key.disabled = false; const can = key.getBoundingClientRect().width; \
+             key.disabled = true; const cannot = key.getBoundingClientRect().width; \
+             key.disabled = was; return can === cannot ? null : `${key.textContent}: ${can} and ${cannot}`; })\
+             .filter(Boolean)",
+        )
+        .await;
+    assert_eq!(
+        widths,
+        json!([]),
+        "keys whose width follows whether they can be pressed"
+    );
     let pause = "new Promise((done) => setTimeout(() => done(true), 600))";
     let ended = format!(
         "['stored', 'tried'].includes({doing}) && {source} !== 'rendering' \
@@ -6278,4 +6296,247 @@ async fn the_plan_page_shows_the_gates_the_steps_with_their_pictures_and_the_wir
         json!(["OD-0001", "2027-01-31", "pass", "", "vref 4.48", ""])
     );
     server.shutdown().await.unwrap();
+}
+
+/// Whether the live engine's module is built, from the crates as they
+/// are now.
+fn live_built() -> bool {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let built = root.join("web/pkg/daudio_live.wasm");
+    if !built.exists() {
+        assert!(
+            std::env::var("DAUDIO_PAGE_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_PAGE_TESTS=required, and web/pkg has no live engine: run tools/build-web.sh"
+        );
+        eprintln!("skipped: web/pkg has no live engine; run tools/build-web.sh");
+        return false;
+    }
+    let changed = |path: &std::path::Path| fs::metadata(path).unwrap().modified().unwrap();
+    let newest = ["crates/live/src", "crates/live-wasm/src"]
+        .into_iter()
+        .flat_map(|directory| fs::read_dir(root.join(directory)).unwrap())
+        .map(|entry| changed(&entry.unwrap().path()))
+        .max()
+        .unwrap();
+    assert!(
+        changed(&built) >= newest,
+        "web/pkg's live engine is older than its crate: run tools/build-web.sh"
+    );
+    true
+}
+
+/// Live play: one press of Live plays the generator through the tone
+/// stack's live model in the test browser's (muted) audio, a knob
+/// turned while it plays changes the spectrum of what is going out by
+/// what the model says it should, and nothing is rendered for it. The
+/// pane says how long a block takes, and how near ngspice the model is.
+#[tokio::test]
+async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_with_no_render() {
+    // With the tests that need what tools/build-web.sh builds: the job
+    // that has ngspice builds it.
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "tone", &Start::Empty)
+        .unwrap();
+    let text = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/live/tone-stack.json"
+    ))
+    .unwrap();
+    fs::write(store.directory(&made).join("circuit.json"), &text).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(&info, "/api/project/select", &json!({ "project": "tone" }))
+        .await
+        .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 1100).await;
+    page.wait_for(
+        "window.daudioAnalysis?.source !== undefined && window.daudioAnalysis?.generator !== undefined \
+         && Boolean(window.daudioAnalysis?.live) && Boolean(window.daudioAnalysis?.controls)",
+    )
+    .await;
+    // A sine at 5 kHz, where the treble knob does most.
+    page.eval(
+        "(() => { const one = document.querySelector('[data-setting=\"frequency\"]'); one.value = '5kHz'; \
+         one.dispatchEvent(new Event('input', { bubbles: true })); \
+         one.dispatchEvent(new Event('change', { bubbles: true })); return true; })()",
+    )
+    .await;
+    page.wait_for(
+        "window.daudioAnalysis.generator.signal().frequency === '5kHz' \
+         && !document.querySelector('[data-play-live]').disabled",
+    )
+    .await;
+    let state = "window.daudioAnalysis.live.state()";
+    let level = "window.daudioAnalysis.live.levelAt(5000)";
+
+    page.click("[data-play-live]").await;
+    page.wait_for(&format!("{state}.state === 'playing'")).await;
+    page.wait_for(&format!("{level} !== null && {level} > -80"))
+        .await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-live]').hidden")
+            .await,
+        false
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-play-live]').getAttribute('aria-pressed')")
+            .await,
+        "true"
+    );
+
+    // What the model says the treble knob does at 5 kHz, from half to
+    // its ends.
+    let circuit: daudio_core::circuit::Circuit = serde_json::from_str(&text).unwrap();
+    let live = daudio_server::live::compile(
+        &circuit,
+        daudio_core::models::Library::generic(),
+        48_000.0,
+        None,
+        None,
+    )
+    .unwrap();
+    let treble = live
+        .controls
+        .iter()
+        .position(|control| control.reference == "RV1")
+        .unwrap();
+    let said = |turn: f64| {
+        20.0 * daudio_server::live::response(&live.model, &[(treble, turn)], &[5000.0])[0].log10()
+    };
+    assert!(said(1.0) - said(0.5) > 3.0 && said(0.5) - said(0.0) > 3.0);
+
+    // The level is read when it has stood still for a moment: a knob is
+    // followed over some milliseconds.
+    async fn settled(page: &mut common::browser::Page<'_>, level: &str) -> f64 {
+        let mut last = f64::NAN;
+        for _ in 0..80 {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            let now = page.eval(level).await.as_f64().unwrap_or(f64::NAN);
+            if (now - last).abs() < 0.02 {
+                return now;
+            }
+            last = now;
+        }
+        panic!("the level never stood still: {last}");
+    }
+    let half = settled(&mut page, level).await;
+
+    // Turned all the way up, with the keys, as a person does.
+    page.click("[data-control='RV1'] .dial").await;
+    page.press("End").await;
+    page.wait_for(&format!("{level} > {}", half + 3.0)).await;
+    let up = settled(&mut page, level).await;
+    assert!(
+        ((up - half) - (said(1.0) - said(0.5))).abs() < 0.5,
+        "up by {} dB, and the model says {}",
+        up - half,
+        said(1.0) - said(0.5)
+    );
+    // And down, from outside, as a command does it.
+    client::post(
+        &info,
+        "/api/controls",
+        &json!({ "project": "tone", "op": "set", "ref": "RV1", "setting": 0.0 }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(&format!("{level} < {}", half - 3.0)).await;
+    let down = settled(&mut page, level).await;
+    assert!(
+        ((down - half) - (said(0.0) - said(0.5))).abs() < 0.5,
+        "down by {} dB, and the model says {}",
+        down - half,
+        said(0.0) - said(0.5)
+    );
+    page.shot("live").await;
+
+    // Nothing was rendered for any of it: no run, and no sound made.
+    let runs = client::get(&info, "/api/sim/runs?project=tone")
+        .await
+        .unwrap();
+    assert_eq!(runs["runs"].as_array().map(Vec::len), Some(0), "{runs}");
+    let play = client::get(&info, "/api/play?project=tone").await.unwrap();
+    assert_eq!(play["sounds"].as_array().map(Vec::len), Some(0), "{play}");
+
+    // The time a block takes is said, by the pane and by the backend.
+    page.wait_for(&format!(
+        "{state}.told.includes('a block of 128 samples takes') && {state}.told.includes('before it started')"
+    ))
+    .await;
+    let asked = client::get(&info, "/api/live?project=tone").await.unwrap();
+    assert_eq!(asked["live"]["playing"], true, "{asked}");
+    assert_eq!(asked["live"]["heard"]["engine"], "wasm", "{asked}");
+    assert_eq!(asked["live"]["heard"]["rate"], 48_000.0, "{asked}");
+
+    // And how near ngspice the model is: three knobs at five positions.
+    if ngspice() {
+        page.wait_for(&format!("Array.isArray({state}.held?.held)"))
+            .await;
+        let held = page.eval(&format!("{state}.held")).await;
+        assert_eq!(held["held"].as_array().map(Vec::len), Some(15), "{held}");
+        assert!(
+            held["said"]
+                .as_str()
+                .unwrap()
+                .contains("It meets the limit of 0.5 dB to 10 kHz everywhere."),
+            "{held}"
+        );
+    }
+
+    // What it said of its blocks after these seconds, for whoever reads
+    // the test's output.
+    let asked = client::get(&info, "/api/live?project=tone").await.unwrap();
+    eprintln!("live in the test browser: {}", asked["told"]);
+
+    // Stop stops it, and the pane draws nothing more.
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{state}.state === 'stopped' && {level} === null"))
+        .await;
+
+    // Started and stopped from outside, as the command does it.
+    let started = client::post(
+        &info,
+        "/api/live",
+        &json!({ "project": "tone", "op": "start",
+                 "signal": { "kind": "generator", "wave": "sine", "frequency": "1kHz" } }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(started["live"]["playing"], true, "{started}");
+    page.wait_for(&format!("{state}.state === 'playing'")).await;
+    client::post(
+        &info,
+        "/api/live",
+        &json!({ "project": "tone", "op": "stop" }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(&format!("{state}.state === 'stopped'")).await;
+
+    // A circuit the live engine cannot play is refused in words.
+    let refused = client::post(
+        &info,
+        "/api/live",
+        &json!({ "project": "tone", "op": "start", "signal": { "kind": "sine", "frequency": "1kHz", "amplitude": "1V" } }),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("live play takes the generator, a sound of the library or a clip"),
+        "{refused}"
+    );
 }

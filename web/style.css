@@ -953,10 +953,11 @@ body.pane {
   font-weight: 600;
 }
 
+/* As wide when it cannot be pressed as when it can: its weight stays,
+   so that a press that disables it lays the row out no differently. */
 .analysis-pane .source button.main:disabled {
   border-color: var(--line);
   color: var(--faint);
-  font-weight: 400;
 }
 
 .analysis-pane .source .sides {
@@ -1421,6 +1422,52 @@ body.pane {
 
 .analysis-pane .view-top label[hidden] {
   display: none;
+}
+
+/* Live play: what is going out, over time and as a spectrum, side by
+   side where there is room; under them what the model is made of. */
+.analysis-pane .live {
+  margin-top: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.analysis-pane .live[hidden] {
+  display: none;
+}
+
+.analysis-pane .live-plots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0.3rem 0.8rem;
+}
+
+.analysis-pane .live-plots canvas {
+  height: 9rem;
+  min-height: 0;
+  cursor: crosshair;
+}
+
+.analysis-pane .live summary {
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.analysis-pane .live ul {
+  margin: 0.2rem 0 0;
+  padding-left: 1.1rem;
+  font-family: var(--mono);
+  font-size: 0.94em;
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-pane .live .left-out,
+.analysis-pane .live [data-usual] {
+  color: var(--faint);
+}
+
+.analysis-pane .live [data-over] {
+  color: var(--changed);
 }
 
 /* A plot has a height it can be read at, and grows with its view; it

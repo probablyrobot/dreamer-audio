@@ -11,6 +11,8 @@ mod dream;
 mod enclosure;
 mod heat;
 mod import;
+mod live;
+mod live_engine;
 mod mcp;
 mod measure;
 mod models;
@@ -182,6 +184,16 @@ enum Command {
         target: circuit::Target,
         #[command(subcommand)]
         command: Option<play::PlayCommand>,
+    },
+    /// Play through the circuit's live model and turn its knobs as it sounds
+    #[command(after_help = live::ABOUT)]
+    Live {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        target: circuit::Target,
+        #[command(subcommand)]
+        command: Option<live::LiveCommand>,
     },
     /// The board: a footprint and a place for every part of the
     /// project's circuit, and what is left to do before it is that
@@ -392,6 +404,11 @@ fn main() -> ExitCode {
                 target,
                 command,
             } => play::run(command, target, place.projects()).await,
+            Command::Live {
+                place,
+                target,
+                command,
+            } => live::run(command, target, place.projects()).await,
             Command::Board {
                 place,
                 target,

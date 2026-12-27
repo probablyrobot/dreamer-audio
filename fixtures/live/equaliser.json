@@ -1,0 +1,290 @@
+{
+  "format": 1,
+  "name": "Equaliser",
+  "description": "An active bass and treble control around one op-amp: flat with both at half way.",
+  "stages": [
+    {
+      "id": "eq",
+      "name": "Equaliser"
+    }
+  ],
+  "components": [
+    {
+      "ref": "C1",
+      "kind": "capacitor",
+      "value": "1u",
+      "pins": {
+        "1": "in",
+        "2": "a"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "R1",
+      "kind": "resistor",
+      "value": "10k",
+      "pins": {
+        "1": "a",
+        "2": "b1"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "R2",
+      "kind": "resistor",
+      "value": "10k",
+      "pins": {
+        "1": "b2",
+        "2": "o"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "R3",
+      "kind": "resistor",
+      "value": "10k",
+      "pins": {
+        "1": "bw",
+        "2": "m"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "C2",
+      "kind": "capacitor",
+      "value": "33n",
+      "pins": {
+        "1": "b1",
+        "2": "bw"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "C3",
+      "kind": "capacitor",
+      "value": "33n",
+      "pins": {
+        "1": "bw",
+        "2": "b2"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "RV1",
+      "kind": "potentiometer",
+      "value": "100k",
+      "pins": {
+        "1": "b1",
+        "2": "bw",
+        "3": "b2"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "C4",
+      "kind": "capacitor",
+      "value": "3.3n",
+      "pins": {
+        "1": "a",
+        "2": "t1"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "C5",
+      "kind": "capacitor",
+      "value": "3.3n",
+      "pins": {
+        "1": "t2",
+        "2": "o"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "R4",
+      "kind": "resistor",
+      "value": "3.3k",
+      "pins": {
+        "1": "tw",
+        "2": "m"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "RV2",
+      "kind": "potentiometer",
+      "value": "100k",
+      "pins": {
+        "1": "t1",
+        "2": "tw",
+        "3": "t2"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "U1",
+      "kind": "opamp",
+      "model": "OPAMP_AUDIO",
+      "pins": {
+        "+": "vref",
+        "-": "m",
+        "out": "o",
+        "v+": "vcc",
+        "v-": "gnd"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "R5",
+      "kind": "resistor",
+      "value": "10k",
+      "pins": {
+        "1": "vcc",
+        "2": "vref"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "R6",
+      "kind": "resistor",
+      "value": "10k",
+      "pins": {
+        "1": "vref",
+        "2": "gnd"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "C6",
+      "kind": "capacitor",
+      "value": "47u",
+      "pins": {
+        "1": "vref",
+        "2": "gnd"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "C7",
+      "kind": "capacitor",
+      "value": "10u",
+      "pins": {
+        "1": "o",
+        "2": "out"
+      },
+      "stage": "eq"
+    },
+    {
+      "ref": "R7",
+      "kind": "resistor",
+      "value": "100k",
+      "pins": {
+        "1": "out",
+        "2": "gnd"
+      },
+      "stage": "eq"
+    }
+  ],
+  "nets": [
+    {
+      "name": "a",
+      "class": "signal"
+    },
+    {
+      "name": "b1",
+      "class": "signal"
+    },
+    {
+      "name": "b2",
+      "class": "signal"
+    },
+    {
+      "name": "bw",
+      "class": "signal"
+    },
+    {
+      "name": "gnd",
+      "class": "ground"
+    },
+    {
+      "name": "in",
+      "class": "signal"
+    },
+    {
+      "name": "m",
+      "class": "signal"
+    },
+    {
+      "name": "o",
+      "class": "signal"
+    },
+    {
+      "name": "out",
+      "class": "signal"
+    },
+    {
+      "name": "t1",
+      "class": "signal"
+    },
+    {
+      "name": "t2",
+      "class": "signal"
+    },
+    {
+      "name": "tw",
+      "class": "signal"
+    },
+    {
+      "name": "vcc",
+      "class": "supply"
+    },
+    {
+      "name": "vref",
+      "class": "signal"
+    }
+  ],
+  "controls": [
+    {
+      "ref": "RV1",
+      "name": "Bass",
+      "setting": 0.5
+    },
+    {
+      "ref": "RV2",
+      "name": "Treble",
+      "setting": 0.5
+    }
+  ],
+  "ports": [
+    {
+      "name": "in",
+      "kind": "input",
+      "net": "in",
+      "source": {
+        "kind": "line",
+        "resistance": "600"
+      }
+    },
+    {
+      "name": "out",
+      "kind": "output",
+      "net": "out",
+      "load": {
+        "kind": "resistive",
+        "resistance": "100k"
+      }
+    },
+    {
+      "name": "9V",
+      "kind": "supply",
+      "net": "vcc",
+      "voltage": "9"
+    }
+  ],
+  "probes": [
+    {
+      "name": "out",
+      "net": "out"
+    }
+  ]
+}

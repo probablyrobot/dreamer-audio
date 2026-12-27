@@ -364,6 +364,8 @@ Six kinds: `op`, `ac`, `tran` (a sine, two tones, a step, a burst, an audio clip
 
 The analysis pane has one source bar, always there: the generator, a sound of the library or a clip of the project, and **Play through the circuit**, which renders it and plays what came out with what went in to switch to. The runs a project has made are kept in the cache and come back when the backend is started again.
 
+**Live** beside it plays the source through the circuit's live model as it goes, so that a knob turned is heard at once (`docs/live.md`): a model compiled from the netlist, for circuits of linear parts so far, held to ngspice by `daudio live check`. `daudio live start`, `set`, `status` and `stop` do the same from the command, and `--native` plays it through this computer's sound output without the browser.
+
 What a render gave is played in the analysis pane, from there or from the command:
 
 ```sh
