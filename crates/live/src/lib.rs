@@ -40,12 +40,14 @@ pub mod linear;
 pub mod model;
 pub mod over;
 pub mod runtime;
+pub mod split;
 pub mod written;
 
 pub use compile::{Knob, Wanted, compile};
-pub use deck::{Card, Deck, Element, Hints};
+pub use deck::{Card, Cut, Deck, Element, Hints};
 pub use device::{Device, Part};
 pub use ends::{CEILING, Ends, Seen};
 pub use model::{Compiled, Control, Law, OVER, Taper};
 pub use runtime::{CAP, Runtime, Solved, WITHIN};
+pub use split::{Split, propose};
 pub use written::{Term, Written};

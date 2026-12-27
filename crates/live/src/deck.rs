@@ -105,9 +105,58 @@ pub enum Element {
         reads: Vec<(String, String)>,
         written: Written,
     },
+    /// A cut that is a step late: `b` is held at the voltage `a` had a
+    /// step ago, and the current that takes leaves `a` a step later.
+    Late { name: String, a: String, b: String },
+}
+
+/// A cut: some of what is joined to a node is joined to a copy of it,
+/// which has the voltage the node had a step of the model ago, and what
+/// that takes is taken from the node a step later. Nothing is lost at
+/// rest, and the two sides no longer move each other within a step, so
+/// their devices may be solved apart. A circuit that is cut is not the
+/// circuit: what a cut costs is for whoever makes it to measure, and
+/// one where the far side takes more than the node's own side gives way
+/// to does not settle at all.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cut {
+    /// The node, as the netlist names it.
+    pub node: String,
+    /// The elements that go to the copy, by their names in the
+    /// netlist; one that is a subcircuit goes with all its parts.
+    pub moved: Vec<String>,
 }
 
 impl Element {
+    /// Each place it names a node.
+    fn nodes_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Self::Resistor { a, b, .. }
+            | Self::Capacitor { a, b, .. }
+            | Self::Inductor { a, b, .. }
+            | Self::Source { a, b, .. }
+            | Self::Diode { a, b, .. }
+            | Self::Late { a, b, .. }
+            | Self::Current { a, b, .. } => vec![a, b],
+            Self::Follower { a, b, terms, .. } => [a, b]
+                .into_iter()
+                .chain(terms.iter_mut().map(|(node, _)| node))
+                .collect(),
+            Self::Transconductance {
+                a, b, plus, minus, ..
+            } => vec![a, b, plus, minus],
+            Self::OpAmp {
+                plus, minus, out, ..
+            } => vec![plus, minus, out],
+            Self::Bipolar { c, b, e, .. } => vec![c, b, e],
+            Self::Jfet { d, g, s, .. } => vec![d, g, s],
+            Self::Behaved { a, b, reads, .. } => [a, b]
+                .into_iter()
+                .chain(reads.iter_mut().flat_map(|(one, other)| [one, other]))
+                .collect(),
+        }
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Self::Resistor { name, .. }
@@ -121,6 +170,7 @@ impl Element {
             | Self::Bipolar { name, .. }
             | Self::Jfet { name, .. }
             | Self::Current { name, .. }
+            | Self::Late { name, .. }
             | Self::Behaved { name, .. } => name,
         }
     }
@@ -133,6 +183,7 @@ impl Element {
             | Self::Inductor { a, b, .. }
             | Self::Source { a, b, .. }
             | Self::Diode { a, b, .. }
+            | Self::Late { a, b, .. }
             | Self::Current { a, b, .. } => vec![a, b],
             Self::Follower { a, b, terms, .. } => [a, b]
                 .into_iter()
@@ -200,6 +251,10 @@ pub struct Deck {
     /// subcircuit's name and theirs in lower case: what its
     /// expressions are written with.
     pub given: BTreeMap<String, BTreeMap<String, f64>>,
+    /// Windings that share a core: the coupling's name, the two
+    /// inductors' and how much of one's flux goes through the other,
+    /// from nothing to one.
+    pub couplings: Vec<(String, String, String, f64)>,
     /// The sources an expression sets, until the whole of where they
     /// are is read: one may read a node that another sets.
     pending: Vec<Pending>,
@@ -288,6 +343,46 @@ struct Inside<'a> {
 const DEPTH: usize = 8;
 
 impl Deck {
+    /// Makes a cut. The copy is a node named after the node and the
+    /// cut's number. Refused where the node is ground or nothing that
+    /// is to be moved is joined to it.
+    pub fn cut(&mut self, cut: &Cut, number: usize) -> Result<(), String> {
+        let node = cut.node.to_ascii_lowercase();
+        if node == "0" {
+            return Err("ground is not cut".to_owned());
+        }
+        let copy = format!("{node}#cut{number}");
+        let mut moved = 0;
+        for element in &mut self.elements {
+            let name = element.name().to_owned();
+            let goes = cut.moved.iter().any(|one| {
+                let one = one.to_ascii_lowercase();
+                name == one || name.starts_with(&format!("{one}."))
+            });
+            if !goes {
+                continue;
+            }
+            for place in element.nodes_mut() {
+                if *place == node {
+                    place.clone_from(&copy);
+                    moved += 1;
+                }
+            }
+        }
+        if moved == 0 {
+            return Err(format!(
+                "nothing of {} is joined to {node}",
+                cut.moved.join(", ")
+            ));
+        }
+        self.elements.push(Element::Late {
+            name: format!("cut{number}"),
+            a: node,
+            b: copy,
+        });
+        Ok(())
+    }
+
     /// Reads a `.model` card, its continuation lines joined to it:
     /// `.model NAME KIND(KEY=VALUE ...)`.
     fn card(&mut self, line: &str) {
@@ -793,6 +888,7 @@ impl Deck {
                     None => {
                         self.elements.append(&mut within.elements);
                         self.ideal.append(&mut within.ideal);
+                        self.couplings.append(&mut within.couplings);
                     }
                     Some((element, why)) => {
                         let why = format!("{element} of its model {of} is {why}");
@@ -802,10 +898,31 @@ impl Deck {
                     }
                 }
             }
+            // `K_T1_1 L_T1_p1 L_T1_p2 0.9997`: two inductors on one core.
+            Some('k') => {
+                let wound = |at: usize| {
+                    words.get(at).map(|word| {
+                        let word = word.to_ascii_lowercase();
+                        match inside {
+                            Some(inside) => format!("{}.{word}", inside.name),
+                            None => word,
+                        }
+                    })
+                };
+                match (wound(1), wound(2), value(3)) {
+                    (Some(one), Some(other), Some(share))
+                        if share > 0.0 && share <= 1.0 && one != other =>
+                    {
+                        self.couplings.push((name, one, other, share));
+                    }
+                    _ => self
+                        .refused
+                        .push((name, format!("a coupling that cannot be read: `{line}`"))),
+                }
+            }
             Some(letter) => {
                 let what = match letter {
                     'm' => "a MOSFET",
-                    'k' => "coupled windings",
                     'f' | 'h' => "a source controlled by a current",
                     _ => "an element of a kind it does not know",
                 };

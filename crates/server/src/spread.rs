@@ -273,6 +273,7 @@ pub async fn spread<'a>(
     let Both {
         whole: library,
         playing,
+        ..
     } = library.into();
     let rate = asked.rate.unwrap_or(crate::live::RATES[1]);
     if !crate::live::RATES.contains(&rate) {

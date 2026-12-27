@@ -28,8 +28,8 @@ pub(crate) const ABOUT: &str = "Live play puts a signal through the circuit's li
     sounds, round and round, so that a knob turned is heard at once: nothing is rendered. The \
     live model is compiled from the circuit's netlist and is not ngspice: so far it plays \
     circuits of resistors, capacitors, inductors, potentiometers, switches, diodes, LEDs, \
-    zeners, bipolar transistors, JFETs and op-amps, and refuses one with a MOSFET, a valve \
-    or a transformer by naming the part. Each part's values are the netlist's and its \
+    zeners, bipolar transistors, JFETs, op-amps, valves and transformers, and refuses one \
+    with a MOSFET by naming the part. Each part's values are the netlist's and its \
     model's, which are the chosen part's where one is chosen; what is taken of each part \
     and left out of each kind is listed in `daudio live status`. The model steps once, \
     twice, 4 or 8 times a sample: the more often, the less of what a clipping part makes \
@@ -147,6 +147,17 @@ pub enum LiveCommand {
         /// is advised for the circuit if not given.
         #[arg(long, value_name = "TIMES")]
         over: Option<usize>,
+        /// Look first for cuts that let the circuit's devices be solved
+        /// in smaller groups, each letting one side of a node see the
+        /// other a step late, and hold the split model to ngspice: if
+        /// it meets the limits the circuit is played split from then
+        /// on, and said to be, and a later check is of the split model.
+        #[arg(long, conflicts_with = "whole")]
+        split: bool,
+        /// Forget a split and hold the whole circuit's model, which is
+        /// played from then on.
+        #[arg(long)]
+        whole: bool,
     },
     /// Play the circuit with its parts' values drawn within their
     /// tolerances, and say how far its gain, its response and its
@@ -543,8 +554,17 @@ pub(crate) fn said(answer: &Value) -> String {
             ));
         }
     }
+    if let Some(split) = answer["made"]["split"].as_str() {
+        text.push_str(&format!("  {split}\n"));
+        for one in answer["made"]["cut"].as_array().into_iter().flatten() {
+            text.push_str(&format!("  cut {}\n", one.as_str().unwrap_or_default()));
+        }
+    }
     text
 }
+
+/// How long a check is waited for.
+const CHECK_WITHIN: std::time::Duration = std::time::Duration::from_secs(1800);
 
 /// The live model held to ngspice; what the backend answers.
 pub(crate) async fn check(
@@ -552,6 +572,7 @@ pub(crate) async fn check(
     project: Option<&ProjectPath>,
     rate: f64,
     over: Option<usize>,
+    split: Option<bool>,
 ) -> Result<Value, Failure> {
     let info = window(projects).await?;
     let mut ask = match project {
@@ -561,7 +582,12 @@ pub(crate) async fn check(
     if let Some(over) = over {
         ask.push_str(&format!("&over={over}"));
     }
-    client::get(&info, &format!("/api/live/check{ask}"))
+    if let Some(split) = split {
+        ask.push_str(&format!("&split={split}"));
+    }
+    // A check runs ngspice once for each position and each level: a
+    // quarter of a minute for three triodes, two for eight valves.
+    client::get_within(&info, &format!("/api/live/check{ask}"), CHECK_WITHIN)
         .await
         .map_err(without_status)
 }
@@ -685,8 +711,20 @@ pub async fn run(
             }
             return Ok(ExitCode::SUCCESS);
         }
-        LiveCommand::Check { rate, over } => {
-            let answer = check(&projects, project, rate, over).await?;
+        LiveCommand::Check {
+            rate,
+            over,
+            split,
+            whole,
+        } => {
+            let split = if split {
+                Some(true)
+            } else if whole {
+                Some(false)
+            } else {
+                None
+            };
+            let answer = check(&projects, project, rate, over, split).await?;
             if target.json() {
                 println!("{answer:#}");
             } else {

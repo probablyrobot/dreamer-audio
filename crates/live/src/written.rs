@@ -463,15 +463,10 @@ impl Term {
                 reads.len()
             ));
         }
-        let turn = match reads.as_slice() {
-            [read] => {
-                let mut turns = Vec::new();
-                self.turns(read, &mut turns);
-                match turns.as_slice() {
-                    [first, rest @ ..] if rest.iter().all(|other| other == first) => Some(*first),
-                    _ => None,
-                }
-            }
+        let mut turns = Vec::new();
+        self.turns(&reads, &mut turns);
+        let turn = match turns.as_slice() {
+            [first, rest @ ..] if rest.iter().all(|other| other == first) => Some(*first),
             _ => None,
         };
         let mut written = Written {
@@ -479,8 +474,8 @@ impl Term {
             reads: u8::try_from(reads.len()).unwrap_or(0),
             steps: [0; LONGEST],
             numbers: [0.0; NUMBERS],
-            turns: turn.is_some(),
-            turn: turn.unwrap_or(0.0),
+            turns: turn.map_or(0, |(which, _)| which + 1),
+            turn: turn.map_or(0.0, |(_, at)| at),
         };
         let mut numbers = 0;
         self.write(&mut written, &mut numbers, &reads)?;
@@ -491,24 +486,37 @@ impl Term {
     }
 
     /// The voltages either side of which a `tanh` or an `atan` of it
-    /// levels off: where what the function is of comes to nothing, that
-    /// being the one voltage read times a number, and a fixed part.
-    fn turns(&self, read: &(String, String), into: &mut Vec<f64>) {
+    /// levels off, each with which of the voltages read it is: where
+    /// what the function is of comes to nothing, that being one of the
+    /// voltages read times a number, and a fixed part.
+    fn turns(&self, reads: &[(String, String)], into: &mut Vec<(u8, f64)>) {
         match self {
             Self::Number(_) | Self::Volts(..) => {}
             Self::One(function, inner) => {
                 if matches!(function, One::Tanh | One::Atan)
                     && let Some((terms, fixed)) = inner.sum()
-                    && let Some(by) = terms.get(&read.0)
-                    && *by != 0.0
                 {
-                    into.push(-fixed / by);
+                    for (which, (a, b)) in (0_u8..).zip(reads) {
+                        let Some(by) = terms.get(a).copied().filter(|by| *by != 0.0) else {
+                            continue;
+                        };
+                        // The voltage from a to b and nothing else: as
+                        // much of b the other way, or b being ground.
+                        let whole = if b == "0" {
+                            terms.len() == 1
+                        } else {
+                            terms.len() == 2 && terms.get(b) == Some(&-by)
+                        };
+                        if whole {
+                            into.push((which, -fixed / by));
+                        }
+                    }
                 }
-                inner.turns(read, into);
+                inner.turns(reads, into);
             }
             Self::Two(_, a, b) => {
-                a.turns(read, into);
-                b.turns(read, into);
+                a.turns(reads, into);
+                b.turns(reads, into);
             }
         }
     }
@@ -795,16 +803,19 @@ pub struct Written {
     reads: u8,
     steps: [u8; LONGEST],
     numbers: [f64; NUMBERS],
-    /// Whether it levels off either side of one voltage, and which.
-    turns: bool,
+    /// Whether it levels off either side of some voltage of one of
+    /// those it reads: nothing, or one more than which of them, and the
+    /// voltage.
+    turns: u8,
     turn: f64,
 }
 
 impl Written {
-    /// The voltage either side of which it levels off, where it reads
-    /// one voltage and has such a function of it.
-    pub fn turn(&self) -> Option<f64> {
-        self.turns.then_some(self.turn)
+    /// Which of the voltages it reads it levels off either side of,
+    /// and where, when it has a `tanh` or an `atan` of one of them and
+    /// of no other.
+    pub fn turn(&self) -> Option<(usize, f64)> {
+        (self.turns > 0).then(|| (usize::from(self.turns - 1), self.turn))
     }
 
     /// How many voltages it reads.
@@ -941,7 +952,7 @@ impl Written {
         let mut out = vec![f64::from(self.len), f64::from(self.reads)];
         out.extend(self.steps.iter().map(|step| f64::from(*step)));
         out.extend(self.numbers);
-        out.extend([f64::from(u8::from(self.turns)), self.turn]);
+        out.extend([f64::from(self.turns), self.turn]);
         out
     }
 
@@ -959,11 +970,7 @@ impl Written {
         if len == 0 || usize::from(len) > LONGEST || reads == 0 || usize::from(reads) > READS {
             return None;
         }
-        let turns = match byte(n[Self::COUNT - 2])? {
-            0 => false,
-            1 if reads == 1 => true,
-            _ => return None,
-        };
+        let turns = byte(n[Self::COUNT - 2]).filter(|turns| *turns <= reads)?;
         let mut written = Self {
             len,
             reads,
@@ -1167,13 +1174,16 @@ mod tests {
         }
         assert_eq!(Written::of_numbers(&numbers[1..]), None);
         // It levels off either side of nothing between its inputs; one
-        // that reads two voltages, or has no such function, has no
-        // such place.
-        assert_eq!(written.turn(), Some(0.0));
+        // whose functions are of different places, or of two voltages
+        // together, or that has no such function, has no such place.
+        assert_eq!(written.turn(), Some((0, 0.0)));
         let turn = |text: &str| read(text).unwrap().written().unwrap().0.turn();
-        assert_eq!(turn("atan(2*v(a)-3)+tanh(4*v(a)-6)"), Some(1.5));
+        assert_eq!(turn("atan(2*v(a)-3)+tanh(4*v(a)-6)"), Some((0, 1.5)));
+        // Of one voltage among those it reads, as a pentode's plate.
+        assert_eq!(turn("v(g,k)*atan(v(p,k)/24)"), Some((1, 0.0)));
+        assert_eq!(turn("atan(v(p,k)+v(g,k))"), None);
         assert_eq!(turn("atan(v(a))+tanh(v(a)-1)"), None);
-        assert_eq!(turn("tanh(v(a))*v(b)"), None);
+        assert_eq!(turn("tanh(v(a))*v(b)"), Some((0, 0.0)));
         assert_eq!(turn("exp(v(a))"), None);
     }
 }

@@ -129,20 +129,34 @@ fn the_reference_circuits_compile_with_their_knobs() {
         assert_eq!(compiled(name).model.devices.len(), 2, "{name}");
     }
 
-    // What it cannot play it says by the component's name.
+    // The tube amplifier compiles, its output transformer as the three
+    // coupled windings the netlist has: eight valves in one group.
+    let amp = compiled("tube-amp");
+    eprintln!("the tube amplifier: {} {:?}", amp.advice, amp.left_out);
+    assert_eq!((amp.model.states, amp.model.devices.len()), (54, 18));
+    assert_eq!(amp.model.blocks.len(), 1);
+    assert!(
+        amp.left_out
+            .iter()
+            .any(|(kind, what)| kind == "transformer" && what.contains("saturation")),
+        "{:?}",
+        amp.left_out
+    );
+    // What it cannot play it says: the power amplifier has nodes that
+    // only transistors hold, between one and the one stacked on it.
     let said = live::compile(
-        &fixture("tube-amp"),
+        &fixture("power-amp"),
         Library::generic(),
         48_000.0,
         None,
         None,
     )
     .unwrap_err();
-    // Its tubes are played now; its output transformer is all that is
-    // refused.
-    assert_eq!(
-        said,
-        ["T1 is coupled windings: the live engine does not play one yet"]
+    eprintln!("the power amplifier: {said:?}");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("the node q5#2 is held by nothing the live engine can solve for"),
+        "{said:?}"
     );
 }
 
@@ -172,7 +186,14 @@ fn the_reference_circuits_compile_with_their_knobs() {
 /// the top; the equaliser, whose op-amp is now its model part by part
 /// and so steps twice, shows it only with its treble at either end,
 /// where the response is steepest at the top.
-const STATED: [(&str, f64, f64, f64); 10] = [
+///
+/// The tube amplifier, whole and stepping four times: 0.107 dB up to
+/// 10 kHz and 1.734 dB from there to 20 kHz. Its response falls steeply
+/// at the top, through the output transformer's leakage inside the
+/// loop of its feedback, and four steps a sample squeeze that; what
+/// each of the two is owed was not taken apart.
+const STATED: [(&str, f64, f64, f64); 11] = [
+    ("tube-amp", 48_000.0, 0.2, 2.0),
     ("preamp", 48_000.0, 0.1, 0.5),
     ("distortion", 48_000.0, 0.3, 1.5),
     ("tone-stack", 48_000.0, 0.15, 0.15),
@@ -603,4 +624,169 @@ fn an_ideal_op_amp_is_a_model_that_is_chosen_and_said() {
         .unwrap();
     assert_eq!(said.is, "OPAMP_JFET, part by part");
     assert_eq!(real.model.devices.len(), 3);
+}
+
+/// The tube amplifier whole against ngspice with a sine, found on
+/// 27 December 2026 stepping four times a sample. At 10 mV and at
+/// 100 mV, its knobs as they stand, it is ngspice's: the fundamental
+/// within 0.000 and 0.015 dB, the harmonics within 0.013 and 0.098 dB.
+/// At 1 V, with its output stage driven far past what it gives, the
+/// fundamental is 0.266 dB off and a harmonic 4.924 dB, and with a knob
+/// at an end at 100 mV as much as 0.532 and 2.968 dB (the presence full
+/// up): it does not meet the limit there, and why was not found. The
+/// solver has an answer for every step of these.
+///
+/// And no cut parts its stages. Tried one at a time, 105 of 362 cuts
+/// keep what it does to a small signal within 0.1 dB; put together they
+/// part its thirty voltages into groups of 9, 3, 14, 2 and 2, a
+/// thousandth of a decibel from the whole for a small signal, and
+/// against ngspice that split is 9.7 dB off at 100 mV and has no answer
+/// with the bass down: a cut that settles at rest does not when a valve
+/// is driven to where it takes more, or gives way less. With a loud
+/// sine required to come out as it does out of the whole, what is left
+/// are the cuts that part each output valve's screen from the rest: 26,
+/// 2 and 2.
+#[tokio::test]
+async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let amp = fixture("tube-amp");
+    let found = bent(&runner, &directory, &amp).await;
+    for one in &found {
+        eprintln!(
+            "the tube amplifier, {} V {} {}: the fundamental {:.3} dB, the harmonics {:.3} dB, {}",
+            one.level,
+            one.control,
+            one.position,
+            one.fundamental,
+            one.harmonics,
+            if one.meets { "meets" } else { "does not meet" }
+        );
+    }
+    assert_eq!(found.len(), 15);
+    for one in found.iter().filter(|one| one.control.is_empty()) {
+        let (fundamental, harmonics) = if one.level < 0.5 {
+            (0.05, 0.2)
+        } else {
+            (0.5, 6.0)
+        };
+        assert!(
+            one.fundamental <= fundamental && one.harmonics <= harmonics,
+            "{one:?}"
+        );
+        assert_eq!(one.meets, one.level < 0.5, "{one:?}");
+    }
+    assert!(
+        found
+            .iter()
+            .all(|one| one.fundamental <= 0.8 && one.harmonics <= 4.0 || one.level > 0.5),
+        "{found:?}"
+    );
+    let (split, proposed) = live::proposed(&amp, Library::generic(), 48_000.0, 4).unwrap();
+    eprintln!("the tube amplifier's cuts: {:?} {proposed:?}", split.cut);
+    assert_eq!(proposed.before, [30]);
+    assert!(proposed.tried > 300 && proposed.kept > 50, "{proposed:?}");
+    assert!(
+        proposed.after.iter().max() >= Some(&26),
+        "a cut parts its stages now: {proposed:?}"
+    );
+}
+
+/// A split is the circuit only as far as ngspice says, with the knobs
+/// turned. The preamp's three triodes part into two groups, of 6 and 3
+/// voltages, with two cuts at its second valve; held to ngspice as the
+/// whole model is, the split one is within 0.245 dB at five positions
+/// of each knob (the whole 0.064) and bends a sine within 0.138 and
+/// 0.401 dB (the whole 0.001 and 0.010): inside the limits, and a good
+/// deal further from the circuit than the whole. The overdrive parts
+/// into 2, 4, 2 and 2 with four cuts found where its knobs stand,
+/// 0.001 dB from the whole there; with the knobs turned it is 0.599 dB
+/// from ngspice where the whole is 0.113, over the limit, and so it is
+/// not a split that is played. Found on 27 December 2026.
+#[tokio::test]
+async fn a_split_is_held_to_ngspice_with_the_knobs_turned() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let sounds = daudio_server::sounds::Library::starter_only();
+    let held = |circuit: Circuit, over: usize, cuts: Vec<daudio_live::Cut>| {
+        let (runner, directory, sounds) = (&runner, &directory, &sounds);
+        async move {
+            let both = live::Both {
+                whole: Library::generic(),
+                playing: Library::generic(),
+                cuts: &cuts,
+            };
+            let held = live::check(
+                runner,
+                both,
+                sounds,
+                &circuit,
+                Path::new(directory.path()),
+                &ProjectPath::root(),
+                48_000.0,
+                Some(over),
+            )
+            .await
+            .unwrap();
+            let bent = live::bent(
+                runner,
+                both,
+                sounds,
+                &circuit,
+                Path::new(directory.path()),
+                &ProjectPath::root(),
+                48_000.0,
+                Some(over),
+            )
+            .await
+            .unwrap();
+            (
+                held.iter().map(|one| one.to_10k).fold(0.0_f64, f64::max),
+                bent.iter()
+                    .map(|one| one.fundamental)
+                    .fold(0.0_f64, f64::max),
+                bent.iter().map(|one| one.harmonics).fold(0.0_f64, f64::max),
+            )
+        }
+    };
+    let preamp = fixture("preamp");
+    let (split, proposed) = live::proposed(&preamp, Library::generic(), 48_000.0, 4).unwrap();
+    eprintln!("the preamp's cuts: {:?} {proposed:?}", split.cut);
+    assert_eq!(
+        (&proposed.before[..], &proposed.after[..]),
+        (&[9][..], &[6, 3][..])
+    );
+    assert_eq!(split.cut.len(), 2);
+    assert!(
+        split.cut.iter().all(|cut| cut.contains("V2a")),
+        "{:?}",
+        split.cut
+    );
+    assert_eq!(split.model.blocks.len(), 2);
+    let (small, fundamental, harmonics) = held(preamp, 4, proposed.cuts.clone()).await;
+    eprintln!("the preamp split: {small:.3} dB, and bent {fundamental:.3} and {harmonics:.3} dB");
+    assert!(small <= 0.3 && fundamental <= 0.2 && harmonics <= live::BENT_LIMIT);
+
+    let overdrive = fixture("overdrive");
+    let (split, proposed) = live::proposed(&overdrive, Library::generic(), 48_000.0, 4).unwrap();
+    eprintln!("the overdrive's cuts: {:?} {proposed:?}", split.cut);
+    assert_eq!(proposed.before, [10]);
+    assert!(
+        proposed.after.len() > 1 && proposed.differs < 0.01,
+        "{proposed:?}"
+    );
+    let (small, fundamental, harmonics) = held(overdrive, 4, proposed.cuts.clone()).await;
+    eprintln!(
+        "the overdrive split: {small:.3} dB, and bent {fundamental:.3} and {harmonics:.3} dB"
+    );
+    assert!(
+        small > live::LIMIT,
+        "the overdrive's split meets the limit now: {small}"
+    );
 }

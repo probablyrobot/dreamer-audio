@@ -1686,6 +1686,10 @@ struct LiveModel {
     /// How many times a sample the model steps, for a check: what is
     /// advised if not given.
     over: Option<usize>,
+    /// For a check: `true` to look for cuts first and hold the split
+    /// model, `false` to forget a split and hold the whole. Not given,
+    /// what is held is what is played: the split there is, or the whole.
+    split: Option<bool>,
 }
 
 /// The model of what is asked, compiled now from the circuit as it is
@@ -1748,6 +1752,8 @@ async fn live_model(
         "controls": live.controls,
         "taken": live.taken,
         "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
+        "cut": live.cut,
+        "split": (!live.cut.is_empty()).then_some(crate::live::SPLIT_SAID),
         "states": live.model.states,
         "devices": live.model.devices.len(),
         "over": live.model.over,
@@ -1788,6 +1794,8 @@ async fn live_made_of(
         "controls": live.controls,
         "taken": live.taken,
         "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
+        "cut": live.cut,
+        "split": (!live.cut.is_empty()).then_some(crate::live::SPLIT_SAID),
         "states": live.model.states,
         "devices": live.model.devices.len(),
         "over": live.model.over,
@@ -1882,12 +1890,38 @@ async fn live_check(
     };
     let ready = crate::live::ready(&circuit, &library, &parts);
     let circuit = ready.circuit.clone();
+    let live =
+        crate::live::compile_stepping(&circuit, &ready.playing, rate, of.over).map_err(refused)?;
+    // Asked to split, cuts are looked for and it is the split model
+    // that is held; ngspice runs the circuit whole either way.
+    let split = if of.split == Some(true) {
+        Some(
+            crate::live::proposed(&circuit, &ready.playing, rate, live.model.over)
+                .map_err(refused)?,
+        )
+    } else {
+        None
+    };
+    // Not asked either way, the split that is played is what is held.
+    let playing = shared
+        .splits
+        .lock()
+        .expect("splits lock")
+        .get(&project)
+        .filter(|accepted| {
+            of.split.is_none() && accepted.shape == live.shape && accepted.over == live.model.over
+        })
+        .map(|accepted| accepted.cuts.clone());
+    let cuts = match (&split, &playing) {
+        (Some((_, found)), _) => found.cuts.clone(),
+        (None, Some(cuts)) => cuts.clone(),
+        (None, None) => Vec::new(),
+    };
     let library = crate::live::Both {
         whole: &library,
         playing: &ready.playing,
+        cuts: &cuts,
     };
-    let live =
-        crate::live::compile_stepping(&circuit, library.playing, rate, of.over).map_err(refused)?;
     let held = crate::live::check(
         &shared.runner,
         library,
@@ -1927,7 +1961,90 @@ async fn live_check(
         said.push(' ');
         said.push_str(&crate::live::bent_said(&bent));
     }
+    let meets = held.iter().all(|one| one.meets) && bent.iter().all(|one| one.meets);
+    // Cuts that met the limits are what the circuit is played with
+    // from now on; any other check forgets the ones there were.
+    let accepted = !cuts.is_empty() && meets;
+    let forgotten = {
+        let mut splits = shared.splits.lock().expect("splits lock");
+        if playing.is_some() {
+            false
+        } else if accepted {
+            splits.insert(
+                project.clone(),
+                crate::live::Accepted {
+                    shape: live.shape.clone(),
+                    over: live.model.over,
+                    cuts: cuts.clone(),
+                },
+            );
+            false
+        } else {
+            splits.remove(&project).is_some()
+        }
+    };
+    let groups = |groups: &[usize]| {
+        groups
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if let Some((cut, found)) = &split {
+        said = if found.cuts.is_empty() {
+            format!(
+                "No cut makes it cheaper to solve and keeps what it does to a small signal \
+                 within {} dB of the whole model's: {} were tried one at a time, and {} of \
+                 them kept within that. The whole model: {said}",
+                crate::live::SPLIT_WITHIN,
+                found.tried,
+                found.kept
+            )
+        } else {
+            format!(
+                "Split by {} ({}): its devices are solved in groups of {} voltages where \
+                 the whole model has {}, which is {:.0} % of the solving, and what the split \
+                 model does to a small signal is within {:.3} dB of the whole model's. The \
+                 split model against ngspice, which runs the circuit whole: {said} {}",
+                if cut.cut.len() == 1 {
+                    "1 cut".to_owned()
+                } else {
+                    format!("{} cuts", cut.cut.len())
+                },
+                cut.cut.join("; "),
+                groups(&found.after),
+                groups(&found.before),
+                100.0 * found.share(),
+                found.differs,
+                if accepted {
+                    "So it is played split from now on, until the circuit is another or a \
+                     check of the whole is asked: what is heard then is the split model, \
+                     and is said to be."
+                } else {
+                    "So it is not played split."
+                }
+            )
+        };
+    } else if forgotten {
+        said.push_str(" The split it was played with is forgotten: it is played whole.");
+    } else if playing.is_some() {
+        said = format!(
+            "The split model that is played, against ngspice, which runs the circuit whole: \
+             {said}"
+        );
+    }
     Ok(Json(json!({
+        "split": split.as_ref().map(|(cut, found)| json!({
+            "cuts": cut.cut,
+            "before": found.before,
+            "after": found.after,
+            "share": found.share(),
+            "differs": found.differs,
+            "within": crate::live::SPLIT_WITHIN,
+            "tried": found.tried,
+            "kept": found.kept,
+            "accepted": accepted,
+        })),
         "project": project,
         "rate": rate,
         "over": live.model.over,
@@ -1937,7 +2054,7 @@ async fn live_check(
         "bent_limit": crate::live::BENT_LIMIT,
         "floor": crate::live::FLOOR,
         "bent": bent,
-        "meets": held.iter().all(|one| one.meets) && bent.iter().all(|one| one.meets),
+        "meets": meets,
         "said": said,
     })))
 }
@@ -1986,6 +2103,7 @@ async fn live_spread(
         crate::live::Both {
             whole: &library,
             playing: &ready.playing,
+            cuts: &[],
         },
         &sounds,
         &ready.circuit,

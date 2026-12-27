@@ -1477,6 +1477,14 @@ fn sound_tools(project: &Value) -> Value {
                     "over": { "type": "integer", "enum": [1, 2, 4, 8], "description":
                         "How many times a sample the model steps; what is advised for the \
                          circuit if not given." },
+                    "split": { "type": "boolean", "description":
+                        "Look first for cuts that let the circuit's devices be solved in \
+                         smaller groups, each letting one side of a node see the other a \
+                         step late, and hold the split model to ngspice. If it meets the \
+                         limits the circuit is played split from then on and said to be, \
+                         and a later check without this is of the split model; false \
+                         forgets a split and holds the whole. It seldom buys much time: \
+                         say what it cost in error before anybody trusts it." },
                 },
                 "additionalProperties": false,
             },
@@ -2986,7 +2994,8 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let project = project_of(arguments)?;
                 let rate = arguments["rate"].as_f64().unwrap_or(48_000.0);
                 let over = over_of(arguments)?;
-                live::check_said(&live::check(projects, project.as_ref(), rate, over).await?)
+                let split = arguments["split"].as_bool();
+                live::check_said(&live::check(projects, project.as_ref(), rate, over, split).await?)
             }
             "live_spread" => {
                 let project = project_of(arguments)?;

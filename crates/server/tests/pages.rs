@@ -6603,6 +6603,50 @@ async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes(
     eprintln!("live in the test browser, the preamp: {}", asked["told"]);
     page.click("[data-source-stop]").await;
     page.wait_for(&format!("{state}.state === 'stopped'")).await;
+
+    // Asked to be split and held to ngspice so, it is played split and
+    // the pane says that it is, cut by cut.
+    let held = client::get_within(
+        &info,
+        "/api/live/check?project=preamp&over=4&split=true",
+        std::time::Duration::from_secs(900),
+    )
+    .await
+    .unwrap();
+    assert_eq!(held["split"]["accepted"], true, "{held}");
+    assert_eq!(held["split"]["after"], json!([6, 3]), "{held}");
+    page.wait_for("!document.querySelector('[data-play-live]').disabled")
+        .await;
+    page.click("[data-play-live]").await;
+    page.wait_for(&format!(
+        "{state}.state === 'playing' && ({state}.made.cut ?? []).length === 2"
+    ))
+    .await;
+    let rows = page
+        .eval(
+            "[...document.querySelectorAll('[data-live-taken] li')].map((row) => row.textContent)",
+        )
+        .await;
+    let rows: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row.as_str())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with("this is the circuit split, each cut letting one side")),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.starts_with("cut at the node "))
+            .count(),
+        2,
+        "{rows:?}"
+    );
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{state}.state === 'stopped'")).await;
 }
 
 /// Live play: one press of Live plays the generator through the tone

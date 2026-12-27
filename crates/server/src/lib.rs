@@ -155,6 +155,10 @@ pub(crate) struct Shared {
     /// The positions of controls that are being tried and are not
     /// stored: in memory only, and never in a project until kept.
     pub trial: Mutex<BTreeMap<ProjectPath, daudio_core::trial::Positions>>,
+    /// The cuts a project's live model is played with: held to ngspice
+    /// when they were asked for, kept here only and for as long as the
+    /// circuit is the one they were made for.
+    pub splits: Mutex<BTreeMap<ProjectPath, live::Accepted>>,
     /// How each project's solid enclosure was last asked to be looked
     /// at by a command, in memory only: a pane turns it as it likes.
     pub looks: Mutex<BTreeMap<ProjectPath, daudio_core::enclosure::shade::Look>>,
@@ -398,6 +402,7 @@ impl Server {
             runner,
             reports: Mutex::new(BTreeMap::new()),
             trial: Mutex::new(BTreeMap::new()),
+            splits: Mutex::new(BTreeMap::new()),
             looks: Mutex::new(BTreeMap::new()),
             reported: std::sync::atomic::AtomicU64::new(0),
             at_rest: Mutex::new(BTreeMap::new()),

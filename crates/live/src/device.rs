@@ -469,10 +469,10 @@ impl Device {
                 new[1] = limited(new[1], old[1], VT, j.is);
             }
             Self::Behaved(written) => {
-                if let Some(turn) = written.turn()
-                    && (old[0] - turn) * (new[0] - turn) < 0.0
+                if let Some((which, turn)) = written.turn()
+                    && (old[which] - turn) * (new[which] - turn) < 0.0
                 {
-                    new[0] = turn;
+                    new[which] = turn;
                 }
             }
         }
