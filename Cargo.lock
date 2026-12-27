@@ -494,7 +494,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "daudio-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "daudio-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -523,11 +523,11 @@ dependencies = [
 
 [[package]]
 name = "daudio-dsp"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "daudio-dsp-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "daudio-core",
  "daudio-dsp",
@@ -536,18 +536,18 @@ dependencies = [
 
 [[package]]
 name = "daudio-live"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "daudio-live-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "daudio-live",
 ]
 
 [[package]]
 name = "daudio-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "chrono",

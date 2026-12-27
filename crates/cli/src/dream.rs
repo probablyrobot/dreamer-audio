@@ -253,7 +253,7 @@ mod tests {
     fn a_session_is_its_windows_panes() {
         let topology = json!({
             "sessions": [
-                { "id": 0, "name": "quark", "windows": [0], "active_window": 0 },
+                { "id": 0, "name": "work", "windows": [0], "active_window": 0 },
                 { "id": 1, "name": "audio", "windows": [4], "active_window": 4 },
             ],
             "panes": [
