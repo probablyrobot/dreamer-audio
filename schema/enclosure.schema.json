@@ -28,6 +28,14 @@
     "varnished"
    ]
   },
+  "gloss": {
+   "enum": [
+    "matte",
+    "satin",
+    "gloss"
+   ],
+   "description": "How much the box shines; its finish's usual where none is said."
+  },
   "mains": {
    "type": "boolean",
    "description": "Whether it is fed from the mains, where that is not what the circuit's supplies say."
@@ -292,6 +300,9 @@
      "type": "integer",
      "minimum": 0,
      "description": "How far it reaches in behind the panel, where that is not its kind's."
+    },
+    "finish": {
+     "$ref": "#/$defs/finish"
     }
    }
   },
@@ -652,6 +663,32 @@
      }
     }
    ]
+  },
+  "finish": {
+   "type": "object",
+   "description": "How a thing looks where it stands out of its panel, where that is not its kind's usual.",
+   "additionalProperties": false,
+   "minProperties": 1,
+   "properties": {
+    "colour": {
+     "type": "string",
+     "pattern": "^#[0-9a-f]{6}$"
+    },
+    "made_of": {
+     "enum": [
+      "plastic",
+      "metal"
+     ],
+     "description": "For the look of it only."
+    },
+    "gloss": {
+     "enum": [
+      "matte",
+      "satin",
+      "gloss"
+     ]
+    }
+   }
   }
  }
 }

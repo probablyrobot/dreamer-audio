@@ -164,6 +164,26 @@ pub enum EnclosureCommand {
     Refit,
     /// Take something off its panel.
     Remove { what: String },
+    /// How a thing looks where it stands out of its panel (the knob of a
+    /// control, the lever of a switch, the lens of a lamp), or without
+    /// WHAT the box itself: `none` is the usual again.
+    ///
+    /// What the box is made of is `material`. The colours and the gloss
+    /// are for the look of the shaded picture and the chassis pane;
+    /// nothing is weighed, priced or checked by them.
+    Finish {
+        /// What is placed: RV1, lamp, footswitch. Without it, the box.
+        what: Option<String>,
+        /// As #rrggbb
+        #[arg(long, value_name = "#RRGGBB")]
+        colour: Option<String>,
+        /// What the piece is made of: plastic, metal
+        #[arg(long, value_name = "NAME")]
+        made_of: Option<String>,
+        /// How much it shines: matte, satin, gloss
+        #[arg(long, value_name = "NAME")]
+        gloss: Option<String>,
+    },
     /// Write words on a panel: the middle of their baseline.
     Legend {
         panel: String,
@@ -1277,6 +1297,17 @@ pub async fn run(
         EnclosureCommand::PlaceAll => EnclosureOp::PlaceAll,
         EnclosureCommand::Refit => EnclosureOp::Refit,
         EnclosureCommand::Remove { what } => EnclosureOp::Remove { what },
+        EnclosureCommand::Finish {
+            what,
+            colour,
+            made_of,
+            gloss,
+        } => EnclosureOp::Finish {
+            what,
+            colour,
+            made_of,
+            gloss,
+        },
         EnclosureCommand::Legend {
             panel,
             at,

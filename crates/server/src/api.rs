@@ -59,6 +59,8 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/controls", get(controls).post(controls_change))
         .route("/api/enclosure/solid", get(enclosure_solid))
         .route("/api/enclosure/look", post(enclosure_look))
+        .route("/api/enclosure/edit", post(enclosure_edit))
+        .route("/api/chassis", get(chassis_view))
         .route("/api/sim/run", post(sim_run))
         .route("/api/sim/cancel", post(sim_cancel))
         .route("/api/sim/generator", get(sim_generator))
@@ -3103,6 +3105,100 @@ async fn enclosure_view(
         "style": STYLE,
         "results": results(&shared, &project, &circuit, &Over::Enclosure(&enclosure, seen)),
     })))
+}
+
+#[derive(Deserialize)]
+struct OfChassis {
+    project: Option<ProjectPath>,
+}
+
+/// A project's chassis as its pane shows it: the box's look and each
+/// thing on it in words, the panels side by side as pieces, what is
+/// left to do and wrong, and the names there are to choose among. With
+/// no box of a known size yet, `exists` is false and only the choices
+/// are there.
+async fn chassis_view(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfChassis>,
+) -> Result<Json<Value>, Response> {
+    use daudio_core::enclosure::scene::{STYLE, Seen, drawing};
+    let (project, directory, catalogue) = board_of(&shared, of.project)?;
+    let unreadable = |error: &dyn std::fmt::Display| {
+        refuse(StatusCode::CONFLICT, "unreadable", &error.to_string())
+    };
+    let enclosure = crate::enclosure::kept(&directory).map_err(|error| unreadable(&error))?;
+    let circuit = crate::boards::circuit(&directory).map_err(|error| board_error(&error))?;
+    let materials: Vec<&str> = catalogue
+        .iter()
+        .filter(|part| part.kind == daudio_core::enclosure::MATERIAL)
+        .map(|part| part.id.as_str())
+        .collect();
+    let choices = daudio_core::enclosure::chassis::choices();
+    let Some(chassis) = enclosure.chassis(&circuit) else {
+        return Ok(Json(json!({
+            "project": project,
+            "exists": false,
+            "choices": choices,
+            "materials": materials,
+        })));
+    };
+    let check = crate::enclosure::check(&directory, &enclosure, &circuit, &catalogue);
+    let seen = Seen {
+        solid: false,
+        turn: 0,
+    };
+    Ok(Json(json!({
+        "project": project,
+        "exists": true,
+        "chassis": chassis,
+        "check": check,
+        "scene": drawing(&enclosure, &circuit, &catalogue, seen),
+        "style": STYLE,
+        "choices": choices,
+        "materials": materials,
+    })))
+}
+
+#[derive(Deserialize)]
+struct EnclosureEdit {
+    #[serde(default)]
+    project: Option<ProjectPath>,
+    ops: Vec<daudio_core::enclosure::EnclosureOp>,
+}
+
+/// Changes a project's enclosure: see `EnclosureOp`. All of the
+/// operations or none; the answer says what each did and what is now
+/// left to do and wrong.
+async fn enclosure_edit(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<EnclosureEdit>,
+) -> Result<Json<Value>, Response> {
+    let (project, directory, catalogue) = board_of(&shared, body.project)?;
+    let circuit = crate::boards::circuit(&directory).map_err(|error| board_error(&error))?;
+    // One change at a time: the lock is held from the read to the write.
+    let _one = shared.history.lock().expect("history lock");
+    let said =
+        crate::enclosure::edit(&directory, &circuit, &catalogue, &body.ops).map_err(|error| {
+            refuse(
+                match error {
+                    crate::enclosure::EnclosureError::Refused(_) => {
+                        StatusCode::UNPROCESSABLE_ENTITY
+                    }
+                    crate::enclosure::EnclosureError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                },
+                error.code(),
+                &error.to_string(),
+            )
+        })?;
+    let enclosure = crate::enclosure::kept(&directory)
+        .map_err(|error| refuse(StatusCode::CONFLICT, "unreadable", &error.to_string()))?;
+    let check = crate::enclosure::check(&directory, &enclosure, &circuit, &catalogue);
+    shared.emit(Event::EnclosureChanged {
+        project: project.clone(),
+    });
+    Ok(Json(
+        json!({ "project": project, "result": said, "check": check }),
+    ))
 }
 
 #[derive(Deserialize)]

@@ -5548,6 +5548,358 @@ async fn no_text_of_a_pane_is_over_another_or_outside_its_panel_at_any_width() {
     server.shutdown().await.unwrap();
 }
 
+/// The chassis pane shows the box as the backend lists it and changes
+/// it by hand through the operations a command gives: a thing is picked,
+/// finished, moved by its fields and by a drag, put on and taken off,
+/// and the box is finished. What breaks the real box's check is said,
+/// and what is refused is said in words.
+#[tokio::test]
+async fn the_chassis_pane_lists_the_box_and_changes_it_by_hand() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
+    fs::write(directory.join("circuit.json"), fixture("overdrive.json")).unwrap();
+    fs::copy(
+        format!("{fixtures}/enclosures/overdrive-125B.json"),
+        directory.join("enclosure.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/chassis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1200, 820).await;
+    let settled = "Boolean(window.daudioChassis?.settled())";
+    page.wait_for(&format!(
+        "{settled} && document.querySelectorAll('[data-things] tr').length > 0"
+    ))
+    .await;
+    let listed = || async {
+        client::get(&info, "/api/chassis?project=overdrive")
+            .await
+            .unwrap()
+    };
+    let kept = || {
+        let text = fs::read_to_string(directory.join("enclosure.json")).unwrap();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    let item = |file: &serde_json::Value, what: &str| {
+        file["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["what"] == what)
+            .cloned()
+    };
+
+    // The list is the backend's, word for word, and every piece of its
+    // drawing is on the page.
+    let answer = listed().await;
+    let things = answer["chassis"]["things"].as_array().unwrap();
+    let rows = page
+        .eval(
+            "[...document.querySelectorAll('[data-things] tr')].map((row) => \
+             [...row.cells].map((cell) => cell.textContent))",
+        )
+        .await;
+    let expected: Vec<serde_json::Value> = things
+        .iter()
+        .map(|thing| {
+            json!([
+                thing["what"],
+                thing["kind"],
+                thing["panel"],
+                thing["place"],
+                thing["finish"].as_str().unwrap_or("")
+            ])
+        })
+        .collect();
+    assert_eq!(rows, json!(expected));
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-faces] > [data-key]').length")
+            .await,
+        json!(answer["scene"]["items"].as_array().unwrap().len())
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-box]').value")
+            .await,
+        "125B"
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-lamp]').textContent")
+            .await,
+        "as it should be"
+    );
+    // Nothing is picked: what is of a thing says why it is off.
+    assert_eq!(
+        page.eval("document.querySelector('[data-colour]').title")
+            .await,
+        "Pick a thing on a panel, on the solid or in the list."
+    );
+
+    // Picked in the list: its fields are the backend's figures, and its
+    // piece on the panel is marked.
+    page.click("[data-things] tr[data-what=\"RV1\"]").await;
+    page.wait_for("window.daudioChassis.picked() === 'RV1'")
+        .await;
+    let rv1 = things.iter().find(|thing| thing["what"] == "RV1").unwrap();
+    let at = [
+        rv1["at"][0].as_i64().unwrap(),
+        rv1["at"][1].as_i64().unwrap(),
+    ];
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-thing-name]').textContent, \
+             Number(document.querySelector('[data-x]').value) * 1000, \
+             Number(document.querySelector('[data-y]').value) * 1000, \
+             document.querySelector('[data-faces] .picked').dataset.key, \
+             document.querySelector('[data-colour]').disabled]"
+        )
+        .await,
+        json!(["RV1, a control on the top", at[0], at[1], "part:RV1", false])
+    );
+
+    // A finish, by its controls: each is an operation, and what comes
+    // back is shown.
+    let set = |selector: &str, value: &str| {
+        format!(
+            "(() => {{ const one = document.querySelector('{selector}'); one.value = '{value}'; \
+             one.dispatchEvent(new Event('input', {{ bubbles: true }})); \
+             one.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
+        )
+    };
+    let finish_shown = |what: &str, text: &str| {
+        format!(
+            "document.querySelector('[data-things] tr[data-what=\"{what}\"]')?.cells[4].textContent \
+             === '{text}'"
+        )
+    };
+    page.eval(&set("[data-colour]", "#f2e8c9")).await;
+    page.wait_for(&finish_shown("RV1", "#f2e8c9")).await;
+    page.eval(&set("[data-gloss]", "gloss")).await;
+    page.wait_for(&finish_shown("RV1", "#f2e8c9, gloss")).await;
+    page.eval(&set("[data-made-of]", "metal")).await;
+    page.wait_for(&finish_shown("RV1", "#f2e8c9, metal, gloss"))
+        .await;
+    assert_eq!(
+        item(&kept(), "RV1").unwrap()["finish"],
+        json!({ "colour": "#f2e8c9", "made_of": "metal", "gloss": "gloss" })
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-state]').textContent")
+            .await,
+        "RV1 is #f2e8c9, metal, gloss"
+    );
+    // The solid is drawn with it: the knob's colour is the one chosen.
+    let solid = client::get(&info, "/api/enclosure/solid?project=overdrive")
+        .await
+        .unwrap();
+    let knob = solid["model"]["solids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|solid| solid["name"] == "RV1" && solid["role"] == "knob")
+        .unwrap()
+        .clone();
+    assert_eq!(knob["colour"], json!([0xf2, 0xe8, 0xc9]));
+    if page.eval("Boolean(window.daudioChassis.viewer())").await == json!(true) {
+        // Picked or not, the solid shows a thing in its own colours.
+        page.wait_for(
+            "window.daudioChassis.viewer().state().solids > 10 \
+             && window.daudioChassis.viewer().state().picked.length === 0",
+        )
+        .await;
+    }
+    page.shot("chassis-finished").await;
+    // Its usual colour again.
+    page.click("[data-usual]").await;
+    page.wait_for(&finish_shown("RV1", "metal, gloss")).await;
+
+    // Moved by a drag on its panel: where it is let go is its place, to
+    // the half millimetre, on the same panel.
+    let middle = page
+        .eval(
+            "(() => { const box = document.querySelector('[data-faces] [data-key=\"part:RV1\"] .hit')\
+             .getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()",
+        )
+        .await;
+    let from = [middle[0].as_f64().unwrap(), middle[1].as_f64().unwrap()];
+    // How many points of the pane a millimetre of the panel is.
+    let scale = page
+        .eval(
+            "document.querySelector('[data-faces] [data-key=\"part:RV1\"] g[transform]')\
+             .getScreenCTM().a",
+        )
+        .await
+        .as_f64()
+        .unwrap();
+    page.drag(from, [from[0] - 4.0 * scale, from[1] + 6.0 * scale])
+        .await;
+    page.wait_for(&format!(
+        "{settled} && window.daudioChassis.answer().chassis.things.find((one) => one.what === 'RV1')\
+         .at[0] !== {}",
+        at[0]
+    ))
+    .await;
+    let moved = item(&kept(), "RV1").unwrap();
+    let now = [
+        moved["at"][0].as_i64().unwrap(),
+        moved["at"][1].as_i64().unwrap(),
+    ];
+    assert_eq!(moved["panel"], "top");
+    assert!(
+        (now[0] - (at[0] - 4000)).abs() <= 500 && (now[1] - (at[1] + 6000)).abs() <= 500,
+        "{at:?} to {now:?}"
+    );
+    assert!(now[0] % 500 == 0 && now[1] % 500 == 0, "{now:?}");
+    // Its finish went with it.
+    assert_eq!(
+        moved["finish"],
+        json!({ "made_of": "metal", "gloss": "gloss" })
+    );
+
+    // Where the drag left it, it is in another knob's way: the pane
+    // allowed that, and says so.
+    page.wait_for(
+        "document.querySelector('[data-faults]').textContent.includes('in each other') \
+         && document.querySelector('[data-lamp]').textContent.endsWith('wrong')",
+    )
+    .await;
+    // Over the edge by its field: allowed too, and what is wrong with
+    // the real box is said.
+    page.eval(&set("[data-x]", "64")).await;
+    page.wait_for(
+        "document.querySelector('[data-lamp]').textContent.endsWith('wrong') \
+         && document.querySelector('[data-faults]').textContent.includes('over the edge')",
+    )
+    .await;
+    let faults = page
+        .eval("[...document.querySelectorAll('[data-faults] li')].map((one) => one.textContent)")
+        .await;
+    assert_eq!(faults, listed().await["check"]["faults"]);
+    assert!(faults.to_string().contains("RV1"), "{faults}");
+    page.shot("chassis-wrong").await;
+    // What is no length is refused in words, and nothing is changed.
+    page.eval(&set("[data-y]", "high")).await;
+    page.wait_for(
+        "document.querySelector('[data-state]').textContent.startsWith('A place is millimetres')",
+    )
+    .await;
+    // Back where it was.
+    page.eval(&set("[data-y]", &format!("{}", at[1] as f64 / 1000.0)))
+        .await;
+    page.eval(&set("[data-x]", &format!("{}", at[0] as f64 / 1000.0)))
+        .await;
+    page.wait_for(
+        "document.querySelector('[data-lamp]').textContent === 'as it should be' \
+         && document.querySelectorAll('[data-faults] li').length === 0",
+    )
+    .await;
+    let back = item(&kept(), "RV1").unwrap();
+    assert_eq!(back["at"], json!(at));
+
+    // Something more: a kind that needs what the pane does not ask is
+    // refused in the backend's words; another is put on, picked, and
+    // taken off again.
+    let count = things.len();
+    page.eval(&set("[data-new-name]", "slots")).await;
+    page.eval(&set("[data-new-kind]", "vent")).await;
+    page.eval(&set("[data-new-panel]", "bottom")).await;
+    page.click("[data-add]").await;
+    page.wait_for("document.querySelector('[data-state]').dataset.lamp === 'bad'")
+        .await;
+    let refused = page
+        .eval("document.querySelector('[data-state]').textContent")
+        .await;
+    let refused = refused.as_str().unwrap();
+    assert!(
+        refused.contains("slots is a vent and needs its size") && !refused.contains('`'),
+        "{refused}"
+    );
+    assert_eq!(kept()["items"].as_array().unwrap().len(), count);
+    page.eval(&set("[data-new-name]", "post")).await;
+    page.eval(&set("[data-new-kind]", "mount")).await;
+    page.click("[data-add]").await;
+    page.wait_for(
+        "window.daudioChassis.picked() === 'post' \
+         && document.querySelector('[data-thing-name]').textContent === 'post, a mount on the bottom'",
+    )
+    .await;
+    assert!(item(&kept(), "post").is_some());
+    page.click("[data-remove]").await;
+    page.wait_for(&format!(
+        "{settled} && window.daudioChassis.picked() === null \
+         && document.querySelectorAll('[data-things] tr').length === {count}"
+    ))
+    .await;
+    assert!(item(&kept(), "post").is_none());
+
+    // The box: its finish, its colour and its gloss.
+    page.eval(&set("[data-finish]", "painted")).await;
+    page.wait_for("window.daudioChassis.answer().chassis.box.finish === 'painted'")
+        .await;
+    page.eval(&set("[data-box-colour]", "#7a1f1f")).await;
+    page.eval(&set("[data-box-gloss]", "matte")).await;
+    page.wait_for(
+        "window.daudioChassis.answer().chassis.box.colour === '#7a1f1f' \
+         && window.daudioChassis.answer().chassis.box.gloss_said === true",
+    )
+    .await;
+    let file = kept();
+    assert_eq!(
+        (
+            file["finish"].as_str(),
+            file["gloss"].as_str(),
+            file["artwork"]["colour"].as_str(),
+            file["material"].as_str()
+        ),
+        (
+            Some("painted"),
+            Some("matte"),
+            Some("#7a1f1f"),
+            Some("AL-DIECAST")
+        )
+    );
+    page.shot("chassis-painted").await;
+    page.click("[data-box-usual]").await;
+    page.wait_for("window.daudioChassis.answer().chassis.box.colour_said === false")
+        .await;
+    assert_eq!(
+        page.eval("document.querySelector('[data-box-usual]').title")
+            .await,
+        "The box has its finish's usual colour."
+    );
+
+    // A change from outside, as a command makes it, is shown without
+    // being asked for.
+    client::post(
+        &info,
+        "/api/enclosure/edit",
+        &json!({ "project": "overdrive", "ops": [
+            { "op": "finish", "what": "lamp", "colour": "#30c040" } ] }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(&finish_shown("lamp", "#30c040")).await;
+    server.shutdown().await.unwrap();
+}
+
 /// What goes into the page for the fuzz: a generator of numbers that a
 /// seed fixes, a press of one control chosen by it, and what is held
 /// after every press. `SEED` is put in its place.
@@ -5757,7 +6109,7 @@ const FUZZ_ANY: &str = r#"window.fuzz = (() => {
 
 /// The other panes under random presses, as the analysis pane is held:
 /// the bill of materials, the circuit pane in each of its views with
-/// drags and its keys besides, the controls page, the plan and the
+/// drags and its keys besides, the chassis pane with drags, the controls page, the plan and the
 /// project tree, each with the backend as it is, slow, failing every
 /// few requests, and stopped and started again. After every press
 /// nothing is thrown or rejected unseen, nothing is shown that nobody
@@ -5795,6 +6147,13 @@ async fn the_other_panes_stay_usable_under_random_presses() {
             "circuit",
             "document.querySelectorAll('#page svg [data-key]').length > 0",
             "(() => { document.querySelector('[data-view=\"schematic\"]').click(); return true; })()",
+        ),
+        (
+            "chassis",
+            "Boolean(window.daudioChassis?.settled()) \
+             && document.querySelectorAll('[data-box] option').length > 1 \
+             && document.querySelectorAll('[data-faces] [data-key]').length > 0",
+            "true",
         ),
         (
             "controls",
@@ -5891,7 +6250,7 @@ async fn the_other_panes_stay_usable_under_random_presses() {
                             .await;
                     }
                     // The canvas is moved and keyed as well as pressed.
-                    let did = if pane == "circuit" && press % 3 == 1 {
+                    let did = if matches!(pane, "circuit" | "chassis") && press % 3 == 1 {
                         let at = page
                             .eval("[0, 1, 2, 3].map(() => window.fuzz.random())")
                             .await;

@@ -35,19 +35,26 @@ uniform vec4 cut;
 uniform float cutting;
 uniform float solidity;
 uniform float plain;
+uniform float shine;
 void main() {
   if (cutting > 0.5 && dot(where, cut.xyz) > cut.w) discard;
   vec3 n = normalize(normal);
   float lit = 1.0;
+  float sheen = 0.0;
   if (plain < 0.5) {
     if (gl_FrontFacing) {
-      float direct = max(dot(n, normalize(vec3(-0.45, 0.65, 0.62))), 0.0);
+      vec3 light = normalize(vec3(-0.45, 0.65, 0.62));
+      float direct = max(dot(n, light), 0.0);
       lit = 0.42 + 0.14 * (n.y + 1.0) / 2.0 + 0.5 * direct;
+      // As the backend's picture has it: most where the face lies half
+      // way between the light and the eye.
+      float toward = max(dot(n, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0);
+      sheen = shine * pow(toward, 16.0);
     } else {
       lit = 0.3;
     }
   }
-  gl_FragColor = vec4(tint * lit, solidity);
+  gl_FragColor = vec4(tint * lit + vec3(sheen), solidity);
 }`;
 
 // The artwork: a picture laid on a panel, clear where nothing is drawn.
@@ -265,6 +272,7 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
         solid,
         places,
         wall: solid.role === "wall" || solid.role === "lid",
+        shine: solid.shine ?? 0,
         faces: buffer(faces),
         corners: count * 3,
         lines: buffer(lines),
@@ -388,9 +396,11 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.BACK);
     }
+    const shine = gl.getUniformLocation(shading, "shine");
     const faces = (one) => {
       bind(one.faces);
       gl.uniform1f(plain, 0);
+      gl.uniform1f(shine, one.shine);
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(1, 1);
       gl.drawArrays(gl.TRIANGLES, 0, one.corners);

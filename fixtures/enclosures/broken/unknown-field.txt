@@ -1,1 +1,1 @@
-unknown field `colour`, expected one of `format`, `shape`, `material`, `finish`, `mains`, `board`, `items`, `legends`, `artwork` at line 7 column 10
+unknown field `colour`, expected one of `format`, `shape`, `material`, `finish`, `gloss`, `mains`, `board`, `items`, `legends`, `artwork` at line 7 column 10

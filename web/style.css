@@ -2144,3 +2144,224 @@ body.pane {
 .plan-gates code {
   white-space: nowrap;
 }
+
+/* The chassis pane: the box as a solid and its panels on the left, what
+   is on them and what is picked on the right. Under 46rem across, one
+   over the other. */
+.chassis-page {
+  display: grid;
+  grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr) minmax(18rem, 30rem);
+  gap: 0.4rem 0.8rem;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem 0.7rem;
+}
+
+.chassis-page header,
+.chassis-page > .state,
+.chassis-box {
+  grid-column: 1 / -1;
+}
+
+.chassis-page header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.8rem;
+  margin-bottom: 0;
+}
+
+.chassis-page .state[data-lamp="bad"] {
+  color: var(--bad);
+}
+
+.chassis-box,
+.chassis-thing,
+.chassis-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.7rem;
+}
+
+.chassis-page label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.chassis-page input[type="text"] {
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 0.05rem 0.3rem;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-family: var(--mono);
+}
+
+.chassis-page input[type="color"] {
+  width: 2rem;
+  height: 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 0;
+  background: transparent;
+}
+
+.chassis-page input:disabled,
+.chassis-page select:disabled {
+  opacity: 0.5;
+}
+
+.chassis-page input:focus-visible,
+.chassis-page select:focus-visible {
+  border-color: var(--mark);
+  outline: none;
+}
+
+.chassis-views {
+  display: grid;
+  grid-template-rows: minmax(8rem, 1fr) minmax(8rem, 1fr);
+  gap: 0.4rem;
+  min-height: 0;
+}
+
+.chassis-solid {
+  position: relative;
+  min-height: 0;
+  border: 1px solid var(--line);
+  background: var(--well);
+}
+
+.chassis-solid canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.chassis-solid canvas[hidden] {
+  display: none;
+}
+
+.chassis-solid .state {
+  position: absolute;
+  inset: auto 0.5rem 0.3rem;
+  margin: 0;
+}
+
+.chassis-faces {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid var(--line);
+  background: var(--well);
+  --paper: var(--well);
+  touch-action: none;
+}
+
+.chassis-faces .item {
+  cursor: grab;
+}
+
+.chassis-faces .item.picked .hole,
+.chassis-faces .item.picked .body {
+  stroke: var(--mark);
+}
+
+.chassis-faces .item.picked .hit {
+  fill: color-mix(in srgb, var(--mark) 16%, transparent);
+}
+
+.chassis-side {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.chassis-side h2 {
+  flex-basis: 100%;
+  margin: 0.7rem 0 0.1rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.chassis-side h2:empty {
+  display: none;
+}
+
+.chassis-things {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.chassis-things th {
+  border-bottom: 1px solid var(--line);
+  padding: 0.1rem 0.4rem 0.1rem 0;
+  color: var(--faint);
+  font-weight: 400;
+  text-align: left;
+}
+
+.chassis-things td {
+  padding: 0.1rem 0.4rem 0.1rem 0;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.chassis-things td:first-child {
+  padding-left: 0.3rem;
+}
+
+.chassis-things tbody tr {
+  cursor: pointer;
+}
+
+.chassis-things tbody tr[aria-selected="true"] {
+  background: color-mix(in srgb, var(--mark) 16%, transparent);
+  box-shadow: inset 2px 0 0 var(--mark);
+}
+
+.chassis-check ul {
+  margin: 0.2rem 0;
+  padding-left: 1.1rem;
+}
+
+.chassis-check .faults {
+  color: var(--bad);
+}
+
+.chassis-check .notes {
+  color: var(--faint);
+}
+
+/* In a pane that is wide and low, the solid and the panels are side by
+   side. */
+@media (max-height: 40rem) and (min-width: 46rem) {
+  .chassis-views {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 46rem) {
+  body.pane:has(.chassis-page) {
+    overflow: auto;
+  }
+
+  .chassis-page {
+    display: block;
+    height: auto;
+  }
+
+  .chassis-views {
+    grid-template-rows: 16rem 16rem;
+    margin: 0.4rem 0;
+  }
+}
+
+.chassis-things td:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

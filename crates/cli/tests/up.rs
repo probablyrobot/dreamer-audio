@@ -169,8 +169,11 @@ fn up_opens_the_window_then_selects_it_then_follows_a_restart() {
     let root = bench.path("projects").canonicalize().unwrap();
     assert!(workspace.contains(&format!("root: \"{}\"", root.display())));
     let pages = addresses(&workspace);
-    assert_eq!(pages.len(), 4);
-    for (page, name) in pages.iter().zip(["projects", "bom", "circuit", "analysis"]) {
+    assert_eq!(pages.len(), 5);
+    for (page, name) in pages
+        .iter()
+        .zip(["projects", "bom", "circuit", "chassis", "analysis"])
+    {
         assert!(page.starts_with(&format!("http://localhost:{port}/{name}#token=")));
     }
 
@@ -203,7 +206,7 @@ fn up_opens_the_window_then_selects_it_then_follows_a_restart() {
     assert!(third.status.success(), "{}", text(&third.stderr));
     assert_eq!(
         text(&third.stdout).trim(),
-        "the workbench is open; selected it and reloaded 4 pages"
+        "the workbench is open; selected it and reloaded 5 pages"
     );
     let renewed = addresses(&bench.workspace());
     assert_ne!(renewed, pages);
@@ -213,6 +216,26 @@ fn up_opens_the_window_then_selects_it_then_follows_a_restart() {
         .collect();
     expected.push("act select @4".into());
     assert_eq!(bench.calls(), expected);
+
+    // A window opened before the chassis pane was there has none: `up`
+    // says so, and how to get one.
+    let without: Vec<(u64, String)> = (21..)
+        .zip(
+            renewed
+                .iter()
+                .filter(|url| !url.contains("/chassis#"))
+                .cloned(),
+        )
+        .collect();
+    bench.write("topology", &topology(&without).to_string());
+    let fourth = bench.up();
+    assert!(fourth.status.success(), "{}", text(&fourth.stderr));
+    let said = text(&fourth.stdout);
+    assert!(
+        said.contains("this window has no Chassis pane") && said.contains("`daudio url chassis`"),
+        "{said}"
+    );
+    assert_eq!(said.matches("this window has no").count(), 1, "{said}");
 }
 
 /// Dreamer 0.29.1: `dream workspace up` makes the session, then fails on
@@ -227,8 +250,9 @@ fn up_places_the_pages_itself_when_dream_fails_after_making_the_session() {
             { "id": 22, "window": 4, "title": "Harness" },
             { "id": 23, "window": 4, "title": "Bill of materials" },
             { "id": 24, "window": 4, "title": "Circuit" },
-            { "id": 25, "window": 4, "title": "Analysis" },
-            { "id": 26, "window": 4, "title": "a pinned pane" },
+            { "id": 25, "window": 4, "title": "Chassis" },
+            { "id": 26, "window": 4, "title": "Analysis" },
+            { "id": 27, "window": 4, "title": "a pinned pane" },
         ],
     });
     bench.write("after-up", &shells.to_string());
@@ -255,9 +279,9 @@ fn up_places_the_pages_itself_when_dream_fails_after_making_the_session() {
         })
         .collect();
     // The first answer was "no pane": asked again, then the others.
-    let expected: Vec<(u64, String)> = [21, 21, 23, 24, 25]
+    let expected: Vec<(u64, String)> = [21, 21, 23, 24, 25, 26]
         .into_iter()
-        .zip([0, 0, 1, 2, 3].map(|page| pages[page].clone()))
+        .zip([0, 0, 1, 2, 3, 4].map(|page| pages[page].clone()))
         .collect();
     assert_eq!(opened, expected);
     assert_eq!(calls.first().unwrap(), "workspace up audio");

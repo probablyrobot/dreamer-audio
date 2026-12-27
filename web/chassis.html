@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chassis</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <style data-scene-style></style>
+  </head>
+  <body class="pane">
+    <main id="page" class="chassis-page">
+      <header>
+        <h1 data-project>Chassis</h1>
+        <span class="lamp" data-lamp></span>
+      </header>
+      <p class="state" data-state role="status"></p>
+      <div class="chassis-box" data-box-row>
+        <label>Box <select data-box disabled title="The page is starting."></select></label>
+        <label>Material <select data-material disabled title="The page is starting."></select></label>
+        <label>Finish <select data-finish disabled title="The page is starting."></select></label>
+        <label>Colour <input type="color" data-box-colour disabled title="The page is starting." /></label>
+        <button type="button" data-box-usual disabled title="The page is starting.">Usual colour</button>
+        <label>Gloss <select data-box-gloss disabled title="The page is starting."></select></label>
+        <button type="button" data-place-all disabled title="The page is starting.">Place all</button>
+      </div>
+      <div class="chassis-views">
+        <div class="chassis-solid">
+          <canvas data-solid tabindex="0" aria-label="The box as a solid: drag to turn it"></canvas>
+          <p class="state" data-solid-state></p>
+        </div>
+        <svg class="chassis-faces" data-faces role="img" aria-label="The panels side by side, each seen from outside: drag a thing to move it"></svg>
+      </div>
+      <div class="chassis-side">
+        <table class="chassis-things">
+          <thead>
+            <tr>
+              <th>What</th>
+              <th>Kind</th>
+              <th>Panel</th>
+              <th title="Its middle from the panel's left and from its top, seen from outside">Where</th>
+              <th>Finish</th>
+            </tr>
+          </thead>
+          <tbody data-things></tbody>
+        </table>
+        <div class="chassis-thing" data-thing>
+          <h2 data-thing-name>Nothing is picked</h2>
+          <label>Kind <select data-kind disabled title="The page is starting."></select></label>
+          <label>Panel <select data-panel disabled title="The page is starting."></select></label>
+          <label>From the left <input type="text" size="6" data-x spellcheck="false" autocomplete="off" disabled title="The page is starting." /> mm</label>
+          <label>From the top <input type="text" size="6" data-y spellcheck="false" autocomplete="off" disabled title="The page is starting." /> mm</label>
+          <label>Colour <input type="color" data-colour disabled title="The page is starting." /></label>
+          <button type="button" data-usual disabled title="The page is starting.">Usual colour</button>
+          <label>Made of <select data-made-of disabled title="The page is starting."></select></label>
+          <label>Gloss <select data-gloss disabled title="The page is starting."></select></label>
+          <button type="button" data-remove disabled title="The page is starting.">Take it off</button>
+        </div>
+        <div class="chassis-add">
+          <h2>Something more</h2>
+          <label>Name <input type="text" size="10" data-new-name spellcheck="false" autocomplete="off" disabled title="The page is starting." /></label>
+          <label>Kind <select data-new-kind disabled title="The page is starting."></select></label>
+          <label>Panel <select data-new-panel disabled title="The page is starting."></select></label>
+          <button type="button" data-add disabled title="The page is starting.">Put it on</button>
+        </div>
+        <div class="chassis-check">
+          <h2 data-check-title></h2>
+          <ul data-faults class="faults"></ul>
+          <ul data-left class="left"></ul>
+          <ul data-notes class="notes"></ul>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="chassis.js"></script>
+  </body>
+</html>

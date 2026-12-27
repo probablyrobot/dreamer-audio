@@ -1,0 +1,607 @@
+// The chassis pane: the box as a solid that turns, its panels side by
+// side, and a list of what is on them. Everything shown is the
+// backend's: the pieces of the drawing, the solid's triangles, each
+// thing's place and finish in words. A change made here is an
+// enclosure operation, the same a command gives; the pane asks again
+// and draws what comes back.
+
+import { able } from "./lib/able.js";
+import { again, events, hasToken, request } from "./lib/bench.js";
+import { DEFAULT_LOOK, available as shadedAvailable, mount as mountSolid } from "./lib/solid.js";
+
+const root = document.querySelector("#page");
+const part = (name) => root.querySelector(`[data-${name}]`);
+const title = part("project");
+const lamp = part("lamp");
+const state = part("state");
+const boxName = part("box");
+const material = part("material");
+const finish = part("finish");
+const boxColour = part("box-colour");
+const boxUsual = part("box-usual");
+const boxGloss = part("box-gloss");
+const placeAll = part("place-all");
+const canvas = part("solid");
+const solidState = part("solid-state");
+const faces = part("faces");
+const things = part("things");
+const thingName = part("thing-name");
+const kind = part("kind");
+const panel = part("panel");
+const fromLeft = part("x");
+const fromTop = part("y");
+const colour = part("colour");
+const usual = part("usual");
+const madeOf = part("made-of");
+const gloss = part("gloss");
+const remove = part("remove");
+const newName = part("new-name");
+const newKind = part("new-kind");
+const newPanel = part("new-panel");
+const add = part("add");
+const checkTitle = part("check-title");
+const sceneStyle = document.querySelector("[data-scene-style]");
+
+// What each control says when it can be used.
+const SAYS = new Map([
+  [boxName, "The standard box it is built in"],
+  [material, "What the box is made of: a material of the catalogue"],
+  [finish, "How the box is finished"],
+  [boxColour, "The colour of the box"],
+  [boxUsual, "The colour its finish usually has"],
+  [boxGloss, "How much the box shines"],
+  [placeAll, "Place everything of the circuit that is not placed yet"],
+  [kind, "What kind of thing it is"],
+  [panel, "The panel it comes through; it is put in the middle of another"],
+  [fromLeft, "Its middle from the panel's left, seen from outside"],
+  [fromTop, "Its middle from the panel's top, seen from outside"],
+  [colour, "The colour of what stands out of the panel"],
+  [usual, "The colour its kind usually has"],
+  [madeOf, "What stands out of the panel is made of, for the look of it"],
+  [gloss, "How much it shines"],
+  [remove, "Take it off its panel"],
+  [newName, "A name of its own: footswitch, vent, or a control or a port of the circuit"],
+  [newKind, "What kind of thing it is"],
+  [newPanel, "The panel it comes through"],
+  [add, "Put it in the middle of the panel; drag it from there"],
+]);
+
+// The state everything is drawn from.
+let project = null;
+let answer = null; // what /api/chassis last said
+let failed = ""; // why it could not be asked
+let picked = null; // the name of the thing that is picked
+let said = ""; // what the last change did, or why it was refused
+let refused = false;
+let asked = 0;
+let viewer = null;
+let solidOf = null; // the project the solid was last fitted for
+const canShade = shadedAvailable();
+
+function element(name, attributes = {}, text = "") {
+  const made = document.createElement(name);
+  for (const [key, value] of Object.entries(attributes)) made.setAttribute(key, value);
+  if (text) made.textContent = text;
+  return made;
+}
+
+// A choice's options, made again only when they are other ones.
+function options(select, list, chosen) {
+  const wanted = JSON.stringify(list);
+  if (select.dataset.options !== wanted) {
+    select.replaceChildren(...list.map(([value, text]) => new Option(text, value)));
+    select.dataset.options = wanted;
+  }
+  if (document.activeElement !== select || select.value !== chosen) select.value = chosen;
+}
+
+// A field shows what is stored unless it is being typed in.
+function field(input, text) {
+  if (document.activeElement !== input && input.value !== text) input.value = text;
+}
+
+const thing = () => answer?.chassis?.things.find((one) => one.what === picked) ?? null;
+const mm = (length) => String(length / 1000);
+
+// The pieces of the flat drawing, kept by their keys: one whose text is
+// as it was stays as it is.
+const drawn = new Map();
+
+function parse(svg) {
+  const parsed = new DOMParser().parseFromString(
+    `<svg xmlns="http://www.w3.org/2000/svg">${svg}</svg>`,
+    "image/svg+xml",
+  );
+  return document.importNode(parsed.documentElement.firstElementChild, true);
+}
+
+function drawFaces() {
+  const scene = answer?.exists ? answer.scene : null;
+  if (!scene) {
+    drawn.clear();
+    faces.replaceChildren();
+    faces.removeAttribute("viewBox");
+    return;
+  }
+  if (sceneStyle.textContent !== answer.style) sceneStyle.textContent = answer.style;
+  const [left, top, right, bottom] = scene.bounds;
+  const box = `${left} ${top} ${right - left} ${bottom - top}`;
+  if (faces.getAttribute("viewBox") !== box) faces.setAttribute("viewBox", box);
+  const keys = new Set(scene.items.map((item) => item.key));
+  for (const [key, one] of drawn) {
+    if (!keys.has(key)) {
+      one.node.remove();
+      drawn.delete(key);
+    }
+  }
+  let before = null;
+  for (const item of scene.items) {
+    let one = drawn.get(item.key);
+    if (!one || one.svg !== item.svg) {
+      const node = parse(item.svg);
+      if (one) one.node.replaceWith(node);
+      one = { svg: item.svg, node };
+      drawn.set(item.key, one);
+    }
+    // In the drawing's order: what goes through a panel lies over it.
+    const next = before ? before.nextSibling : faces.firstChild;
+    if (one.node !== next) faces.insertBefore(one.node, next);
+    before = one.node;
+  }
+  const key = thing()?.key ?? null;
+  for (const [name, one] of drawn) one.node.classList.toggle("picked", name === key);
+}
+
+function drawThings() {
+  const list = answer?.chassis?.things ?? [];
+  const rows = list.map((one) => {
+    const row = element("tr", { "data-what": one.what, "aria-selected": String(one.what === picked) });
+    row.append(
+      element("td", { class: "fig" }, one.what),
+      element("td", {}, one.kind),
+      element("td", {}, one.panel),
+      element("td", { class: "fig" }, one.place),
+      element("td", { class: "fig" }, one.finish ?? ""),
+    );
+    return row;
+  });
+  // A row that is as it was is kept, so that a press on it is not lost
+  // to a draw between its down and its up.
+  const had = new Map([...things.children].map((row) => [row.dataset.what, row]));
+  things.replaceChildren(
+    ...rows.map((row) => {
+      const was = had.get(row.dataset.what);
+      if (was && was.innerHTML === row.innerHTML) {
+        was.setAttribute("aria-selected", row.getAttribute("aria-selected"));
+        return was;
+      }
+      return row;
+    }),
+  );
+}
+
+function drawCheck() {
+  const check = answer?.check ?? null;
+  const fill = (name, lines) => {
+    part(name).replaceChildren(...lines.map((line) => element("li", {}, line)));
+  };
+  fill("faults", check?.faults ?? []);
+  fill("left", check?.left ?? []);
+  fill("notes", check?.notes ?? []);
+  if (!check) checkTitle.textContent = "";
+  else if (check.faults.length > 0) checkTitle.textContent = "What cannot stay as it is";
+  else if (check.left.length > 0) checkTitle.textContent = "What is left to do";
+  else checkTitle.textContent = "Nothing is wrong with the box, and nothing is left to do";
+}
+
+// Everything, from the state: the one place a control is made usable or
+// not, with the reason.
+function draw() {
+  title.textContent = project ?? "Chassis";
+  const there = answer !== null;
+  const exists = answer?.exists === true;
+  const chassis = exists ? answer.chassis : null;
+  const choices = answer?.choices ?? null;
+  const one = thing();
+
+  if (project === null) {
+    lamp.dataset.lamp = "off";
+    lamp.textContent = "";
+  } else if (failed) {
+    lamp.dataset.lamp = "bad";
+    lamp.textContent = "not read";
+  } else if (!there) {
+    lamp.dataset.lamp = "run";
+    lamp.textContent = "reading";
+  } else if (!exists) {
+    lamp.dataset.lamp = "warn";
+    lamp.textContent = "no box yet";
+  } else if (answer.check.faults.length > 0) {
+    lamp.dataset.lamp = "bad";
+    lamp.textContent = `${answer.check.faults.length} wrong`;
+  } else if (answer.check.left.length > 0) {
+    lamp.dataset.lamp = "warn";
+    lamp.textContent = `${answer.check.left.length} left to do`;
+  } else {
+    lamp.dataset.lamp = "ok";
+    lamp.textContent = "as it should be";
+  }
+  if (project === null) state.textContent = "No project is selected.";
+  else if (failed) state.textContent = failed;
+  else if (said) state.textContent = said;
+  else if (there && !exists) state.textContent = "This project has no box yet: choose one.";
+  else state.textContent = "";
+  state.dataset.lamp = refused || failed ? "bad" : "";
+
+  const none = project === null ? "No project is selected." : !there ? "The chassis is being read." : "";
+  const noBox = none || (exists ? "" : "There is no box yet: choose one first.");
+  const noPick = noBox || (one ? "" : "Pick a thing on a panel, on the solid or in the list.");
+  const noPiece =
+    noPick || (one.piece ? "" : `Nothing of a ${one.kind} stands out of its panel to finish.`);
+
+  // The box.
+  options(
+    boxName,
+    [["", chassis && !chassis.box.name ? chassis.box.shape : "no box yet"], ...(choices?.boxes ?? []).map((name) => [name, name])],
+    chassis?.box.name ?? "",
+  );
+  able(boxName, none, SAYS.get(boxName));
+  options(
+    material,
+    [["", "none yet"], ...(answer?.materials ?? []).map((id) => [id, id])],
+    chassis?.box.material ?? "",
+  );
+  able(material, noBox, SAYS.get(material));
+  options(
+    finish,
+    [["", "none said"], ...(choices?.finishes ?? []).map((name) => [name, name])],
+    chassis?.box.finish ?? "",
+  );
+  able(finish, noBox, SAYS.get(finish));
+  if (chassis && document.activeElement !== boxColour) boxColour.value = chassis.box.colour;
+  able(boxColour, noBox, SAYS.get(boxColour));
+  able(
+    boxUsual,
+    noBox || (chassis.box.colour_said ? "" : "The box has its finish's usual colour."),
+    SAYS.get(boxUsual),
+  );
+  options(
+    boxGloss,
+    (choices?.glosses ?? []).map((name) => [
+      name,
+      chassis && !chassis.box.gloss_said && chassis.box.gloss === name ? `${name} (usual)` : name,
+    ]),
+    chassis?.box.gloss ?? "",
+  );
+  able(boxGloss, noBox, SAYS.get(boxGloss));
+  able(placeAll, noBox, SAYS.get(placeAll));
+
+  // The thing that is picked.
+  thingName.textContent = one ? `${one.what}, a ${one.kind} on the ${one.panel}` : "Nothing is picked";
+  const kinds = (choices?.kinds ?? []).map(([name]) => [name, name]);
+  const panels = (chassis?.panels ?? []).map((face) => [face.name, `${face.name}, ${face.said}`]);
+  options(kind, kinds, one?.kind ?? "");
+  able(kind, noPick, SAYS.get(kind));
+  options(panel, panels, one?.panel ?? "");
+  able(panel, noPick, SAYS.get(panel));
+  field(fromLeft, one ? mm(one.at[0]) : "");
+  able(fromLeft, noPick, SAYS.get(fromLeft));
+  field(fromTop, one ? mm(one.at[1]) : "");
+  able(fromTop, noPick, SAYS.get(fromTop));
+  if (one?.colour && document.activeElement !== colour) colour.value = one.colour;
+  able(colour, noPiece, SAYS.get(colour));
+  able(usual, noPiece || (one.colour_said ? "" : "It has its kind's usual colour."), SAYS.get(usual));
+  const usualOf = (name, saidSo, now) => (!saidSo && now === name ? `${name} (usual)` : name);
+  options(
+    madeOf,
+    [
+      ...(one && !one.made_of ? [["", "as its kind is"]] : []),
+      ...(choices?.made_of ?? []).map((name) => [name, usualOf(name, one?.made_of_said, one?.made_of)]),
+    ],
+    one?.made_of ?? "",
+  );
+  able(madeOf, noPiece, SAYS.get(madeOf));
+  options(
+    gloss,
+    (choices?.glosses ?? []).map((name) => [name, usualOf(name, one?.gloss_said, one?.gloss)]),
+    one?.gloss ?? "",
+  );
+  able(gloss, noPiece, SAYS.get(gloss));
+  able(remove, noPick, SAYS.get(remove));
+
+  // Something more.
+  able(newName, noBox, SAYS.get(newName));
+  options(newKind, kinds, newKind.value || (kinds[0]?.[0] ?? ""));
+  able(newKind, noBox, SAYS.get(newKind));
+  options(newPanel, panels, newPanel.value || (panels[0]?.[0] ?? ""));
+  able(newPanel, noBox, SAYS.get(newPanel));
+  const name = newName.value.trim();
+  const taken = chassis?.things.some((known) => known.what === name);
+  able(
+    add,
+    noBox || (name === "" ? "Give it a name first." : taken ? `${name} is on the box already: pick it to move it.` : ""),
+    SAYS.get(add),
+  );
+
+  drawFaces();
+  drawThings();
+  drawCheck();
+  root.dataset.doing = !there && project !== null && !failed ? "reading" : "shown";
+}
+
+// The solid, asked for with the rest and fitted when it is another box.
+async function loadSolid(mine) {
+  if (!canShade) {
+    solidState.textContent = "This pane cannot shade a solid: the panels below are the box.";
+    canvas.hidden = true;
+    return;
+  }
+  if (!answer?.exists) {
+    viewer?.show(null);
+    return;
+  }
+  if (!viewer) {
+    viewer = mountSolid(canvas, {
+      picked(found) {
+        pick(found?.what ?? null, true);
+      },
+    });
+    if (!viewer) return;
+  }
+  let solid;
+  try {
+    solid = await request(`/api/enclosure/solid?project=${encodeURIComponent(project)}&apart=0`);
+  } catch {
+    return;
+  }
+  if (mine !== asked || !solid.exists) return;
+  const size = `${project} ${solid.model.size.join()}`;
+  if (solidOf !== size) viewer.setLook(structuredClone(DEFAULT_LOOK), true);
+  solidOf = size;
+  // What is picked is marked on its panel and in the list, and not on
+  // the solid: there it keeps the colour it is finished in.
+  viewer.show(solid.model);
+}
+
+async function load() {
+  const mine = ++asked;
+  if (project === null) {
+    answer = null;
+    failed = "";
+    draw();
+    return;
+  }
+  try {
+    const next = await request(`/api/chassis?project=${encodeURIComponent(project)}`);
+    if (mine !== asked) return;
+    answer = next;
+    failed = "";
+  } catch (error) {
+    if (mine !== asked) return;
+    failed = `The chassis cannot be read: ${error.message}`;
+    again(error, () => mine === asked, load);
+  }
+  if (picked !== null && !thing()) picked = null;
+  draw();
+  await loadSolid(mine);
+}
+
+// Picks a thing, or none, and tells the other panes unless they told us.
+function pick(what, tell) {
+  if (what !== null && !answer?.chassis?.things.some((one) => one.what === what)) what = null;
+  if (what === picked) return;
+  picked = what;
+  draw();
+  if (!tell || project === null) return;
+  const one = thing();
+  request("/api/circuit/highlight", {
+    project,
+    refs: one?.key.startsWith("part:") ? [one.what] : [],
+    from: "chassis",
+  }).catch(() => {});
+}
+
+// Changes go to the backend one after another, each said when it is
+// back; nothing is off while one is on its way.
+let last = Promise.resolve();
+function change(ops) {
+  if (project === null) return last;
+  const of = project;
+  last = last.then(async () => {
+    if (project !== of) return;
+    try {
+      const made = await request("/api/enclosure/edit", { project: of, ops });
+      if (project !== of) return;
+      said = made.result.join("; ");
+      refused = false;
+    } catch (error) {
+      if (project !== of) return;
+      said = error.message;
+      refused = true;
+    }
+    await load();
+  });
+  return last;
+}
+
+// A length typed in millimetres, in the file's micrometres; none for
+// what is no length.
+function length(text) {
+  const given = Number(text.trim().replace(",", "."));
+  return text.trim() !== "" && Number.isFinite(given) ? Math.round(given * 1000) : null;
+}
+
+function refuse(why) {
+  said = why;
+  refused = true;
+  draw();
+}
+
+const middle = (name) => {
+  const face = answer?.chassis?.panels.find((one) => one.name === name);
+  return face ? [Math.round(face.size[0] / 2), Math.round(face.size[1] / 2)] : null;
+};
+
+boxName.addEventListener("change", () => {
+  if (boxName.value !== "") change([{ op: "box", name: boxName.value }]);
+  else draw();
+});
+material.addEventListener("change", () => {
+  // With no material, the finish goes with it: said again if there is one.
+  const kept = answer?.chassis?.box.finish ?? null;
+  if (material.value !== "") change([{ op: "material", id: material.value }]);
+  else change(kept ? [{ op: "material" }, { op: "material", finish: kept }] : [{ op: "material" }]);
+});
+finish.addEventListener("change", () => {
+  const kept = answer?.chassis?.box.material ?? null;
+  if (finish.value !== "") change([{ op: "material", finish: finish.value }]);
+  else change(kept ? [{ op: "material" }, { op: "material", id: kept }] : [{ op: "material" }]);
+});
+boxColour.addEventListener("change", () => change([{ op: "finish", colour: boxColour.value }]));
+boxUsual.addEventListener("click", () => change([{ op: "finish", colour: "none" }]));
+boxGloss.addEventListener("change", () => change([{ op: "finish", gloss: boxGloss.value }]));
+placeAll.addEventListener("click", () => change([{ op: "place_all" }]));
+
+kind.addEventListener("change", () => {
+  const one = thing();
+  if (one) change([{ op: "place", what: one.what, panel: one.panel, at: one.at, kind: kind.value }]);
+});
+panel.addEventListener("change", () => {
+  const one = thing();
+  const at = middle(panel.value);
+  if (one && at) change([{ op: "place", what: one.what, panel: panel.value, at }]);
+});
+function moved() {
+  const one = thing();
+  if (!one) return;
+  const at = [length(fromLeft.value), length(fromTop.value)];
+  if (at[0] === null || at[1] === null) {
+    refuse("A place is millimetres from the panel's left and from its top: 12.5");
+    return;
+  }
+  if (at[0] === one.at[0] && at[1] === one.at[1]) return;
+  change([{ op: "place", what: one.what, panel: one.panel, at }]);
+}
+fromLeft.addEventListener("change", moved);
+fromTop.addEventListener("change", moved);
+const finishOf = (what) => (how) => change([{ op: "finish", what, ...how }]);
+colour.addEventListener("change", () => thing() && finishOf(picked)({ colour: colour.value }));
+usual.addEventListener("click", () => thing() && finishOf(picked)({ colour: "none" }));
+madeOf.addEventListener("change", () => thing() && finishOf(picked)({ made_of: madeOf.value || "none" }));
+gloss.addEventListener("change", () => thing() && finishOf(picked)({ gloss: gloss.value }));
+remove.addEventListener("click", () => thing() && change([{ op: "remove", what: picked }]));
+
+newName.addEventListener("input", draw);
+add.addEventListener("click", () => {
+  const what = newName.value.trim();
+  const at = middle(newPanel.value);
+  if (what === "" || !at) return;
+  change([{ op: "place", what, panel: newPanel.value, at, kind: newKind.value }]).then(() => {
+    if (answer?.chassis?.things.some((one) => one.what === what)) {
+      newName.value = "";
+      pick(what, true);
+      draw();
+    }
+  });
+});
+
+things.addEventListener("click", (event) => {
+  const row = event.target.closest("tr[data-what]");
+  if (row) pick(row.dataset.what === picked ? null : row.dataset.what, true);
+});
+
+// A thing on a panel is picked by a press and moved by a drag: where it
+// is let go is its place, to the half millimetre.
+const SNAP = 500;
+let drag = null;
+const whatOf = (node) => {
+  const piece = node.closest?.(".item[data-key]");
+  if (!piece) return null;
+  const one = answer?.chassis?.things.find((known) => known.key === piece.dataset.key);
+  return one ? { one, piece } : null;
+};
+// A place of the pane in a node's own millimetres.
+const within = (node, event) => {
+  const matrix = node.getScreenCTM();
+  return matrix ? new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()) : null;
+};
+faces.addEventListener("pointerdown", (event) => {
+  const found = whatOf(event.target);
+  if (!found || event.button !== 0) return;
+  const inner = found.piece.querySelector("g[transform]");
+  const from = inner && within(inner, event);
+  const on = within(faces, event);
+  if (!from || !on) return;
+  drag = { ...found, inner, from, on, far: false, id: event.pointerId };
+  faces.setPointerCapture?.(event.pointerId);
+});
+faces.addEventListener("pointermove", (event) => {
+  if (!drag || event.pointerId !== drag.id) return;
+  const on = within(faces, event);
+  if (!on) return;
+  const [dx, dy] = [on.x - drag.on.x, on.y - drag.on.y];
+  if (Math.hypot(dx, dy) > 0.6) drag.far = true;
+  if (drag.far) drag.piece.setAttribute("transform", `translate(${dx} ${dy})`);
+});
+function drop(event, cancelled) {
+  if (!drag || event.pointerId !== drag.id) return;
+  const { one, piece, inner, from, far } = drag;
+  drag = null;
+  piece.removeAttribute("transform");
+  if (cancelled) return;
+  if (!far) {
+    pick(one.what === picked ? null : one.what, true);
+    return;
+  }
+  const to = within(inner, event);
+  if (!to) return;
+  const snap = (value) => Math.round(value / SNAP) * SNAP;
+  const at = [snap(one.at[0] + (to.x - from.x) * 1000), snap(one.at[1] + (to.y - from.y) * 1000)];
+  if (one.what !== picked) pick(one.what, true);
+  change([{ op: "place", what: one.what, panel: one.panel, at }]);
+}
+faces.addEventListener("pointerup", (event) => drop(event, false));
+faces.addEventListener("pointercancel", (event) => drop(event, true));
+
+if (!hasToken()) {
+  state.textContent = "This page has no token. Open it with the address `daudio url chassis` prints.";
+} else {
+  events(
+    (event) => {
+      const mine = event.data?.project === project;
+      if (event.type === "hello" || event.type === "project.selected") {
+        const next = event.data.project ?? null;
+        if (next !== project || event.type === "hello") {
+          if (next !== project) {
+            picked = null;
+            answer = null;
+            said = "";
+            refused = false;
+          }
+          project = next;
+          draw();
+          load();
+        }
+      } else if (
+        (["enclosure.changed", "circuit.changed", "board.changed"].includes(event.type) && mine) ||
+        event.type === "parts.changed"
+      ) {
+        load();
+      } else if (event.type === "circuit.highlight" && mine && event.data.from !== "chassis") {
+        const names = [...(event.data.devices ?? []), ...(event.data.refs ?? [])];
+        const found = answer?.chassis?.things.find((one) => names.includes(one.what));
+        picked = found?.what ?? null;
+        draw();
+      }
+    },
+    () => {},
+  );
+  // For a test and the console.
+  window.daudioChassis = {
+    settled: () => asked > 0 && root.dataset.doing === "shown",
+    picked: () => picked,
+    viewer: () => viewer,
+    answer: () => answer,
+  };
+}
+draw();

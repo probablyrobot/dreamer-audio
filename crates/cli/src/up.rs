@@ -70,6 +70,22 @@ pub async fn up(projects: &Path, harness: &str) -> Result<(), Failure> {
                 0 => println!("the workbench is open; selected it"),
                 n => println!("the workbench is open; selected it and reloaded {n} pages"),
             }
+            // A window opened before a page was added has no pane of it.
+            for page in Page::ALL {
+                let shown = session
+                    .panes
+                    .iter()
+                    .filter_map(|pane| pane.web.as_deref())
+                    .any(|url| Page::of_url(url) == Some(page));
+                if !shown {
+                    println!(
+                        "this window has no {} pane: close it and run `daudio up` again for one, \
+                         or open the address `daudio url {}` prints in a pane",
+                        page.title(),
+                        page.path()
+                    );
+                }
+            }
         }
         None => {
             if let Err(error) = dream.workspace_up(WORKSPACE) {

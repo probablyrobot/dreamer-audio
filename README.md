@@ -53,7 +53,7 @@ The projects repository is an ordinary git repository, and these are the command
 daudio up
 ```
 
-opens the workbench in Dreamer: the projects, a terminal running your harness over the bill of materials, the circuit, and the analysis, as one tmux session named `audio`. It starts the backend if it is not running. Run again, it selects the open window, and if the backend has restarted since, loads the pages again from where it now listens.
+opens the workbench in Dreamer: the projects, a terminal running your harness over the bill of materials, the circuit over the chassis (the look of the box), and the analysis, as one tmux session named `audio`. A window opened before a pane was added has none of it: `up` says so, and closing the window and running it again gives one. It starts the backend if it is not running. Run again, it selects the open window, and if the backend has restarted since, loads the pages again from where it now listens.
 
 - `--harness "COMMAND"` (or `DAUDIO_HARNESS`) names the harness to run in the terminal pane; the default is `claude`.
 - It writes `workspaces/audio.yaml` in Dreamer's configuration directory, for your eyes only, since the page addresses carry the backend's token. It replaces only a file it wrote, and never touches `dreamer.yaml`.
@@ -321,6 +321,8 @@ daudio enclosure place-all                   # the circuit's controls, jacks, tu
 daudio enclosure refit                       # an older enclosure: the board and those, where they go in the box now
 daudio enclosure                             # the panels, the weight, what is left to do and wrong
 daudio enclosure art first --title OVERDRIVE # artwork: a scale round each control, its name, a title
+daudio enclosure finish --colour '#7a1f1f' --gloss gloss      # the look of the box
+daudio enclosure finish RV1 --colour '#f2e8c9' --made-of plastic   # and of a knob, a lever, a lamp's lens
 daudio enclosure render --shaded --orbit top --png face.png   # the box as a shaded solid, wearing it
 daudio enclosure view --orbit front --ghost  # turn the solid in the pane
 daudio enclosure export ~/made/overdrive     # templates at full size, artwork for a printer, STL and STEP, the flat pattern
