@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/server", "crates/cli", "crates/dsp", "crates/dsp-wasm"]
+members = [
+    "crates/core",
+    "crates/server",
+    "crates/cli",
+    "crates/dsp",
+    "crates/dsp-wasm",
+    "crates/live",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +22,7 @@ repository = "https://github.com/probablyrobot/dreamer-audio"
 daudio-core = { path = "crates/core" }
 daudio-server = { path = "crates/server" }
 daudio-dsp = { path = "crates/dsp" }
+daudio-live = { path = "crates/live" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -1,0 +1,15 @@
+[package]
+name = "daudio-live"
+description = "The live engine: a circuit's netlist compiled to a model that is played a sample at a time."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No dependencies, no threads, no files, no clocks: the runtime is built
+# for the audio thread, natively and as WebAssembly.
+[dependencies]
+
+[lints]
+workspace = true
