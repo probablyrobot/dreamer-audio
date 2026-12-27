@@ -3,6 +3,7 @@
 mod audio;
 mod board;
 mod bom;
+mod build;
 mod buying;
 mod circuit;
 mod doctor;
@@ -81,7 +82,7 @@ enum Command {
     },
     /// Print the address of one of the backend's pages, with its token:
     /// `projects`, `circuit`, `sheet` (the schematic as a single sheet,
-    /// alone), `controls`, `symbols`.
+    /// alone), `controls`, `plan` (the production plan), `symbols`.
     Url {
         #[command(flatten)]
         place: Where,
@@ -202,6 +203,16 @@ enum Command {
         target: bom::Target,
         #[command(subcommand)]
         command: Option<bom::BomCommand>,
+    },
+    /// The production plan: readiness, orders, assembly, wiring, the
+    /// test sheet, and the log of built units.
+    Build {
+        #[command(flatten)]
+        place: Where,
+        #[command(flatten)]
+        target: build::Target,
+        #[command(subcommand)]
+        command: Option<build::BuildCommand>,
     },
     /// Heat: what each part dissipates, how warm it gets and the
     /// heatsink it needs.
@@ -391,6 +402,11 @@ fn main() -> ExitCode {
                 target,
                 command,
             } => bom::run(command, target, place.projects()).await,
+            Command::Build {
+                place,
+                target,
+                command,
+            } => build::run(command, target, place.projects()).await,
             Command::Heat {
                 place,
                 target,

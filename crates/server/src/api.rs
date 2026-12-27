@@ -34,6 +34,10 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/bom", get(bom_of))
         .route("/api/bom/export", get(bom_export))
         .route("/api/bom/edit", post(bom_edit))
+        .route("/api/build", get(build_of))
+        .route("/api/build/edit", post(build_edit))
+        .route("/api/build/units", get(build_units))
+        .route("/api/build/unit", post(build_unit))
         .route("/api/buying", get(buying_of))
         .route("/api/buying/basket", get(buying_basket))
         .route("/api/buying/shelf", get(buying_shelf))
@@ -694,6 +698,163 @@ async fn bom_edit(
     )
     .map_err(|error| bom_error(&error))?;
     Ok(Json(json!({ "project": project, "result": said })))
+}
+
+/// A project's production plan, gathered now: of the circuit as it is
+/// stored, with the newest run at rest if it is of that circuit.
+fn build_now(
+    shared: &Shared,
+    project: Option<ProjectPath>,
+) -> Result<
+    (
+        ProjectPath,
+        Circuit,
+        Vec<daudio_core::parts::Part>,
+        crate::build::Planned,
+    ),
+    Response,
+> {
+    let unreadable = |problem: String| refuse(StatusCode::CONFLICT, "unreadable", &problem);
+    let (project, circuit) = read_circuit(shared, project)?;
+    let circuit = circuit.map_err(|error| refuse(StatusCode::CONFLICT, "unreadable", &error))?;
+    let (catalogue, shelf) = {
+        let database = shared.database.lock().expect("database lock");
+        (
+            crate::parts::all(&database).map_err(|error| part_error(&error))?,
+            crate::buying::shelf(&database).map_err(|error| buy_error(&error))?,
+        )
+    };
+    let now = stamp(shared, &circuit);
+    let rest = {
+        let reports = kept(shared, &project);
+        reports.get(&project).and_then(|list| {
+            list.iter()
+                .rev()
+                .filter(|kept| kept.stamp.is_some() && kept.stamp == now)
+                .find_map(|kept| crate::build::rest_of(&kept.report))
+        })
+    };
+    let refs = crate::refs::library_of(shared.store.repository())
+        .map(|(_, problems)| problems)
+        .unwrap_or_default();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let directory = shared.store.directory(&project);
+    let planned = crate::build::planned(&crate::build::Given {
+        directory: &directory,
+        name: project.name().unwrap_or("project"),
+        circuit: &circuit,
+        catalogue: &catalogue,
+        shelf: &shelf,
+        rest: rest.as_ref(),
+        verdicts: None,
+        refs: &refs,
+        today: &today,
+    })
+    .map_err(unreadable)?;
+    Ok((project, circuit, catalogue, planned))
+}
+
+/// The plan, its document as text, and its pictures in the pane's
+/// colours.
+async fn build_of(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, circuit, catalogue, planned) = build_now(&shared, of.project)?;
+    let pictures: std::collections::BTreeMap<String, String> =
+        crate::build::pictures(&planned, &circuit, &catalogue, &daudio_core::scene::DARK)
+            .into_iter()
+            .map(|(name, picture)| (name, picture.svg))
+            .collect();
+    let units = {
+        let database = shared.database.lock().expect("database lock");
+        database
+            .units(&project.to_string())
+            .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &error.to_string()))?
+    };
+    Ok(Json(json!({
+        "project": project,
+        "plan": planned.plan,
+        "markdown": planned.plan.markdown(),
+        "pictures": pictures,
+        "units": units,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuildEdit {
+    project: Option<ProjectPath>,
+    ops: Vec<daudio_core::build::BuildOp>,
+}
+
+/// Changes what a project keeps for building, all or none.
+async fn build_edit(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<BuildEdit>,
+) -> Result<Json<Value>, Response> {
+    let (project, _) = circuit_file(&shared, body.project)?;
+    let said = crate::build::edit(&shared.store.directory(&project), &body.ops)
+        .map_err(|problem| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", &problem))?;
+    Ok(Json(json!({ "project": project, "result": said })))
+}
+
+/// The units built of a project.
+async fn build_units(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfProject>,
+) -> Result<Json<Value>, Response> {
+    let (project, _) = circuit_file(&shared, of.project)?;
+    let units = {
+        let database = shared.database.lock().expect("database lock");
+        database
+            .units(&project.to_string())
+            .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &error.to_string()))?
+    };
+    Ok(Json(json!({ "project": project, "units": units })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuildUnit {
+    project: Option<ProjectPath>,
+    unit: daudio_core::build::Unit,
+}
+
+/// Logs a built unit, in place of the record of its serial number, and
+/// says which of its readings are outside what the plan's test sheet
+/// allows. The record says what the plan is made from now, unless it
+/// says another.
+async fn build_unit(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<BuildUnit>,
+) -> Result<Json<Value>, Response> {
+    let (project, _, _, planned) = build_now(&shared, body.project)?;
+    let mut unit = body.unit;
+    if let Some(problem) = unit.problems().first() {
+        return Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", problem));
+    }
+    if unit.of.is_empty() {
+        unit.of.clone_from(&planned.plan.of);
+    }
+    let outside = unit.outside(&planned.plan.tests);
+    let changed = {
+        let mut database = shared.database.lock().expect("database lock");
+        database
+            .put_unit(&project.to_string(), &unit)
+            .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &error.to_string()))?
+    };
+    if changed {
+        shared.emit(Event::BuildChanged {
+            project: project.clone(),
+        });
+    }
+    Ok(Json(json!({
+        "project": project,
+        "unit": unit,
+        "outside": outside,
+        "changed": changed,
+    })))
 }
 
 /// The project a request means, which must be one, and its circuit file.

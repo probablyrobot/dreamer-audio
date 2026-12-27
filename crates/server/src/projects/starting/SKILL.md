@@ -127,6 +127,18 @@ When the user wants to build it, give the circuit a box with `enclosure_edit`: a
 - The artwork: start with `{"op": "art_first", "title": "..."}` in `enclosure_edit`, which puts a scale round each control with its name over it and the title where there is room, then say the colours (`art_colours`) and change marks by their `id` (`art` with the same `id` replaces one; a name the user wants in place of `RV1` is the `text` of `name-RV1`). Read `enclosure_show` after: a mark under a knob or a nut, by an edge, too small to print or too like the box is wrong. A logo comes from an SVG file with `enclosure_art_graphic`; only its paths are taken. Then look at the shaded picture from the top. The knob's size and the least letters are round figures: tell the user to ask whoever prints it.
 - `enclosure_export` writes the templates, the legends, the artwork for a printer (`art` says how it is put on: `uv` unless said), the box as STL and STEP, and the flat pattern where the user says. The flat pattern's bends rest on an assumed radius and K factor, printed with it: the shop's own figures go before them.
 
+## Building it
+
+When the user wants to build the thing, or asks whether it is ready, `build_plan` gives the production plan. It is worked out from the project each time; nothing in it is typed in apart from the project.
+
+- Start with its gates. Each is `pass`, `fail` or `not known`, with the command that shows it: go through the ones that do not pass with the user, in order, and fix what they stand for (a line of the bill that is still only a need, a board with something left, a region not set). `not known` usually means nothing was run or no target was set: run it, do not argue it away. Nothing should be ordered while a gate does not pass, and that is the user's call, not yours.
+- Without `no_run` it runs the circuit at rest, so the test sheet has the voltages and the supply's current to expect. Their tolerances are the workbench's own, and it says so.
+- The wires between jacks, a footswitch and the board are the usual true bypass. No schematic of the project says them: tell the user that, and that each length is an estimate to be measured in the box.
+- How many are built, how the board is ordered and the serial numbers' prefix are kept with `build_edit` (`{"op": "units", "units": 10}`). Spares are added by a rule the plan states.
+- To hand it over, write it with `to`, a directory outside the projects repository: the plan as Markdown, a checklist, a PDF, a picture of the board for each step, and each seller's order. Nothing is ordered by any of it. After any change to the project a written plan is out of date: `build_check` says so.
+- When the user has built one, log it with `build_unit`: the serial number, what they read at the test sheet's points, pass or fail. The answer says which readings are outside the sheet; go through those with them before the next unit.
+- A plan certifies nothing. For mains or high voltage it reminds; say that plainly.
+
 ## A circuit that exists as a netlist
 
 When the circuit the user wants is already a SPICE netlist, do not type it in: fetch the file, make a project, and `import_spice` it, with `source` the address it came from. Try it with `"dry_run": true` first and read the answer.

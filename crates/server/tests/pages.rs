@@ -6044,3 +6044,238 @@ fn the_analysis_panes_scripts_enable_a_control_only_through_able() {
         assert!(line.contains("title=\""), "{}", line.trim());
     }
 }
+
+/// The plan's page shows the production plan as the backend works it
+/// out, with its pictures, and asks again when the project changes: a
+/// plan on the page is never of an earlier circuit.
+#[tokio::test]
+async fn the_plan_page_shows_the_gates_the_steps_with_their_pictures_and_the_wires() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
+    fs::write(directory.join("circuit.json"), fixture("overdrive.json")).unwrap();
+    for (file, from) in [
+        ("board.json", "boards/placed/overdrive-125B-routed.json"),
+        ("enclosure.json", "enclosures/overdrive-125B.json"),
+    ] {
+        fs::copy(format!("{fixtures}/{from}"), directory.join(file)).unwrap();
+    }
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!("http://127.0.0.1:{}/plan#token={}", info.port, info.token);
+    let mut page = browser.open(&url, 900, 1000).await;
+    page.wait_for("document.querySelectorAll('[data-gates] tr').length === 9")
+        .await;
+    let answer = client::get(&info, "/api/build?project=overdrive")
+        .await
+        .unwrap();
+    let plan = &answer["plan"];
+
+    // The head: not ready, with its word beside its lamp, and what the
+    // plan was made from.
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-ready]').dataset.lamp, \
+              document.querySelector('[data-ready]').textContent, \
+              document.querySelector('[data-project]').textContent]"
+        )
+        .await,
+        json!(["bad", "not ready: 4 of 9 gates do not pass", "overdrive"])
+    );
+    let of = plan["of"].as_str().unwrap();
+    assert_eq!(
+        page.eval("document.querySelector('[data-of]').textContent")
+            .await,
+        format!("1 unit · plan {of}")
+    );
+
+    // Each gate as the backend says it: its state in a word beside its
+    // lamp, what it found, and the command that shows it.
+    let shown = page
+        .eval(
+            "[...document.querySelectorAll('[data-gates] tr')].map((row) => \
+               [row.dataset.gate, row.querySelector('.lamp').dataset.lamp, \
+                row.querySelector('.lamp').textContent, row.children[2].textContent, \
+                row.querySelector('code').textContent])",
+        )
+        .await;
+    let expected: Vec<serde_json::Value> = plan["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gate| {
+            let (lamp, word) = match gate["state"].as_str().unwrap() {
+                "pass" => ("ok", "pass"),
+                "fail" => ("bad", "fail"),
+                _ => ("warn", "not known"),
+            };
+            json!([gate["name"], lamp, word, gate["said"], gate["command"]])
+        })
+        .collect();
+    assert_eq!(shown, json!(expected));
+    // The one made to fail here is the bill: no line is a real part.
+    assert_eq!(
+        page.eval(
+            "document.querySelector('[data-gate=\"bill\"] .lamp').textContent + ': ' + \
+             document.querySelector('[data-gate=\"bill\"]').children[2].textContent"
+        )
+        .await
+        .as_str()
+        .unwrap()
+        .split(':')
+        .next(),
+        Some("fail")
+    );
+
+    // Every step, and under each that has parts on the board the
+    // backend's picture of the board with them marked, put in as it is.
+    let steps = plan["assembly"].as_array().unwrap();
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-steps] > li')].map((step) => \
+               [step.querySelector('h3').textContent, \
+                step.querySelectorAll('.plan-picture svg').length, \
+                step.querySelectorAll('.plan-step-parts tr').length])"
+        )
+        .await,
+        json!(
+            steps
+                .iter()
+                .map(|step| json!([
+                    step["title"],
+                    u8::from(step["picture"] == true),
+                    step["parts"].as_array().map_or(0, Vec::len)
+                ]))
+                .collect::<Vec<_>>()
+        )
+    );
+    // A part is in one step only, by its reference with where it is.
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-steps] tr[data-ref=\"R1\"]')].map((row) => \
+               [...row.children].map((cell) => cell.textContent))"
+        )
+        .await,
+        json!([["R1", "10k", "47.6, 55.2 mm"]])
+    );
+    // The picture is drawn, and as wide as its frame.
+    assert_eq!(
+        page.eval(
+            "(() => { const s = document.querySelector('[data-step=\"1\"] .plan-picture svg')\
+               .getBoundingClientRect(); return s.width > 200 && s.height > 200; })()"
+        )
+        .await,
+        true
+    );
+
+    // The wires, each with its length, and their diagram.
+    let wires = plan["wiring"].as_array().unwrap();
+    assert_eq!(wires.len(), 12);
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-wires] > li').length")
+            .await,
+        12
+    );
+    let first = page
+        .eval("document.querySelector('[data-wires] > li').textContent")
+        .await;
+    assert_eq!(
+        first,
+        "the socket 9V, its positive pole to the board's pad 9V: 9V · 120 mm"
+    );
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-wiring-picture] svg').length")
+            .await,
+        1
+    );
+    // Nothing was run, and the sheet says so; nothing is logged.
+    assert!(
+        page.eval("document.querySelector('[data-tests]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("No figures: there is no run at rest of the circuit as it is"),
+    );
+    assert!(
+        page.eval("document.querySelector('[data-units]').textContent")
+            .await
+            .as_str()
+            .unwrap()
+            .starts_with("No unit is logged"),
+    );
+    // A page takes its colours from the tokens: the lamp of a failing
+    // gate is the colour of what is wrong.
+    assert_eq!(
+        page.eval(
+            "(() => { const probe = document.createElement('i'); \
+               probe.style.color = 'var(--bad)'; document.body.append(probe); \
+               const bad = getComputedStyle(probe).color; probe.remove(); \
+               return getComputedStyle(document.querySelector('[data-gate=\"bill\"]').children[2])\
+                 .color === bad; })()"
+        )
+        .await,
+        true
+    );
+    page.shot("plan-overdrive").await;
+
+    // A resistor is changed: the page asks again, and the plan it shows
+    // is of the circuit as it is now.
+    client::post(
+        &info,
+        "/api/circuit/edit",
+        &json!({ "project": "overdrive",
+                 "ops": [{ "op": "set", "ref": "R1", "field": "value", "value": "12k" }] }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(
+        "document.querySelector('[data-steps] tr[data-ref=\"R1\"]')?.children[1].textContent \
+         === '12k'",
+    )
+    .await;
+    let changed = client::get(&info, "/api/build?project=overdrive")
+        .await
+        .unwrap();
+    let now = changed["plan"]["of"].as_str().unwrap();
+    assert_ne!(now, of);
+    page.wait_for(&format!(
+        "document.querySelector('[data-of]').textContent === '1 unit · plan {now}'"
+    ))
+    .await;
+
+    // A unit logged shows in the log, with what was read on it.
+    client::post(
+        &info,
+        "/api/build/unit",
+        &json!({ "project": "overdrive",
+                 "unit": { "serial": "OD-0001", "built": "2027-01-31", "result": "pass",
+                           "readings": { "vref": "4.48" } } }),
+    )
+    .await
+    .unwrap();
+    page.wait_for("document.querySelector('[data-units] tr[data-unit=\"OD-0001\"]') !== null")
+        .await;
+    assert_eq!(
+        page.eval(
+            "[...document.querySelector('[data-units] tr[data-unit=\"OD-0001\"]').children]\
+               .map((cell) => cell.textContent)"
+        )
+        .await,
+        json!(["OD-0001", "2027-01-31", "pass", "", "vref 4.48", ""])
+    );
+    server.shutdown().await.unwrap();
+}
