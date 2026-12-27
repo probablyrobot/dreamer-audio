@@ -28,6 +28,7 @@
         </div>
         <div class="source-line">
           <button type="button" class="main" data-play-through disabled title="The pane is starting.">Play through the circuit</button>
+          <button type="button" data-play-live disabled title="The pane is starting.">Live</button>
           <button type="button" data-play-alone disabled title="The pane is starting.">Play the source alone</button>
           <button type="button" data-source-stop disabled title="The pane is starting.">Stop</button>
           <button type="button" data-source-cancel hidden>Cancel</button>
@@ -47,6 +48,27 @@
           <span class="figure" data-meter-says></span>
         </div>
         <p class="readout" data-source-readout></p>
+      </section>
+      <section class="live" data-live aria-label="Live play" hidden>
+        <div class="view-top">
+          <h2>Live</h2>
+          <span class="from lamp" data-live-state></span>
+        </div>
+        <p class="readout" data-live-says></p>
+        <div class="live-plots">
+          <canvas data-live-scope aria-label="What is going out, over time"></canvas>
+          <canvas data-live-spectrum aria-label="The spectrum of what is going out"></canvas>
+        </div>
+        <p class="figures" data-live-figures></p>
+        <details>
+          <summary>What the live model is made of, and how near ngspice it is</summary>
+          <p class="readout">
+            <span class="lamp" data-live-held-says></span>
+            <button type="button" data-live-check disabled title="The pane is starting.">Hold it to ngspice again</button>
+          </p>
+          <ul class="held" data-live-held></ul>
+          <ul class="taken" data-live-taken></ul>
+        </details>
       </section>
       <section class="controls" data-controls aria-label="Controls" hidden>
         <div class="view-top">

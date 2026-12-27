@@ -1315,6 +1315,28 @@ async fn play_change(
         *playback = Some(next.clone());
         next
     };
+    // One thing sounds at a time: what was played live stops.
+    if next.playing {
+        let stopped = {
+            let mut live = shared.live.lock().expect("live lock");
+            match live.as_ref() {
+                Some(one) if one.project == project && one.playing => {
+                    *live = Some(daudio_core::live::LiveState::changed_by(
+                        &project,
+                        Some(one),
+                        &daudio_core::live::LiveOp::Stop,
+                    ));
+                    true
+                }
+                _ => false,
+            }
+        };
+        if stopped {
+            shared.emit(Event::LiveChanged {
+                project: project.clone(),
+            });
+        }
+    }
     shared.emit(Event::PlaybackChanged { project });
     Ok(Json(said(&next)))
 }
@@ -1362,6 +1384,25 @@ async fn live_change(
         *live = Some(next.clone());
         next
     };
+    // One thing sounds at a time: what was playing made beforehand stops.
+    if next.playing {
+        let stopped = {
+            let mut playback = shared.playback.lock().expect("playback lock");
+            match playback.as_mut() {
+                Some(one) if one.project == project && one.playing => {
+                    one.playing = false;
+                    one.serial += 1;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if stopped {
+            shared.emit(Event::PlaybackChanged {
+                project: project.clone(),
+            });
+        }
+    }
     shared.emit(Event::LiveChanged {
         project: project.clone(),
     });
@@ -1460,6 +1501,7 @@ async fn live_model(
         "taken": live.taken,
         "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
         "states": live.model.states,
+        "shape": crate::live::shape(&live.model),
     })))
 }
 
@@ -1490,9 +1532,10 @@ async fn live_heard(
     State(shared): State<Arc<Shared>>,
     Json(said): Json<daudio_core::live::Heard>,
 ) -> Json<Value> {
+    let told = said.told();
     let mut live = shared.live.lock().expect("live lock");
     let kept = live.as_mut().is_some_and(|state| state.hear(said));
-    Json(json!({ "kept": kept }))
+    Json(json!({ "kept": kept, "told": told }))
 }
 
 /// A project's live model held to ngspice at five positions of each of

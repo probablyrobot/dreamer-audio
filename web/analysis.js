@@ -11,6 +11,7 @@
 import { events, hasToken, request, requestBytes, words } from "./lib/bench.js";
 import { Picture, Plot, between, traceColour } from "./lib/plot.js";
 import { generator } from "./generator.js";
+import { live } from "./live.js";
 import { player } from "./player.js";
 import { sounds } from "./sounds.js";
 import { source } from "./source.js";
@@ -66,6 +67,8 @@ let sound = null;
 let library = null;
 // The source bar.
 let bar = null;
+// The live section: what is played through the circuit's live model.
+let playedLive = null;
 // The controls strip.
 let controls = null;
 // The runs held as A while the knobs are turned on, or null.
@@ -851,6 +854,12 @@ async function start() {
       },
       onChange: () => bar?.show(),
     });
+    playedLive = live(root.querySelector("[data-live]"), {
+      project: () => project,
+      dsp,
+      sound: () => sound,
+      onChange: () => bar?.show(),
+    });
     plots.scope.onView = () => sound.scopeMoved();
     // A stretch dragged out on the spectrogram is gone round.
     plots.spectrogram.onRegion = (region) => sound.loop(region);
@@ -890,6 +899,7 @@ async function start() {
     sound: () => sound,
     generator: () => panel,
     library: () => library,
+    live: () => playedLive,
   })
     .then((made) => {
       bar = made;
@@ -936,7 +946,7 @@ async function start() {
   }).observe(root);
   window.addEventListener("resize", fit);
   // For looking in from outside: a test, or the console.
-  window.daudioAnalysis = { plots, drawn, dsp, sound, controls, settled: () => drawing === 0 };
+  window.daudioAnalysis = { plots, drawn, dsp, sound, controls, live: playedLive, settled: () => drawing === 0 };
   events(
     (event) => {
       if (event.type === "hello" || event.type === "project.selected") {
@@ -948,7 +958,10 @@ async function start() {
         bar?.projectChanged();
         controls?.refresh();
         sound?.refresh();
+        playedLive?.refresh();
         load();
+      } else if (event.type === "live.changed") {
+        if (event.data.project === project) playedLive?.refresh();
       } else if (event.type === "sounds.changed") {
         library?.refresh();
       } else if (event.type === "playback.changed") {
@@ -957,13 +970,17 @@ async function start() {
         // A knob was turned, here or by a command: what is shown is of
         // other positions now, and is made again.
         sound?.refresh();
+        playedLive?.turned();
         load();
         controls?.changed();
       } else if (
         (event.type === "results.changed" || event.type === "circuit.changed") &&
         event.data.project === project
       ) {
-        if (event.type === "circuit.changed") controls?.refresh();
+        if (event.type === "circuit.changed") {
+          controls?.refresh();
+          playedLive?.turned();
+        }
         // A new run, or a change that makes the ones shown stale.
         sound?.refresh();
         load();

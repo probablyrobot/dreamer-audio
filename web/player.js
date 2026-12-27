@@ -112,7 +112,8 @@ export function player(root, { project, dsp, shown, onRegion, onChange = () => {
     const mine = ++applying;
     failed = null;
     if (!playback || !playback.playing) {
-      engine.set({ playing: false });
+      // What is played live is the live section's to stop.
+      if (!engine.isLive) engine.set({ playing: false });
       return;
     }
     const settings = {
@@ -122,7 +123,9 @@ export function player(root, { project, dsp, shown, onRegion, onChange = () => {
     };
     const key = [playback.started, playback.a.id, playback.b?.id ?? ""].join("|");
     try {
-      if (key !== loaded) {
+      // After live play the sounds are given again: its engine took
+      // the place of theirs.
+      if (key !== loaded || engine.isLive) {
         const held = await Promise.all([playback.a, playback.b].filter(Boolean).map((one) => sound(one.id)));
         if (mine !== applying) return;
         await engine.load(
@@ -160,7 +163,7 @@ export function player(root, { project, dsp, shown, onRegion, onChange = () => {
       playback = null;
       loaded = null;
       read.clear();
-      engine.set({ playing: false });
+      if (!engine.isLive) engine.set({ playing: false });
       return show();
     }
     try {

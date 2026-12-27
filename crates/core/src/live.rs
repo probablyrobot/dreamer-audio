@@ -52,6 +52,10 @@ pub struct Heard {
     pub overruns: u64,
     /// Samples that were over full scale and were held to it.
     pub clipped: u64,
+    /// How long a block took before sound started, in microseconds,
+    /// where that was measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<f64>,
     /// What went wrong, where something did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
@@ -84,6 +88,9 @@ impl Heard {
                 n => format!("{n} overruns"),
             }
         );
+        if let Some(before) = self.before {
+            told.push_str(&format!("; {before:.1} us before it started"));
+        }
         if self.clipped > 0 {
             told.push_str(&format!("; {} samples held to full scale", self.clipped));
         }
@@ -163,6 +170,7 @@ mod tests {
             worst: 40.0,
             overruns: 0,
             clipped: 0,
+            before: Some(2.9),
             said: None,
         };
         assert!(!state.hear(said(7)));
@@ -173,7 +181,7 @@ mod tests {
         assert_eq!(
             heard.told(),
             "playing at 48000 Hz by wasm: a block of 128 samples takes 3.1 us of the 2667 us it \
-             lasts (0.12 %), the longest 40 us; no overruns"
+             lasts (0.12 %), the longest 40 us; no overruns; 2.9 us before it started"
         );
         let stopped = LiveState::changed_by(&project, Some(&state), &LiveOp::Stop);
         assert!(!stopped.playing && stopped.serial == 2 && stopped.asked.is_some());

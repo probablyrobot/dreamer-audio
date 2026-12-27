@@ -35,6 +35,18 @@ thread_local! {
     });
 }
 
+/// Starts over: no model, nothing held from before.
+#[unsafe(no_mangle)]
+pub extern "C" fn live_init() {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        held.model.clear();
+        held.input.fill(0.0);
+        held.output.fill(0.0);
+        held.playing = None;
+    });
+}
+
 /// Room for a model of so many bytes; where to write them.
 #[unsafe(no_mangle)]
 pub extern "C" fn live_model(length: usize) -> *mut u8 {
@@ -154,6 +166,7 @@ mod tests {
             },
         )
         .unwrap();
+        live_init();
         assert_eq!(live_controls(), -1);
         assert_eq!(live_process(128), 128);
         let bytes = model.to_bytes();

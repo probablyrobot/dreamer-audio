@@ -19,7 +19,7 @@ const FLOOR = -60;
 // the DSP crate, or null when it is not built; `panels` are the
 // sections under the bar, by kind; `sound()` gives the player,
 // `generator()` and `library()` the two panels once they are there.
-export async function source(root, { project, dsp, panels, sound, generator, library }) {
+export async function source(root, { project, dsp, panels, sound, generator, library, live = () => null }) {
   const find = (name) => root.querySelector(`[data-${name}]`);
   const [says, through, alone, stop, cancel, matched, loopShown, loopAll, lamp, readout] = [
     "source-says",
@@ -34,6 +34,7 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     "source-readout",
   ].map(find);
   const time = find("source-time");
+  const liveKey = find("play-live");
   const kinds = [...root.querySelectorAll("[data-kind]")];
   const sides = [...root.querySelectorAll("[data-source-hear]")];
   const [meter, meterRms, meterPeak, meterSays] = ["meter", "meter-rms", "meter-peak", "meter-says"].map(find);
@@ -112,7 +113,14 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
       cannot,
       what.needsRender ? "The generator's signal is made by the same run: it is rendered first, and then heard as it went in." : "",
     );
-    able(stop, unbuilt || (playing ? "" : "Nothing is playing."));
+    const isLive = live()?.playing() === true;
+    able(
+      liveKey,
+      unbuilt || (live() ? cannot : "Live play is not there yet."),
+      "The source goes through the circuit's live model as it plays, round and round: turn a knob and hear it. Nothing is rendered.",
+    );
+    liveKey.setAttribute("aria-pressed", String(isLive));
+    able(stop, unbuilt || (playing || isLive ? "" : "Nothing is playing."));
     cancel.hidden = !busy;
     const both = Boolean(playback?.b);
     const one = unbuilt || (both ? "" : "There is one sound only: Play through the circuit gives what went in and what came out.");
@@ -130,6 +138,9 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     } else if (failed) {
       lamp.dataset.lamp = "bad";
       lamp.textContent = failed;
+    } else if (isLive) {
+      lamp.dataset.lamp = live().lampKind() ?? "run";
+      lamp.textContent = live().word();
     } else if (player) {
       lamp.dataset.lamp = player.lampKind() ?? "ok";
       lamp.textContent = player.word();
@@ -196,7 +207,18 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
 
   through.addEventListener("click", () => play("through"));
   alone.addEventListener("click", () => play("alone"));
-  stop.addEventListener("click", () => sound().change({ op: "stop" }));
+  stop.addEventListener("click", () => (live()?.playing() ? live().stop() : sound().change({ op: "stop" })));
+  liveKey.addEventListener("click", () => {
+    // Inside the click, so that the browser lets the sound out.
+    sound()?.engine.unlock();
+    const what = chosen();
+    if (!what.settings?.signal || !live()) return;
+    failed = null;
+    live().start({
+      signal: what.settings.signal,
+      ...(time.value.trim() === "" ? {} : { time: time.value.trim() }),
+    });
+  });
   cancel.addEventListener("click", () => cancelRuns(project()));
   for (const button of sides) {
     button.addEventListener("click", () => sound().change({ op: "hear", side: button.dataset.sourceHear }));

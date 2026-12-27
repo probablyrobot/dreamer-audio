@@ -676,3 +676,17 @@ pub fn held_said(held: &[Held], rate: f64) -> String {
     }
     said
 }
+
+/// What a model is apart from where its controls stand: two models of
+/// one shape differ only in positions, and one that plays is turned to
+/// the other's and need not be put in its place.
+pub fn shape(model: &daudio_live::Compiled) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut still = model.clone();
+    for control in &mut still.controls {
+        control.at = 0.0;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    still.to_bytes().hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
