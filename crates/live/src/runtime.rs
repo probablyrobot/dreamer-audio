@@ -1,27 +1,70 @@
 //! What plays a compiled model. Everything it needs is made when the
 //! model is loaded; after that a block is arithmetic on buffers that
 //! are there: no allocation, no lock, nothing that waits.
+//!
+//! A sample is one step of the linear part, and between its two halves
+//! the devices' own equations, solved by Newton's method from where
+//! the last sample left them: a group of devices at a time, in the
+//! order the compiler found, each step held to what a junction allows.
+//! The solver stops at [`CAP`] steps: a sample it has no answer for
+//! keeps the devices' last answer, and is counted.
 
-use crate::linear::{inverse, solve_in_place};
+use crate::linear::{dot, inverse, solve_in_place, solve_one};
 use crate::model::Compiled;
+use crate::over::Half;
 
 /// A control is followed with this time constant, in seconds, so that a
 /// knob turned by steps is heard as turned.
 pub const SMOOTHING: f64 = 0.02;
-/// The matrices are worked out again at most once in this many samples.
+/// The matrices are worked out again at most once in this many steps.
 pub const BLOCK: usize = 64;
+/// The most steps the solver takes for one group of devices in one
+/// sample.
+pub const CAP: u32 = 16;
+/// The devices' voltages are solved to within this, in volts.
+pub const WITHIN: f64 = 1e-7;
+/// A step of the solver shorter than this, in volts, is its last: what
+/// is then left to go is the step squared over twice a junction's
+/// thermal voltage at most, which is less than [`WITHIN`], and the
+/// devices' currents are taken along their slopes.
+pub const SHORT: f64 = 6e-5;
+/// A device whose currents change this little with its voltages, as a
+/// share of what moves any voltage, is left out of the solver's
+/// equations for that step: its voltages follow the others'. An op-amp's
+/// clamps are so until it reaches a supply. What that leaves of a step
+/// is this share of it, and the step is taken again while it matters.
+pub const ASLEEP: f64 = 1e-6;
 /// A state smaller than this is nothing: numbers that small are slow on
 /// some processors, and are no sound.
 const NOTHING: f64 = 1e-30;
+
+/// What the solver has done since it was last asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Solved {
+    /// Steps of the model in which devices were solved.
+    pub steps: u64,
+    /// Steps of the solver in all: for each step of the model, the most
+    /// any of its groups took.
+    pub iterations: u64,
+    /// The most the solver took for one step of the model.
+    pub worst: u32,
+    /// Steps of the model the solver had no answer for within its cap,
+    /// which kept the devices' last answer.
+    pub held: u64,
+}
 
 /// A model being played.
 #[derive(Debug, Clone)]
 pub struct Runtime {
     model: Compiled,
-    /// `states + 1` rows of `states + 2`: as the controls stand.
+    rows: usize,
+    columns: usize,
+    ports: usize,
+    /// As the controls stand.
     step: Vec<f64>,
     state: Vec<f64>,
-    next: Vec<f64>,
+    /// What each row comes to in the step being made.
+    line: Vec<f64>,
     /// Where each control is, and where it is going.
     now: Vec<f64>,
     target: Vec<f64>,
@@ -35,6 +78,38 @@ pub struct Runtime {
     /// How many times the controls stood where the circuit has no
     /// answer, and the matrices were left as they were.
     refused: u32,
+    /// Where each device's voltages begin, and which of a group's they
+    /// are.
+    first: Vec<usize>,
+    members: Vec<Vec<usize>>,
+    /// For each voltage, where its device's begin and how many they
+    /// are.
+    owner: Vec<(usize, usize)>,
+    /// The voltages a step ago, to begin the solver from where they
+    /// are heading.
+    before: Vec<f64>,
+    /// The most each current moves any voltage, as the controls stand.
+    reach: Vec<f64>,
+    /// The voltages of a group that are in the solver's equations this
+    /// step, and those that are not.
+    awake: Vec<usize>,
+    asleep: Vec<usize>,
+    moved: Vec<f64>,
+    /// The devices' voltages and currents, and the last the solver had
+    /// an answer for.
+    volts: Vec<f64>,
+    amps: Vec<f64>,
+    slopes: Vec<f64>,
+    held_volts: Vec<f64>,
+    held_amps: Vec<f64>,
+    // The solver's room.
+    wrong: Vec<f64>,
+    jacobian: Vec<f64>,
+    tried: Vec<f64>,
+    solved: Solved,
+    rested: bool,
+    /// The halves of oversampling, the nearest the sound first.
+    halves: Vec<Half>,
 }
 
 impl Runtime {
@@ -42,21 +117,70 @@ impl Runtime {
     /// capacitor charged and every inductor carrying what the supplies
     /// alone give it, where that is settled.
     pub fn new(model: Compiled) -> Self {
-        let width = model.states + 2;
+        let (rows, columns, ports) = (model.rows(), model.columns(), model.ports());
         let variables = model.variables;
         let now: Vec<f64> = model.controls.iter().map(|control| control.at).collect();
+        let mut first = Vec::new();
+        let mut at = 0;
+        for device in &model.devices {
+            first.push(at);
+            at += device.size();
+        }
+        let members: Vec<Vec<usize>> = model
+            .blocks
+            .iter()
+            .map(|block| {
+                block
+                    .iter()
+                    .flat_map(|device| {
+                        first[*device]..first[*device] + model.devices[*device].size()
+                    })
+                    .collect()
+            })
+            .collect();
+        let owner = model
+            .devices
+            .iter()
+            .zip(&first)
+            .flat_map(|(device, first)| vec![(*first, device.size()); device.size()])
+            .collect();
+        let halves = (0..model.over.trailing_zeros() as usize)
+            .map(Half::new)
+            .collect();
         let mut runtime = Self {
+            rows,
+            columns,
+            ports,
             step: model.whole.clone(),
             state: vec![0.0; model.states],
-            next: vec![0.0; model.states],
+            line: vec![0.0; rows],
             target: now.clone(),
             now,
             current: false,
             ohms: vec![1.0; variables],
             change: vec![0.0; variables],
             square: vec![0.0; variables * variables],
-            side: vec![0.0; variables * width],
+            side: vec![0.0; variables * columns],
             refused: 0,
+            first,
+            members,
+            owner,
+            before: vec![0.0; ports],
+            reach: vec![0.0; ports],
+            awake: Vec::with_capacity(ports),
+            asleep: Vec::with_capacity(ports),
+            moved: vec![0.0; ports],
+            volts: vec![0.0; ports],
+            amps: vec![0.0; ports],
+            slopes: vec![0.0; ports * 2],
+            held_volts: vec![0.0; ports],
+            held_amps: vec![0.0; ports],
+            wrong: vec![0.0; ports],
+            jacobian: vec![0.0; ports * ports],
+            tried: vec![0.0; ports],
+            solved: Solved::default(),
+            rested: false,
+            halves,
             model,
         };
         runtime.rebuild();
@@ -88,51 +212,205 @@ impl Runtime {
     }
 
     /// Puts every control where it is going at once, with nothing
-    /// followed.
+    /// followed, and the circuit at rest there.
     pub fn settle(&mut self) {
         self.now.copy_from_slice(&self.target);
         self.current = false;
         self.rebuild();
+        self.rest();
     }
 
     pub fn refused(&self) -> u32 {
         self.refused
     }
 
+    /// Whether the circuit was found a state of rest.
+    pub fn rested(&self) -> bool {
+        self.rested
+    }
+
+    /// The voltages its devices are at, in their order.
+    pub fn voltages(&self) -> &[f64] {
+        &self.volts
+    }
+
+    /// What the solver has done since this was last asked.
+    pub fn solved(&mut self) -> Solved {
+        core::mem::take(&mut self.solved)
+    }
+
+    /// How much later a sound comes out than it went in, in samples:
+    /// what the filters of oversampling take. Nothing where the model
+    /// steps once a sample.
+    pub fn delay(&self) -> usize {
+        self.halves.iter().map(Half::delay).sum()
+    }
+
     /// The state the circuit comes to with no input, where it comes to
-    /// one: the supplies have charged what they charge. False, and the
-    /// state nothing, where it has no settled state (a capacitor that
-    /// nothing discharges).
+    /// one: the supplies have charged what they charge, and the devices
+    /// carry what they carry then. False, and the state nothing, where
+    /// it has no settled state (a capacitor that nothing discharges) or
+    /// none is found.
     pub fn rest(&mut self) -> bool {
-        let n = self.model.states;
-        let width = n + 2;
-        // The state that is its own next: (1 - A) s = b, b being what
-        // the one gives.
+        let (n, p, columns) = (self.model.states, self.ports, self.columns);
+        self.state.fill(0.0);
+        self.volts.fill(0.0);
+        self.amps.fill(0.0);
+        self.held_volts.fill(0.0);
+        self.held_amps.fill(0.0);
+        self.before.fill(0.0);
+        for half in &mut self.halves {
+            half.clear();
+        }
+        self.rested = false;
+        // The state that is its own next: (1 - A) s = b + C i, b being
+        // what the one gives and i the devices' currents.
         let mut system = vec![0.0; n * n];
-        let mut constant = vec![0.0; n];
         for row in 0..n {
             for column in 0..n {
                 system[row * n + column] =
-                    f64::from(u8::from(row == column)) - self.step[row * width + column];
+                    f64::from(u8::from(row == column)) - self.step[row * columns + column];
             }
-            constant[row] = self.step[row * width + n + 1];
         }
-        self.state.fill(0.0);
-        let Ok(solved) = inverse(&system, n) else {
+        let Ok(settled) = inverse(&system, n) else {
             return false;
         };
-        for row in 0..n {
-            let mut sum = 0.0;
-            for column in 0..n {
-                sum += solved[row * n + column] * constant[column];
+        // The state from the one, and from each current.
+        let from = |column: usize| -> Vec<f64> {
+            (0..n)
+                .map(|row| {
+                    (0..n)
+                        .map(|k| settled[row * n + k] * self.step[k * columns + column])
+                        .sum()
+                })
+                .collect()
+        };
+        let by_one = from(n + 1);
+        let by_current: Vec<Vec<f64>> = (0..p).map(|j| from(n + 2 + j)).collect();
+        if p > 0 {
+            // The devices' voltages are then `fixed` and `moved` times
+            // their currents.
+            let row = |i: usize| &self.step[(n + 1 + i) * columns..(n + 2 + i) * columns];
+            let fixed: Vec<f64> = (0..p)
+                .map(|i| row(i)[n + 1] + (0..n).map(|k| row(i)[k] * by_one[k]).sum::<f64>())
+                .collect();
+            let moved: Vec<f64> = (0..p * p)
+                .map(|at| {
+                    let (i, j) = (at / p, at % p);
+                    row(i)[n + 2 + j] + (0..n).map(|k| row(i)[k] * by_current[j][k]).sum::<f64>()
+                })
+                .collect();
+            if !self.at_rest(&fixed, &moved) {
+                self.volts.fill(0.0);
+                self.amps.fill(0.0);
+                return false;
             }
+        }
+        for row in 0..n {
+            let sum = by_one[row]
+                + (0..p)
+                    .map(|j| by_current[j][row] * self.amps[j])
+                    .sum::<f64>();
             if !sum.is_finite() {
                 self.state.fill(0.0);
                 return false;
             }
             self.state[row] = sum;
         }
+        self.held_volts.copy_from_slice(&self.volts);
+        self.held_amps.copy_from_slice(&self.amps);
+        self.before.copy_from_slice(&self.volts);
+        self.rested = true;
         true
+    }
+
+    /// Solves the devices with nothing moving: their voltages are
+    /// `fixed` and `moved` times their currents. The supplies are
+    /// brought up from nothing, a part at a time, each answer the start
+    /// of the next. This is done when a model is loaded, and may take
+    /// what it needs.
+    fn at_rest(&mut self, fixed: &[f64], moved: &[f64]) -> bool {
+        let p = self.ports;
+        let (mut share, mut by) = (0.0_f64, 0.125_f64);
+        let mut volts = vec![0.0; p];
+        while share < 1.0 {
+            let next = (share + by).min(1.0);
+            let mut answer = volts.clone();
+            let found = (|| {
+                for _ in 0..200 {
+                    self.currents_at(&answer);
+                    let mut worst = 0.0_f64;
+                    for i in 0..p {
+                        let mut wrong = answer[i] - next * fixed[i];
+                        for j in 0..p {
+                            wrong -= moved[i * p + j] * self.amps[j];
+                        }
+                        self.wrong[i] = -wrong;
+                        worst = worst.max(wrong.abs());
+                    }
+                    if !worst.is_finite() {
+                        return false;
+                    }
+                    if worst <= WITHIN * 1e-2 {
+                        return true;
+                    }
+                    for i in 0..p {
+                        for k in 0..p {
+                            self.jacobian[i * p + k] = f64::from(u8::from(i == k));
+                        }
+                    }
+                    for (device, one) in self.model.devices.iter().enumerate() {
+                        let (o, size) = (self.first[device], one.size());
+                        for i in 0..p {
+                            for r in 0..size {
+                                let moves = moved[i * p + o + r];
+                                for c in 0..size {
+                                    self.jacobian[i * p + o + c] -=
+                                        moves * self.slopes[(o + r) * 2 + c];
+                                }
+                            }
+                        }
+                    }
+                    if !solve_in_place(&mut self.jacobian, &mut self.wrong, p, 1) {
+                        return false;
+                    }
+                    for i in 0..p {
+                        self.tried[i] = answer[i] + self.wrong[i];
+                    }
+                    for (device, one) in self.model.devices.iter().enumerate() {
+                        let (o, size) = (self.first[device], one.size());
+                        one.limit(&answer[o..o + size], &mut self.tried[o..o + size]);
+                    }
+                    answer.copy_from_slice(&self.tried);
+                }
+                false
+            })();
+            if found {
+                volts = answer;
+                share = next;
+                by = (by * 2.0).min(0.25);
+            } else {
+                by /= 4.0;
+                if by < 1e-7 {
+                    return false;
+                }
+            }
+        }
+        self.currents_at(&volts);
+        self.volts.copy_from_slice(&volts);
+        true
+    }
+
+    /// Every device's currents and slopes at some voltages.
+    fn currents_at(&mut self, volts: &[f64]) {
+        for (device, one) in self.model.devices.iter().enumerate() {
+            let (o, size) = (self.first[device], one.size());
+            one.currents(
+                &volts[o..o + size],
+                &mut self.amps[o..o + size],
+                &mut self.slopes[o * 2..o * 2 + size * size.max(2)],
+            );
+        }
     }
 
     /// Works `step` out for where the controls are now.
@@ -141,8 +419,18 @@ impl Runtime {
             return;
         }
         self.current = true;
+        self.rebuilt();
+        let (n, p, columns) = (self.model.states, self.ports, self.columns);
+        for j in 0..p {
+            self.reach[j] = (0..p).fold(0.0_f64, |most, i| {
+                most.max(self.step[(n + 1 + i) * columns + n + 2 + j].abs())
+            });
+        }
+    }
+
+    fn rebuilt(&mut self) {
         let v = self.model.variables;
-        let width = self.model.states + 2;
+        let width = self.columns;
         if v == 0 {
             return;
         }
@@ -170,7 +458,7 @@ impl Runtime {
             return;
         }
         // step = whole - left * y
-        for row in 0..=self.model.states {
+        for row in 0..self.rows {
             for column in 0..width {
                 let mut sum = self.model.whole[row * width + column];
                 for k in 0..v {
@@ -181,11 +469,11 @@ impl Runtime {
         }
     }
 
-    /// Moves each control towards where it is going, by what `samples`
-    /// samples allow.
-    fn follow(&mut self, samples: usize) {
+    /// Moves each control towards where it is going, by what `steps`
+    /// steps allow.
+    fn follow(&mut self, steps: usize) {
         #[allow(clippy::cast_precision_loss)]
-        let share = 1.0 - (-(samples as f64) / (SMOOTHING * self.model.rate)).exp();
+        let share = 1.0 - (-(steps as f64) / (SMOOTHING * self.model.stepped())).exp();
         for (index, control) in self.model.controls.iter().enumerate() {
             let (now, target) = (self.now[index], self.target[index]);
             if now.to_bits() == target.to_bits() {
@@ -202,33 +490,217 @@ impl Runtime {
         self.rebuild();
     }
 
+    /// Solves one group of devices for this step: their voltages are
+    /// what the linear part gives them, and what their own currents and
+    /// those of the groups before do to that. How many steps it took,
+    /// or `None` when it had no answer within the cap, and the group
+    /// keeps its last.
+    fn solve(&mut self, block: usize) -> Option<u32> {
+        let (n, columns) = (self.model.states, self.columns);
+        let members = &self.members[block];
+        // What each of this group's voltages is moved by.
+        let moved = |i: usize| -> &[f64] {
+            &self.step[(n + 1 + i) * columns + n + 2..(n + 2 + i) * columns]
+        };
+        // A current of a later group is the last step's while this one
+        // is solved: it is nothing to these voltages, or the compiler
+        // would have put it in this group.
+        // Begun from where the voltages are heading, as far as their
+        // junctions allow.
+        for i in members {
+            self.tried[*i] = 2.0 * self.volts[*i] - self.before[*i];
+            self.before[*i] = self.volts[*i];
+        }
+        for device in &self.model.blocks[block] {
+            let (o, width) = (self.first[*device], self.model.devices[*device].size());
+            self.model.devices[*device]
+                .limit(&self.volts[o..o + width], &mut self.tried[o..o + width]);
+            self.volts[o..o + width].copy_from_slice(&self.tried[o..o + width]);
+        }
+        let mut taken = 0;
+        loop {
+            for device in &self.model.blocks[block] {
+                let (o, width) = (self.first[*device], self.model.devices[*device].size());
+                self.model.devices[*device].currents(
+                    &self.volts[o..o + width],
+                    &mut self.amps[o..o + width],
+                    &mut self.slopes[o * 2..o * 2 + width * width.max(2)],
+                );
+            }
+            let mut worst = 0.0_f64;
+            for (a, i) in members.iter().enumerate() {
+                let wrong = self.volts[*i] - self.line[n + 1 + i] - dot(moved(*i), &self.amps);
+                self.wrong[a] = -wrong;
+                worst = worst.max(wrong.abs());
+            }
+            let found = worst <= WITHIN;
+            if !found && (taken == CAP || !worst.is_finite()) {
+                for i in members {
+                    self.volts[*i] = self.held_volts[*i];
+                    self.amps[*i] = self.held_amps[*i];
+                }
+                return None;
+            }
+            if !found {
+                // The devices whose currents follow their voltages
+                // enough to matter are solved together; the voltages of
+                // the others follow from those.
+                self.awake.clear();
+                self.asleep.clear();
+                for (a, i) in members.iter().enumerate() {
+                    let (o, width) = self.owner[*i];
+                    let wakes = (0..width).any(|r| {
+                        (0..width)
+                            .any(|c| self.slopes[(o + r) * 2 + c].abs() * self.reach[o + r] > ASLEEP)
+                    });
+                    if wakes {
+                        self.awake.push(a);
+                    } else {
+                        self.asleep.push(a);
+                    }
+                }
+                let size = self.awake.len();
+                for (row, a) in self.awake.iter().enumerate() {
+                    let by = moved(members[*a]);
+                    let line = &mut self.jacobian[row * size..(row + 1) * size];
+                    for (column, b) in self.awake.iter().enumerate() {
+                        // The currents that follow a voltage are its
+                        // own device's, which lie beside it.
+                        let k = members[*b];
+                        let (o, width) = self.owner[k];
+                        let c = k - o;
+                        let mut sum = f64::from(u8::from(a == b));
+                        for r in 0..width {
+                            sum -= by[o + r] * self.slopes[(o + r) * 2 + c];
+                        }
+                        line[column] = sum;
+                    }
+                    self.moved[row] = self.wrong[*a];
+                }
+                if !solve_one(&mut self.jacobian, &mut self.moved, size) {
+                    for i in members {
+                        self.volts[*i] = self.held_volts[*i];
+                        self.amps[*i] = self.held_amps[*i];
+                    }
+                    return None;
+                }
+                for a in &self.asleep {
+                    let by = moved(members[*a]);
+                    let mut step = self.wrong[*a];
+                    for (row, b) in self.awake.iter().enumerate() {
+                        let k = members[*b];
+                        let (o, width) = self.owner[k];
+                        let c = k - o;
+                        for r in 0..width {
+                            step += by[o + r] * self.slopes[(o + r) * 2 + c] * self.moved[row];
+                        }
+                    }
+                    self.wrong[*a] = step;
+                }
+                for (row, a) in self.awake.iter().enumerate() {
+                    self.wrong[*a] = self.moved[row];
+                }
+                let mut longest = 0.0_f64;
+                for (a, i) in members.iter().enumerate() {
+                    self.tried[*i] = self.volts[*i] + self.wrong[a];
+                    longest = longest.max(self.wrong[a].abs());
+                }
+                taken += 1;
+                if longest > SHORT {
+                    for device in &self.model.blocks[block] {
+                        let (o, width) =
+                            (self.first[*device], self.model.devices[*device].size());
+                        self.model.devices[*device]
+                            .limit(&self.volts[o..o + width], &mut self.tried[o..o + width]);
+                        self.volts[o..o + width].copy_from_slice(&self.tried[o..o + width]);
+                    }
+                    continue;
+                }
+                // The last step, and the currents along their slopes.
+                for device in &self.model.blocks[block] {
+                    let (o, width) = (self.first[*device], self.model.devices[*device].size());
+                    for r in 0..width {
+                        let mut more = 0.0;
+                        for c in 0..width {
+                            more += self.slopes[(o + r) * 2 + c]
+                                * (self.tried[o + c] - self.volts[o + c]);
+                        }
+                        self.amps[o + r] += more;
+                    }
+                    self.volts[o..o + width].copy_from_slice(&self.tried[o..o + width]);
+                }
+            }
+            for i in members {
+                self.held_volts[*i] = self.volts[*i];
+                self.held_amps[*i] = self.amps[*i];
+            }
+            return Some(taken);
+        }
+    }
+
+    /// Where the device a voltage belongs to begins.
+    fn first_of(&self, port: usize) -> usize {
+        self.owner[port].0
+    }
+
+    /// How many voltages the device a voltage belongs to has.
+    fn width_of(&self, port: usize) -> usize {
+        self.owner[port].1
+    }
+
+    /// One step of the model: a sample in, a sample out.
+    fn tick(&mut self, x: f64) -> f64 {
+        let (n, p, columns) = (self.model.states, self.ports, self.columns);
+        for (line, out) in self.step.chunks_exact(columns).zip(&mut self.line) {
+            *out = line[n] * x + line[n + 1] + dot(&line[..n], &self.state);
+        }
+        if p > 0 {
+            let (mut most, mut held) = (0, false);
+            for block in 0..self.members.len() {
+                match self.solve(block) {
+                    Some(taken) => most = most.max(taken),
+                    None => {
+                        most = CAP;
+                        held = true;
+                    }
+                }
+            }
+            self.solved.steps += 1;
+            self.solved.iterations += u64::from(most);
+            self.solved.worst = self.solved.worst.max(most);
+            self.solved.held += u64::from(held);
+            for (line, out) in self.step.chunks_exact(columns).zip(&mut self.line[..=n]) {
+                *out += dot(&line[n + 2..], &self.amps);
+            }
+        }
+        self.state.copy_from_slice(&self.line[..n]);
+        self.line[n]
+    }
+
+    /// A sample at one of the rates between the sound's and the
+    /// model's: `level` halves have been gone through.
+    fn through(&mut self, level: usize, x: f64) -> f64 {
+        if level == self.halves.len() {
+            return self.tick(x);
+        }
+        let (first, second) = self.halves[level].up(x);
+        let first = self.through(level + 1, first);
+        let second = self.through(level + 1, second);
+        self.halves[level].down(first, second)
+    }
+
     /// Plays: one sample out for each sample in. The shorter of the two
     /// says how many.
     pub fn process(&mut self, input: &[f64], output: &mut [f64]) {
-        let n = self.model.states;
-        let width = n + 2;
         let count = input.len().min(output.len());
+        let over = self.model.over;
+        let most = (BLOCK / over).max(1);
         let mut done = 0;
         while done < count {
-            let block = (count - done).min(BLOCK);
-            self.follow(block);
+            let block = (count - done).min(most);
+            self.follow(block * over);
             for at in done..done + block {
-                let x = input[at];
-                for row in 0..n {
-                    let line = &self.step[row * width..(row + 1) * width];
-                    let mut sum = line[n] * x + line[n + 1];
-                    for column in 0..n {
-                        sum += line[column] * self.state[column];
-                    }
-                    self.next[row] = sum;
-                }
-                let line = &self.step[n * width..(n + 1) * width];
-                let mut y = line[n] * x + line[n + 1];
-                for column in 0..n {
-                    y += line[column] * self.state[column];
-                }
-                output[at] = y;
-                core::mem::swap(&mut self.state, &mut self.next);
+                output[at] = self.through(0, input[at]);
             }
             for state in &mut self.state {
                 if state.abs() < NOTHING {
@@ -239,14 +711,66 @@ impl Runtime {
         }
     }
 
-    /// What the model does to a sine of a frequency, as the controls
-    /// stand: how many times larger it comes out, and how much later in
-    /// its cycle, in radians. It is the model's own arithmetic, with
-    /// nothing played.
+    /// What the model does to a small sine of a frequency, as the
+    /// controls stand and about where its devices are now: how many
+    /// times larger it comes out, and how much later in its cycle, in
+    /// radians, the filters of oversampling counted in the first and
+    /// not in the second. It is the model's own arithmetic, with nothing
+    /// played.
     pub fn response(&self, frequency: f64) -> (f64, f64) {
-        let n = self.model.states;
+        let (n, p, columns) = (self.model.states, self.ports, self.columns);
+        // The devices as what they are for a small change: their
+        // currents follow the state and the input through `by`.
         let width = n + 2;
-        let angle = core::f64::consts::TAU * frequency / self.model.rate;
+        let mut step = vec![0.0; (n + 1) * width];
+        for row in 0..=n {
+            step[row * width..(row + 1) * width]
+                .copy_from_slice(&self.step[row * columns..row * columns + width]);
+        }
+        if p > 0 {
+            let mut slopes = vec![0.0; p * 2];
+            let mut amps = vec![0.0; p];
+            for (device, one) in self.model.devices.iter().enumerate() {
+                let (o, size) = (self.first[device], one.size());
+                one.currents(
+                    &self.volts[o..o + size],
+                    &mut amps[o..o + size],
+                    &mut slopes[o * 2..o * 2 + size * size.max(2)],
+                );
+            }
+            // (1 - K D) dv = P dz, and the currents are D dv.
+            let mut system = vec![0.0; p * p];
+            let mut by = vec![0.0; p * width];
+            for i in 0..p {
+                let row = &self.step[(n + 1 + i) * columns..(n + 2 + i) * columns];
+                by[i * width..(i + 1) * width].copy_from_slice(&row[..width]);
+                for k in 0..p {
+                    let o = self.first_of(k);
+                    let mut sum = f64::from(u8::from(i == k));
+                    for r in 0..self.width_of(k) {
+                        sum -= row[n + 2 + o + r] * slopes[(o + r) * 2 + (k - o)];
+                    }
+                    system[i * p + k] = sum;
+                }
+            }
+            if !solve_in_place(&mut system, &mut by, p, width) {
+                return (f64::NAN, f64::NAN);
+            }
+            for row in 0..=n {
+                for j in 0..p {
+                    let o = self.first_of(j);
+                    let moves = self.step[row * columns + n + 2 + j];
+                    for c in 0..self.width_of(j) {
+                        let slope = slopes[j * 2 + c];
+                        for column in 0..width {
+                            step[row * width + column] +=
+                                moves * slope * by[(o + c) * width + column];
+                        }
+                    }
+                }
+            }
+        }
+        let angle = core::f64::consts::TAU * frequency / self.model.stepped();
         let (zr, zi) = (angle.cos(), angle.sin());
         // (z - A) s = b in real numbers: twice the size.
         let size = 2 * n;
@@ -254,14 +778,14 @@ impl Runtime {
         let mut right = vec![0.0; size];
         for row in 0..n {
             for column in 0..n {
-                let a = self.step[row * width + column];
+                let a = step[row * width + column];
                 let one = f64::from(u8::from(row == column));
                 system[row * size + column] = zr * one - a;
                 system[row * size + n + column] = -zi * one;
                 system[(n + row) * size + column] = zi * one;
                 system[(n + row) * size + n + column] = zr * one - a;
             }
-            right[row] = self.step[row * width + n];
+            right[row] = step[row * width + n];
         }
         if !solve_in_place(&mut system, &mut right, size, 1) {
             return (f64::NAN, f64::NAN);
@@ -269,12 +793,17 @@ impl Runtime {
         // The state after a sample is A times the state before it plus
         // b times the input, and the output is from the state before:
         // so the output is c (z - A)^-1 b + d times the input.
-        let line = &self.step[n * width..(n + 1) * width];
+        let line = &step[n * width..(n + 1) * width];
         let (mut re, mut im) = (line[n], 0.0);
         for column in 0..n {
             re += line[column] * right[column];
             im += line[column] * right[n + column];
         }
-        (re.hypot(im), im.atan2(re))
+        let filters: f64 = self
+            .halves
+            .iter()
+            .map(|half| half.gain(frequency / self.model.rate))
+            .product();
+        (re.hypot(im) * filters, im.atan2(re))
     }
 }

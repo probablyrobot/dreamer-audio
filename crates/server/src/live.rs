@@ -18,7 +18,7 @@ pub const RATES: [f64; 4] = [44_100.0, 48_000.0, 88_200.0, 96_000.0];
 
 /// What the live model leaves out of each kind of part at this stage,
 /// said wherever a model is shown.
-pub const LEFT_OUT: [(&str, &str); 7] = [
+pub const LEFT_OUT: [(&str, &str); 14] = [
     (
         "resistor",
         "temperature, noise, and the tolerance of the part that is fitted",
@@ -33,10 +33,21 @@ pub const LEFT_OUT: [(&str, &str); 7] = [
         "winding resistance (no part's record states one yet), saturation of its core, the \
          capacitance between its turns",
     ),
+    ("diode", DIODE),
+    ("led", DIODE),
+    ("zener", DIODE),
+    ("npn", BIPOLAR),
+    ("pnp", BIPOLAR),
+    ("jfet_n", JFET),
+    ("jfet_p", JFET),
     (
         "opamp",
-        "everything but its feedback: it is ideal here, with no limit of gain or bandwidth, no \
-         rails to clip at, no slew rate, no bias current and no noise",
+        "nothing of its model where that is made of parts the engine plays, which are then \
+         played as they are and leave out what their own kinds leave out; what the model itself \
+         leaves out of the part (the one that comes with the app has one pole, no slew limit, \
+         no bias current, no noise and takes nothing from its supplies) is left out here too. \
+         One whose model has other parts is ideal, and is said to be: no limit of gain or \
+         bandwidth, and no supplies to stop at",
     ),
     (
         "potentiometer",
@@ -53,6 +64,110 @@ pub const LEFT_OUT: [(&str, &str); 7] = [
          closed and a gigaohm open, as in the netlist",
     ),
 ];
+
+const DIODE: &str = "the change of its capacitance with the signal (it is the capacitance of the \
+    junction and of the charge in transit with the circuit at rest), reverse recovery, its \
+    warming and anything else of temperature (it is at 27 degrees), noise";
+const BIPOLAR: &str = "the change of its capacitances with the signal (they are the junctions' \
+    and the charge in transit's with the circuit at rest), the change of its base resistance \
+    with current, quasi-saturation, the charge stored when it saturates, its warming and \
+    anything else of temperature (it is at 27 degrees), noise";
+const JFET: &str = "the change of its capacitances with the signal (they are the junctions' with \
+    the circuit at rest), what its model says of the channel below pinch-off beyond the square \
+    law, its warming and anything else of temperature (it is at 27 degrees), noise";
+
+/// The models a part of a kind may have, and what a model's card says
+/// that the live model takes, each with its unit.
+const TAKEN: [(&str, &[(&str, &str)]); 3] = [
+    (
+        "d",
+        &[
+            ("is", "A"),
+            ("n", ""),
+            ("rs", "Ω"),
+            ("cjo", "F"),
+            ("vj", "V"),
+            ("m", ""),
+            ("tt", "s"),
+            ("bv", "V"),
+            ("ibv", "A"),
+        ],
+    ),
+    (
+        "q",
+        &[
+            ("is", "A"),
+            ("bf", ""),
+            ("br", ""),
+            ("nf", ""),
+            ("nr", ""),
+            ("vaf", "V"),
+            ("var", "V"),
+            ("ikf", "A"),
+            ("ikr", "A"),
+            ("ise", "A"),
+            ("ne", ""),
+            ("isc", "A"),
+            ("nc", ""),
+            ("rb", "Ω"),
+            ("re", "Ω"),
+            ("rc", "Ω"),
+            ("cje", "F"),
+            ("vje", "V"),
+            ("mje", ""),
+            ("cjc", "F"),
+            ("vjc", "V"),
+            ("mjc", ""),
+            ("tf", "s"),
+            ("tr", "s"),
+        ],
+    ),
+    (
+        "j",
+        &[
+            ("vto", "V"),
+            ("beta", "A/V²"),
+            ("lambda", "/V"),
+            ("rd", "Ω"),
+            ("rs", "Ω"),
+            ("cgs", "F"),
+            ("cgd", "F"),
+            ("pb", "V"),
+            ("is", "A"),
+        ],
+    ),
+];
+
+/// What of a model's card the live model takes, written out, and what
+/// the card says besides.
+fn of_card(letter: &str, card: &daudio_live::Card) -> (String, Vec<String>) {
+    let takes = TAKEN
+        .iter()
+        .find(|(of, _)| *of == letter)
+        .map_or(&[][..], |(_, takes)| takes);
+    let taken: Vec<String> = takes
+        .iter()
+        .filter_map(|(key, unit)| {
+            let value = card.parameters.get(*key)?;
+            Some(if unit.is_empty() {
+                format!("{} {}", key.to_ascii_uppercase(), netlist::num(*value))
+            } else {
+                format!(
+                    "{} {}",
+                    key.to_ascii_uppercase(),
+                    daudio_core::results::eng(*value, unit)
+                )
+            })
+        })
+        .collect();
+    let besides: Vec<String> = card
+        .parameters
+        .keys()
+        .filter(|key| !takes.iter().any(|(takes, _)| takes == key))
+        .map(|key| key.to_ascii_uppercase())
+        .collect();
+    (taken.join(", "), besides)
+}
 
 /// What a part of the circuit is in the live model, and where that
 /// came from.
@@ -80,10 +195,30 @@ pub struct Turned {
     pub at: f64,
 }
 
+/// The frequencies a model's stepping is judged at: thirds of an
+/// octave from 20 Hz to 10 kHz.
+fn judged_at() -> Vec<f64> {
+    (0..28).map(|n| 20.0 * 2.0_f64.powf(f64::from(n) / 3.0)).collect()
+}
+
+/// A model steps often enough when what it does to a small signal up
+/// to 10 kHz is within this, in decibels, of what stepping eight times
+/// does. Ours: it leaves 0.2 dB of [`LIMIT`] for what else differs from
+/// ngspice.
+pub const STEPPED_WITHIN: f64 = 0.3;
+
 /// A circuit compiled for the live engine.
 #[derive(Debug, Clone)]
 pub struct Live {
     pub model: Compiled,
+    /// How many times a sample a model of this circuit is advised to
+    /// step, and why.
+    pub advised: usize,
+    pub advice: String,
+    /// What the model is apart from where its controls stand: two
+    /// models of one shape differ only in positions, and one that plays
+    /// is turned to the other's and need not be put in its place.
+    pub shape: String,
     /// The hash of the netlist it was compiled from.
     pub netlist: String,
     pub input: String,
@@ -127,7 +262,18 @@ pub fn compile(
     input: Option<&str>,
     output: Option<&str>,
 ) -> Result<Live, Vec<String>> {
-    compiled(circuit, library, rate, input, Heard::Port(output))
+    compiled(circuit, library, rate, None, input, Heard::Port(output))
+}
+
+/// The same, stepping a said number of times a sample and not the
+/// number advised.
+pub fn compile_stepping(
+    circuit: &Circuit,
+    library: &Library,
+    rate: f64,
+    over: Option<usize>,
+) -> Result<Live, Vec<String>> {
+    compiled(circuit, library, rate, over, None, Heard::Port(None))
 }
 
 /// The same, heard at a net of the circuit and not at an output: what
@@ -136,10 +282,11 @@ pub fn compile_at(
     circuit: &Circuit,
     library: &Library,
     rate: f64,
+    over: usize,
     input: Option<&str>,
     net: &str,
 ) -> Result<Live, Vec<String>> {
-    compiled(circuit, library, rate, input, Heard::Net(net))
+    compiled(circuit, library, rate, Some(over), input, Heard::Net(net))
 }
 
 enum Heard<'a> {
@@ -147,10 +294,12 @@ enum Heard<'a> {
     Net(&'a str),
 }
 
+#[allow(clippy::too_many_lines)]
 fn compiled(
     circuit: &Circuit,
     library: &Library,
     rate: f64,
+    over: Option<usize>,
     input: Option<&str>,
     heard: Heard<'_>,
 ) -> Result<Live, Vec<String>> {
@@ -203,6 +352,9 @@ fn compiled(
             .collect()
     };
     let mut opamps = BTreeSet::new();
+    // The parts whose model is read from the netlist: what each is in
+    // the live model is said once the netlist is read.
+    let mut devices: Vec<(&str, &str, Vec<&str>, usize)> = Vec::new();
     let mut knobs = Vec::new();
     let mut controls = Vec::new();
     let mut taken = Vec::new();
@@ -222,22 +374,24 @@ fn compiled(
             "opamp" => {
                 opamps.extend(elements.iter().copied());
                 kinds.insert("opamp");
+                devices.push((reference, kind.name, elements.clone(), taken.len()));
                 taken.push(Taken {
                     reference: reference.to_owned(),
                     kind: kind.name.to_owned(),
-                    is: "ideal".to_owned(),
+                    is: String::new(),
                     part: component.part.clone(),
-                    from: match (&component.part, &component.model) {
-                        (Some(part), _) => format!(
-                            "nothing of {part} is taken yet: every op-amp is ideal in the live \
-                             model"
-                        ),
-                        (None, Some(model)) => format!(
-                            "nothing of the model {model} is taken yet: every op-amp is ideal \
-                             in the live model"
-                        ),
-                        (None, None) => "the kind's default: ideal".to_owned(),
-                    },
+                    from: String::new(),
+                });
+            }
+            "diode" | "led" | "zener" | "npn" | "pnp" | "jfet_n" | "jfet_p" => {
+                kinds.insert(kind.name);
+                devices.push((reference, kind.name, elements.clone(), taken.len()));
+                taken.push(Taken {
+                    reference: reference.to_owned(),
+                    kind: kind.name.to_owned(),
+                    is: String::new(),
+                    part: component.part.clone(),
+                    from: String::new(),
                 });
             }
             "potentiometer" | "trimmer" => {
@@ -348,26 +502,205 @@ fn compiled(
     };
     let deck = Deck::read(&made.text, &hints);
     // An element the engine refuses is said as the component it is of.
+    let origin = |element: &str| {
+        let outer = element.split('.').next().unwrap_or(element);
+        made.map.origin_of(outer).map(ToString::to_string)
+    };
     if !deck.refused.is_empty() {
         let mut said = BTreeSet::new();
         for (element, why) in &deck.refused {
-            said.insert(match made.map.origin_of(element) {
+            said.insert(match origin(element) {
                 Some(origin) => format!("{origin} is {why}"),
                 None => format!("{element} is {why}"),
             });
         }
         return Err(said.into_iter().collect());
     }
-    let model = daudio_live::compile(
-        &deck,
-        &Wanted {
-            rate,
-            output: node,
-            knobs,
+    // What each device is in the model: the figures of its model's card
+    // that the engine takes, and where the model came from.
+    for (reference, kind, elements, at) in devices {
+        let component = circuit
+            .components
+            .iter()
+            .find(|component| component.reference == reference);
+        let part = component.and_then(|component| component.part.clone());
+        let chosen = component.and_then(|component| component.model.clone());
+        let lower: Vec<String> = elements.iter().map(|e| e.to_ascii_lowercase()).collect();
+        let (is, from) = if kind == "opamp" {
+            let ideal = deck.ideal.iter().find(|(name, _)| lower.contains(name));
+            let model = made
+                .text
+                .lines()
+                .find_map(|line| {
+                    let mut words = line.split_whitespace();
+                    let name = words.next()?;
+                    elements
+                        .iter()
+                        .any(|element| element.eq_ignore_ascii_case(name))
+                        .then(|| words.last().map(str::to_owned))?
+                })
+                .unwrap_or_default();
+            match ideal {
+                Some((_, why)) => (
+                    "ideal".to_owned(),
+                    format!(
+                        "nothing of its model is taken, because {why}: it is ideal here, with \
+                         no supplies to stop at"
+                    ),
+                ),
+                None => {
+                    let parts = deck
+                        .elements
+                        .iter()
+                        .filter(|element| {
+                            lower
+                                .iter()
+                                .any(|name| element.name().starts_with(&format!("{name}.")))
+                        })
+                        .count();
+                    (
+                        format!("{model}, part by part"),
+                        match &part {
+                            Some(part) => format!(
+                                "the {parts} parts of the model {model}, the one the offline \
+                                 run uses for the part chosen, {part}"
+                            ),
+                            None => format!(
+                                "the {parts} parts of the model {model}; no part is chosen \
+                                 for it"
+                            ),
+                        },
+                    )
+                }
+            }
+        } else {
+            let found = deck.elements.iter().find_map(|element| match element {
+                daudio_live::Element::Diode { name, model, .. } if lower.contains(name) => {
+                    Some(("d", model))
+                }
+                daudio_live::Element::Bipolar { name, model, .. } if lower.contains(name) => {
+                    Some(("q", model))
+                }
+                daudio_live::Element::Jfet { name, model, .. } if lower.contains(name) => {
+                    Some(("j", model))
+                }
+                _ => None,
+            });
+            let Some((letter, model)) = found else {
+                continue;
+            };
+            let Some(card) = deck.models.get(model) else {
+                continue;
+            };
+            let (is, besides) = of_card(letter, card);
+            let name = model.to_ascii_uppercase();
+            let whose = match (&part, &chosen) {
+                (Some(part), _) => format!(
+                    "the model {name}, the one the offline run uses for the part chosen, {part}"
+                ),
+                (None, Some(_)) => format!("the model {name}; no part is chosen for it"),
+                (None, None) => format!(
+                    "the model {name}, the usual one of its kind: no part and no model is \
+                     chosen for it"
+                ),
+            };
+            (
+                is,
+                if besides.is_empty() {
+                    whose
+                } else {
+                    format!(
+                        "{whose}. Not taken of it: {}",
+                        besides.join(", ")
+                    )
+                },
+            )
+        };
+        taken[at].is = is;
+        taken[at].from = from;
+    }
+    let wanted = |over: usize| Wanted {
+        rate,
+        over,
+        output: node.clone(),
+        knobs: knobs.clone(),
+    };
+    // How often to step. A circuit with nothing that bends a signal
+    // may step once a sample; one with devices steps at least twice.
+    // Either steps as often as it takes for what it does to a small
+    // signal to be what stepping eight times gives.
+    let most = daudio_live::compile(&deck, &wanted(8))?;
+    let frequencies = judged_at();
+    let reference = response(&most, &[], &frequencies);
+    let least = if most.devices.is_empty() { 1 } else { 2 };
+    let mut advised = 8;
+    let mut differs = 0.0_f64;
+    for over in [1, 2, 4] {
+        if over < least {
+            continue;
+        }
+        let model = daudio_live::compile(&deck, &wanted(over))?;
+        let worst = response(&model, &[], &frequencies)
+            .iter()
+            .zip(&reference)
+            .map(|(ours, theirs)| (20.0 * (ours / theirs).log10()).abs())
+            .fold(0.0_f64, f64::max);
+        if std::env::var_os("EXPLORE").is_some() {
+            eprintln!("    over {over}: {worst:.3} dB from 8");
+        }
+        if worst <= STEPPED_WITHIN {
+            advised = over;
+            differs = worst;
+            break;
+        }
+    }
+    let times = |over: usize| match over {
+        1 => "once".to_owned(),
+        2 => "twice".to_owned(),
+        n => format!("{n} times"),
+    };
+    let advice = format!(
+        "{} a sample is advised: {}{}",
+        times(advised),
+        if most.devices.is_empty() {
+            "nothing in it bends a signal, so nothing folds back from above half the rate"
+        } else {
+            "it has parts that bend a signal, and what they make above half the rate folds \
+             back less the more often it steps"
         },
-    )?;
+        if advised == 8 {
+            format!(
+                "; stepping less often, what it does to a small signal up to 10 kHz is more \
+                 than {STEPPED_WITHIN} dB from this"
+            )
+        } else {
+            format!(
+                ", and what it does to a small signal up to 10 kHz is within {differs:.2} dB \
+                 of stepping 8 times"
+            )
+        }
+    );
+    let over = over.unwrap_or(advised);
+    let model = if over == 8 {
+        most
+    } else {
+        daudio_live::compile(&deck, &wanted(over))?
+    };
+    let shape = {
+        use std::hash::{Hash, Hasher};
+        let mut still = daudio_live::compile::unrested(&deck, &wanted(over))?;
+        for control in &mut still.controls {
+            control.at = 0.0;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        still.to_bytes().hash(&mut hasher);
+        format!("{:016x}", hasher.finish())
+    };
     Ok(Live {
         model,
+        advised,
+        advice,
+        shape,
         netlist: made.hash(),
         input: input.clone(),
         output,
@@ -436,7 +769,14 @@ pub async fn check(
         .iter()
         .find(|port| port.name == out.input)
         .ok_or_else(|| vec!["the circuit has no input".to_owned()])?;
-    let into = compile_at(circuit, library, rate, Some(&out.input), &port.net)?;
+    let into = compile_at(
+        circuit,
+        library,
+        rate,
+        out.model.over,
+        Some(&out.input),
+        &port.net,
+    )?;
     let analysis: daudio_core::analysis::Analysis = serde_json::from_value(serde_json::json!({
         "name": "live-check", "kind": "ac", "start": "20Hz", "stop": "20kHz", "points": 20,
     }))
@@ -702,20 +1042,6 @@ pub fn held_said(held: &[Held], rate: f64) -> String {
     said
 }
 
-/// What a model is apart from where its controls stand: two models of
-/// one shape differ only in positions, and one that plays is turned to
-/// the other's and need not be put in its place.
-pub fn shape(model: &daudio_live::Compiled) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut still = model.clone();
-    for control in &mut still.controls {
-        control.at = 0.0;
-    }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    still.to_bytes().hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
-
 /// A project's circuit as it is tried, compiled for what is asked, with
 /// the samples that go in.
 pub(crate) fn made(
@@ -733,6 +1059,6 @@ pub(crate) fn made(
     let mut circuit = shared.tried(project, &circuit);
     let directory = file.parent().unwrap_or(file);
     let source = source(asked, directory, &sounds, &mut circuit, rate, forced)?;
-    let live = compile(&circuit, &library, source.rate, None, None)?;
+    let live = compile_stepping(&circuit, &library, source.rate, asked.over)?;
     Ok((live, source))
 }

@@ -1527,7 +1527,7 @@ async fn live_model(
         "taken": live.taken,
         "left_out": live.left_out.iter().map(|(kind, what)| json!({ "kind": kind, "what": what })).collect::<Vec<_>>(),
         "states": live.model.states,
-        "shape": crate::live::shape(&live.model),
+        "shape": live.shape.clone(),
     })))
 }
 

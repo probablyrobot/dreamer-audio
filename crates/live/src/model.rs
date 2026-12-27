@@ -1,6 +1,8 @@
 //! A compiled circuit: numbers only, and the same bytes for the same
 //! circuit. It is what is sent to whatever plays it.
 
+use crate::device::Device;
+
 /// How a potentiometer's wiper travels with its rotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Taper {
@@ -94,25 +96,41 @@ pub struct Control {
     pub at: f64,
 }
 
-/// A circuit as the runtime plays it. With `n` states and `v` variable
-/// resistances: the state and the output of the next sample are
-/// `step` times the state, the input and a one, `step` being
-/// `whole - left * w * right`, where `w` is worked out from where the
-/// controls stand (see [`crate::runtime`]).
+/// The steps of oversampling a model may be played at.
+pub const OVER: [usize; 4] = [1, 2, 4, 8];
+
+/// A circuit as the runtime plays it. With `n` states, `v` variable
+/// resistances and devices of `p` voltages and currents between them:
+/// the next state, the output and the devices' voltages are `step`
+/// times the state, the input, a one and the devices' currents, `step`
+/// being `whole - left * w * right`, where `w` is worked out from where
+/// the controls stand (see [`crate::runtime`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compiled {
-    /// Samples a second it was compiled for.
+    /// Samples a second it takes and gives.
     pub rate: f64,
+    /// How many steps it makes for each of them: 1, 2, 4 or 8.
+    pub over: usize,
     /// How many states: one for each capacitor and inductor.
     pub states: usize,
     /// How many variable resistances.
     pub variables: usize,
-    /// `states + 1` rows of `states + 2`: with every variable resistance
-    /// at its nominal value.
+    /// The devices, in the order their voltages and currents are in.
+    pub devices: Vec<Device>,
+    /// The devices in the groups they are solved in, and the order: a
+    /// group's voltages depend on its own currents and on those of the
+    /// groups before it, and on no later one's.
+    pub blocks: Vec<Vec<usize>>,
+    /// Whether the devices' capacitances are the ones they have with
+    /// the circuit at rest. Where no state of rest was found they are
+    /// the ones at no voltage.
+    pub at_rest: bool,
+    /// `states + 1 + p` rows of `states + 2 + p`: with every variable
+    /// resistance at its nominal value.
     pub whole: Vec<f64>,
-    /// `states + 1` rows of `variables`.
+    /// As many rows, of `variables`.
     pub left: Vec<f64>,
-    /// `variables` rows of `states + 2`.
+    /// `variables` rows of `states + 2 + p`.
     pub right: Vec<f64>,
     /// `variables` rows of `variables`: what the variable resistances
     /// see of each other through the rest of the circuit.
@@ -122,11 +140,34 @@ pub struct Compiled {
     pub controls: Vec<Control>,
 }
 
-const MAGIC: &[u8; 8] = b"DLIVE\x001\n";
+const MAGIC: &[u8; 8] = b"DLIVE\x002\n";
 /// A model is small; one that says it is larger than this is not read.
 const MOST: usize = 4096;
 
 impl Compiled {
+    /// How many voltages its devices are asked at, which is how many
+    /// currents they give.
+    pub fn ports(&self) -> usize {
+        self.devices.iter().map(Device::size).sum()
+    }
+
+    /// The rows of its matrices.
+    pub fn rows(&self) -> usize {
+        self.states + 1 + self.ports()
+    }
+
+    /// The columns of its matrices.
+    pub fn columns(&self) -> usize {
+        self.states + 2 + self.ports()
+    }
+
+    /// Samples a second it steps at.
+    pub fn stepped(&self) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        let over = self.over as f64;
+        self.rate * over
+    }
+
     /// The model as bytes, the same for the same model on any computer.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
@@ -135,8 +176,25 @@ impl Compiled {
         };
         let number = |out: &mut Vec<u8>, x: f64| out.extend_from_slice(&x.to_le_bytes());
         number(&mut out, self.rate);
+        count(&mut out, self.over);
         count(&mut out, self.states);
         count(&mut out, self.variables);
+        out.push(u8::from(self.at_rest));
+        count(&mut out, self.devices.len());
+        for device in &self.devices {
+            let (kind, numbers) = device.numbers();
+            out.push(kind);
+            for x in numbers {
+                number(&mut out, x);
+            }
+        }
+        count(&mut out, self.blocks.len());
+        for block in &self.blocks {
+            count(&mut out, block.len());
+            for device in block {
+                count(&mut out, *device);
+            }
+        }
         for list in [
             &self.whole,
             &self.left,
@@ -237,14 +295,54 @@ impl Compiled {
         if rate < 1.0 {
             return Err("the model has no rate");
         }
+        let over = reader.count()?;
+        if !OVER.contains(&over) {
+            return Err("the model steps a number of times no model does");
+        }
         let states = reader.count()?;
         let variables = reader.count()?;
-        if (states + 2) * (states + 1) > MOST * 64 {
+        let at_rest = match reader.take(1)?[0] {
+            0 => false,
+            1 => true,
+            _ => return Err("the model does not say whether it is at rest"),
+        };
+        let mut devices = Vec::new();
+        for _ in 0..reader.count()? {
+            let kind = reader.take(1)?[0];
+            let count = Device::count(kind).ok_or("a device of a kind the model does not know")?;
+            let numbers = reader.numbers(count)?;
+            devices.push(
+                Device::of_numbers(kind, &numbers).ok_or("a device with figures no device has")?,
+            );
+        }
+        let mut blocks = Vec::new();
+        let mut seen = vec![false; devices.len()];
+        for _ in 0..reader.count()? {
+            let mut block = Vec::new();
+            for _ in 0..reader.count()? {
+                let device = reader.count()?;
+                match seen.get_mut(device) {
+                    Some(seen) if !*seen => *seen = true,
+                    _ => return Err("a device that is not there, or is solved twice"),
+                }
+                block.push(device);
+            }
+            if block.is_empty() {
+                return Err("a group of no devices");
+            }
+            blocks.push(block);
+        }
+        if seen.iter().any(|seen| !seen) {
+            return Err("a device that is never solved");
+        }
+        let ports: usize = devices.iter().map(Device::size).sum();
+        let (rows, columns) = (states + 1 + ports, states + 2 + ports);
+        if rows * columns > MOST * 64 {
             return Err("the model says it is larger than a model is");
         }
-        let whole = reader.numbers((states + 1) * (states + 2))?;
-        let left = reader.numbers((states + 1) * variables)?;
-        let right = reader.numbers(variables * (states + 2))?;
+        let whole = reader.numbers(rows * columns)?;
+        let left = reader.numbers(rows * variables)?;
+        let right = reader.numbers(variables * columns)?;
         let between = reader.numbers(variables * variables)?;
         let nominal = reader.numbers(variables)?;
         let mut controls = Vec::new();
@@ -316,8 +414,12 @@ impl Compiled {
         }
         Ok(Self {
             rate,
+            over,
             states,
             variables,
+            devices,
+            blocks,
+            at_rest,
             whole,
             left,
             right,

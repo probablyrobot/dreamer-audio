@@ -26,7 +26,14 @@ pub struct Asked {
     /// sound output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
+    /// How many times a sample the model steps: 1, 2, 4 or 8. What is
+    /// advised for the circuit, if it is not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<usize>,
 }
+
+/// How many times a sample a model may step.
+pub const OVER: [usize; 4] = [1, 2, 4, 8];
 
 /// The engines there are.
 pub const ENGINES: [&str; 2] = ["wasm", "native"];
@@ -43,7 +50,12 @@ impl Asked {
                 "the engine is {engine}, and there are {}",
                 ENGINES.join(" and ")
             )),
-            _ => None,
+            _ => match self.over {
+                Some(over) if !OVER.contains(&over) => Some(format!(
+                    "a model steps 1, 2, 4 or 8 times a sample, not {over}"
+                )),
+                _ => None,
+            },
         }
     }
 

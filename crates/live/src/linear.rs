@@ -129,9 +129,98 @@ pub fn solve_in_place(a: &mut [f64], b: &mut [f64], n: usize, columns: usize) ->
     true
 }
 
+/// The sum of the products of two rows, taken four at a time: a sum
+/// kept in one place waits for each addition before the next, and this
+/// one does not. The same numbers in the same order every time.
+#[inline]
+pub fn dot(a: &[f64], b: &[f64]) -> f64 {
+    let mut sums = [0.0_f64; 4];
+    let (a_four, a_rest) = a.as_chunks::<4>();
+    let (b_four, b_rest) = b.as_chunks::<4>();
+    for (x, y) in a_four.iter().zip(b_four) {
+        sums[0] += x[0] * y[0];
+        sums[1] += x[1] * y[1];
+        sums[2] += x[2] * y[2];
+        sums[3] += x[3] * y[3];
+    }
+    let mut rest = 0.0;
+    for (x, y) in a_rest.iter().zip(b_rest) {
+        rest += x * y;
+    }
+    (sums[0] + sums[1]) + (sums[2] + sums[3]) + rest
+}
+
+/// Solves `a x = b` in place for one column `b`, `a` being `n` by `n`:
+/// what [`solve_in_place`] does, for the small systems the solver of
+/// the devices makes at every step. False when `a` has no inverse.
+pub fn solve_one(a: &mut [f64], b: &mut [f64], n: usize) -> bool {
+    let (a, b) = (&mut a[..n * n], &mut b[..n]);
+    for column in 0..n {
+        let mut best = column;
+        let mut most = a[column * n + column].abs();
+        for row in column + 1..n {
+            let here = a[row * n + column].abs();
+            if here > most {
+                (best, most) = (row, here);
+            }
+        }
+        if most < 1e-300 || !most.is_finite() {
+            return false;
+        }
+        if best != column {
+            let (upper, lower) = a.split_at_mut(best * n);
+            upper[column * n..(column + 1) * n].swap_with_slice(&mut lower[..n]);
+            b.swap(best, column);
+        }
+        let (upper, lower) = a.split_at_mut((column + 1) * n);
+        let pivot_row = &upper[column * n + column..];
+        let pivot = pivot_row[0];
+        let (b_upper, b_lower) = b.split_at_mut(column + 1);
+        let b_pivot = b_upper[column];
+        for (row, b_row) in lower.chunks_exact_mut(n).zip(b_lower) {
+            let row = &mut row[column..];
+            let factor = row[0] / pivot;
+            if factor == 0.0 {
+                continue;
+            }
+            for (x, y) in row.iter_mut().zip(pivot_row) {
+                *x -= factor * y;
+            }
+            *b_row -= factor * b_pivot;
+        }
+    }
+    for column in (0..n).rev() {
+        let row = &a[column * n + column..(column + 1) * n];
+        let mut sum = b[column];
+        for (x, y) in row[1..].iter().zip(&b[column + 1..]) {
+            sum -= x * y;
+        }
+        b[column] = sum / row[0];
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_system_is_solved_as_the_general_one_solves_it() {
+        // Rows that have to change places, and ones that do not.
+        let a = [0.0, 2.0, 1.0, 1.0, 1.0, 0.0, 3.0, 0.0, -1.0];
+        let b = [5.0, 3.0, 2.0];
+        let (mut a1, mut b1, mut a2, mut b2) = (a, b, a, b);
+        assert!(solve_in_place(&mut a1, &mut b1, 3, 1));
+        assert!(solve_one(&mut a2, &mut b2, 3));
+        for (x, y) in b1.iter().zip(&b2) {
+            assert!((x - y).abs() < 1e-12, "{b1:?} and {b2:?}");
+        }
+        // 2y + z = 5, x + y = 3, 3x - z = 2: x = 1, y = 2, z = 1.
+        assert!((b2[0] - 1.0).abs() < 1e-12 && (b2[1] - 2.0).abs() < 1e-12);
+        let mut none = [1.0, 2.0, 2.0, 4.0];
+        assert!(!solve_one(&mut none, &mut [1.0, 1.0], 2));
+        assert!(solve_one(&mut [], &mut [], 0));
+    }
 
     #[test]
     fn a_matrix_times_its_inverse_is_one() {
