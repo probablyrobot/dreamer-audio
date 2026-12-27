@@ -44,6 +44,12 @@ A value is text, written as on a schematic: `400`, `625m`, `10M`, `1%`. These na
 | `supply_max` | volts | the most voltage between an op-amp's supply pins |
 | `gbw` | hertz | the gain-bandwidth product |
 | `slew` | number | the slew rate, in volts a microsecond |
+| `aol` | number | an op-amp's gain with no feedback, at rest, in decibels |
+| `swing` | volts | how far short of each supply an op-amp's output stops |
+| `ib` | amperes | the current each input of an op-amp takes |
+| `rin` | ohms | the resistance between an op-amp's inputs |
+| `cin` | farads | the capacitance between an op-amp's inputs |
+| `rout` | ohms | the resistance of an op-amp's output, with no feedback |
 | `tj_max` | number | the hottest its junction may be, in degrees Celsius |
 | `rth_jc`, `rth_ja` | number | the thermal resistance from its junction to its case, and to the air with no heatsink, in kelvin a watt |
 | `rth_sa` | number | a heatsink's thermal resistance to still air, in kelvin a watt |
@@ -64,23 +70,25 @@ A parameter that the source does not give is left out. Nothing is guessed.
 
 ## Live figures
 
-A diode, a transistor or a JFET may have **live figures** beside its model (`live` in the record; `crates/core/src/reduced.rs`): the figures of the device's equations the live engine plays (`docs/live.md`), by the names a `.model` card has for them, with
+A diode, a transistor, a JFET, a tube or an op-amp may have **live figures** beside its model (`live` in the record; `crates/core/src/reduced.rs`): the figures of the device's equations the live engine plays (`docs/live.md`), by the names a `.model` card has for them (for a tube the names Koren's equations have, for an op-amp the names of the parameters above), with
 
 | | |
 | --- | --- |
-| `how` | how they were got: `read` from a model's card figure for figure, `fitted` to runs of a model in ngspice, `measured` on parts by whoever the source names, or `typed` |
+| `how` | how they were got: `read` from a model's card figure for figure, `fitted` to runs of a model in ngspice, `measured` on parts by whoever the source names, `typed`, or, for an op-amp, `stated` by the part's own record |
 | `of` | the model they are of |
 | `source`, `license` | where they came from and under what terms, or `none stated`: both are said by whoever brings them and never guessed |
 | `day` | the day they were got |
 | `error` | for a fit, how far it is from the model: "within 254 µV of the model's forward voltage from 88 nA to 676 mA" |
 
-A record never decides a sound by itself. The live engine plays what the netlist says, and so does ngspice, so figures come in one of three ways and none makes the two differ:
+A record never decides a sound by itself. The live engine plays what the netlist says, and so does ngspice, so figures come in one of these ways and none makes the two differ:
 
 ```sh
 daudio parts live 1N914                  # from its model: read from a card, or fitted to a diode's subcircuit
 daudio parts live --all                  # the same for every part with a model and no record
 daudio parts live 1N914 --take livespice # somebody else's figures, made the part's model
 daudio parts live 1N5817 --given '{"device": "d", "how": "measured", "params": {"is": "3e-6", "n": "1.05"}, "source": "ten parts on my bench", "license": "none stated"}'
+daudio parts live 12AX7                  # a tube's: the figures its model's equations are written with
+daudio parts live OP07 --stated          # an op-amp's: a model written from what its record states
 daudio parts live 1N914 --forget         # the record goes, the model stays
 daudio parts live --offered              # what comes with the app, with its terms
 ```
@@ -88,6 +96,9 @@ daudio parts live --offered              # what comes with the app, with its ter
 - **Read.** The part's model is a `.model` card: the record is the card's figures that the engine takes, and says what the card states besides. Its source and licence are the model's.
 - **Fitted.** The model is a subcircuit the engine cannot play part by part. A diode's is run in ngspice from 9 V through nine resistors (90 nA to most of an ampere) and backwards from 100 V: `IS` and `N` are the line its small currents make, `RS` what the large ones are above it, `BV` where it broke down. The card is then run in the same circuit, and the largest difference is the error that is kept. The live engine plays the card in the subcircuit's place; ngspice goes on running the subcircuit, and `daudio live check` holds the one to the other. Its charge is not fitted, and the record says so. A transistor's subcircuit is not fitted yet: it is played part by part where the engine plays every part of it, and refused by name where it does not.
 - **Taken or given.** Figures that are of no model of the library are made one: a card named after the part (`1N914_LIVESPICE`, `1N5817_LIVE`), imported like any model, so run in its kind's test circuit first, with the source and the licence in its record, and made the part's model. From then on ngspice and the live engine both run it. A component of a circuit names its own model: `daudio bom` marks one that differs from its part's.
+
+- **A tube's are read** from its model, a subcircuit the engine plays as it is written: the numbers its `.param` line gives Koren's equations (`mu`, `ex`, `kg1`, `kp`, `kvb`, and `kg2` for a pentode), the capacitors between its electrodes (`cgk`, `cgp`, `cpk`) and the resistor its grid conducts through (`rgi`). Its source is the model's: the ones that come with the app name Koren's paper. A fit of your own is given (`--given` with `"device": "triode"` or `"pentode"`, its five or six figures and where they are from) and is written as a model with the same equations. A model that is not written with them has no figures of his to keep, and is played as it is written all the same.
+- **An op-amp's are stated** by its own record: `--stated` takes `gbw` and `slew`, which it must have, and `aol`, `swing`, `ib`, `rin`, `cin` and `rout` where it has them, and writes a model of one pole whose input stage runs out of current at the slew rate (`Reduced::card`; the capacitor the pole is on, 53 pF, and the 0.6 V a clamp's diode drops are ours). What the record does not state is ours (`reduce::OURS`: 100 dB, 1.5 V, no input current, 1 MΩ, 3 pF, 100 Ω) and is named in the record's note, so that nothing reads as the part's that is not. The source is the part's record with its datasheet. The model is named after the part (`OP07_LIVE`), run in an op-amp's test circuit and made the part's.
 
 A part with no model says so, and a component that names none plays its part's, or where that has none the usual one of its kind (`reduce::USUAL`: `D_SIGNAL`, `QN_GP`, `JN_MID` and their like), which is said wherever the part is used and marked in the pane.
 

@@ -6525,6 +6525,86 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
     assert_eq!(page.eval(&format!("{over}.disabled")).await, true);
 }
 
+/// Three triodes and a tone stack in the page: the WebAssembly engine
+/// plays the preamp stepping four times a sample in the test browser's
+/// (muted) audio, each valve is listed with what its model's equations
+/// are written with, and what the pane says of the time a block takes
+/// is written out, whatever it is: nothing is asked of it here but that
+/// it is said.
+#[tokio::test]
+async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes() {
+    // With the tests of what a run shows: the job that has ngspice is
+    // the one that builds the pages' WebAssembly.
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "preamp", &Start::Empty)
+        .unwrap();
+    let text = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/live/preamp.json"
+    ))
+    .unwrap();
+    fs::write(store.directory(&made).join("circuit.json"), &text).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "preamp" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 1100).await;
+    page.wait_for(
+        "window.daudioAnalysis?.source !== undefined && window.daudioAnalysis?.generator !== undefined \
+         && Boolean(window.daudioAnalysis?.live) && Boolean(window.daudioAnalysis?.controls)",
+    )
+    .await;
+    page.wait_for("!document.querySelector('[data-play-live]').disabled")
+        .await;
+    let state = "window.daudioAnalysis.live.state()";
+    page.click("[data-play-live]").await;
+    page.wait_for(&format!("{state}.state === 'playing'")).await;
+    assert_eq!(page.eval(&format!("{state}.made.over")).await, 4);
+    let taken = page
+        .eval("[...document.querySelectorAll('[data-live-taken] li')].map((row) => row.textContent).find((row) => row.startsWith('V2a, '))")
+        .await;
+    let taken = taken.as_str().unwrap();
+    assert!(
+        taken.contains("TRIODE_12AX7 (ex 1.4, kg1 1060, kp 600, kvb 300, mu 100), part by part")
+            && taken.contains("12AX7"),
+        "{taken}"
+    );
+    page.wait_for(&format!(
+        "{state}.told.includes('a block of 128 samples takes') \
+         && {state}.told.includes('the model steps 4 times a sample') \
+         && {state}.told.includes(\"the devices' equations take\")"
+    ))
+    .await;
+    // A second and a half of it, so that what is said is of more than
+    // its first blocks.
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let asked = client::get(&info, "/api/live?project=preamp")
+        .await
+        .unwrap();
+    assert_eq!(asked["live"]["heard"]["engine"], "wasm", "{asked}");
+    assert_eq!(asked["live"]["heard"]["over"], 4, "{asked}");
+    eprintln!("live in the test browser, the preamp: {}", asked["told"]);
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{state}.state === 'stopped'")).await;
+}
+
 /// Live play: one press of Live plays the generator through the tone
 /// stack's live model in the test browser's (muted) audio, a knob
 /// turned while it plays changes the spectrum of what is going out by

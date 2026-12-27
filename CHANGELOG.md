@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Live play takes valves and op-amps that slew: a source of a model that is set by an expression is played as the expression is written, so a triode, a pentode and an op-amp's input stage are the same text in ngspice and live. Three triodes and a tone stack play at four steps a sample, natively and in the pane.
+- `daudio parts live ID --stated` writes an op-amp's model from the gain-bandwidth, the slew rate and what else its record states, and makes it the part's; a tube's figures are read from its model. The OP07 is in the seed with its maker's figures, and `OPAMP_IDEAL` is in the library: only a gain, and said to be ideal where it plays.
+- A diode whose model is a subcircuit with a source set by an expression is played as written, where it was refused.
 - `daudio live start --input` plays this computer's sound input through the circuit as it comes, natively and in the pane, with meters for both ends, a warning when the input clipped, and a limiter before the sound output that nothing turns off. `daudio live latency` measures the round trip with a probe, and `daudio live record` and `keep` write what went in and what came out as clips of the project.
 - `daudio parts live` keeps, beside a diode, a transistor or a JFET of the catalogue, the figures the live engine plays for it and where they came from: read from its model's card, fitted to a diode's subcircuit by running it in ngspice, or somebody else's figures made the part's model. Figures of LiveSPICE and of two measured germanium transistors come with the app under their own licences, none in use until taken.
 - A device that names no model plays its part's, or the usual one of its kind, and is said to.

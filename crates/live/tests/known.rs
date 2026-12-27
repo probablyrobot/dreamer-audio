@@ -543,7 +543,7 @@ fn what_cannot_be_compiled_is_said() {
     // A subcircuit with a part the engine does not play is refused by
     // that part, unless it is an op-amp, which is then ideal.
     let tube = "V_in in 0 DC 0 AC 1\nR1 in out 1e4\nX1 out in 0 TUBE\n\
-                .subckt TUBE p g k\nB1 p k I=V(g,k)*V(g,k)\n.ends\n";
+                .subckt TUBE p g k\nB1 p k I=V(g,k)>0?1m:0\n.ends\n";
     let said = compile(&deck(tube, &[]), &wanted(vec![])).unwrap_err();
     assert!(
         said[0].starts_with("x1 is a subcircuit: x1.b1 of its model tube is a source set by"),
@@ -647,4 +647,314 @@ fn a_junctions_capacitance_falls_as_it_is_reversed() {
         let played = part_at(&output[count / 2..], corner) / part_at(&input[count / 2..], corner);
         assert!((played - 0.5_f64.sqrt()).abs() < 2e-3, "{bias} V: {played}");
     }
+}
+
+/// A triode as Koren's equations have it, written as the library
+/// writes one: a source works a voltage out of the plate's and the
+/// grid's, another makes the plate's current of it, and a diode behind
+/// a resistor is the grid drawing current.
+const TRIODE: &str = ".subckt TRIODE p g k\n.param mu=100 ex=1.4 kg1=1060 kp=600 kvb=300\n\
+    Be1 e1 0 V=V(p,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(p,k)*V(p,k)))))\nRe1 e1 0 1G\n\
+    Bg1 p k I=2*uramp(V(e1))**ex/kg1\nRpk p k 1G\nRgi g gi 2k\nDgi gi k DG\n.ends TRIODE\n\
+    .model DG D(IS=1n)\n";
+
+/// Koren's plate current, written here from his equations and not from
+/// the engine's reading of them.
+fn koren(vpk: f64, vgk: f64) -> f64 {
+    let (mu, ex, kg1, kp, kvb) = (100.0_f64, 1.4, 1060.0, 600.0, 300.0);
+    let e1 = vpk / kp * (1.0 + (kp * (1.0 / mu + vgk / (kvb + vpk * vpk).sqrt())).exp()).ln();
+    2.0 * e1.max(0.0).powf(ex) / kg1 + vpk / 1e9
+}
+
+/// A triode with a resistor to its plate and one under its cathode
+/// comes to rest where Koren's equation and the two resistors agree,
+/// and amplifies by the slope of that.
+#[test]
+fn a_triode_rests_and_amplifies_as_korens_equations_say() {
+    let text = format!(
+        "V_in in 0 DC 0 AC 1\nV_B b 0 DC 300\nRG in g 68e3\nRL g 0 1e6\nRP b out 100e3\n\
+         RK k 0 1.5e3\nX_V1 out g k TRIODE\n{TRIODE}"
+    );
+    let read = deck(&text, &[]);
+    assert!(read.refused.is_empty(), "{:?}", read.refused);
+    // The voltage one source sets is written out in the other, and the
+    // resistor that only loaded it is gone.
+    let names: Vec<&str> = read
+        .elements
+        .iter()
+        .map(daudio_live::Element::name)
+        .collect();
+    assert!(
+        !names.contains(&"x_v1.re1") && !names.contains(&"x_v1.be1"),
+        "{names:?}"
+    );
+    let behaved = read
+        .elements
+        .iter()
+        .find_map(|element| match element {
+            daudio_live::Element::Behaved { reads, a, b, .. } => Some((reads.clone(), a, b)),
+            _ => None,
+        })
+        .unwrap();
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(behaved.0, [pair("out", "k"), pair("g", "k")]);
+    assert_eq!((behaved.1.as_str(), behaved.2.as_str()), ("out", "k"));
+
+    let mut runtime = Runtime::new(compile(&read, &wanted(vec![])).unwrap());
+    assert!(runtime.rested());
+    // The plate for a grid held at some voltage: the cathode's current
+    // is the plate's, the grid's being nothing while it is negative.
+    let plate = |grid: f64| {
+        let current = root(
+            |i| koren(300.0 - i * 100e3 - i * 1.5e3, grid - i * 1.5e3) - i,
+            0.0,
+            3e-3,
+        );
+        300.0 - current * 100e3
+    };
+    let got = held(&mut runtime, 0.0);
+    // The grid's diode leaks a nanoamp into a megohm, a millivolt at
+    // the grid and some sixty at the plate; the sum above has none.
+    assert!(
+        (got - plate(0.0)).abs() < 0.1,
+        "{got} and not {}",
+        plate(0.0)
+    );
+    assert!((150.0..250.0).contains(&got), "{got}");
+    // A small 1 kHz tone comes out larger by the slope of that, less
+    // what the grid's divider takes: 1 Meg over 1.068 Meg.
+    let slope = (plate(1e-3) - plate(-1e-3)) / 2e-3 * 1e6 / 1.068e6;
+    assert!(slope < -20.0, "{slope}");
+    let count = 9600;
+    let input: Vec<f64> = (0..count)
+        .map(|n| 1e-3 * (TAU * 1000.0 * n as f64 / RATE).sin())
+        .collect();
+    let mut output = vec![0.0; count];
+    runtime.process(&input, &mut output);
+    let got = part_at(&output[count / 2..], 1000.0) / 1e-3;
+    assert!(
+        (got - slope.abs()).abs() < 0.005 * slope.abs(),
+        "{got} and the slope is {slope}"
+    );
+}
+
+/// A grid driven positive draws current through the resistor in front
+/// of it, and stays near the cathode: the grid's own equation, the
+/// plate's and the three resistors, solved here one inside the other.
+#[test]
+fn a_grid_driven_positive_draws_current_and_is_held() {
+    let text = format!(
+        "V_in in 0 DC 0 AC 1\nV_B b 0 DC 300\nRG in g 68e3\nRP b out 100e3\n\
+         RK k 0 1.5e3\nX_V1 out g k TRIODE\n{TRIODE}"
+    );
+    let mut runtime = Runtime::new(compile(&deck(&text, &[]), &wanted(vec![])).unwrap());
+    let drive = 10.0;
+    // For a grid voltage: the current into the grid is what the
+    // resistor gives, the plate's is where Koren and the resistors
+    // agree with that current added under the cathode, and the diode
+    // must carry the grid's.
+    let at = |grid: f64| -> (f64, f64, f64) {
+        let into = (drive - grid) / 68e3;
+        let plate = root(
+            |i| {
+                koren(
+                    300.0 - i * 100e3 - (i + into) * 1.5e3,
+                    grid - (i + into) * 1.5e3,
+                ) - i
+            },
+            0.0,
+            3e-3,
+        );
+        let cathode = (plate + into) * 1.5e3;
+        // The diode behind its 2 k, with the nanoamp it carries
+        // backwards and SPICE's picosiemens left out.
+        let across = grid - cathode - into * 2e3;
+        (
+            into - 1e-9 * ((across / VT).exp() - 1.0),
+            300.0 - plate * 100e3,
+            cathode,
+        )
+    };
+    let grid = root(|grid| at(grid).0, 0.0, 5.0);
+    let got = held(&mut runtime, drive);
+    assert!(
+        (got - at(grid).1).abs() < 0.05,
+        "{got} and not {}",
+        at(grid).1
+    );
+    // Ten volts in, and the grid is within a volt of the cathode: the
+    // rest is across the resistor in front of it.
+    assert!(grid - at(grid).2 < 1.0, "{grid} and {}", at(grid).2);
+}
+
+/// A pentode's plate current depends on three voltages: the screen's,
+/// the grid's and the plate's. With the screen and the grid held, the
+/// plate comes to where Koren's equation and its resistor agree.
+#[test]
+fn a_pentode_reads_three_voltages() {
+    let text = "V_in in 0 DC 0 AC 1\nV_B b 0 DC 400\nV_S s 0 DC 250\nV_G bias 0 DC -20\n\
+                RG in g 1e5\nRB bias g 1e5\nRP b out 2e3\nX_V1 out s g 0 PENTODE\n\
+                .subckt PENTODE p g2 g k\n.param mu=11 ex=1.35 kg1=650 kp=60 kvb=24 kg2=4200\n\
+                Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))\n\
+                Re1 e1 0 1G\nBg1 p k I=2*uramp(V(e1))**ex/kg1*atan(V(p,k)/kvb)\n\
+                Bg2 g2 k I=uramp(V(g2,k)/mu+V(g,k))**ex/kg2\nRpk p k 1G\n.ends PENTODE\n";
+    let read = deck(text, &[]);
+    assert!(read.refused.is_empty(), "{:?}", read.refused);
+    let mut runtime = Runtime::new(compile(&read, &wanted(vec![])).unwrap());
+    assert!(runtime.rested());
+    let current = |plate: f64, grid: f64| {
+        let (mu, ex, kg1, kp, kvb) = (11.0_f64, 1.35, 650.0, 60.0, 24.0);
+        let e1 = 250.0 / kp * (1.0 + (kp * (1.0 / mu + grid / 250.0)).exp()).ln();
+        2.0 * e1.powf(ex) / kg1 * (plate / kvb).atan() + plate / 1e9
+    };
+    for drive in [0.0, 8.0, -8.0] {
+        // The grid is halfway between the bias and what goes in.
+        let grid = (drive - 20.0) / 2.0;
+        let plate = root(|v| (400.0 - v) / 2e3 - current(v, grid), 0.0, 400.0);
+        let got = held(&mut runtime, drive);
+        assert!((got - plate).abs() < 1e-3, "{drive}: {got} and not {plate}");
+    }
+}
+
+/// An op-amp whose input stage runs out of current cannot move its
+/// output faster than that current charges its capacitor: 10 uA into
+/// 1 nF is 10 V a millisecond, whatever is asked of it.
+#[test]
+fn an_op_amp_slews_no_faster_than_its_input_stage_allows() {
+    let text = "V_in in 0 DC 0 AC 1\nV_P vcc 0 DC 15\nV_N vee 0 DC -15\nRL out 0 1e4\n\
+                X_U1 in out vcc vee out SLOW\n\
+                .subckt SLOW inp inn vp vn out\nRid inp inn 1T\nBmid mid 0 V=(V(vp)+V(vn))/2\n\
+                Bg1 mid x I=10u*tanh(100*V(inp,inn))\nRp x mid 1G\nCp x mid 1n\n\
+                E1 xo 0 x 0 1\nRo xo out 60\n.ends SLOW\n";
+    let read = deck(text, &["X_U1"]);
+    assert!(read.refused.is_empty() && read.ideal.is_empty(), "{read:?}");
+    let mut runtime = Runtime::new(compile(&read, &wanted(vec![])).unwrap());
+    // A step of 4 V: at 10 V a millisecond it takes 0.4 ms, 19 samples.
+    let mut input = vec![0.0; 480];
+    input[100..].fill(4.0);
+    let mut output = vec![0.0; 480];
+    runtime.process(&input, &mut output);
+    let rate = (output[112] - output[104]) / 8.0 * RATE;
+    assert!((rate - 1e4).abs() < 100.0, "{rate} V/s");
+    assert!(output[108] > 1.0 && output[108] < 3.0, "{}", output[108]);
+    // And it arrives, and follows a small step with no such limit.
+    assert!((output[479] - 4.0).abs() < 1e-3, "{}", output[479]);
+    assert_eq!(runtime.solved().held, 0);
+}
+
+/// A fixed current through a resistor is their product across it, and
+/// a current set by a sum of voltages is a conductance.
+#[test]
+fn a_fixed_current_and_one_a_voltage_sets() {
+    let text = "V_in in 0 DC 0 AC 1\nI1 0 out DC 2m\nR1 out 0 1e3\nB1 0 out I=1m*V(in)\n";
+    let read = deck(text, &[]);
+    assert!(read.refused.is_empty(), "{:?}", read.refused);
+    let mut runtime = Runtime::new(compile(&read, &wanted(vec![])).unwrap());
+    assert!((held(&mut runtime, 0.0) - 2.0).abs() < 1e-9);
+    assert!((held(&mut runtime, 0.5) - 2.5).abs() < 1e-9);
+}
+
+/// What of an expression the engine does not play is said with the
+/// source it is of.
+#[test]
+fn a_source_the_engine_cannot_play_is_said() {
+    for (lines, why) in [
+        (
+            "B1 a 0 V=tanh(V(in))\nR1 a out 1e3\n",
+            "b1 is a voltage set by an expression with r1 on it",
+        ),
+        (
+            "B1 a b V=tanh(V(in))\nR1 a 0 1e3\nR2 b 0 1e3\n",
+            "b1 is a voltage set by an expression between two nodes neither of which is ground",
+        ),
+        (
+            "B1 a 0 V=tanh(V(b))\nB2 b 0 V=tanh(V(a))\nB3 0 out I=V(a)*V(b)\n",
+            "b3 is a source set by expressions that read one another in a ring",
+        ),
+        (
+            "B1 0 out I=V(in)*I(V_in)\n",
+            "b1 is a source set by an expression the live engine does not play: it reads a \
+             current",
+        ),
+        (
+            "B1 0 out R=1k\n",
+            "b1 is a source that sets neither a voltage nor a current",
+        ),
+        (
+            "I1 0 out SIN(0 1m 1k)\n",
+            "i1 is it is not a source of a fixed current",
+        ),
+    ] {
+        let text = format!("V_in in 0 DC 0 AC 1\nRO out 0 1e3\n{lines}");
+        let said = compile(&deck(&text, &[]), &wanted(vec![])).unwrap_err();
+        assert!(
+            said.iter().any(|one| one.starts_with(why)),
+            "{lines}: {said:?}"
+        );
+    }
+}
+
+/// A valve written with other equations than Koren's is played as it is
+/// written: here the cathode's current is a power of the logarithm of
+/// an exponential, and the grid's current is an expression of its own
+/// and not a diode, the form Dempwolf and Zölzer give a triode. The
+/// figures are ours and of no tube. At rest the plate stands where
+/// those two equations and the circuit's resistors agree, worked out
+/// here from the equations themselves; with the grid driven positive
+/// the grid's own current holds it.
+#[test]
+fn a_valve_written_with_other_equations_is_played_as_they_are_written() {
+    let text = "V_in in 0 DC 0 AC 1\nV_B b 0 DC 300\nRG in g 68e3\nRL g 0 1e6\nRP b out 100e3\n\
+                RK k 0 1.5e3\nX_V1 out g k OTHER\n\
+                .subckt OTHER p g k\n.param g=2m mu=100 c=3 gam=1.3 gg=600u cg=10 xi=1.3\n\
+                Bk p k I=g*(ln(1+exp(c*(V(p,k)/mu+V(g,k))))/c)**gam-gg*(ln(1+exp(cg*V(g,k)))/cg)**xi\n\
+                Bg g k I=gg*(ln(1+exp(cg*V(g,k)))/cg)**xi\n.ends OTHER\n";
+    let read = deck(text, &[]);
+    assert!(read.refused.is_empty(), "{:?}", read.refused);
+    let mut runtime = Runtime::new(compile(&read, &wanted(vec![])).unwrap());
+    assert!(runtime.rested());
+    let cathode = |vpk: f64, vgk: f64| {
+        2e-3 * ((1.0 + (3.0 * (vpk / 100.0 + vgk)).exp()).ln() / 3.0).powf(1.3)
+    };
+    let grid = |vgk: f64| 600e-6 * ((1.0 + (10.0 * vgk).exp()).ln() / 10.0).powf(1.3);
+    // The grid is fed from the input through 68k with 1 Meg to ground:
+    // the input times 1/1.068 behind 63.67k.
+    let behind = 68e3 * 1e6 / 1.068e6;
+    let plate = |input: f64| {
+        let (mut into_grid, mut into_plate) = (0.0, 0.0);
+        for _ in 0..200 {
+            let at_cathode = |into_plate: f64| (into_plate + into_grid) * 1.5e3;
+            into_plate = root(
+                |i| {
+                    let vgk = input / 1.068 - into_grid * behind - at_cathode(i);
+                    cathode(300.0 - i * 100e3 - at_cathode(i), vgk) - grid(vgk) - i
+                },
+                0.0,
+                3e-3,
+            );
+            into_grid = root(
+                |i| grid(input / 1.068 - i * behind - (into_plate + i) * 1.5e3) - i,
+                0.0,
+                1e-3,
+            );
+        }
+        300.0 - into_plate * 100e3
+    };
+    let got = held(&mut runtime, 0.0);
+    assert!(
+        (got - plate(0.0)).abs() < 1e-3,
+        "{got} and not {}",
+        plate(0.0)
+    );
+    assert!((150.0..250.0).contains(&got), "{got}");
+    // Driven 10 V positive, the grid takes current through its 68k and
+    // the plate comes down to where the equations say.
+    let got = held(&mut runtime, 10.0);
+    assert!(
+        (got - plate(10.0)).abs() < 1e-3,
+        "{got} and not {}",
+        plate(10.0)
+    );
+    assert!(got < 100.0, "{got}");
+    assert_eq!(runtime.solved().held, 0);
 }

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::reference::is_day;
 
 /// How a record's figures were got.
-pub const HOW: [(&str, &str); 4] = [
+pub const HOW: [(&str, &str); 5] = [
     ("read", "read from a model's card, figure for figure"),
     (
         "fitted",
@@ -24,24 +24,50 @@ pub const HOW: [(&str, &str); 4] = [
     ),
     ("measured", "measured on parts, by whoever the source names"),
     ("typed", "typed in by whoever keeps the catalogue"),
+    (
+        "stated",
+        "the figures the part's own record states, with ours for what it does not",
+    ),
 ];
 
 /// What is said for a licence when the source states none.
 pub const NONE_STATED: &str = "none stated";
 
 /// The devices a record may be of, with the kinds of component each
-/// plays and the word a `.model` card has for it.
-pub const DEVICES: [(&str, &[&str], &str); 5] = [
+/// plays and the word a `.model` card has for it; nothing for one that
+/// is written as a subcircuit, there being no card of SPICE's for it.
+pub const DEVICES: [(&str, &[&str], &str); 8] = [
     ("d", &["diode", "led", "zener"], "D"),
     ("npn", &["npn"], "NPN"),
     ("pnp", &["pnp"], "PNP"),
     ("njf", &["jfet_n"], "NJF"),
     ("pjf", &["jfet_p"], "PJF"),
+    ("opamp", &["opamp"], ""),
+    ("triode", &["triode"], ""),
+    ("pentode", &["pentode"], ""),
 ];
+
+/// The capacitor an op-amp written from its figures has its one pole
+/// on, in farads. Ours: the slew rate and the gain-bandwidth fix only
+/// the current and the transconductance that go with a capacitor, and
+/// this is the one the op-amps that come with the app are written with.
+pub const POLE: f64 = 53e-12;
+
+/// What a clamp's diode drops when it stops an op-amp's output, in
+/// volts: the source in series with it is the swing and this. Ours, of
+/// `D_CLAMP` at the fraction of a milliampere a stage has.
+pub const CLAMP: f64 = 0.6;
+
+/// What an op-amp's record must state to be written as a model.
+pub const OPAMP_NEEDS: [&str; 7] = ["gbw", "slew", "aol", "swing", "rin", "cin", "rout"];
+
+/// Koren's figures, without which there is no tube.
+pub const TRIODE_NEEDS: [&str; 5] = ["mu", "ex", "kg1", "kp", "kvb"];
+pub const PENTODE_NEEDS: [&str; 6] = ["mu", "ex", "kg1", "kp", "kvb", "kg2"];
 
 /// What of a model's card the live engine takes, for the letter of each
 /// family of devices, each with its unit.
-pub const TAKEN: [(&str, &[(&str, &str)]); 3] = [
+pub const TAKEN: [(&str, &[(&str, &str)]); 6] = [
     (
         "d",
         &[
@@ -99,6 +125,56 @@ pub const TAKEN: [(&str, &[(&str, &str)]); 3] = [
             ("is", "A"),
         ],
     ),
+    // An op-amp as its sheet's figures: the gain-bandwidth product, the
+    // slew rate in volts a microsecond, the gain at rest in decibels,
+    // how far short of each supply the output stops, the current an
+    // input takes, and the resistance and capacitance between the
+    // inputs and of the output.
+    (
+        "opamp",
+        &[
+            ("gbw", "Hz"),
+            ("slew", "V/µs"),
+            ("aol", "dB"),
+            ("swing", "V"),
+            ("ib", "A"),
+            ("rin", "Ω"),
+            ("cin", "F"),
+            ("rout", "Ω"),
+        ],
+    ),
+    // A tube as Koren's equations have it, with the capacitances
+    // between its electrodes and the resistance its grid conducts
+    // through.
+    (
+        "triode",
+        &[
+            ("mu", ""),
+            ("ex", ""),
+            ("kg1", ""),
+            ("kp", ""),
+            ("kvb", ""),
+            ("cgk", "F"),
+            ("cgp", "F"),
+            ("cpk", "F"),
+            ("rgi", "Ω"),
+        ],
+    ),
+    (
+        "pentode",
+        &[
+            ("mu", ""),
+            ("ex", ""),
+            ("kg1", ""),
+            ("kp", ""),
+            ("kvb", ""),
+            ("kg2", ""),
+            ("cgk", "F"),
+            ("cgp", "F"),
+            ("cpk", "F"),
+            ("rgi", "Ω"),
+        ],
+    ),
 ];
 
 /// The letter of the family a device is of: `q` for `npn` and `pnp`.
@@ -107,6 +183,9 @@ pub fn family(device: &str) -> Option<&'static str> {
         "d" => Some("d"),
         "npn" | "pnp" => Some("q"),
         "njf" | "pjf" => Some("j"),
+        "opamp" => Some("opamp"),
+        "triode" => Some("triode"),
+        "pentode" => Some("pentode"),
         _ => None,
     }
 }
@@ -117,6 +196,24 @@ pub fn taken(family: &str) -> &'static [(&'static str, &'static str)] {
         .iter()
         .find(|(of, _)| *of == family)
         .map_or(&[][..], |(_, takes)| takes)
+}
+
+/// What a record of this family cannot be written as a model without.
+pub fn needs(family: &str) -> &'static [&'static str] {
+    match family {
+        "opamp" => &OPAMP_NEEDS,
+        "triode" => &TRIODE_NEEDS,
+        "pentode" => &PENTODE_NEEDS,
+        _ => &[],
+    }
+}
+
+/// Whether a device's model is a card of SPICE's, and not a subcircuit
+/// written from its figures.
+pub fn is_card(device: &str) -> bool {
+    DEVICES
+        .iter()
+        .any(|(of, _, word)| *of == device && !word.is_empty())
 }
 
 /// The device that plays a kind of component.
@@ -220,6 +317,41 @@ impl Reduced {
                 ));
             }
         }
+        let lacks: Vec<&str> = needs(family)
+            .iter()
+            .copied()
+            .filter(|name| !self.params.contains_key(*name))
+            .collect();
+        if !lacks.is_empty() {
+            found.push(format!(
+                "{} cannot be written as a model without {}",
+                match family {
+                    "opamp" => "an op-amp",
+                    _ => "a tube",
+                },
+                lacks.join(", ")
+            ));
+        }
+        for (name, least) in [
+            ("gbw", 0.0),
+            ("slew", 0.0),
+            ("rin", 0.0),
+            ("rout", 0.0),
+            ("kg1", 0.0),
+            ("kg2", 0.0),
+            ("kp", 0.0),
+            ("mu", 0.0),
+            ("rgi", 0.0),
+        ] {
+            if !is_card(&self.device) && self.number(name).is_some_and(|value| value <= least) {
+                found.push(format!("{name} is more than nothing"));
+            }
+        }
+        for name in ["swing", "ib", "cin", "cgk", "cgp", "cpk", "kvb"] {
+            if !is_card(&self.device) && self.number(name).is_some_and(|value| value < 0.0) {
+                found.push(format!("{name} is not less than nothing"));
+            }
+        }
         if !self.of.is_empty()
             && let Some(problem) = crate::models::name_problem(&self.of)
         {
@@ -250,8 +382,100 @@ impl Reduced {
         self.params.get(name)?.parse().ok()
     }
 
-    /// The `.model` card these figures make, under a name.
+    /// The model these figures make, under a name: a `.model` card, or
+    /// for an op-amp or a tube the subcircuit written from them, which
+    /// uses `D_CLAMP` or `D_GRID` of the library that comes with the
+    /// app.
     pub fn card(&self, name: &str) -> String {
+        let of = |figure: &str| self.number(figure).unwrap_or(0.0);
+        let num = crate::netlist::num;
+        match self.device.as_str() {
+            // One pole and an input stage that runs out of current, as
+            // the op-amps that come with the app: the stage's current
+            // is what charges the pole's capacitor at the slew rate,
+            // its transconductance what gives the gain-bandwidth with
+            // that capacitor, and the resistor across the capacitor
+            // what gives the gain at rest.
+            "opamp" => {
+                let most = of("slew") * 1e6 * POLE;
+                let transconductance = core::f64::consts::TAU * of("gbw") * POLE;
+                let across = 10_f64.powf(of("aol") / 20.0) / transconductance;
+                let source = of("swing") + CLAMP;
+                let mut lines = vec![
+                    format!(".subckt {name} inp inn vp vn out"),
+                    format!("Rid inp inn {}", num(of("rin"))),
+                ];
+                if of("cin") > 0.0 {
+                    lines.push(format!("Cid inp inn {}", num(of("cin"))));
+                }
+                if of("ib") > 0.0 {
+                    lines.push(format!("Ibp inp 0 {}", num(of("ib"))));
+                    lines.push(format!("Ibn inn 0 {}", num(of("ib"))));
+                }
+                lines.extend([
+                    "Bmid mid 0 V=(V(vp)+V(vn))/2".to_owned(),
+                    format!(
+                        "Bg1 mid x I={}*tanh({}*V(inp,inn))",
+                        num(most),
+                        num(transconductance / most)
+                    ),
+                    format!("Rp x mid {}", num(across)),
+                    format!("Cp x mid {}", num(POLE)),
+                    format!("Vhi vp chi {}", num(source)),
+                    "Dhi x chi D_CLAMP".to_owned(),
+                    format!("Vlo clo vn {}", num(source)),
+                    "Dlo clo x D_CLAMP".to_owned(),
+                    "E1 xo 0 x 0 1".to_owned(),
+                    format!("Ro xo out {}", num(of("rout"))),
+                    format!(".ends {name}"),
+                ]);
+                return lines.join("\n");
+            }
+            "triode" | "pentode" => {
+                let pentode = self.device == "pentode";
+                let figures: Vec<String> = needs(&self.device)
+                    .iter()
+                    .map(|figure| format!("{figure}={}", num(of(figure))))
+                    .collect();
+                let mut lines = vec![
+                    if pentode {
+                        format!(".subckt {name} p g2 g k")
+                    } else {
+                        format!(".subckt {name} p g k")
+                    },
+                    format!(".param {}", figures.join(" ")),
+                ];
+                if pentode {
+                    lines.extend([
+                        "Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))"
+                            .to_owned(),
+                        "Re1 e1 0 1G".to_owned(),
+                        "Bg1 p k I=2*uramp(V(e1))**ex/kg1*atan(V(p,k)/kvb)".to_owned(),
+                        "Bg2 g2 k I=uramp(V(g2,k)/mu+V(g,k))**ex/kg2".to_owned(),
+                    ]);
+                } else {
+                    lines.extend([
+                        "Be1 e1 0 V=V(p,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(p,k)*V(p,k)))))"
+                            .to_owned(),
+                        "Re1 e1 0 1G".to_owned(),
+                        "Bg1 p k I=2*uramp(V(e1))**ex/kg1".to_owned(),
+                    ]);
+                }
+                lines.push("Rpk p k 1G".to_owned());
+                for (figure, line) in [("cgk", "Cgk g k"), ("cgp", "Cgp g p"), ("cpk", "Cpk p k")] {
+                    if of(figure) > 0.0 {
+                        lines.push(format!("{line} {}", num(of(figure))));
+                    }
+                }
+                if of("rgi") > 0.0 {
+                    lines.push(format!("Rgi g gi {}", num(of("rgi"))));
+                    lines.push("Dgi gi k D_GRID".to_owned());
+                }
+                lines.push(format!(".ends {name}"));
+                return lines.join("\n");
+            }
+            _ => {}
+        }
         let word = DEVICES
             .iter()
             .find(|(device, _, _)| *device == self.device)
@@ -281,6 +505,9 @@ impl Reduced {
             ("fitted", of) => format!("fitted to the model {of} ({})", self.error),
             ("measured", "") => "measured".to_owned(),
             ("measured", of) => format!("measured, and written as the model {of}"),
+            ("stated", of) => {
+                format!("as the part's record states them, and written as the model {of}")
+            }
             (_, "") => "typed in".to_owned(),
             (_, of) => format!("typed in, and written as the model {of}"),
         };
@@ -439,7 +666,7 @@ mod tests {
             change(&mut record);
             record.problems().join("; ")
         };
-        assert!(wrong(&|r| r.device = "triode".to_owned()).contains("not a device"));
+        assert!(wrong(&|r| r.device = "transformer".to_owned()).contains("not a device"));
         assert!(wrong(&|r| r.how = "guessed".to_owned()).contains("read, fitted, measured, typed"));
         assert!(
             wrong(&|r| {
@@ -498,5 +725,117 @@ mod tests {
                 offer.part
             );
         }
+    }
+
+    /// An op-amp's figures are written as the model the op-amps that
+    /// come with the app are: the stage's current is the slew rate into
+    /// the pole's capacitor, its slope the gain-bandwidth's, and the
+    /// resistor across the capacitor the gain at rest.
+    #[test]
+    fn an_op_amps_figures_are_written_as_a_model_with_one_pole_and_a_stage_that_runs_out() {
+        let mut record = Reduced {
+            device: "opamp".to_owned(),
+            params: [
+                ("gbw", "3e6"),
+                ("slew", "13"),
+                ("aol", "100"),
+                ("swing", "1.5"),
+                ("ib", "2e-7"),
+                ("rin", "1e6"),
+                ("cin", "3e-12"),
+                ("rout", "100"),
+            ]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect(),
+            how: "stated".to_owned(),
+            of: "X_LIVE".to_owned(),
+            source: "its record".to_owned(),
+            license: NONE_STATED.to_owned(),
+            day: "2026-12-27".to_owned(),
+            ..Reduced::default()
+        };
+        assert_eq!(record.problems(), Vec::<String>::new());
+        let card = record.card("X_LIVE");
+        // 13 V/us into 53 pF is 689 uA; 2 pi 3 MHz 53 pF is 0.999 mS,
+        // which over 689 uA is 1.45 a volt; a gain of 100 000 over
+        // 0.999 mS is 100.1 megohms.
+        for line in [
+            ".subckt X_LIVE inp inn vp vn out",
+            "Ibp inp 0 2e-7",
+            "Ibn inn 0 2e-7",
+            "Bg1 mid x I=6.89e-4*tanh(1.44996584e0*V(inp,inn))",
+            "Rp x mid 1.00097448e8",
+            "Cp x mid 5.3e-11",
+            "Vhi vp chi 2.1e0",
+            "Dhi x chi D_CLAMP",
+            "Ro xo out 1e2",
+            ".ends X_LIVE",
+        ] {
+            assert!(card.lines().any(|has| has == line), "{line}:\n{card}");
+        }
+        assert_eq!(
+            record.figures(),
+            "GBW 3.00 MHz, SLEW 13.0 V/µs, AOL 100 dB, SWING 1.50 V, IB 200 nA, RIN 1.00 MΩ, \
+             CIN 3.00 pF, ROUT 100 Ω"
+        );
+        assert_eq!(
+            record.from(),
+            "as the part's record states them, and written as the model X_LIVE on 2026-12-27; \
+             from its record; licence: none stated"
+        );
+        // No input current, no lines for it.
+        record.params.insert("ib".to_owned(), "0".to_owned());
+        assert!(!record.card("X_LIVE").contains("Ibp"));
+        // What it cannot be written without, and what cannot be.
+        record.params.remove("slew");
+        record.params.insert("gbw".to_owned(), "0".to_owned());
+        assert_eq!(
+            record.problems(),
+            [
+                "an op-amp cannot be written as a model without slew",
+                "gbw is more than nothing"
+            ]
+        );
+    }
+
+    /// A pentode's figures are Koren's, written as his equations.
+    #[test]
+    fn a_tubes_figures_are_written_as_korens_equations() {
+        let record = Reduced {
+            device: "pentode".to_owned(),
+            params: [
+                ("mu", "11"),
+                ("ex", "1.35"),
+                ("kg1", "650"),
+                ("kp", "60"),
+                ("kvb", "24"),
+                ("kg2", "4200"),
+                ("cgp", "1e-12"),
+            ]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect(),
+            how: "typed".to_owned(),
+            source: "a fit".to_owned(),
+            license: NONE_STATED.to_owned(),
+            day: "2026-12-27".to_owned(),
+            ..Reduced::default()
+        };
+        assert_eq!(record.problems(), Vec::<String>::new());
+        assert_eq!(
+            record.card("P"),
+            ".subckt P p g2 g k\n\
+             .param mu=1.1e1 ex=1.35e0 kg1=6.5e2 kp=6e1 kvb=2.4e1 kg2=4.2e3\n\
+             Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))\n\
+             Re1 e1 0 1G\n\
+             Bg1 p k I=2*uramp(V(e1))**ex/kg1*atan(V(p,k)/kvb)\n\
+             Bg2 g2 k I=uramp(V(g2,k)/mu+V(g,k))**ex/kg2\n\
+             Rpk p k 1G\n\
+             Cgp g p 1e-12\n\
+             .ends P"
+        );
+        assert!(!is_card("pentode") && is_card("npn"));
+        assert_eq!(device_of("triode"), Some("triode"));
     }
 }

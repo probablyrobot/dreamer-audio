@@ -157,6 +157,13 @@ pub enum PartsCommand {
     /// makes the figures somebody else's source offers the part's
     /// model, for ngspice and live alike; `--given` does the same with
     /// figures you measured or typed; `--forget` takes the record away.
+    /// A tube's figures are read from its model: the numbers Koren's
+    /// equations are written with there. An op-amp's are the ones its
+    /// own record states: `--stated` writes a model from its
+    /// gain-bandwidth, its slew rate and what else of it the record
+    /// has (`aol`, `swing`, `ib`, `rin`, `cin`, `rout`), says which
+    /// figures were ours for want of the record's, and makes that the
+    /// part's model.
     /// `--offered` lists the figures that come with the app, each with
     /// its source's terms, and `--all` gets them for every part that has
     /// a model and no record. Needs the backend, but for `--offered`.
@@ -172,6 +179,9 @@ pub enum PartsCommand {
         /// "none stated"}`.
         #[arg(long, value_name = "JSON")]
         given: Option<String>,
+        /// Write an op-amp's model from what its record states.
+        #[arg(long)]
+        stated: bool,
         #[arg(long)]
         forget: bool,
         #[arg(long)]
@@ -351,6 +361,7 @@ pub(crate) struct Living {
     pub take: Option<String>,
     pub given: Option<String>,
     pub forget: bool,
+    pub stated: bool,
     pub offered: bool,
     pub all: bool,
 }
@@ -430,7 +441,8 @@ pub(crate) async fn live(projects: &Path, asked: &Living) -> Result<(Value, Stri
         for part in all(projects)? {
             if part.live.is_some()
                 || part.model.is_empty()
-                || daudio_core::reduced::device_of(&part.kind).is_none()
+                || daudio_core::reduced::device_of(&part.kind)
+                    .is_none_or(|device| device == "opamp")
             {
                 continue;
             }
@@ -453,9 +465,10 @@ pub(crate) async fn live(projects: &Path, asked: &Living) -> Result<(Value, Stri
     let Some(id) = asked.id.as_deref() else {
         return Err("say which part: `daudio parts live ID`, or `--offered`, or `--all`".into());
     };
-    let body = match (&asked.take, &asked.given, asked.forget) {
-        (Some(from), None, false) => json!({ "op": "take", "from": from }),
-        (None, Some(given), false) => {
+    let body = match (&asked.take, &asked.given, asked.forget, asked.stated) {
+        (None, None, false, true) => json!({ "op": "stated" }),
+        (Some(from), None, false, false) => json!({ "op": "take", "from": from }),
+        (None, Some(given), false, false) => {
             let record: Value = serde_json::from_str(given)
                 .map_err(|error| format!("the figures given are not JSON: {error}"))?;
             let mut record = record;
@@ -467,9 +480,11 @@ pub(crate) async fn live(projects: &Path, asked: &Living) -> Result<(Value, Stri
             }
             json!({ "op": "given", "record": record })
         }
-        (None, None, true) => json!({ "op": "forget" }),
-        (None, None, false) => json!({ "op": "model" }),
-        _ => return Err("one of `--take`, `--given` and `--forget` at a time".into()),
+        (None, None, true, false) => json!({ "op": "forget" }),
+        (None, None, false, false) => json!({ "op": "model" }),
+        _ => {
+            return Err("one of `--take`, `--given`, `--stated` and `--forget` at a time".into());
+        }
     };
     let answer = ask(id, body).await?;
     let text = said(&answer);
@@ -645,6 +660,7 @@ pub async fn run(
             take,
             given,
             forget,
+            stated,
             offered,
             all,
         } => {
@@ -655,6 +671,7 @@ pub async fn run(
                     take,
                     given,
                     forget,
+                    stated,
                     offered,
                     all,
                 },

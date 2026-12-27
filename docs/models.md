@@ -26,7 +26,7 @@ The agent's tools are the same: `models_list`, `models_show`, `models_import`, `
 | Power transistors | `QN_DRIVER`, `QP_DRIVER`, `QN_POWER`, `QP_POWER` | MJE15032; MJE15033; MJL3281A; MJL1302A |
 | JFETs | `JN_LOW`, `JN_MID`, `JN_HIGH`, `JP_MID` | J201; 2N5457; 2N5458, MPF102; 2N5460 |
 | MOSFETs | `MN_SMALL`, `MP_SMALL`, `MN_POWER`, `MP_POWER` | 2N7000, BS170; BS250; IRF510; IRF9510 |
-| Op-amps | `OPAMP_AUDIO`, `OPAMP_JFET`, `OPAMP_LOWNOISE` | JRC4558; TL072; NE5532 |
+| Op-amps | `OPAMP_AUDIO`, `OPAMP_JFET`, `OPAMP_LOWNOISE`, `OPAMP_IDEAL` | JRC4558; TL072; NE5532; no part: only a gain of a million, for hearing what a circuit owes its op-amp |
 | Triodes | `TRIODE_12AX7`, `TRIODE_12AU7`, `TRIODE_12AT7` | ECC83; ECC82; ECC81 |
 | Power tubes | `PENTODE_EL34`, `PENTODE_6L6`, `RECT_GZ34` | 6CA7; 5881, KT66; 5AR4 |
 

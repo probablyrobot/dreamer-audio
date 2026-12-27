@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::written::{Term, Written};
+
 /// One element of a netlist, between nodes named as the netlist names
 /// them. Ground is `0`. An element of a subcircuit is named after the
 /// one that uses it, `x_u1a.rid`, and so are the nodes inside it.
@@ -87,6 +89,22 @@ pub enum Element {
         s: String,
         model: String,
     },
+    /// A fixed current, from `a` through it to `b`.
+    Current {
+        name: String,
+        a: String,
+        b: String,
+        amps: f64,
+    },
+    /// A current from `a` through it to `b` that an expression of
+    /// voltages sets: each voltage read is from one node to another.
+    Behaved {
+        name: String,
+        a: String,
+        b: String,
+        reads: Vec<(String, String)>,
+        written: Written,
+    },
 }
 
 impl Element {
@@ -101,7 +119,39 @@ impl Element {
             | Self::OpAmp { name, .. }
             | Self::Diode { name, .. }
             | Self::Bipolar { name, .. }
-            | Self::Jfet { name, .. } => name,
+            | Self::Jfet { name, .. }
+            | Self::Current { name, .. }
+            | Self::Behaved { name, .. } => name,
+        }
+    }
+
+    /// The nodes it is joined to or reads.
+    pub fn nodes(&self) -> Vec<&str> {
+        match self {
+            Self::Resistor { a, b, .. }
+            | Self::Capacitor { a, b, .. }
+            | Self::Inductor { a, b, .. }
+            | Self::Source { a, b, .. }
+            | Self::Diode { a, b, .. }
+            | Self::Current { a, b, .. } => vec![a, b],
+            Self::Follower { a, b, terms, .. } => [a, b]
+                .into_iter()
+                .chain(terms.iter().map(|(node, _)| node))
+                .map(String::as_str)
+                .collect(),
+            Self::Transconductance {
+                a, b, plus, minus, ..
+            } => vec![a, b, plus, minus],
+            Self::OpAmp {
+                plus, minus, out, ..
+            } => vec![plus, minus, out],
+            Self::Bipolar { c, b, e, .. } => vec![c, b, e],
+            Self::Jfet { d, g, s, .. } => vec![d, g, s],
+            Self::Behaved { a, b, reads, .. } => [a, b]
+                .into_iter()
+                .chain(reads.iter().flat_map(|(from, to)| [from, to]))
+                .map(String::as_str)
+                .collect(),
         }
     }
 }
@@ -146,6 +196,25 @@ pub struct Deck {
     /// The op-amps taken as ideal, each with what of its own model the
     /// engine does not play.
     pub ideal: Vec<(String, String)>,
+    /// The numbers each subcircuit's `.param` lines give, by the
+    /// subcircuit's name and theirs in lower case: what its
+    /// expressions are written with.
+    pub given: BTreeMap<String, BTreeMap<String, f64>>,
+    /// The sources an expression sets, until the whole of where they
+    /// are is read: one may read a node that another sets.
+    pending: Vec<Pending>,
+}
+
+/// A `B` source whose expression is not a sum of voltages.
+#[derive(Debug, Clone, PartialEq)]
+struct Pending {
+    name: String,
+    a: String,
+    b: String,
+    /// Whether it sets the voltage across it, and not the current
+    /// through it.
+    volts: bool,
+    term: Term,
 }
 
 /// A number as SPICE writes it: `1e4`, `4.7k`, `5Meg`, `100n`.
@@ -187,6 +256,25 @@ pub fn number(text: &str) -> Option<f64> {
 struct Subcircuit {
     pins: Vec<String>,
     lines: Vec<String>,
+    /// Its `.param` lines' numbers, by name in lower case.
+    values: BTreeMap<String, f64>,
+}
+
+/// Reads a `.param` line's numbers: `.param mu=100 ex=1.4`. One that is
+/// not a number is left out, and what uses it is then refused by its
+/// name.
+fn values_of(line: &str, into: &mut BTreeMap<String, f64>) {
+    let rest = line[".param".len()..]
+        .to_ascii_lowercase()
+        .replace(" =", "=")
+        .replace("= ", "=");
+    for word in rest.split_whitespace() {
+        if let Some((key, value)) = word.split_once('=')
+            && let Some(value) = number(value.trim_matches(|c| c == '{' || c == '}'))
+        {
+            into.insert(key.to_owned(), value);
+        }
+    }
 }
 
 /// Where a line is read: at the top, or inside a use of a subcircuit,
@@ -198,118 +286,6 @@ struct Inside<'a> {
 
 /// How deep a subcircuit may use another.
 const DEPTH: usize = 8;
-
-/// A sum of nodes' voltages each times a number, and a fixed part: what
-/// a `B` source's expression must come to for the engine to play it.
-#[derive(Debug, Clone, Default, PartialEq)]
-struct Sum {
-    terms: BTreeMap<String, f64>,
-    fixed: f64,
-}
-
-impl Sum {
-    fn scaled(mut self, by: f64) -> Self {
-        self.terms.values_mut().for_each(|x| *x *= by);
-        self.fixed *= by;
-        self
-    }
-
-    fn plus(mut self, other: Self, sign: f64) -> Self {
-        for (node, x) in other.terms {
-            *self.terms.entry(node).or_insert(0.0) += sign * x;
-        }
-        self.fixed += sign * other.fixed;
-        self
-    }
-}
-
-/// Reads an expression of voltages, `(V(vp)+V(vn))/2`, as a sum. `None`
-/// when it is anything else: a product of two voltages, a function, a
-/// current.
-struct Expression<'a> {
-    text: &'a [u8],
-    at: usize,
-}
-
-impl Expression<'_> {
-    fn peek(&self) -> Option<u8> {
-        self.text.get(self.at).copied()
-    }
-
-    fn sum(&mut self) -> Option<Sum> {
-        let mut left = self.product()?;
-        while let Some(sign @ (b'+' | b'-')) = self.peek() {
-            self.at += 1;
-            let right = self.product()?;
-            left = left.plus(right, if sign == b'+' { 1.0 } else { -1.0 });
-        }
-        Some(left)
-    }
-
-    fn product(&mut self) -> Option<Sum> {
-        let mut left = self.factor()?;
-        while let Some(sign @ (b'*' | b'/')) = self.peek() {
-            self.at += 1;
-            let right = self.factor()?;
-            left = match (sign, left.terms.is_empty(), right.terms.is_empty()) {
-                (b'*', _, true) => left.scaled(right.fixed),
-                (b'*', true, false) => right.scaled(left.fixed),
-                (b'/', _, true) if right.fixed != 0.0 => left.scaled(1.0 / right.fixed),
-                _ => return None,
-            };
-        }
-        Some(left)
-    }
-
-    fn factor(&mut self) -> Option<Sum> {
-        match self.peek()? {
-            b'-' => {
-                self.at += 1;
-                Some(self.factor()?.scaled(-1.0))
-            }
-            b'(' => {
-                self.at += 1;
-                let inner = self.sum()?;
-                (self.peek()? == b')').then(|| self.at += 1)?;
-                Some(inner)
-            }
-            b'v' if self.text.get(self.at + 1) == Some(&b'(') => {
-                self.at += 2;
-                let end = self.at + self.text[self.at..].iter().position(|c| *c == b')')?;
-                let inner = core::str::from_utf8(&self.text[self.at..end]).ok()?;
-                self.at = end + 1;
-                let mut sum = Sum::default();
-                let mut nodes = inner.split(',');
-                sum.terms.insert(nodes.next()?.to_owned(), 1.0);
-                if let Some(other) = nodes.next() {
-                    *sum.terms.entry(other.to_owned()).or_insert(0.0) -= 1.0;
-                }
-                nodes.next().is_none().then_some(sum)
-            }
-            _ => {
-                let start = self.at;
-                while let Some(c) = self.peek() {
-                    let exponent = matches!(c, b'+' | b'-')
-                        && self.at > start
-                        && self.text[self.at - 1] == b'e'
-                        && self.text[start..self.at - 1]
-                            .iter()
-                            .all(|c| c.is_ascii_digit() || *c == b'.');
-                    if c.is_ascii_alphanumeric() || c == b'.' || exponent {
-                        self.at += 1;
-                    } else {
-                        break;
-                    }
-                }
-                let fixed = number(core::str::from_utf8(&self.text[start..self.at]).ok()?)?;
-                Some(Sum {
-                    terms: BTreeMap::new(),
-                    fixed,
-                })
-            }
-        }
-    }
-}
 
 impl Deck {
     /// Reads a `.model` card, its continuation lines joined to it:
@@ -360,10 +336,16 @@ impl Deck {
         let mut subcircuits: BTreeMap<String, Subcircuit> = BTreeMap::new();
         let mut top: Vec<&str> = Vec::new();
         let mut open: Option<(String, Subcircuit)> = None;
+        let mut values = BTreeMap::new();
         for line in &joined {
             let lower = line.to_ascii_lowercase();
             if lower.starts_with(".model") {
                 deck.card(line);
+            } else if lower.starts_with(".param") {
+                match &mut open {
+                    Some((_, subcircuit)) => values_of(line, &mut subcircuit.values),
+                    None => values_of(line, &mut values),
+                }
             } else if lower.starts_with(".subckt") {
                 let mut words = lower.split_whitespace().skip(1);
                 let name = words.next().unwrap_or_default().to_owned();
@@ -372,6 +354,7 @@ impl Deck {
                     Subcircuit {
                         pins: words.map(str::to_owned).collect(),
                         lines: Vec::new(),
+                        values: BTreeMap::new(),
                     },
                 ));
             } else if lower.starts_with(".ends") {
@@ -386,8 +369,13 @@ impl Deck {
             }
         }
         for line in top {
-            deck.line(line, hints, &subcircuits, None, 0);
+            deck.line(line, hints, &subcircuits, None, &values, 0);
         }
+        deck.given = subcircuits
+            .iter()
+            .map(|(name, subcircuit)| (name.clone(), subcircuit.values.clone()))
+            .collect();
+        deck.settle(&BTreeSet::new());
         if !hints.input.is_empty()
             && !deck
                 .elements
@@ -402,6 +390,131 @@ impl Deck {
         deck
     }
 
+    /// Makes of the sources an expression sets what the engine plays,
+    /// once all of where they are is read. `outside` are the nodes that
+    /// more than what was read here may be joined to.
+    ///
+    /// A current an expression sets is played as it is written. A
+    /// voltage an expression sets is not something the engine solves
+    /// for: but where it is from a node to ground, and nothing reads
+    /// that node but other expressions, it is written out in each of
+    /// them, which is the same circuit. That is how a tube's model is
+    /// written: one source works a voltage out, another makes a current
+    /// of it.
+    fn settle(&mut self, outside: &BTreeSet<String>) {
+        let pending = core::mem::take(&mut self.pending);
+        let (voltages, mut currents): (Vec<Pending>, Vec<Pending>) =
+            pending.into_iter().partition(|one| one.volts);
+        // The nodes an expression sets, each with it.
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut dropped: BTreeSet<String> = BTreeSet::new();
+        for one in voltages {
+            let (node, term) = if one.b == "0" {
+                (one.a.clone(), one.term.clone())
+            } else if one.a == "0" {
+                (
+                    one.b.clone(),
+                    Term::One(crate::written::One::Minus, Box::new(one.term.clone())),
+                )
+            } else {
+                self.refused.push((
+                    one.name,
+                    "a voltage set by an expression between two nodes neither of which is \
+                     ground: the live engine plays one only from a node to ground"
+                        .to_owned(),
+                ));
+                continue;
+            };
+            // What else is on the node: a part from it to ground takes
+            // its current from the source and changes nothing, and
+            // anything else would have to be solved for.
+            let mut hangs: Option<String> = outside
+                .contains(&node)
+                .then(|| "a pin of its model".to_owned());
+            let mut to_ground = Vec::new();
+            for element in &self.elements {
+                if !element.nodes().contains(&node.as_str()) {
+                    continue;
+                }
+                match element {
+                    Element::Resistor { name, a, b, .. }
+                    | Element::Capacitor { name, a, b, .. }
+                    | Element::Inductor { name, a, b, .. }
+                        if a == "0" || b == "0" =>
+                    {
+                        to_ground.push(name.clone());
+                    }
+                    other => hangs = hangs.or_else(|| Some(other.name().to_owned())),
+                }
+            }
+            for other in &currents {
+                if other.a == node || other.b == node {
+                    hangs = hangs.or_else(|| Some(other.name.clone()));
+                }
+            }
+            match hangs {
+                Some(what) => self.refused.push((
+                    one.name,
+                    format!(
+                        "a voltage set by an expression with {what} on it: the live engine \
+                         plays one only where nothing but other expressions reads it"
+                    ),
+                )),
+                None => {
+                    dropped.extend(to_ground);
+                    set.push((node, term));
+                }
+            }
+        }
+        self.elements
+            .retain(|element| !dropped.contains(element.name()));
+        // Each written out where it is read, one inside another as far
+        // as they go.
+        for one in &mut currents {
+            let mut rounds = 0;
+            while let Some((node, term)) = set.iter().find(|(node, _)| one.term.reads(node)) {
+                if rounds == DEPTH * set.len() {
+                    self.refused.push((
+                        one.name.clone(),
+                        "a source set by expressions that read one another in a ring".to_owned(),
+                    ));
+                    break;
+                }
+                one.term = one.term.clone().with(node, term);
+                rounds += 1;
+            }
+        }
+        for one in currents {
+            if set.iter().any(|(node, _)| one.term.reads(node)) {
+                continue;
+            }
+            if let Some((terms, amps)) = one.term.sum()
+                && terms.is_empty()
+            {
+                self.elements.push(Element::Current {
+                    name: one.name,
+                    a: one.a,
+                    b: one.b,
+                    amps,
+                });
+                continue;
+            }
+            match one.term.written() {
+                Ok((written, reads)) => self.elements.push(Element::Behaved {
+                    name: one.name,
+                    a: one.a,
+                    b: one.b,
+                    reads,
+                    written,
+                }),
+                Err(why) => self.refused.push((
+                    one.name,
+                    format!("a source set by an expression the live engine does not play: {why}"),
+                )),
+            }
+        }
+    }
+
     /// Reads one element.
     #[allow(clippy::too_many_lines)]
     fn line(
@@ -410,6 +523,7 @@ impl Deck {
         hints: &Hints<'_>,
         subcircuits: &BTreeMap<String, Subcircuit>,
         inside: Option<&Inside<'_>>,
+        values: &BTreeMap<String, f64>,
         depth: usize,
     ) {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -519,33 +633,62 @@ impl Deck {
                 }
             }
             Some('b') => {
-                // `Bmid mid 0 V=(V(vp)+V(vn))/2`.
+                // `Bmid mid 0 V=(V(vp)+V(vn))/2`, `Bg1 mid x I=689u*tanh(1.45*V(inp,inn))`.
                 let written: String = words[3.min(words.len())..].concat().to_ascii_lowercase();
-                let sum = written.strip_prefix("v=").and_then(|text| {
-                    let mut expression = Expression {
-                        text: text.as_bytes(),
-                        at: 0,
-                    };
-                    let sum = expression.sum()?;
-                    (expression.at == text.len()).then_some(sum)
-                });
-                match (node(1), node(2), sum) {
-                    (Some(a), Some(b), Some(sum)) => self.elements.push(Element::Follower {
+                let (volts, text) = match (written.strip_prefix("v="), written.strip_prefix("i=")) {
+                    (Some(text), _) => (true, text),
+                    (_, Some(text)) => (false, text),
+                    _ => {
+                        self.refused.push((
+                            name,
+                            format!("a source that sets neither a voltage nor a current: `{line}`"),
+                        ));
+                        return;
+                    }
+                };
+                let (Some(a), Some(b)) = (node(1), node(2)) else {
+                    self.refused
+                        .push((name, format!("a source with no nodes: `{line}`")));
+                    return;
+                };
+                match Term::read(text, &named, values) {
+                    Err(why) => self.refused.push((
                         name,
-                        a,
-                        b,
-                        terms: sum
-                            .terms
-                            .iter()
-                            .map(|(node, by)| (named(node), *by))
-                            .collect(),
-                        volts: sum.fixed,
-                    }),
+                        format!(
+                            "a source set by an expression the live engine does not play: {why}"
+                        ),
+                    )),
+                    Ok(term) => match (volts, term.sum()) {
+                        (true, Some((terms, fixed))) => self.elements.push(Element::Follower {
+                            name,
+                            a,
+                            b,
+                            terms: terms.into_iter().collect(),
+                            volts: fixed,
+                        }),
+                        _ => self.pending.push(Pending {
+                            name,
+                            a,
+                            b,
+                            volts,
+                            term,
+                        }),
+                    },
+                }
+            }
+            Some('i') => {
+                // `Ib inp 0 DC 80n`, `Ib inp 0 80n`.
+                let amps = words
+                    .iter()
+                    .position(|word| word.eq_ignore_ascii_case("dc"))
+                    .map_or_else(|| value(3), |at| value(at + 1));
+                match (node(1), node(2), amps) {
+                    (Some(a), Some(b), Some(amps)) if words.len() <= 5 => {
+                        self.elements.push(Element::Current { name, a, b, amps });
+                    }
                     _ => self.refused.push((
                         name,
-                        "a source set by an expression that is not a sum of voltages: the live \
-                         engine does not play one"
-                            .to_owned(),
+                        format!("it is not a source of a fixed current: `{line}`"),
                     )),
                 }
             }
@@ -635,8 +778,17 @@ impl Deck {
                     nodes: &nodes,
                 };
                 for line in &subcircuit.lines {
-                    within.line(line, hints, subcircuits, Some(&scope), depth + 1);
+                    within.line(
+                        line,
+                        hints,
+                        subcircuits,
+                        Some(&scope),
+                        &subcircuit.values,
+                        depth + 1,
+                    );
                 }
+                // What its pins are joined to is seen from outside too.
+                within.settle(&nodes.values().cloned().collect());
                 match within.refused.first() {
                     None => {
                         self.elements.append(&mut within.elements);
@@ -655,7 +807,6 @@ impl Deck {
                     'm' => "a MOSFET",
                     'k' => "coupled windings",
                     'f' | 'h' => "a source controlled by a current",
-                    'i' => "a current source",
                     _ => "an element of a kind it does not know",
                 };
                 self.refused.push((
@@ -761,7 +912,7 @@ mod tests {
                 name: "x_u1a.bmid".to_owned(),
                 a: "x_u1a.mid".to_owned(),
                 b: "0".to_owned(),
-                terms: vec![("0".to_owned(), 0.5), ("vcc".to_owned(), 0.5)],
+                terms: vec![("vcc".to_owned(), 0.5)],
                 volts: 0.0
             }
         );
@@ -822,39 +973,10 @@ mod tests {
     }
 
     #[test]
-    fn a_sum_of_voltages_is_read_and_anything_else_is_not() {
-        let read = |text: &str| {
-            let mut expression = Expression {
-                text: text.as_bytes(),
-                at: 0,
-            };
-            let sum = expression.sum()?;
-            (expression.at == text.len()).then_some(sum)
-        };
-        let sum = read("(v(vp)+v(vn))/2").unwrap();
-        assert_eq!(sum.fixed, 0.0);
-        assert_eq!(sum.terms["vp"], 0.5);
-        assert_eq!(sum.terms["vn"], 0.5);
-        let sum = read("2*v(a,b)-1.5e-1+3*(v(a)-1)").unwrap();
-        assert_eq!((sum.terms["a"], sum.terms["b"]), (5.0, -2.0));
-        assert!((sum.fixed + 3.15).abs() < 1e-12);
-        for not in [
-            "v(a)*v(b)",
-            "1/v(a)",
-            "exp(v(a))",
-            "v(a)+",
-            "i(v1)",
-            "v(a,b,c)",
-        ] {
-            assert_eq!(read(not), None, "{not}");
-        }
-    }
-
-    #[test]
     fn an_op_amp_whose_model_cannot_be_played_is_ideal_and_said_to_be() {
         let text = "V_in in 0 DC 0\nX_U1 p m vcc 0 out OP\nX_T1 a b c TUBE\n\
                     .subckt OP inp inn vp vn out\nM1 out inp inn inn MN\n.ends\n\
-                    .subckt TUBE p g k\nB1 p k I=V(g,k)\n.ends\n";
+                    .subckt TUBE p g k\nB1 p k I=V(g,k)>0?1m:0\n.ends\n";
         let deck = Deck::read(
             text,
             &Hints {

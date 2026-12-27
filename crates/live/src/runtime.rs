@@ -12,7 +12,7 @@
 //! The solver stops at [`CAP`] steps: a sample it has no answer for
 //! keeps the devices' last answer, and is counted.
 
-use crate::device::{Device, MEMO};
+use crate::device::{Device, MEMO, WIDEST};
 use crate::linear::{dot, inverse, solve_in_place, solve_one};
 use crate::model::Compiled;
 use crate::over::Half;
@@ -191,7 +191,7 @@ impl Runtime {
             moved: vec![0.0; ports],
             volts: vec![0.0; ports],
             amps: vec![0.0; ports],
-            slopes: vec![0.0; ports * 2],
+            slopes: vec![0.0; ports * WIDEST],
             held_volts: vec![0.0; ports],
             held_amps: vec![0.0; ports],
             charged: model.devices.iter().map(Device::charged).collect(),
@@ -199,7 +199,7 @@ impl Runtime {
             flow: vec![0.0; ports],
             held_charge: vec![0.0; ports],
             held_flow: vec![0.0; ports],
-            holds: vec![0.0; ports * 2],
+            holds: vec![0.0; ports * WIDEST],
             memo: vec![0.0; ports * MEMO],
             twice: 2.0 * model.stepped(),
             wrong: vec![0.0; ports],
@@ -396,7 +396,7 @@ impl Runtime {
                                 let moves = moved[i * p + o + r];
                                 for c in 0..size {
                                     self.jacobian[i * p + o + c] -=
-                                        moves * self.slopes[(o + r) * 2 + c];
+                                        moves * self.slopes[o * WIDEST + r * size + c];
                                 }
                             }
                         }
@@ -441,7 +441,7 @@ impl Runtime {
             one.charges(
                 &self.volts[o..o + size],
                 &mut self.charge[o..o + size],
-                &mut self.holds[o * 2..o * 2 + size * size.max(2)],
+                &mut self.holds[o * WIDEST..o * WIDEST + size * size.max(2)],
                 &mut self.memo[o * MEMO..(o + size) * MEMO],
             );
         }
@@ -454,9 +454,9 @@ impl Runtime {
     /// collector, or the gate and the drain, comes in at the one and
     /// leaves at the other.
     fn flows(&mut self, device: usize) {
-        let one = self.model.devices[device];
+        let one = &self.model.devices[device];
         let (o, size) = (self.first[device], one.size());
-        let room = o * 2..o * 2 + size * size.max(2);
+        let room = o * WIDEST..o * WIDEST + size * size.max(2);
         if !self.charged[device] {
             one.currents(
                 &self.volts[o..o + size],
@@ -481,14 +481,14 @@ impl Runtime {
         }
         if size == 1 {
             self.amps[o] += self.flow[o];
-            self.slopes[o * 2] += twice * self.holds[o * 2];
+            self.slopes[o * WIDEST] += twice * self.holds[o * WIDEST];
         } else {
             self.amps[o] -= self.flow[o + 1];
             self.amps[o + 1] += self.flow[o] + self.flow[o + 1];
             for c in 0..2 {
-                let (first, second) = (self.holds[o * 2 + c], self.holds[o * 2 + 2 + c]);
-                self.slopes[o * 2 + c] -= twice * second;
-                self.slopes[o * 2 + 2 + c] += twice * (first + second);
+                let (first, second) = (self.holds[o * WIDEST + c], self.holds[o * WIDEST + 2 + c]);
+                self.slopes[o * WIDEST + c] -= twice * second;
+                self.slopes[o * WIDEST + 2 + c] += twice * (first + second);
             }
         }
     }
@@ -500,7 +500,7 @@ impl Runtime {
             one.currents(
                 &volts[o..o + size],
                 &mut self.amps[o..o + size],
-                &mut self.slopes[o * 2..o * 2 + size * size.max(2)],
+                &mut self.slopes[o * WIDEST..o * WIDEST + size * size.max(2)],
             );
         }
     }
@@ -647,14 +647,20 @@ impl Runtime {
                 for device in devices {
                     let (o, width) = (self.first[*device], self.model.devices[*device].size());
                     let wakes = if width == 1 {
-                        self.slopes[o * 2].abs() * self.reach[o] > ASLEEP
-                    } else {
+                        self.slopes[o * WIDEST].abs() * self.reach[o] > ASLEEP
+                    } else if width == 2 {
                         let (top, low) = (self.reach[o], self.reach[o + 1]);
-                        let slopes = &self.slopes[o * 2..o * 2 + 4];
+                        let slopes = &self.slopes[o * WIDEST..o * WIDEST + 4];
                         slopes[0].abs() * top > ASLEEP
                             || slopes[1].abs() * top > ASLEEP
                             || slopes[2].abs() * low > ASLEEP
                             || slopes[3].abs() * low > ASLEEP
+                    } else {
+                        let slopes = &self.slopes[o * WIDEST..o * WIDEST + width * width];
+                        (0..width).any(|r| {
+                            (0..width)
+                                .any(|c| slopes[r * width + c].abs() * self.reach[o + r] > ASLEEP)
+                        })
                     };
                     let into = if wakes {
                         &mut self.awake
@@ -672,16 +678,23 @@ impl Runtime {
                     let mut column = 0;
                     while column < size {
                         let o = self.awake[column];
-                        if self.owner[o].1 == 1 {
-                            line[column] = -by[o] * self.slopes[o * 2];
-                            column += 1;
-                        } else {
-                            let slopes = &self.slopes[o * 2..o * 2 + 4];
+                        let width = self.owner[o].1;
+                        if width == 1 {
+                            line[column] = -by[o] * self.slopes[o * WIDEST];
+                        } else if width == 2 {
+                            let slopes = &self.slopes[o * WIDEST..o * WIDEST + 4];
                             let (top, low) = (by[o], by[o + 1]);
                             line[column] = -(top * slopes[0] + low * slopes[2]);
                             line[column + 1] = -(top * slopes[1] + low * slopes[3]);
-                            column += 2;
+                        } else {
+                            let slopes = &self.slopes[o * WIDEST..o * WIDEST + width * width];
+                            for c in 0..width {
+                                line[column + c] = -(0..width)
+                                    .map(|r| by[o + r] * slopes[r * width + c])
+                                    .sum::<f64>();
+                            }
                         }
+                        column += width;
                     }
                     line[row] += 1.0;
                     self.moved[row] = self.wrong[*i];
@@ -696,16 +709,24 @@ impl Runtime {
                     let mut column = 0;
                     while column < size {
                         let o = self.awake[column];
-                        if self.owner[o].1 == 1 {
-                            step += by[o] * self.slopes[o * 2] * self.moved[column];
-                            column += 1;
-                        } else {
-                            let slopes = &self.slopes[o * 2..o * 2 + 4];
+                        let width = self.owner[o].1;
+                        if width == 1 {
+                            step += by[o] * self.slopes[o * WIDEST] * self.moved[column];
+                        } else if width == 2 {
+                            let slopes = &self.slopes[o * WIDEST..o * WIDEST + 4];
                             let (top, low) = (by[o], by[o + 1]);
                             step += (top * slopes[0] + low * slopes[2]) * self.moved[column]
                                 + (top * slopes[1] + low * slopes[3]) * self.moved[column + 1];
-                            column += 2;
+                        } else {
+                            let slopes = &self.slopes[o * WIDEST..o * WIDEST + width * width];
+                            for c in 0..width {
+                                step += (0..width)
+                                    .map(|r| by[o + r] * slopes[r * width + c])
+                                    .sum::<f64>()
+                                    * self.moved[column + c];
+                            }
                         }
+                        column += width;
                     }
                     self.wrong[*i] = step;
                 }
@@ -735,8 +756,8 @@ impl Runtime {
                         let (mut more, mut held) = (0.0, 0.0);
                         for c in 0..width {
                             let by = self.tried[o + c] - self.volts[o + c];
-                            more += self.slopes[(o + r) * 2 + c] * by;
-                            held += self.holds[(o + r) * 2 + c] * by;
+                            more += self.slopes[o * WIDEST + r * width + c] * by;
+                            held += self.holds[o * WIDEST + r * width + c] * by;
                         }
                         self.amps[o + r] += more;
                         if self.charged[*device] {
@@ -863,14 +884,14 @@ impl Runtime {
             to[size] = line[n];
         }
         if p > 0 {
-            let mut slopes = vec![0.0; p * 2];
-            let mut holds = vec![0.0; p * 2];
+            let mut slopes = vec![0.0; p * WIDEST];
+            let mut holds = vec![0.0; p * WIDEST];
             let (mut amps, mut charge) = (vec![0.0; p], vec![0.0; p]);
             // Which junction's charge comes into which current.
             let mut into = vec![0.0; p * p];
             for (device, one) in self.model.devices.iter().enumerate() {
                 let (o, size) = (self.first[device], one.size());
-                let room = o * 2..o * 2 + size * size.max(2);
+                let room = o * WIDEST..o * WIDEST + size * size.max(2);
                 one.currents(
                     &self.volts[o..o + size],
                     &mut amps[o..o + size],
@@ -883,19 +904,19 @@ impl Runtime {
                     &self.volts[o..o + size],
                     &mut charge[o..o + size],
                     &mut holds[room],
-                    &mut [0.0; 2 * MEMO],
+                    &mut [0.0; WIDEST * MEMO],
                 );
                 if size == 1 {
                     into[o * p + o] = 1.0;
-                    slopes[o * 2] += self.twice * holds[o * 2];
+                    slopes[o * WIDEST] += self.twice * holds[o * WIDEST];
                 } else {
                     into[o * p + o + 1] = -1.0;
                     into[(o + 1) * p + o] = 1.0;
                     into[(o + 1) * p + o + 1] = 1.0;
                     for c in 0..2 {
-                        let (first, second) = (holds[o * 2 + c], holds[o * 2 + 2 + c]);
-                        slopes[o * 2 + c] -= self.twice * second;
-                        slopes[o * 2 + 2 + c] += self.twice * (first + second);
+                        let (first, second) = (holds[o * WIDEST + c], holds[o * WIDEST + 2 + c]);
+                        slopes[o * WIDEST + c] -= self.twice * second;
+                        slopes[o * WIDEST + 2 + c] += self.twice * (first + second);
                     }
                 }
             }
@@ -914,8 +935,9 @@ impl Runtime {
                 for k in 0..p {
                     let o = self.first_of(k);
                     let mut sum = f64::from(u8::from(i == k));
-                    for r in 0..self.width_of(k) {
-                        sum -= row[n + 2 + o + r] * slopes[(o + r) * 2 + (k - o)];
+                    let wide = self.width_of(k);
+                    for r in 0..wide {
+                        sum -= row[n + 2 + o + r] * slopes[o * WIDEST + r * wide + (k - o)];
                     }
                     system[i * p + k] = sum;
                 }
@@ -927,8 +949,9 @@ impl Runtime {
             let mut currents = vec![0.0; p * width];
             for j in 0..p {
                 let o = self.first_of(j);
-                for c in 0..self.width_of(j) {
-                    let slope = slopes[j * 2 + c];
+                let wide = self.width_of(j);
+                for c in 0..wide {
+                    let slope = slopes[o * WIDEST + (j - o) * wide + c];
                     for column in 0..width {
                         currents[j * width + column] += slope * by[(o + c) * width + column];
                     }
@@ -953,8 +976,9 @@ impl Runtime {
                 let o = self.first_of(q);
                 let line = n + q;
                 step[line * width + n + q] -= 1.0;
-                for c in 0..self.width_of(q) {
-                    let hold = 2.0 * self.twice * holds[q * 2 + c];
+                let wide = self.width_of(q);
+                for c in 0..wide {
+                    let hold = 2.0 * self.twice * holds[o * WIDEST + (q - o) * wide + c];
                     for column in 0..width {
                         step[line * width + column] += hold * by[(o + c) * width + column];
                     }

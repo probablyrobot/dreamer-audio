@@ -703,11 +703,19 @@ fn a_parts_live_figures_are_kept_by_the_command_and_the_tool() {
             (vec!["parts", "live"], "say which part"),
             (
                 vec!["parts", "live", "TL072"],
-                "no device's equations for an opamp",
+                "`daudio parts live TL072 --stated` does that",
+            ),
+            (
+                vec!["parts", "live", "POT-16MM-A"],
+                "no device's equations for a potentiometer",
+            ),
+            (
+                vec!["parts", "live", "1N914", "--stated"],
+                "figures a record states are made a model for an op-amp",
             ),
             (
                 vec!["parts", "live", "1N914", "--take", "livespice", "--forget"],
-                "one of `--take`, `--given` and `--forget` at a time",
+                "one of `--take`, `--given`, `--stated` and `--forget` at a time",
             ),
             (
                 vec!["parts", "live", "1N914", "--take", "nowhere"],

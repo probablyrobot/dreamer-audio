@@ -16,11 +16,12 @@
 //! step. ngspice is what a model is held to, and never what plays.
 //!
 //! What bends a signal is solved for at each step: diodes, bipolar
-//! transistors and JFETs by their own equations ([`device`]), with
-//! Newton's method from where the last step left them, a group of
-//! devices at a time, and a cap on its steps. A subcircuit is the
-//! elements it is made of where the engine plays them all, an op-amp's
-//! own model among them. A model may step two, four or eight times a
+//! transistors and JFETs by their own equations ([`device`]), and a
+//! current that an expression of voltages sets by that expression
+//! ([`written`]), with Newton's method from where the last step left
+//! them, a group of devices at a time, and a cap on its steps. A
+//! subcircuit is the elements it is made of where the engine plays them
+//! all: an op-amp's own model, and a tube's. A model may step two, four or eight times a
 //! sample, with a filter either side ([`over`]). What the engine cannot
 //! play it refuses by name ([`deck::Deck::refused`]); nothing is left
 //! out of a circuit silently.
@@ -39,6 +40,7 @@ pub mod linear;
 pub mod model;
 pub mod over;
 pub mod runtime;
+pub mod written;
 
 pub use compile::{Knob, Wanted, compile};
 pub use deck::{Card, Deck, Element, Hints};
@@ -46,3 +48,4 @@ pub use device::{Device, Part};
 pub use ends::{CEILING, Ends, Seen};
 pub use model::{Compiled, Control, Law, OVER, Taper};
 pub use runtime::{CAP, Runtime, Solved, WITHIN};
+pub use written::{Term, Written};
