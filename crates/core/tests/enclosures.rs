@@ -928,6 +928,7 @@ fn the_schema_lists_what_the_code_knows() {
             { "op": "finish", "gloss": "satin" },
             { "op": "finish", "what": "RV1", "colour": "#F2E8C9", "made_of": "metal", "gloss": "gloss" },
             { "op": "knob", "what": "RV1", "knob": "davies-1900", "shaft": "round-6.35" },
+            { "op": "art_keep", "name": "first" },
         ]),
     );
     let written: Value = serde_json::from_str(&full.to_json()).unwrap();
@@ -1022,7 +1023,19 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "art_move", "ids": ["a"], "by": [1000, -1000] },
         { "op": "art_align", "ids": ["a", "c"], "edge": "left" },
         { "op": "art_colours", "colour": "#2f3338", "ink": "none" },
-        { "op": "art_first", "title": "OVERDRIVE" },
+        { "op": "art_first", "title": "OVERDRIVE", "font": "deco" },
+        { "op": "art", "id": "g", "panel": "top", "colour": "#f2e8c9", "mark":
+          { "kind": "pattern", "pattern": "waves", "pitch": 6000, "weight": 600, "turn": 15,
+            "seed": 7, "clear": 1500 } },
+        { "op": "art", "id": "h", "panel": "top", "mark":
+          { "kind": "gradient", "to": "#0f4c4c", "turn": 90 } },
+        { "op": "art", "id": "i", "panel": "top", "mark":
+          { "kind": "text", "at": [33000, 60000], "text": "GAIN", "height": 3000, "font": "deco" } },
+        { "op": "art_palette", "name": "cream", "colour": "#f2e8c9" },
+        { "op": "art_order", "id": "a", "to": "front" },
+        { "op": "art_keep", "name": "first" },
+        { "op": "art_take", "name": "first" },
+        { "op": "art_drop", "name": "first" },
         { "op": "unlegend", "panel": "top", "text": "GAIN" },
     ]);
     let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -1829,7 +1842,7 @@ fn artwork_is_marks_on_panels_changed_all_or_none_and_checked() {
         ),
         (
             json!({ "op": "art_colours", "colour": "red" }),
-            "the box's colour is written as `#rrggbb`",
+            "`red` is no colour: write `#rrggbb`, or a name of the palette, which has none yet",
         ),
         (
             json!({ "op": "unart", "ids": ["nothing"] }),
@@ -2036,11 +2049,14 @@ fn the_artwork_is_written_for_a_printer_with_nothing_under_a_knob() {
             ]
         })
         .collect();
-    assert_eq!(ends.len(), 11);
+    // Eleven places, and ten ticks: the one at nine o'clock would lie
+    // on the hole of the potentiometer's tab, and is not drawn.
+    assert_eq!(ends.len(), 10);
     let angle = |at: [f64; 2]| at[0].atan2(-at[1]).to_degrees();
     assert!((angle(ends[0]) + 150.0).abs() < 0.1, "{}", angle(ends[0]));
-    assert!((angle(ends[10]) - 150.0).abs() < 0.1, "{}", angle(ends[10]));
-    assert!(angle(ends[5]).abs() < 0.1);
+    assert!((angle(ends[9]) - 150.0).abs() < 0.1, "{}", angle(ends[9]));
+    assert!(angle(ends[4]).abs() < 0.1);
+    assert!(ends.iter().all(|end| (angle(*end) + 90.0).abs() > 1.0));
 
     // For a decal laid face down it is the other way round, with the
     // box's colour carried past the edge and a line to cut by.
@@ -3077,5 +3093,483 @@ fn the_overdrives_picture_shows_three_different_knobs_and_real_shapes() {
     assert!(
         shapes[1] > shapes[0] + 0.15 && shapes[2] > shapes[1] + 0.15,
         "{shapes:?}"
+    );
+}
+
+/// "A dark teal box with a cream wave pattern and art-deco lettering",
+/// by operations alone: it passes the check, lies on the solid, is
+/// written for a printer, and is clear of every hole.
+#[test]
+fn artwork_from_a_description_is_laid_out_clear_of_every_hole() {
+    use daudio_core::enclosure::art::{
+        Drawn, LEAST_LINE, PATTERNS, PROCESSES, Process, least, text_wide,
+    };
+    use daudio_core::enclosure::letters;
+    let (circuit, catalogue, found) = overdrive_box();
+    let change = |from: &Enclosure, op: Value| {
+        let op: EnclosureOp = serde_json::from_value(op).unwrap();
+        from.changed_by(&circuit, None, &catalogue, &op)
+    };
+    // The overdrive's stored box has artwork already: off with it.
+    let ids: Vec<String> = found.artwork.marks.iter().map(|m| m.id.clone()).collect();
+    let bare = if ids.is_empty() {
+        found.clone()
+    } else {
+        change(&found, json!({ "op": "unart", "ids": ids }))
+            .unwrap()
+            .0
+    };
+    let teal = made(
+        &circuit,
+        None,
+        &catalogue,
+        &bare,
+        json!([
+            { "op": "art_palette", "name": "teal", "colour": "#0F4C4C" },
+            { "op": "art_palette", "name": "cream", "colour": "#F2E8C9" },
+            { "op": "art_colours", "colour": "teal", "ink": "cream" },
+            { "op": "art_first", "title": "OVERDRIVE", "font": "deco" },
+            { "op": "art", "id": "waves", "panel": "top", "colour": "cream", "mark":
+              { "kind": "pattern", "pattern": "waves", "pitch": 5000, "weight": 500,
+                "seed": 3, "clear": 1500 } },
+        ]),
+    );
+    // What was written is colours: a name is the operations' to read.
+    assert_eq!(teal.artwork.colour.as_deref(), Some("#0f4c4c"));
+    assert_eq!(teal.artwork.ink.as_deref(), Some("#f2e8c9"));
+    // The pattern went under the lettering though it came last.
+    assert_eq!(teal.artwork.marks[0].id, "waves");
+    assert_eq!(teal.artwork.marks[0].colour.as_deref(), Some("#f2e8c9"));
+
+    // It passes the check: nothing of the artwork is wrong.
+    let check = teal.check(&circuit, None, &catalogue);
+    let wrong: Vec<&String> = check
+        .faults
+        .iter()
+        .filter(|fault| {
+            fault.contains("mark") || fault.contains("pattern") || fault.contains("letters")
+        })
+        .collect();
+    assert_eq!(wrong, Vec::<&String>::new());
+
+    // Clear of every hole. A mark that is no ground: what it takes of
+    // the panel is outside what covers each thing and outside each hole.
+    let top: Vec<&daudio_core::enclosure::Item> = teal
+        .items
+        .iter()
+        .filter(|item| item.panel == "top")
+        .collect();
+    assert!(top.len() >= 5);
+    let mut lettered = 0;
+    for mark in teal
+        .artwork
+        .marks
+        .iter()
+        .filter(|mark| !mark.mark.is_ground())
+    {
+        let boxes: Vec<[i32; 4]> = match &mark.mark {
+            // A scale is a ring round its own control, held below.
+            Drawn::Scale { .. } => continue,
+            _ => vec![teal.mark_bounds(mark).unwrap()],
+        };
+        for item in &top {
+            let reach = f64::from(item.cover().max(item.drill())) / 2.0;
+            for [l, t, r, b] in &boxes {
+                let near = [item.at[0].clamp(*l, *r), item.at[1].clamp(*t, *b)];
+                let away = f64::from(near[0] - item.at[0]).hypot(f64::from(near[1] - item.at[1]));
+                assert!(away >= reach, "{} is {away} from {}", mark.id, item.what);
+            }
+        }
+        if let Drawn::Text {
+            font, text, height, ..
+        } = &mark.mark
+        {
+            assert_eq!(font.as_deref(), Some("deco"), "{}", mark.id);
+            // And it is as wide as its strokes are, not guessed.
+            let [l, _, r, _] = boxes[0];
+            // Halved about its middle, so to the micrometre.
+            assert!((r - l - letters::width(text, *height)).abs() <= 1);
+            assert_eq!(
+                letters::width(text, *height),
+                text_wide(text, *height, Some("deco"))
+            );
+            lettered += 1;
+        }
+    }
+    assert_eq!(lettered, 4, "three names and a title");
+    // Every hole of the top: the bushes', and the potentiometers' tabs'.
+    let holes: Vec<([f64; 2], f64, String)> = top
+        .iter()
+        .flat_map(|item| item.openings())
+        .map(|hole| {
+            (
+                [f64::from(hole.at[0]), f64::from(hole.at[1])],
+                f64::from(hole.drill) / 2.0,
+                hole.what,
+            )
+        })
+        .collect();
+    assert_eq!(holes.len(), 8, "five bushes and three tabs");
+    // No word's box reaches into one.
+    for mark in &teal.artwork.marks {
+        if let Drawn::Text { .. } = &mark.mark {
+            let [l, t, r, b] = teal.mark_bounds(mark).unwrap().map(f64::from);
+            for (at, reach, what) in &holes {
+                let away = (at[0].clamp(l, r) - at[0]).hypot(at[1].clamp(t, b) - at[1]);
+                assert!(away > *reach, "{} over {what}'s hole", mark.id);
+            }
+        }
+    }
+    // A scale's ticks begin outside its own knob, and each tick that is
+    // drawn is clear of every hole: the one at nine o'clock, where the
+    // tab's hole is, is not drawn, and that is said.
+    let mut drawn = 0;
+    for mark in &teal.artwork.marks {
+        if let Drawn::Scale { what, radius, .. } = &mark.mark {
+            let control = top.iter().find(|item| &item.what == what).unwrap();
+            assert!(*radius >= control.cover() / 2, "{}", mark.id);
+            let ticks = teal.scale_ticks(mark);
+            assert_eq!(ticks.len(), 11);
+            let out = ticks.iter().filter(|tick| tick.is_none()).count();
+            // RV3's tick at three o'clock is by RV2's tab's hole too.
+            assert_eq!(out, if what == "RV3" { 2 } else { 1 }, "{}", mark.id);
+            assert!(ticks[2].is_none(), "nine o'clock is the third of eleven");
+            for (a, b) in ticks.into_iter().flatten() {
+                for (at, reach, what) in &holes {
+                    // Along the tick, a point each tenth of it.
+                    for part in 0..=10 {
+                        let part = f64::from(part) / 10.0;
+                        let x = f64::from(a[0]) + part * f64::from(b[0] - a[0]);
+                        let y = f64::from(a[1]) + part * f64::from(b[1] - a[1]);
+                        // Its own width is 0.3 mm.
+                        assert!(
+                            (x - at[0]).hypot(y - at[1]) > reach + 150.0,
+                            "a tick of {} over {what}'s hole",
+                            mark.id
+                        );
+                    }
+                }
+                drawn += 1;
+            }
+            // What is written out has just those ticks.
+            let svg = teal.mark_svg(mark, "#f2e8c9");
+            let path = svg
+                .split("<path d=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap();
+            assert_eq!(path.matches('M').count(), 11 - out, "{}", mark.id);
+        }
+    }
+    assert_eq!(drawn, 29);
+    assert!(
+        check.notes.contains(
+            &"the scale `scale-RV1` is drawn without 1 of its 11 ticks, which would lie on a hole"
+                .to_owned()
+        ),
+        "{:?}",
+        check.notes
+    );
+    // The pattern: its file masks it away from everything on the top by
+    // its `clear`, each thing by a circle as wide as what covers it and
+    // 1.5 mm more, and from each word by a box.
+    let layer = teal.art_layer("top").unwrap();
+    let mask = layer
+        .split("<mask id=\"clear-waves-f2e8c9\"")
+        .nth(1)
+        .unwrap()
+        .split("</mask>")
+        .next()
+        .unwrap();
+    let circles = attributes(mask, "circle", &["cx", "cy", "r"]);
+    for item in &top {
+        let reach = f64::from(item.cover().max(item.drill())) / 2000.0 + 1.5;
+        let at = [
+            f64::from(item.at[0]) / 1000.0,
+            f64::from(item.at[1]) / 1000.0,
+        ];
+        assert!(
+            circles.iter().any(|circle| (circle[0] - at[0]).abs() < 1e-6
+                && (circle[1] - at[1]).abs() < 1e-6
+                && circle[2] >= reach - 1e-6),
+            "{} at {at:?} with {reach}: {circles:?}",
+            item.what
+        );
+    }
+    // And each hole by one as wide as it and 1.5 mm more: the tabs' too.
+    for (at, reach, what) in &holes {
+        assert!(
+            circles
+                .iter()
+                .any(|circle| (circle[0] - at[0] / 1000.0).abs() < 1e-6
+                    && (circle[1] - at[1] / 1000.0).abs() < 1e-6
+                    && circle[2] >= reach / 1000.0 + 1.5 - 1e-6),
+            "{what}'s hole at {at:?}"
+        );
+    }
+    assert!(attributes(mask, "rect", &["x", "y", "width", "height"]).len() >= 5);
+    // And the waves themselves are one path of lines, as wide as said.
+    let waves = layer.split("</mask>").nth(2).unwrap();
+    assert!(waves.starts_with("<g mask=\"url(#clear-waves-f2e8c9)\"><path d=\"M"));
+    assert!(waves.contains("stroke=\"#f2e8c9\" stroke-width=\"0.5\""));
+    // The lettering is paths: no word is left to a font.
+    assert!(!layer.contains("<text") || layer.matches("<text").count() == 6);
+    assert!(layer.contains("stroke-linecap=\"round\""));
+
+    // It lies on the solid, and is written for each way of printing.
+    let model = teal.model(None, 0).unwrap();
+    assert_eq!(model.colour, Some([0x0f, 0x4c, 0x4c]));
+    assert_eq!(model.art.len(), 1);
+    assert_eq!(model.art[0].svg, layer);
+    for (name, process, _) in PROCESSES {
+        let sheet = teal.art_sheet("top", process).unwrap();
+        assert!(sheet.svg.contains("id=\"drill\""), "{name}");
+        // Nothing of this design is too fine for it, or left out.
+        let fine: Vec<String> = teal
+            .art_fine(process)
+            .into_iter()
+            .filter(|line| !line.starts_with("words in the computer's own letters"))
+            .collect();
+        match process {
+            // The deco names are 2.5 mm tall with strokes of 0.225 mm,
+            // and the scales' figures 1.8 mm: under what etching and a
+            // screen are taken to hold, and said.
+            Process::Etch | Process::Screen => {
+                assert!(
+                    fine.iter().all(|line| line.contains("is taken to hold")),
+                    "{fine:?}"
+                );
+                assert!(!fine.is_empty(), "{name}");
+            }
+            _ => assert_eq!(fine, Vec::<String>::new(), "{name}"),
+        }
+        assert!(least(process)[0] >= LEAST_LINE);
+    }
+    // One ink, one film for a screen.
+    let screen = teal.art_sheet("top", Process::Screen).unwrap().svg;
+    assert!(screen.contains("<g id=\"screen-1-f2e8c9\"") && !screen.contains("screen-2"));
+
+    // The same design is the same bytes, chance and all; another seed
+    // is other waves.
+    assert_eq!(teal.art_layer("top"), teal.clone().art_layer("top"));
+    let (other, _) = change(
+        &teal,
+        json!({ "op": "art", "id": "waves", "panel": "top", "colour": "cream", "mark":
+          { "kind": "pattern", "pattern": "waves", "pitch": 5000, "weight": 500,
+            "seed": 4, "clear": 1500 } }),
+    )
+    .unwrap();
+    assert_ne!(other.art_layer("top"), teal.art_layer("top"));
+    // Both schemas name the patterns and the letterings there are.
+    for (file, at) in [
+        ("../schema/enclosure.schema.json", "/$defs/drawn/oneOf"),
+        ("../schema/enclosure-op.schema.json", "/oneOf"),
+    ] {
+        let schema: Value =
+            serde_json::from_str(&fs::read_to_string(fixtures().join(file)).unwrap()).unwrap();
+        let kinds = if at == "/oneOf" {
+            let art = schema["oneOf"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|op| op["properties"]["op"]["const"] == "art")
+                .unwrap();
+            art["properties"]["mark"]["oneOf"].clone()
+        } else {
+            schema.pointer(at).unwrap().clone()
+        };
+        let of = |kind: &str, field: &str| -> Vec<String> {
+            kinds
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|known| known["properties"]["kind"]["const"] == kind)
+                .unwrap()["properties"][field]["enum"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|name| name.as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            of("pattern", "pattern"),
+            PATTERNS.map(|(name, _)| name),
+            "{file}"
+        );
+        assert_eq!(
+            of("text", "font"),
+            letters::FONTS.map(|(name, _)| name),
+            "{file}"
+        );
+    }
+    // Every pattern there is draws, and stays in its count.
+    for (name, _) in PATTERNS {
+        let (drawn, said) = change(
+            &teal,
+            json!({ "op": "art", "id": "waves", "panel": "top", "mark":
+              { "kind": "pattern", "pattern": name, "pitch": 4000, "weight": 400, "seed": 1 } }),
+        )
+        .unwrap();
+        assert_eq!(said, "the pattern `waves` on the top is changed", "{name}");
+        let layer = drawn.art_layer("top").unwrap();
+        assert!(
+            layer.len() > 2_000 && layer.len() < 600_000,
+            "{name}: {}",
+            layer.len()
+        );
+    }
+
+    // What cannot be made is said.
+    // Without `clear`, cream words on cream waves are not to be read.
+    let (under, _) = change(
+        &teal,
+        json!({ "op": "art", "id": "waves", "panel": "top", "colour": "cream", "mark":
+          { "kind": "pattern", "pattern": "waves", "pitch": 5000, "weight": 500 } }),
+    )
+    .unwrap();
+    let mut faults = Vec::new();
+    under.art_check(&mut faults, &mut Vec::new());
+    assert!(
+        faults.contains(
+            &"the mark `title` is #f2e8c9 and the pattern `waves` of #f2e8c9 runs under it: too \
+              alike to be read; give the pattern a `clear`"
+                .to_owned()
+        ),
+        "{faults:?}"
+    );
+    // Too fine a pattern, a ground over the words, words too alike to a
+    // gradient's end.
+    for (ops, said) in [
+        (
+            json!([{ "op": "art", "id": "waves", "panel": "top", "mark":
+              { "kind": "pattern", "pattern": "stripes", "pitch": 300, "weight": 100 } }]),
+            "the pattern `waves` is drawn 0.1 mm wide: under 0.15 mm, too thin to print",
+        ),
+        (
+            json!([{ "op": "art_order", "id": "waves", "to": "front" }]),
+            "the pattern `waves` lies over scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, \
+             name-RV3, title: put it under them (`art_order`, to the back)",
+        ),
+        (
+            json!([{ "op": "art", "id": "fade", "panel": "top", "colour": "teal", "mark":
+              { "kind": "gradient", "to": "cream" } }]),
+            "the mark `title` is #f2e8c9 on the gradient `fade` where it is #f2e8c9: too alike \
+             to be read",
+        ),
+    ] {
+        let tried = made(&circuit, None, &catalogue, &teal, ops);
+        let mut faults = Vec::new();
+        tried.art_check(&mut faults, &mut Vec::new());
+        assert!(faults.contains(&said.to_owned()), "{said}\n{faults:?}");
+    }
+    // A gradient is printed in colour or not at all: it is left out of
+    // what is etched, and said to be.
+    let faded = made(
+        &circuit,
+        None,
+        &catalogue,
+        &teal,
+        json!([{ "op": "art", "id": "fade", "panel": "top", "colour": "teal", "mark":
+          { "kind": "gradient", "to": "#083030", "turn": 90 } }]),
+    );
+    assert_eq!(faded.artwork.marks[0].id, "fade");
+    assert!(
+        faded
+            .art_layer("top")
+            .unwrap()
+            .contains("<linearGradient id=\"fade-fade\"")
+    );
+    assert!(
+        !faded
+            .art_sheet("top", Process::Etch)
+            .unwrap()
+            .svg
+            .contains("linearGradient")
+    );
+    assert!(
+        faded
+            .art_sheet("top", Process::Uv)
+            .unwrap()
+            .svg
+            .contains("linearGradient")
+    );
+    assert!(faded.art_fine(Process::Etch).contains(
+        &"the gradient `fade` cannot be made by etch, and is left out of its file".to_owned()
+    ));
+
+    // The palette: a name given another colour takes with it all that
+    // was the old one.
+    let (sand, said) = change(
+        &teal,
+        json!({ "op": "art_palette", "name": "cream", "colour": "#e8d8a0" }),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        "`cream` is #e8d8a0, where it was #f2e8c9: 2 of the artwork's colours changed with it"
+    );
+    assert_eq!(sand.artwork.ink.as_deref(), Some("#e8d8a0"));
+    assert_eq!(sand.artwork.marks[0].colour.as_deref(), Some("#e8d8a0"));
+
+    // Kept by a name, changed, compared, and taken again.
+    let kept = made(
+        &circuit,
+        None,
+        &catalogue,
+        &teal,
+        json!([
+            { "op": "art_keep", "name": "teal-waves" },
+            { "op": "art_palette", "name": "cream", "colour": "#e8d8a0" },
+            { "op": "unart", "ids": ["title"] },
+            { "op": "art", "id": "rule", "panel": "top", "mark":
+              { "kind": "line", "from": [8000, 70000], "to": [57000, 70000], "width": 400 } },
+        ]),
+    );
+    assert_eq!(
+        kept.art_differs(Some("teal-waves"), None).unwrap(),
+        [
+            "the ink: #f2e8c9 in `teal-waves`, #e8d8a0 in the box's",
+            "the palettes differ: `teal-waves` has 2, the box's has 2",
+            "differs: the pattern `waves`",
+            "only in `teal-waves`: the text `title` on the top",
+            "only in the box's: the line `rule` on the top",
+        ]
+    );
+    assert_eq!(kept.art_differs(None, None).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        kept.art_differs(Some("plain"), None).unwrap_err(),
+        "no artwork is kept as `plain`; there are: teal-waves"
+    );
+    assert_eq!(
+        kept.with_variant("teal-waves").unwrap().artwork,
+        teal.artwork
+    );
+    let (back, said) = change(&kept, json!({ "op": "art_take", "name": "teal-waves" })).unwrap();
+    assert_eq!(
+        said,
+        "the box has the artwork kept as `teal-waves`; the one it had was kept under no name, \
+         and is gone"
+    );
+    assert_eq!(back.artwork, teal.artwork);
+    // It is written and read back with what it keeps.
+    let read = Enclosure::from_json(&kept.to_json()).unwrap();
+    assert_eq!(read, kept);
+    // The lettering has what a pedal's words need, and says what it has
+    // not.
+    assert_eq!(
+        letters::unwritten("OVERDRIVE Gain 0-10 +9V!"),
+        Vec::<char>::new()
+    );
+    assert_eq!(letters::unwritten("Größe"), ['ö', 'ß']);
+    assert_eq!(
+        change(
+            &teal,
+            json!({ "op": "art", "id": "word", "panel": "top", "mark":
+              { "kind": "text", "at": [33000, 70000], "text": "Größe", "height": 3000, "font": "deco" } }),
+        )
+        .unwrap_err(),
+        "the `deco` lettering has no `ö`, `ß`: `word` cannot be written in it"
     );
 }

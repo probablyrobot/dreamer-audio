@@ -21,6 +21,7 @@ pub mod art;
 pub mod chassis;
 mod draw;
 pub mod hardware;
+pub mod letters;
 pub mod scene;
 pub mod shade;
 pub mod solid;
@@ -1067,6 +1068,10 @@ pub struct Enclosure {
     /// What is printed on its panels.
     #[serde(default, skip_serializing_if = "art::Artwork::is_empty")]
     pub artwork: art::Artwork,
+    /// Other artwork for the same box, kept by name to be compared and
+    /// taken again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variants: BTreeMap<String, art::Artwork>,
 }
 
 /// One change.
@@ -1195,14 +1200,42 @@ pub enum EnclosureOp {
     },
     /// A first design from what is on the panels: a scale round each
     /// control with its name over it, and a title where there is room.
+    /// With `font`, the names and the title are in that lettering.
     ArtFirst {
         #[serde(default)]
         title: Option<String>,
+        #[serde(default)]
+        font: Option<String>,
     },
+    /// A colour by a name, to say in place of `#rrggbb` afterwards.
+    /// Given again, everything that was the colour it stood for is the
+    /// new one; `none` forgets the name and changes nothing else.
+    ArtPalette { name: String, colour: String },
+    /// Which marks lie over which: a mark to the `front` of them all, to
+    /// the `back`, or one `up` or `down`.
+    ArtOrder { id: String, to: String },
+    /// Keeps the artwork as it is under a name, beside the one the box
+    /// has.
+    ArtKeep { name: String },
+    /// Makes a kept artwork the box's. The one it had is gone unless it
+    /// was kept.
+    ArtTake { name: String },
+    /// Forgets a kept artwork.
+    ArtDrop { name: String },
+}
+
+/// An enclosure after a change, put in order and refused if it is then
+/// not one that can be written.
+fn finish(mut next: Enclosure, said: String) -> Result<(Enclosure, String), String> {
+    next.put_in_order();
+    match next.problems().into_iter().next() {
+        Some(problem) => Err(problem),
+        None => Ok((next, said)),
+    }
 }
 
 /// The names of the operations, as they are written.
-pub const OP_NAMES: [&str; 19] = [
+pub const OP_NAMES: [&str; 24] = [
     "box",
     "shape",
     "material",
@@ -1222,6 +1255,11 @@ pub const OP_NAMES: [&str; 19] = [
     "art_align",
     "art_colours",
     "art_first",
+    "art_palette",
+    "art_order",
+    "art_keep",
+    "art_take",
+    "art_drop",
 ];
 
 /// Something of the circuit that comes through a panel.
@@ -1562,6 +1600,29 @@ impl Enclosure {
             found.push("the board is under the top, and its parts stand from it".to_owned());
         }
         found.extend(self.art_problems());
+        for (name, kept) in &self.variants {
+            let named = !name.is_empty()
+                && name.len() <= 40
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            if !named {
+                found.push(format!(
+                    "a kept artwork's name is letters, digits, `-` and `_`, at most 40: not \
+                     `{name}`"
+                ));
+            }
+            let with = Self {
+                artwork: kept.clone(),
+                variants: BTreeMap::new(),
+                ..self.clone()
+            };
+            found.extend(
+                with.art_problems()
+                    .into_iter()
+                    .map(|problem| format!("in the artwork kept as `{name}`: {problem}")),
+            );
+        }
         found
     }
 
@@ -2147,13 +2208,42 @@ impl Enclosure {
                          {panel}"
                     ));
                 }
+                // A colour may be a name of the palette: what is written
+                // is the colour it stands for.
+                let colour = match colour {
+                    Some(given) => Some(next.artwork.hue(given)?).filter(|hue| hue != "none"),
+                    None => None,
+                };
+                let mut mark = mark.clone();
+                if let art::Drawn::Gradient { to, .. } = &mut mark {
+                    *to = next.artwork.hue(to)?;
+                }
                 let made = art::Mark {
                     id: id.clone(),
                     panel: panel.clone(),
-                    colour: colour.clone(),
+                    colour,
                     mark: mark.clone(),
                 };
                 let kind = mark.kind();
+                // A new ground goes under everything that is no ground,
+                // and a gradient, which lets nothing through, under the
+                // other grounds too.
+                if mark.is_ground() && !next.artwork.marks.iter().any(|known| &known.id == id) {
+                    let under = if matches!(mark, art::Drawn::Gradient { .. }) {
+                        0
+                    } else {
+                        next.artwork
+                            .marks
+                            .iter()
+                            .position(|known| !known.mark.is_ground())
+                            .unwrap_or(next.artwork.marks.len())
+                    };
+                    next.artwork.marks.insert(under, made);
+                    return finish(
+                        next,
+                        format!("the {kind} `{id}` is on the {panel}, under the rest"),
+                    );
+                }
                 // In place of the one of that name, where it was among
                 // the others; or over them all.
                 match next.artwork.marks.iter_mut().find(|known| &known.id == id) {
@@ -2254,6 +2344,7 @@ impl Enclosure {
                     return Err("say the box's `colour`, the `ink`, or both".to_owned());
                 }
                 let mut told = Vec::new();
+                let hues = next.artwork.clone();
                 for (name, given, kept) in [
                     ("the box", colour, &mut next.artwork.colour),
                     ("the ink", ink, &mut next.artwork.ink),
@@ -2265,26 +2356,226 @@ impl Enclosure {
                             told.push(format!("{name} is its usual colour"));
                         }
                         Some(given) => {
-                            *kept = Some(given.to_ascii_lowercase());
-                            told.push(format!("{name} is {}", given.to_ascii_lowercase()));
+                            let hue = hues.hue(given)?;
+                            told.push(format!("{name} is {hue}"));
+                            *kept = Some(hue);
                         }
                     }
                 }
                 told.join(", ")
             }
-            EnclosureOp::ArtFirst { title } => {
-                let made = next.art_first(title.as_deref())?;
+            EnclosureOp::ArtFirst { title, font } => {
+                let made = next.art_first(title.as_deref(), font.as_deref())?;
                 let names: Vec<String> = made.iter().map(|mark| mark.id.clone()).collect();
                 next.artwork.marks.retain(|mark| !names.contains(&mark.id));
                 next.artwork.marks.extend(made);
                 format!("a first design: {}", names.join(", "))
             }
+            EnclosureOp::ArtPalette { name, colour } => {
+                let name = name.to_ascii_lowercase();
+                let colour = colour.to_ascii_lowercase();
+                if colour == "none" {
+                    if next.artwork.palette.remove(&name).is_none() {
+                        return Err(format!("the palette has no `{name}`"));
+                    }
+                    format!("the palette has no `{name}` any more; nothing else is changed")
+                } else {
+                    if !art::is_colour(&colour) {
+                        return Err(format!(
+                            "a colour of the palette is written as `#rrggbb`: not `{colour}`"
+                        ));
+                    }
+                    let art = &mut next.artwork;
+                    match art.palette.insert(name.clone(), colour.clone()) {
+                        Some(was) if was != colour => {
+                            // What was that colour is the new one.
+                            let mut changed = 0;
+                            let mut turn = |kept: &mut String| {
+                                if *kept == was {
+                                    kept.clone_from(&colour);
+                                    changed += 1;
+                                }
+                            };
+                            for kept in [&mut art.colour, &mut art.ink].into_iter().flatten() {
+                                turn(kept);
+                            }
+                            for mark in &mut art.marks {
+                                if let Some(kept) = &mut mark.colour {
+                                    turn(kept);
+                                }
+                                if let art::Drawn::Gradient { to, .. } = &mut mark.mark {
+                                    turn(to);
+                                }
+                            }
+                            format!(
+                                "`{name}` is {colour}, where it was {was}: {changed} of the \
+                                 artwork's colours changed with it"
+                            )
+                        }
+                        _ => format!("`{name}` is {colour}"),
+                    }
+                }
+            }
+            EnclosureOp::ArtOrder { id, to } => {
+                next.marks_named(std::slice::from_ref(id))?;
+                let marks = &mut next.artwork.marks;
+                let at = marks.iter().position(|mark| &mark.id == id).expect("named");
+                let last = marks.len() - 1;
+                let goes = match to.as_str() {
+                    "front" => last,
+                    "back" => 0,
+                    "up" => (at + 1).min(last),
+                    "down" => at.saturating_sub(1),
+                    _ => {
+                        return Err(format!(
+                            "a mark goes to the `front`, to the `back`, `up` or `down`: not \
+                             `{to}`"
+                        ));
+                    }
+                };
+                let mark = marks.remove(at);
+                marks.insert(goes, mark);
+                format!(
+                    "from the back: {}",
+                    marks
+                        .iter()
+                        .map(|mark| mark.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+            EnclosureOp::ArtKeep { name } => {
+                if next.artwork.is_empty() {
+                    return Err("there is no artwork to keep".to_owned());
+                }
+                let again = next
+                    .variants
+                    .insert(name.clone(), next.artwork.clone())
+                    .is_some();
+                format!(
+                    "the artwork is kept as `{name}`{}",
+                    if again {
+                        ", in place of the one that was"
+                    } else {
+                        ""
+                    }
+                )
+            }
+            EnclosureOp::ArtTake { name } => {
+                let taken = next.variant(name)?.clone();
+                let lost = !next.artwork.is_empty()
+                    && !next.variants.values().any(|kept| *kept == next.artwork);
+                next.artwork = taken;
+                format!(
+                    "the box has the artwork kept as `{name}`{}",
+                    if lost {
+                        "; the one it had was kept under no name, and is gone"
+                    } else {
+                        ""
+                    }
+                )
+            }
+            EnclosureOp::ArtDrop { name } => {
+                next.variant(name)?;
+                next.variants.remove(name);
+                format!("the artwork kept as `{name}` is forgotten")
+            }
         };
-        next.put_in_order();
-        match next.problems().into_iter().next() {
-            Some(problem) => Err(problem),
-            None => Ok((next, said)),
+        finish(next, said)
+    }
+
+    /// A kept artwork, or why not.
+    pub fn variant(&self, name: &str) -> Result<&art::Artwork, String> {
+        self.variants.get(name).ok_or_else(|| {
+            if self.variants.is_empty() {
+                format!("no artwork is kept as `{name}`: none is kept (`art_keep`)")
+            } else {
+                format!(
+                    "no artwork is kept as `{name}`; there are: {}",
+                    self.variants.keys().cloned().collect::<Vec<_>>().join(", ")
+                )
+            }
+        })
+    }
+
+    /// The same box with a kept artwork in place of its own.
+    pub fn with_variant(&self, name: &str) -> Result<Self, String> {
+        Ok(Self {
+            artwork: self.variant(name)?.clone(),
+            ..self.clone()
+        })
+    }
+
+    /// How one artwork differs from another, each by its name; the
+    /// box's own where none is said.
+    pub fn art_differs(
+        &self,
+        one: Option<&str>,
+        other: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let of = |name: Option<&str>| match name {
+            Some(name) => self.variant(name),
+            None => Ok(&self.artwork),
+        };
+        let called = |name: Option<&str>| {
+            name.map_or_else(|| "the box's".to_owned(), |name| format!("`{name}`"))
+        };
+        let (a, b) = (of(one)?, of(other)?);
+        let (an, bn) = (called(one), called(other));
+        let mut found = Vec::new();
+        for (what, x, y) in [
+            ("the box's colour", &a.colour, &b.colour),
+            ("the ink", &a.ink, &b.ink),
+        ] {
+            if x != y {
+                let said = |colour: &Option<String>| {
+                    colour.clone().unwrap_or_else(|| "the usual".to_owned())
+                };
+                found.push(format!("{what}: {} in {an}, {} in {bn}", said(x), said(y)));
+            }
         }
+        if a.palette != b.palette {
+            found.push(format!(
+                "the palettes differ: {an} has {}, {bn} has {}",
+                a.palette.len(),
+                b.palette.len()
+            ));
+        }
+        for mark in &a.marks {
+            match b.marks.iter().find(|known| known.id == mark.id) {
+                None => found.push(format!(
+                    "only in {an}: the {} `{}` on the {}",
+                    mark.mark.kind(),
+                    mark.id,
+                    mark.panel
+                )),
+                Some(known) if known != mark => {
+                    found.push(format!("differs: the {} `{}`", mark.mark.kind(), mark.id))
+                }
+                Some(_) => {}
+            }
+        }
+        for mark in &b.marks {
+            if !a.marks.iter().any(|known| known.id == mark.id) {
+                found.push(format!(
+                    "only in {bn}: the {} `{}` on the {}",
+                    mark.mark.kind(),
+                    mark.id,
+                    mark.panel
+                ));
+            }
+        }
+        let order = |art: &art::Artwork, with: &art::Artwork| -> Vec<String> {
+            art.marks
+                .iter()
+                .filter(|mark| with.marks.iter().any(|known| known.id == mark.id))
+                .map(|mark| mark.id.clone())
+                .collect()
+        };
+        if order(a, b) != order(b, a) {
+            found.push("the marks they share lie in another order".to_owned());
+        }
+        Ok(found)
     }
 
     /// Places what of the circuit is not placed. In a standard box the
@@ -3369,6 +3660,13 @@ impl Enclosure {
                 "artwork: {} marks on the {}",
                 self.artwork.marks.len(),
                 self.art_panels().join(", ")
+            );
+        }
+        if !self.variants.is_empty() {
+            let _ = writeln!(
+                text,
+                "artwork kept: {}",
+                self.variants.keys().cloned().collect::<Vec<_>>().join(", ")
             );
         }
         for (title, lines) in [

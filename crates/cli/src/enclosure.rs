@@ -180,7 +180,7 @@ pub enum EnclosureCommand {
         /// What is placed: RV1, lamp, footswitch. Without it, the box.
         what: Option<String>,
         /// As #rrggbb
-        #[arg(long, value_name = "#RRGGBB")]
+        #[arg(long, value_name = "COLOUR")]
         colour: Option<String>,
         /// What the piece is made of: plastic, metal
         #[arg(long, value_name = "NAME")]
@@ -206,7 +206,7 @@ pub enum EnclosureCommand {
         #[arg(long, value_name = "NAME")]
         shaft: Option<String>,
         /// The knob's colour, as #rrggbb: the same as `finish` gives it
-        #[arg(long, value_name = "#RRGGBB")]
+        #[arg(long, value_name = "COLOUR")]
         colour: Option<String>,
     },
     /// Write words on a panel: the middle of their baseline.
@@ -236,7 +236,8 @@ pub enum EnclosureCommand {
         #[arg(value_name = "DIRECTORY")]
         directory: PathBuf,
         /// How the artwork is put on the box: uv (a white layer under
-        /// the colour), waterslide, waterslide-mirrored or etch.
+        /// the colour), waterslide, waterslide-mirrored, etch or screen
+        /// (a film for each ink).
         #[arg(long, value_name = "PROCESS", default_value = "uv")]
         art: String,
     },
@@ -425,9 +426,72 @@ pub enum ArtCommand {
         /// Turned clockwise, in degrees.
         #[arg(long, value_name = "DEGREES", allow_hyphen_values = true)]
         turn: Option<i32>,
-        #[arg(long, value_name = "#RRGGBB")]
+        /// The lettering: sans, the computer's own, or deco, ours and
+        /// drawn as strokes [default: sans]
+        #[arg(long)]
+        font: Option<String>,
+        #[arg(long, value_name = "COLOUR")]
         colour: Option<String>,
     },
+    /// A pattern over a whole panel, under everything else on it:
+    /// stripes, waves, chevrons, diamonds, dots or noise.
+    Pattern {
+        id: String,
+        panel: String,
+        pattern: String,
+        /// How far its lines or dots are apart [default: 5]
+        #[arg(long, value_name = "MM")]
+        pitch: Option<f64>,
+        /// How wide they are [default: 0.5]
+        #[arg(long, value_name = "MM")]
+        weight: Option<f64>,
+        /// Turned clockwise, in degrees.
+        #[arg(long, value_name = "DEGREES", allow_hyphen_values = true)]
+        turn: Option<i32>,
+        /// Makes what is drawn by chance the same every time: where
+        /// each wave begins, where noise falls.
+        #[arg(long)]
+        seed: Option<u32>,
+        /// Keep this far from everything on the panel and every other
+        /// mark; without it the pattern runs under them.
+        #[arg(long, value_name = "MM")]
+        clear: Option<f64>,
+        #[arg(long, value_name = "COLOUR")]
+        colour: Option<String>,
+    },
+    /// A whole panel going from one colour to another, down the panel
+    /// or turned; under everything else on it.
+    Gradient {
+        id: String,
+        panel: String,
+        #[arg(value_name = "FROM")]
+        colour: String,
+        to: String,
+        #[arg(long, value_name = "DEGREES", allow_hyphen_values = true)]
+        turn: Option<i32>,
+    },
+    /// A colour by a name, to say afterwards wherever a colour is
+    /// asked. Given again, everything that was the old colour is the
+    /// new; `none` forgets the name. With nothing, the palette.
+    Palette {
+        name: Option<String>,
+        #[arg(value_name = "#RRGGBB")]
+        colour: Option<String>,
+    },
+    /// Which marks lie over which: a mark to the front, to the back, up
+    /// or down.
+    Order { id: String, to: String },
+    /// Keep the artwork as it is under a name.
+    Keep { name: String },
+    /// Make a kept artwork the box's.
+    Take { name: String },
+    /// Forget a kept artwork.
+    Drop { name: String },
+    /// How one kept artwork differs from another, or from the box's
+    /// own, and what the check says of each.
+    Compare { one: String, other: Option<String> },
+    /// What of the artwork each way of putting it on a box can make.
+    Suits,
     /// Ticks round a control from one end of its travel to the other,
     /// called `scale-WHAT` unless `--id`.
     Scale {
@@ -445,7 +509,7 @@ pub enum ArtCommand {
         from: Option<String>,
         #[arg(long)]
         to: Option<String>,
-        #[arg(long, value_name = "#RRGGBB")]
+        #[arg(long, value_name = "COLOUR")]
         colour: Option<String>,
     },
     /// A line from one place to another.
@@ -459,7 +523,7 @@ pub enum ArtCommand {
         /// How wide [default: 0.3]
         #[arg(long, value_name = "MM")]
         width: Option<f64>,
-        #[arg(long, value_name = "#RRGGBB")]
+        #[arg(long, value_name = "COLOUR")]
         colour: Option<String>,
     },
     /// A rectangle by its middle and its size: filled, or with `--width`
@@ -473,7 +537,7 @@ pub enum ArtCommand {
         size: String,
         #[arg(long, value_name = "MM")]
         width: Option<f64>,
-        #[arg(long, value_name = "#RRGGBB")]
+        #[arg(long, value_name = "COLOUR")]
         colour: Option<String>,
     },
     /// A circle: filled, or with `--width` an outline.
@@ -486,7 +550,7 @@ pub enum ArtCommand {
         radius: f64,
         #[arg(long, value_name = "MM")]
         width: Option<f64>,
-        #[arg(long, value_name = "#RRGGBB")]
+        #[arg(long, value_name = "COLOUR")]
         colour: Option<String>,
     },
     /// The shapes of an SVG file, in one colour: only its paths are
@@ -501,7 +565,7 @@ pub enum ArtCommand {
         size: String,
         #[arg(value_name = "FILE.svg")]
         file: PathBuf,
-        #[arg(long, value_name = "#RRGGBB")]
+        #[arg(long, value_name = "COLOUR")]
         colour: Option<String>,
     },
     /// Move marks by so much, across and down.
@@ -521,9 +585,9 @@ pub enum ArtCommand {
     /// The colour of the box under the artwork, and the ink of a mark
     /// that says none; `none` is the usual one again.
     Colours {
-        #[arg(long = "box", value_name = "#RRGGBB")]
+        #[arg(long = "box", value_name = "COLOUR")]
         colour: Option<String>,
-        #[arg(long, value_name = "#RRGGBB")]
+        #[arg(long, value_name = "COLOUR")]
         ink: Option<String>,
     },
     /// A first design: a scale round each control with its name over
@@ -531,6 +595,9 @@ pub enum ArtCommand {
     First {
         #[arg(long)]
         title: Option<String>,
+        /// The lettering of the names and the title: sans or deco.
+        #[arg(long)]
+        font: Option<String>,
     },
     /// Take marks off.
     Remove {
@@ -589,6 +656,100 @@ pub(crate) fn art_text(project: &ProjectPath, found: &Enclosure) -> String {
         text.push_str("no artwork yet; `daudio enclosure art first` makes a first design\n");
         return text;
     }
+    text.push_str(&art_head(found));
+    text
+}
+
+/// The palette's line, or nothing.
+fn palette_text(found: &Enclosure) -> String {
+    if found.artwork.palette.is_empty() {
+        return String::new();
+    }
+    format!(
+        "the palette: {}\n",
+        found
+            .artwork
+            .palette
+            .iter()
+            .map(|(name, colour)| format!("{name} {colour}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+/// What each way of putting the artwork on a box makes of it.
+pub(crate) fn suits_text(found: &Enclosure) -> String {
+    use daudio_core::enclosure::art::{PROCESSES, least};
+    let mm = |length: i32| f64::from(length) / 1000.0;
+    let mut text = String::new();
+    for (name, process, _) in PROCESSES {
+        let [line, tall] = least(process);
+        let fine = found.art_fine(process);
+        text.push_str(&format!(
+            "{name} (taken to hold a line of {} mm and letters of {} mm): {}\n",
+            mm(line),
+            mm(tall),
+            if fine.is_empty() {
+                "all of it"
+            } else {
+                "all but"
+            }
+        ));
+        for line in fine {
+            text.push_str(&format!("  {line}\n"));
+        }
+    }
+    text.push_str("the figures are round ones of ours, to ask a shop about: no shop's\n");
+    text
+}
+
+/// How two artworks differ, and what the check says of each.
+pub(crate) fn compared_text(
+    found: &Enclosure,
+    one: &str,
+    other: Option<&str>,
+) -> Result<String, String> {
+    let differs = found.art_differs(Some(one), other)?;
+    let called =
+        |name: Option<&str>| name.map_or_else(|| "the box's".to_owned(), |n| format!("`{n}`"));
+    let mut text = format!("`{one}` and {}: ", called(other));
+    if differs.is_empty() {
+        text.push_str("the same\n");
+    } else {
+        text.push_str(&format!("{} differences\n", differs.len()));
+        for line in differs {
+            text.push_str(&format!("  {line}\n"));
+        }
+    }
+    for name in [Some(one), other] {
+        let of = match name {
+            Some(name) => found.with_variant(name)?,
+            None => found.clone(),
+        };
+        let (mut faults, mut notes) = (Vec::new(), Vec::new());
+        of.art_check(&mut faults, &mut notes);
+        text.push_str(&format!(
+            "{}: {} marks, the box {}, {}\n",
+            called(name),
+            of.artwork.marks.len(),
+            of.colour(),
+            if faults.is_empty() {
+                "nothing wrong".to_owned()
+            } else {
+                format!("{} wrong", faults.len())
+            }
+        ));
+        for fault in faults {
+            text.push_str(&format!("  {fault}\n"));
+        }
+    }
+    Ok(text)
+}
+
+/// The artwork's colours, what is kept beside it, and its marks from
+/// the back.
+fn art_head(found: &Enclosure) -> String {
+    let mut text = String::new();
     text.push_str(&format!(
         "the box is {}, the ink {}\n",
         found.colour(),
@@ -598,17 +759,57 @@ pub(crate) fn art_text(project: &ProjectPath, found: &Enclosure) -> String {
             .as_deref()
             .unwrap_or(daudio_core::enclosure::art::INK)
     ));
+    text.push_str(&palette_text(found));
+    if !found.variants.is_empty() {
+        text.push_str(&format!(
+            "kept beside it: {}\n",
+            found
+                .variants
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    text.push_str("its marks, from the back:\n");
     let mm = |length: i32| f64::from(length) / 1000.0;
     for mark in &found.artwork.marks {
         use daudio_core::enclosure::art::Drawn;
         let what = match &mark.mark {
             Drawn::Text {
-                at, text, height, ..
+                at,
+                text,
+                height,
+                font,
+                ..
             } => format!(
-                "`{text}`, letters {} mm, at {}, {}",
+                "`{text}`, {} letters {} mm, at {}, {}",
+                font.as_deref().unwrap_or("sans"),
                 mm(*height),
                 mm(at[0]),
                 mm(at[1])
+            ),
+            Drawn::Pattern {
+                pattern,
+                pitch,
+                weight,
+                turn,
+                seed,
+                clear,
+            } => format!(
+                "{pattern}, {} mm apart and {} mm wide{}{}{}",
+                mm(*pitch),
+                mm(*weight),
+                turn.map_or_else(String::new, |turn| format!(", turned {turn}°")),
+                seed.map_or_else(String::new, |seed| format!(", seed {seed}")),
+                match clear {
+                    Some(clear) => format!(", {} mm clear of the rest", mm(*clear)),
+                    None => ", under the rest".to_owned(),
+                }
+            ),
+            Drawn::Gradient { to, turn } => format!(
+                "to {to}{}",
+                turn.map_or_else(String::new, |turn| format!(", turned {turn}°"))
             ),
             Drawn::Scale {
                 what,
@@ -772,10 +973,28 @@ pub(crate) async fn export(
             .find(|(known, _, _)| *known == art)
             .map_or("", |(_, _, about)| about);
         if let Some(sheet) = found.art_sheet(panel, process) {
+            let fine = found.art_fine(process);
             files.push((
                 format!("{name}-art-{panel}-{art}.svg"),
-                format!("the {panel}'s artwork at full size, {about}"),
-                sheet.svg.into_bytes(),
+                format!(
+                    "the {panel}'s artwork at full size, {about}{}",
+                    if fine.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; to know for {art}: {}", fine.join("; "))
+                    }
+                ),
+                sheet.svg.clone().into_bytes(),
+            ));
+            // The same sheet as a PDF, for a printer that takes no SVG.
+            let picture = Picture {
+                svg: sheet.svg,
+                size: millimetres(sheet.size),
+            };
+            files.push((
+                format!("{name}-art-{panel}-{art}.pdf"),
+                "the same as a PDF at full size, without its layers' names".to_owned(),
+                render::pdf_full_size(&picture)?,
             ));
         }
         // And as it will look, to print on paper and hold to the box.
@@ -1136,6 +1355,58 @@ pub async fn run(
                     colour,
                     mark,
                 };
+            // What only says something of the artwork, and changes
+            // nothing.
+            let told = match &command {
+                ArtCommand::Palette { name: None, .. } => {
+                    let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
+                    let palette = palette_text(&found);
+                    Some((
+                        json!({ "project": project, "palette": found.artwork.palette }),
+                        if palette.is_empty() {
+                            format!(
+                                "{project}: no colour has a name yet; `daudio enclosure art \
+                                 palette teal #0f4c4c` gives one\n"
+                            )
+                        } else {
+                            format!("{project}: {palette}")
+                        },
+                    ))
+                }
+                ArtCommand::Compare { one, other } => {
+                    let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
+                    let text = compared_text(&found, one, other.as_deref())?;
+                    Some((
+                        json!({
+                            "project": project,
+                            "differs": found.art_differs(Some(one), other.as_deref())?,
+                        }),
+                        format!("{project}: {text}"),
+                    ))
+                }
+                ArtCommand::Suits => {
+                    let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
+                    let each: Vec<_> = daudio_core::enclosure::art::PROCESSES
+                        .iter()
+                        .map(|(name, process, _)| {
+                            json!({ "process": name, "not": found.art_fine(*process) })
+                        })
+                        .collect();
+                    Some((
+                        json!({ "project": project, "processes": each }),
+                        format!("{project}:\n{}", suits_text(&found)),
+                    ))
+                }
+                _ => None,
+            };
+            if let Some((value, text)) = told {
+                if target.json {
+                    println!("{value:#}");
+                } else {
+                    print!("{text}");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             let op = match command {
                 ArtCommand::Text {
                     id,
@@ -1145,6 +1416,7 @@ pub async fn run(
                     height,
                     align,
                     turn,
+                    font,
                     colour,
                 } => art(
                     id,
@@ -1156,8 +1428,50 @@ pub async fn run(
                         height: mm(height.unwrap_or(3.0)),
                         align,
                         turn,
+                        font,
                     },
                 ),
+                ArtCommand::Pattern {
+                    id,
+                    panel,
+                    pattern,
+                    pitch,
+                    weight,
+                    turn,
+                    seed,
+                    clear,
+                    colour,
+                } => art(
+                    id,
+                    panel,
+                    colour,
+                    Drawn::Pattern {
+                        pattern,
+                        pitch: mm(pitch.unwrap_or(5.0)),
+                        weight: mm(weight.unwrap_or(0.5)),
+                        turn,
+                        seed,
+                        clear: clear.map(mm),
+                    },
+                ),
+                ArtCommand::Gradient {
+                    id,
+                    panel,
+                    colour,
+                    to,
+                    turn,
+                } => art(id, panel, Some(colour), Drawn::Gradient { to, turn }),
+                ArtCommand::Palette { name, colour } => EnclosureOp::ArtPalette {
+                    name: name.unwrap_or_default(),
+                    colour: colour.ok_or(
+                        "say the colour the name stands for, as #rrggbb, or `none` to forget it",
+                    )?,
+                },
+                ArtCommand::Order { id, to } => EnclosureOp::ArtOrder { id, to },
+                ArtCommand::Keep { name } => EnclosureOp::ArtKeep { name },
+                ArtCommand::Take { name } => EnclosureOp::ArtTake { name },
+                ArtCommand::Drop { name } => EnclosureOp::ArtDrop { name },
+                ArtCommand::Compare { .. } | ArtCommand::Suits => unreachable!("told above"),
                 ArtCommand::Scale {
                     what,
                     id,
@@ -1256,7 +1570,7 @@ pub async fn run(
                 },
                 ArtCommand::Align { edge, ids } => EnclosureOp::ArtAlign { ids, edge },
                 ArtCommand::Colours { colour, ink } => EnclosureOp::ArtColours { colour, ink },
-                ArtCommand::First { title } => EnclosureOp::ArtFirst { title },
+                ArtCommand::First { title, font } => EnclosureOp::ArtFirst { title, font },
                 ArtCommand::Remove { ids } => EnclosureOp::Unart { ids },
             };
             let (project, mut said) = edit(&projects, chosen, &[op]).await?;

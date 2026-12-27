@@ -111,6 +111,8 @@ What is printed, etched or stuck on the box is part of `enclosure.json`: `artwor
 | `scale` | ticks round a control from one end of its travel to the other, with what is written at each end. It goes where its control goes. A potentiometer turns 300 degrees, as its maker's sheet has it (Taiwan Alpha's 16 mm series, read 2026-12-26), and the ticks run from seven o'clock round by twelve to five |
 | `line`, `rect`, `circle` | a line so wide; a rectangle or a circle, filled, or an outline so wide |
 | `graphic` | the shapes of an SVG file in one colour, at a place and a size |
+| `pattern` | a ground: lines or dots over the whole panel in one colour, `pitch` apart and `weight` wide, turned if said. With `clear` it keeps that far from everything on its panel and every other mark; without, it runs under them |
+| `gradient` | a ground: the whole panel going from the mark's colour `to` another, down the panel or turned |
 
 ```sh
 daudio enclosure art first --title OVERDRIVE     # a scale round each control, its name over it, a title
@@ -124,9 +126,60 @@ daudio enclosure art remove bolt
 daudio enclosure art                             # what there is
 ```
 
+### From a description
+
+"A dark teal box with a cream wave pattern and art-deco lettering" is five commands:
+
+```sh
+daudio enclosure art palette teal '#0f4c4c'      # a colour by a name
+daudio enclosure art palette cream '#f2e8c9'
+daudio enclosure art colours --box teal --ink cream
+daudio enclosure art first --title OVERDRIVE --font deco
+daudio enclosure art pattern waves top waves --pitch 5 --weight 0.5 --seed 3 --clear 1.5 --colour cream
+```
+
+**A palette** is names for colours, for whoever designs: a name is said wherever a colour is asked, and what is written into a mark is the colour it stood for then. A name given another colour takes with it everything that was the old one (`daudio enclosure art palette cream '#e8d8a0'`), which is how a whole design is tried in another colour; `none` forgets the name and changes nothing else.
+
+**The patterns** are made here from lines and dots, the same every time for the same panel and the same figures; none is anybody's drawing, and nothing is fetched:
+
+| Pattern | What it is |
+| --- | --- |
+| `stripes` | straight lines |
+| `waves` | lines that rise and fall, four pitches to a wave; with a `seed`, each begins somewhere of its own |
+| `chevrons` | lines in a zigzag |
+| `diamonds` | two sets of lines that cross |
+| `dots` | dots in rows, each row half a step along from the last |
+| `noise` | dots scattered by chance, the same for the same `seed` |
+
+A pattern with `clear` is cut away round every hole (as far as what covers it: a knob, a nut, a washer), round every word and scale and every other mark, each made larger by that much, so that it keeps off them wherever they are moved to afterwards: it is worked out again each time it is drawn. A ground goes under everything that is no ground by itself, and a gradient under the patterns.
+
+**The lettering** is `sans`, the computer's own sans serif, or `deco`: letters of ours (`crates/core/src/enclosure/letters.rs`), each a few strokes of one width with the bars set low, as the lettering of the 1920s and 1930s was. They are drawn as paths, so they are the same in every program and at every printer, and a word's width is known exactly. There are capitals (a small letter is written as its capital), figures, a space and `- + / . : ! '`; a word with anything else is refused by its letters. No font is added to the repository and none is fetched.
+
+**Which lies over which** is the order of the marks, the first lowest: `daudio enclosure art order ID front|back|up|down`.
+
+**A design is kept by a name** beside the box's own (`variants` in the file), to be compared and taken again:
+
+```sh
+daudio enclosure art keep teal-waves
+daudio enclosure art palette cream '#e8d8a0'     # try it in another colour
+daudio enclosure art compare teal-waves          # how they differ, and what the check says of each
+daudio enclosure art take teal-waves             # the kept one is the box's again
+daudio enclosure art drop teal-waves
+```
+
+**What each way of making it holds** is `daudio enclosure art suits`: a gradient is printed in colour or not at all and is left out of what is etched or screened, and each way is taken to hold a least line and a least letter:
+
+| Way | Least line | Least letters |
+| --- | --- | --- |
+| `uv`, `waterslide` | 0.15 mm | 1.2 mm |
+| `etch` | 0.25 mm | 1.5 mm |
+| `screen` | 0.3 mm | 2 mm |
+
+Those are round figures of ours, to ask a shop about, and no shop's.
+
 A graphic's file is data. Only the `d` of each of its paths and its `viewBox` are taken; nothing in it is followed: no script, style, link, picture or `transform`, and what was not taken is said. Draw its shapes as paths first (a drawing program's "object to path"). The paths are kept in the project's file with the name of the file they came from; whose the drawing is, is the user's to know.
 
-The artwork is one drawing wherever it is seen: on the flat panels, on the shaded solid with nothing where a hole is, and in the files written for whoever prints it. A control is taken to wear a knob 15 mm across and whatever is held by a nut to be covered 2.5 mm round its hole; letters of 1.2 mm and lines of 0.15 mm are taken to be the least a printer holds. Those are round figures of ours, said with the check: ask whoever prints it. There is no picture for a background, no area kept clear by hand, and no fonts but the computer's sans serif: the letters a printer's program draws from the SVG are its own.
+The artwork is one drawing wherever it is seen: on the flat panels, on the shaded solid with nothing where a hole is, and in the files written for whoever prints it. A control is taken to wear a knob 15 mm across and whatever is held by a nut to be covered 2.5 mm round its hole; letters of 1.2 mm and lines of 0.15 mm are taken to be the least a printer holds. Those are round figures of ours, said with the check: ask whoever prints it. There is no picture for a background and no area kept clear by hand. Words in `sans` are drawn by whatever program opens the SVG, in its own letters: for a printer, turn them to outlines there, or write them in `deco`.
 
 ## The material
 
@@ -208,7 +261,12 @@ The pane refuses no place: a thing over an edge, in another's way or under a mar
 | a mark of the artwork under a control's knob, or under what lies outside the panel round another thing's hole: its washer, collar or flange as its kind has it, and 5 mm more than its hole where its sheet gives none | wrong |
 | a mark within 1.5 mm of its panel's edge, or over it | wrong |
 | letters under 1.2 mm high, or a line under 0.15 mm wide | wrong |
-| a mark too like the box's colour to be read (a contrast under 2.5 to 1) | wrong |
+| a mark too like what it lies on to be read (a contrast under 2.5 to 1): the box's colour, either end of a gradient under it, or a pattern that runs under it with no `clear` | wrong |
+| a scale's tick that would lie on a hole of its panel or within 0.4 mm of one (a potentiometer's tab has its hole at nine o'clock): it is not drawn | to know |
+| a pattern drawn under 0.15 mm wide, or leaving less than that between its lines | wrong |
+| a pattern of more than 20000 lines or dots on its panel | wrong |
+| a pattern or a gradient that lies over a mark that is no ground | wrong |
+| `deco` lettering whose strokes are under 0.15 mm wide (nine hundredths of its height: letters under 1.7 mm) | wrong |
 | a scale round a control that is not on its panel | wrong |
 | a thing in the board's way, unless it is soldered to the board | wrong |
 | the board not inside the walls with 1 mm to spare, or its parts reaching below the floor; in a standard box the walls are where the maker's drawing has them at the board's depth, nearer than at the rim | wrong |
@@ -231,7 +289,8 @@ A circuit with a supply over 60 V is taken to be fed from the mains; `daudio enc
 | --- | --- |
 | `NAME-panel-PANEL.pdf` | a drilling template for each panel with anything on it, at full size: each hole with its middle marked, what it is for and its size, and a 100 mm line to hold a ruler to. A page of A4 where the panel fits one, and a page as large as the panel needs where it does not |
 | `NAME-legend-PANEL.svg` | the words on a panel at full size, the panel's edge and holes drawn thin to lay it by |
-| `NAME-art-PANEL-PROCESS.svg` | a panel's artwork at full size, the page being the panel, in layers a printer's program shows by name. With `--art uv` (unless said): `white`, every mark in one ink for the white a UV printer lays first, `colour` over it, and `drill`, the panel's edge and each hole with a cross at its middle, to lay the print by and not to print. With `waterslide`: `colour` with the box's colour carried 2 mm past the edge, `cut` and `drill`; `waterslide-mirrored` is the same the other way round, for a decal laid face down. With `etch`: `etch` in one colour, and `drill` |
+| `NAME-art-PANEL-PROCESS.svg` | a panel's artwork at full size, the page being the panel, in layers a printer's program shows by name. With `--art uv` (unless said): `white`, every mark in one ink for the white a UV printer lays first, `colour` over it, and `drill`, the panel's edge and each hole with a cross at its middle, to lay the print by and not to print. With `waterslide`: `colour` with the box's colour carried 2 mm past the edge, `cut` and `drill`; `waterslide-mirrored` is the same the other way round, for a decal laid face down. With `etch`: `etch` in one colour, and `drill`. With `screen`: a layer `screen-N-RRGGBB` for each ink in the order they are first used, drawn black as a film is, and `drill`. A mark the way cannot make is left out, and said with the file |
+| `NAME-art-PANEL-PROCESS.pdf` | the same sheet as a PDF at full size |
 | `NAME-art-PANEL-proof.pdf` | the same as it will look with the holes drawn, to print on paper at 100 % and hold to the box |
 | `NAME-body.stl`, `NAME-lid.stl` | the box as solids in millimetres, every hole through its wall: closed meshes, each edge shared by two triangles. A cast box is a body and a lid; a tray, an extrusion or a cabinet is a body |
 | `NAME-hardware.stl` | what is on the box as it is drawn, each piece a closed mesh: the knobs chosen, the washers and nuts, the bushes, the levers, the lenses. Shapes of ours, for the look: no maker's model |
@@ -278,7 +337,7 @@ While there is a box, the bill of materials ([bom](bom.md)) has a line for it an
 }
 ```
 
-It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains`, `gloss` and a thing's `finish`, `knob` and `shaft` are there only where they were said; the box's colour is the artwork's `colour`. A file that does not read says why (`fixtures/enclosures/broken/`).
+It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains`, `gloss`, `variants` and a thing's `finish`, `knob` and `shaft` are there only where they were said; the artwork's marks are in the order they lie, the first lowest; the box's colour is the artwork's `colour`. A file that does not read says why (`fixtures/enclosures/broken/`).
 
 ## The changes
 
@@ -302,7 +361,10 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `unart` | takes marks off, by their names |
 | `art_move`, `art_align` | moves marks by so much; lines them up by their `left`, `centre`, `right`, `top`, `middle` or `bottom` |
 | `art_colours` | the colour of the box under the artwork, and the ink; `none` is the usual one again |
-| `art_first` | a first design: a scale round each control with its name over it, and a title where there is room |
+| `art_first` | a first design: a scale round each control with its name over it, and a title where there is room; with `font`, in that lettering |
+| `art_palette` | a colour by a `name`; given again, everything that was the old colour is the new; `none` forgets the name |
+| `art_order` | a mark `to` the `front`, the `back`, `up` or `down` |
+| `art_keep`, `art_take`, `art_drop` | keeps the artwork under a `name`; makes a kept one the box's; forgets one |
 
 An operation refuses only what cannot be: a box there is none of, a panel the box has not, a material the catalogue has not, a finish for a thing of which nothing stands out, a knob for what is no control or one that does not go on its shaft.
 

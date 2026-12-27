@@ -300,7 +300,7 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
     let said = home
         .on(&["enclosure", "export", out.to_str().unwrap()])
         .unwrap();
-    assert!(said.starts_with("overdrive: wrote 9 files\n"), "{said}");
+    assert!(said.starts_with("overdrive: wrote 10 files\n"), "{said}");
     let mut names: Vec<String> = fs::read_dir(&out)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -310,6 +310,7 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
         names,
         [
             "overdrive-art-top-proof.pdf",
+            "overdrive-art-top-uv.pdf",
             "overdrive-art-top-uv.svg",
             "overdrive-body.stl",
             "overdrive-hardware.stl",
@@ -342,7 +343,7 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
         ])
         .unwrap_err(),
         "daudio: `gold-leaf` is not a way to put artwork on a box; there are: uv, waterslide, \
-         waterslide-mirrored, etch"
+         waterslide-mirrored, etch, screen"
     );
     let names: Vec<String> = names
         .into_iter()
@@ -1006,4 +1007,308 @@ fn the_overdrive_gets_three_knobs_by_commands_in_its_picture_its_files_and_its_b
         assert!(bill.contains(line), "{line}\n{bill}");
     }
     assert!(!bill.contains("knob for a 6 mm shaft"), "{bill}");
+}
+
+/// "A dark teal box with a cream wave pattern and art-deco lettering":
+/// by commands alone the overdrive gets artwork that passes the check,
+/// shows on the solid and is written for a printer; and by the tools, a
+/// second design kept beside it and compared.
+#[test]
+fn the_overdrive_gets_artwork_from_a_description_by_commands_alone() {
+    use resvg::tiny_skia::Pixmap;
+    let home = Home::with("overdrive");
+    home.on(&["enclosure", "box", "125B"]).unwrap();
+    home.on(&["enclosure", "material", "AL-DIECAST", "--finish", "powder"])
+        .unwrap();
+    home.on(&["enclosure", "place-all"]).unwrap();
+
+    // The description, as commands.
+    assert_eq!(
+        home.on(&["enclosure", "art", "palette"]).unwrap(),
+        "overdrive: no colour has a name yet; `daudio enclosure art palette teal #0f4c4c` gives \
+         one"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "art", "palette", "teal", "#0F4C4C"])
+            .unwrap(),
+        "overdrive: `teal` is #0f4c4c"
+    );
+    home.on(&["enclosure", "art", "palette", "cream", "#f2e8c9"])
+        .unwrap();
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "colours",
+            "--box",
+            "teal",
+            "--ink",
+            "cream"
+        ])
+        .unwrap(),
+        "overdrive: the box is #0f4c4c, the ink is #f2e8c9"
+    );
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "first",
+            "--title",
+            "OVERDRIVE",
+            "--font",
+            "deco"
+        ])
+        .unwrap(),
+        "overdrive: a first design: scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, \
+         name-RV3, title"
+    );
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "pattern",
+            "waves",
+            "top",
+            "waves",
+            "--pitch",
+            "5",
+            "--weight",
+            "0.5",
+            "--seed",
+            "3",
+            "--clear",
+            "1.5",
+            "--colour",
+            "cream",
+        ])
+        .unwrap(),
+        "overdrive: the pattern `waves` is on the top, under the rest"
+    );
+    // A colour that is no colour and no name, a pattern there is none
+    // of, a word the lettering cannot write: refused, nothing changed.
+    assert_eq!(
+        home.on(&["enclosure", "art", "colours", "--ink", "ivory"])
+            .unwrap_err(),
+        "daudio: `ivory` is no colour: write `#rrggbb`, or a name of the palette: cream, teal"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "art", "pattern", "p", "top", "paisley"])
+            .unwrap_err(),
+        "daudio: `paisley` is no pattern; there are: stripes, waves, chevrons, diamonds, dots, \
+         noise"
+    );
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "art",
+            "text",
+            "w",
+            "top",
+            "33,70",
+            "50 %",
+            "--font",
+            "deco"
+        ])
+        .unwrap_err(),
+        "daudio: the `deco` lettering has no `%`: `w` cannot be written in it"
+    );
+
+    // What there is, from the back.
+    let art = home.on(&["enclosure", "art"]).unwrap();
+    for line in [
+        "overdrive: the box is #0f4c4c, the ink #f2e8c9",
+        "the palette: cream #f2e8c9, teal #0f4c4c",
+        "its marks, from the back:\n  waves (pattern on the top, #f2e8c9): waves, 5 mm apart \
+         and 0.5 mm wide, seed 3, 1.5 mm clear of the rest",
+        "  title (text on the top): `OVERDRIVE`, deco letters 7 mm, at ",
+    ] {
+        assert!(art.contains(line), "{line}\n{art}");
+    }
+    // It passes the check.
+    let shown = home.on(&["enclosure"]).unwrap();
+    assert!(
+        shown.ends_with("nothing is left to do, and nothing is wrong"),
+        "{shown}"
+    );
+    assert!(shown.contains("artwork: 8 marks on the top"), "{shown}");
+
+    // It shows on the solid: from above the box is teal with cream on
+    // it, and no cream where a knob, the lamp or the footswitch is.
+    let file = home.dir.path().join("top.png");
+    home.on(&[
+        "enclosure",
+        "render",
+        "--shaded",
+        "--orbit",
+        "top",
+        "--pixels",
+        "360x480",
+        "--png",
+        file.to_str().unwrap(),
+    ])
+    .unwrap();
+    if let Some(kept) = std::env::var_os("DAUDIO_PAGE_SHOTS") {
+        let _ = fs::copy(&file, PathBuf::from(kept).join("teal-waves.png"));
+    }
+    let picture = Pixmap::decode_png(&fs::read(&file).unwrap()).unwrap();
+    let (mut teal, mut cream) = (0, 0);
+    for point in picture.pixels() {
+        let (r, g, b) = (point.red(), point.green(), point.blue());
+        if r < 40 && (50..110).contains(&g) && (50..110).contains(&b) && g.abs_diff(b) < 25 {
+            teal += 1;
+        }
+        if r > 200 && g > 190 && (150..235).contains(&b) && r > b {
+            cream += 1;
+        }
+    }
+    assert!(teal > 20_000, "{teal} of the box's colour");
+    assert!(cream > 1_500 && cream < teal / 3, "{cream} of the ink");
+
+    // What each way of making it holds.
+    let suits = home.on(&["enclosure", "art", "suits"]).unwrap();
+    assert!(
+        suits.contains("uv (taken to hold a line of 0.15 mm and letters of 1.2 mm): all of it"),
+        "{suits}"
+    );
+    assert!(
+        suits.contains(
+            "  the text `name-RV1` is drawn 0.225 mm wide: under the 0.25 mm etch is taken to \
+             hold"
+        ),
+        "{suits}"
+    );
+
+    // The print files: each way's layers, and the same as a PDF at the
+    // panel's own size.
+    for (way, layers) in [
+        ("uv", vec!["white", "colour", "drill"]),
+        ("waterslide", vec!["colour", "cut", "drill"]),
+        ("etch", vec!["etch", "drill"]),
+        ("screen", vec!["screen-1-f2e8c9", "drill"]),
+    ] {
+        let out = home.dir.path().join(way);
+        let said = home
+            .on(&["enclosure", "export", out.to_str().unwrap(), "--art", way])
+            .unwrap();
+        let svg = fs::read_to_string(out.join(format!("overdrive-art-top-{way}.svg"))).unwrap();
+        for layer in &layers {
+            assert!(
+                svg.contains(&format!("<g id=\"{layer}\"")),
+                "{way}: {layer}"
+            );
+        }
+        // The waves, kept clear, and the lettering as strokes.
+        assert!(svg.contains("<mask id=\"clear-waves-"), "{way}");
+        assert!(svg.contains("stroke-linecap=\"round\" stroke-linejoin=\"round\""));
+        let pdf = fs::read(out.join(format!("overdrive-art-top-{way}.pdf"))).unwrap();
+        let page = page_of(&pdf);
+        // The page is the panel, whichever way it is made.
+        assert!((page[0] - 65.5).abs() < 0.1, "{way}: {page:?}");
+        assert!((page[1] - 121.2).abs() < 0.1, "{way}: {page:?}");
+        assert!(fs::read(out.join("overdrive-art-top-proof.pdf")).is_ok());
+        if way == "etch" {
+            assert!(
+                said.contains("; to know for etch: the text `name-RV1` is drawn"),
+                "{said}"
+            );
+        }
+    }
+
+    // By the tools: keep it, try it in another colour with a gradient
+    // under it, compare the two, and take the first again.
+    let said = home.tools(&[
+        (
+            "enclosure_edit",
+            json!({ "project": "overdrive", "ops": [
+                { "op": "art_keep", "name": "teal-waves" },
+                { "op": "art_palette", "name": "cream", "colour": "#e8d8a0" },
+                { "op": "art", "id": "fade", "panel": "top", "colour": "teal", "mark":
+                  { "kind": "gradient", "to": "#062a2a" } },
+                { "op": "art_order", "id": "title", "to": "front" },
+            ] }),
+        ),
+        (
+            "enclosure_art",
+            json!({ "project": "overdrive", "compare": ["teal-waves"] }),
+        ),
+        (
+            "enclosure_art",
+            json!({ "project": "overdrive", "suits": true }),
+        ),
+        ("enclosure_show", json!({ "project": "overdrive" })),
+        (
+            "enclosure_edit",
+            json!({ "project": "overdrive", "ops": [
+                { "op": "art_keep", "name": "sand" },
+                { "op": "art_take", "name": "teal-waves" },
+            ] }),
+        ),
+        ("enclosure_art", json!({ "project": "overdrive" })),
+    ]);
+    let edited = said[0].as_ref().unwrap();
+    for line in [
+        "the artwork is kept as `teal-waves`",
+        "`cream` is #e8d8a0, where it was #f2e8c9: 2 of the artwork's colours changed with it",
+        "the gradient `fade` is on the top, under the rest",
+        "from the back: fade, waves, scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, \
+         name-RV3, title",
+    ] {
+        assert!(edited.contains(line), "{line}\n{edited}");
+    }
+    let compared = said[1].as_ref().unwrap();
+    for line in [
+        "`teal-waves` and the box's: 4 differences",
+        "  the ink: #f2e8c9 in `teal-waves`, #e8d8a0 in the box's",
+        "  only in the box's: the gradient `fade` on the top",
+        "`teal-waves`: 8 marks, the box #0f4c4c, nothing wrong",
+        "the box's: 9 marks, the box #0f4c4c, nothing wrong",
+    ] {
+        assert!(compared.contains(line), "{line}\n{compared}");
+    }
+    assert!(
+        said[2]
+            .as_ref()
+            .unwrap()
+            .contains("  the gradient `fade` cannot be made by etch, and is left out of its file"),
+        "{:?}",
+        said[2]
+    );
+    assert!(
+        said[3]
+            .as_ref()
+            .unwrap()
+            .contains("artwork kept: teal-waves"),
+        "{:?}",
+        said[3]
+    );
+    assert!(
+        said[4]
+            .as_ref()
+            .unwrap()
+            .contains("the box has the artwork kept as `teal-waves`"),
+        "{:?}",
+        said[4]
+    );
+    let back = said[5].as_ref().unwrap();
+    assert!(
+        back.contains("the palette: cream #f2e8c9, teal #0f4c4c"),
+        "{back}"
+    );
+    assert!(back.contains("kept beside it: sand, teal-waves"), "{back}");
+    assert!(!back.contains("fade"), "{back}");
+    // The command says the same of the two.
+    assert_eq!(
+        home.on(&["enclosure", "art", "compare", "teal-waves"])
+            .unwrap(),
+        "overdrive: `teal-waves` and the box's: the same\n`teal-waves`: 8 marks, the box \
+         #0f4c4c, nothing wrong\nthe box's: 8 marks, the box #0f4c4c, nothing wrong"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "art", "drop", "sand"]).unwrap(),
+        "overdrive: the artwork kept as `sand` is forgotten"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "art", "take", "sand"]).unwrap_err(),
+        "daudio: no artwork is kept as `sand`; there are: teal-waves"
+    );
 }

@@ -13,11 +13,13 @@
 //! https://www.taiwanalpha.com/downloads?id=94&target=products, read
 //! 2026-12-26).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
 use super::draw::Sheet;
+use super::letters;
 use super::{Enclosure, Item, Shape, said};
 
 /// How far a potentiometer turns from one end to the other, in degrees.
@@ -49,13 +51,44 @@ pub struct Artwork {
     /// The ink of a mark that says none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ink: Option<String>,
+    /// Colours by name, for whoever designs it: an operation that is
+    /// given a name writes the colour it stands for.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub palette: BTreeMap<String, String>,
+    /// The marks, the first of them lowest: a later one lies over an
+    /// earlier.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<Mark>,
 }
 
 impl Artwork {
     pub fn is_empty(&self) -> bool {
-        self.colour.is_none() && self.ink.is_none() && self.marks.is_empty()
+        self.colour.is_none()
+            && self.ink.is_none()
+            && self.palette.is_empty()
+            && self.marks.is_empty()
+    }
+
+    /// A colour as it was given, or the one a name of the palette
+    /// stands for; as `#rrggbb`. `none` stays `none`.
+    pub fn hue(&self, given: &str) -> Result<String, String> {
+        let given = given.to_ascii_lowercase();
+        if given == "none" || is_colour(&given) {
+            return Ok(given);
+        }
+        self.palette.get(&given).cloned().ok_or_else(|| {
+            format!(
+                "`{given}` is no colour: write `#rrggbb`, or a name of the palette{}",
+                if self.palette.is_empty() {
+                    ", which has none yet".to_owned()
+                } else {
+                    format!(
+                        ": {}",
+                        self.palette.keys().cloned().collect::<Vec<_>>().join(", ")
+                    )
+                }
+            )
+        })
     }
 }
 
@@ -87,6 +120,9 @@ pub enum Drawn {
         align: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<i32>,
+        /// One of [`super::letters::FONTS`]; `sans` unless said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font: Option<String>,
     },
     /// Ticks round a control, from one end of its travel to the other,
     /// with what is written at each end.
@@ -134,7 +170,54 @@ pub enum Drawn {
         /// The file it was read from, as its name was given.
         source: String,
     },
+    /// A pattern over the whole panel, in the mark's ink: one of
+    /// [`PATTERNS`], its lines or dots `pitch` apart and `weight` wide,
+    /// turned by `turn` degrees. `seed` makes the ones that are drawn by
+    /// chance the same every time. With `clear` it keeps that far from
+    /// everything on its panel and every other mark; without, it runs
+    /// under them.
+    Pattern {
+        pattern: String,
+        pitch: i32,
+        weight: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seed: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clear: Option<i32>,
+    },
+    /// The whole panel going from the mark's ink to another colour,
+    /// down the panel or `turn` degrees from that.
+    Gradient {
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<i32>,
+    },
 }
+
+/// The patterns there are, each made here from lines and dots: none is
+/// anybody's drawing.
+pub const PATTERNS: [(&str, &str); 6] = [
+    ("stripes", "straight lines"),
+    (
+        "waves",
+        "lines that rise and fall; with a seed, each begins somewhere of its own",
+    ),
+    ("chevrons", "lines in a zigzag"),
+    ("diamonds", "two sets of lines that cross"),
+    (
+        "dots",
+        "dots in rows, each row half a step along from the last",
+    ),
+    (
+        "noise",
+        "dots scattered by chance: the same for the same seed",
+    ),
+];
+
+/// How many lines or dots a pattern may be of.
+pub const MOST: i64 = 20_000;
 
 impl Drawn {
     pub fn kind(&self) -> &'static str {
@@ -145,12 +228,186 @@ impl Drawn {
             Self::Rect { .. } => "rect",
             Self::Circle { .. } => "circle",
             Self::Graphic { .. } => "graphic",
+            Self::Pattern { .. } => "pattern",
+            Self::Gradient { .. } => "gradient",
         }
+    }
+
+    /// Whether it is a ground: something over the whole panel, which
+    /// the rest lies on.
+    pub fn is_ground(&self) -> bool {
+        matches!(self, Self::Pattern { .. } | Self::Gradient { .. })
+    }
+
+    /// Whether a way of putting artwork on a box can make it. A
+    /// gradient is printed in colour or not at all.
+    pub fn suits(&self, process: Process) -> bool {
+        !matches!(
+            (self, process),
+            (Self::Gradient { .. }, Process::Etch | Process::Screen)
+        )
+    }
+}
+
+/// How wide words are at a height: of `deco` as its strokes are, of the
+/// computer's letters as they are likely to be.
+pub fn text_wide(text: &str, height: i32, font: Option<&str>) -> i32 {
+    if font == Some("deco") {
+        letters::width(text, height)
+    } else {
+        i32::try_from(text.chars().count()).unwrap_or(60) * height * 6 / 10
+    }
+}
+
+/// Numbers by chance that are the same for the same seed.
+struct Chance(u32);
+
+impl Chance {
+    fn new(seed: u32) -> Self {
+        Self(seed.wrapping_mul(2_654_435_761).max(1))
+    }
+
+    /// From nothing up to one.
+    fn next(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        f64::from(self.0) / f64::from(u32::MAX)
+    }
+}
+
+/// A pattern over a panel of a size, as pieces of SVG in micrometres
+/// made millimetres: the lines as one path to be stroked, or the dots as
+/// one to be filled. And how many lines or dots that is.
+fn pattern(
+    name: &str,
+    [w, h]: [i32; 2],
+    pitch: i32,
+    turn: i32,
+    seed: Option<u32>,
+    weight: i32,
+) -> (String, bool, i64) {
+    let (w, h, step) = (f64::from(w), f64::from(h), f64::from(pitch.max(1)));
+    let centre = [w / 2.0, h / 2.0];
+    let reach = w.hypot(h) / 2.0 + step;
+    let rows = (reach / step).ceil() as i64;
+    let mut chance = Chance::new(seed.unwrap_or(0));
+    let mut data = String::new();
+    let mut count = 0_i64;
+    let mm = |value: f64| n(value.round() as i32);
+    // A line along a direction, so far to its side, as points along it.
+    let mut lines =
+        |data: &mut String, degrees: f64, shape: &dyn Fn(f64, f64) -> f64, fine: f64| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            for row in -rows..=rows {
+                let aside = row as f64 * step;
+                let begun = if seed.is_some() { chance.next() } else { 0.0 };
+                let mut along = -reach;
+                let mut first = true;
+                while along <= reach + fine {
+                    let off = aside + shape(along, begun);
+                    let (x, y) = (
+                        centre[0] + along * cos - off * sin,
+                        centre[1] + along * sin + off * cos,
+                    );
+                    data.push(if first { 'M' } else { 'L' });
+                    data.push_str(&mm(x));
+                    data.push(' ');
+                    data.push_str(&mm(y));
+                    first = false;
+                    along += fine;
+                }
+                count += 1;
+            }
+        };
+    let turn = f64::from(turn);
+    match name {
+        "waves" => lines(
+            &mut data,
+            turn,
+            &|along, begun| {
+                step * 0.3 * (std::f64::consts::TAU * (along / (step * 4.0) + begun)).sin()
+            },
+            step / 4.0,
+        ),
+        "chevrons" => lines(
+            &mut data,
+            turn,
+            &|along, _| {
+                let part = (along / (step * 2.0)).rem_euclid(1.0);
+                step * 0.5 * (1.0 - 4.0 * (part - 0.5).abs())
+            },
+            step / 2.0,
+        ),
+        "diamonds" => {
+            lines(&mut data, turn + 45.0, &|_, _| 0.0, 2.0 * reach);
+            lines(&mut data, turn - 45.0, &|_, _| 0.0, 2.0 * reach);
+        }
+        "dots" | "noise" => {
+            let (sin, cos) = turn.to_radians().sin_cos();
+            let mut dot = |data: &mut String, x: f64, y: f64, r: f64| {
+                if x < -r || y < -r || x > w + r || y > h + r {
+                    return;
+                }
+                // A circle as two arcs.
+                let _ = write!(
+                    data,
+                    "M{} {}a{r} {r} 0 1 0 {d} 0a{r} {r} 0 1 0 -{d} 0",
+                    mm(x - r),
+                    mm(y),
+                    r = mm(r),
+                    d = mm(2.0 * r)
+                );
+                count += 1;
+            };
+            if name == "dots" {
+                let down = step * 0.866;
+                let most = (reach / down).ceil() as i64;
+                for row in -most..=most {
+                    let shift = if row % 2 == 0 { 0.0 } else { step / 2.0 };
+                    for column in -rows..=rows {
+                        let (along, aside) = (column as f64 * step + shift, row as f64 * down);
+                        dot(
+                            &mut data,
+                            centre[0] + along * cos - aside * sin,
+                            centre[1] + along * sin + aside * cos,
+                            f64::from(weight) / 2.0,
+                        );
+                    }
+                }
+            } else {
+                let many = ((w * h) / (step * step)).round() as i64;
+                for _ in 0..many.min(MOST) {
+                    let (x, y) = (chance.next() * w, chance.next() * h);
+                    let r = f64::from(weight) * (0.5 + 0.5 * chance.next());
+                    dot(&mut data, x, y, r);
+                }
+            }
+            return (data, true, count);
+        }
+        _ => lines(&mut data, turn, &|_, _| 0.0, 2.0 * reach),
+    }
+    (data, false, count)
+}
+
+/// The least a way of putting artwork on a box holds: a line's width
+/// and a letter's height. Ours, as round figures to ask a shop about;
+/// no shop's.
+pub fn least(process: Process) -> [i32; 2] {
+    match process {
+        Process::Uv | Process::Waterslide | Process::WaterslideMirrored => {
+            [LEAST_LINE, LEAST_LETTERS]
+        }
+        Process::Etch => [250, 1_500],
+        Process::Screen => [300, 2_000],
     }
 }
 
 /// How long a scale's ticks are, and its letters high.
 const TICK: i32 = 1_000;
+/// How far from a hole's edge a scale's tick stays, or is not drawn:
+/// half its own width and a little, ours.
+pub const OFF_A_HOLE: i32 = 400;
 const SCALE_LETTERS: i32 = 1_800;
 
 fn n(um: i32) -> String {
@@ -378,8 +635,9 @@ impl Enclosure {
                 height,
                 align,
                 turn,
+                font,
             } => {
-                let wide = i32::try_from(text.chars().count()).unwrap_or(60) * height * 6 / 10;
+                let wide = text_wide(text, *height, font.as_deref());
                 let (left, right) = match align.as_deref() {
                     Some("left") => (0, wide),
                     Some("right") => (-wide, 0),
@@ -420,7 +678,142 @@ impl Enclosure {
                 at[0] + radius,
                 at[1] + radius,
             ],
+            // A ground is the whole of its panel.
+            Drawn::Pattern { .. } | Drawn::Gradient { .. } => {
+                let [w, h] = self.shape.as_ref()?.panel(&mark.panel)?;
+                [0, 0, w, h]
+            }
         })
+    }
+
+    /// A scale's ticks, each from its inner end to its outer, in the
+    /// order they go round; and nothing for one that would lie on a
+    /// hole of its panel or within [`OFF_A_HOLE`] of one, which is not
+    /// drawn: a potentiometer's tab has a hole just where a tick goes.
+    pub fn scale_ticks(&self, mark: &Mark) -> Vec<Option<([i32; 2], [i32; 2])>> {
+        let Drawn::Scale {
+            what,
+            radius,
+            ticks,
+            ..
+        } = &mark.mark
+        else {
+            return Vec::new();
+        };
+        let Some(control) = self.control(what, &mark.panel) else {
+            return Vec::new();
+        };
+        let holes: Vec<([i32; 2], f64)> = self
+            .items
+            .iter()
+            .filter(|item| item.panel == mark.panel)
+            .flat_map(Item::openings)
+            .map(|hole| {
+                let [w, h] = hole.cut.unwrap_or([hole.drill; 2]);
+                (
+                    hole.at,
+                    f64::from(w).hypot(f64::from(h)).max(f64::from(hole.drill)) / 2.0,
+                )
+            })
+            .map(|(at, reach)| {
+                (
+                    at,
+                    if reach > 0.0 {
+                        reach + f64::from(OFF_A_HOLE)
+                    } else {
+                        0.0
+                    },
+                )
+            })
+            .collect();
+        (0..*ticks)
+            .map(|step| {
+                // The ends and the middle are longer.
+                let long = step == 0 || step + 1 == *ticks || (ticks % 2 == 1 && step == ticks / 2);
+                let reach = radius + if long { TICK } else { TICK * 6 / 10 };
+                let (a, b) = (
+                    Self::scale_at(control.at, *ticks, step, *radius),
+                    Self::scale_at(control.at, *ticks, step, reach),
+                );
+                let near = |hole: [i32; 2]| {
+                    // How far a hole's middle is from the tick's line.
+                    let (ax, ay) = (f64::from(a[0]), f64::from(a[1]));
+                    let (dx, dy) = (f64::from(b[0]) - ax, f64::from(b[1]) - ay);
+                    let (px, py) = (f64::from(hole[0]) - ax, f64::from(hole[1]) - ay);
+                    let along =
+                        ((px * dx + py * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
+                    (px - along * dx).hypot(py - along * dy)
+                };
+                (!holes.iter().any(|(at, reach)| near(*at) < *reach)).then_some((a, b))
+            })
+            .collect()
+    }
+
+    /// What a pattern that keeps clear keeps clear of, as shapes to
+    /// mask it with: everything on its panel with what covers it, every
+    /// hole, and every other mark that is no ground, each so much
+    /// larger.
+    fn kept_clear(&self, ground: &Mark, clear: i32) -> String {
+        let mut svg = String::new();
+        let mut round = |at: [i32; 2], radius: i32| {
+            let _ = write!(
+                svg,
+                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"#000000\"/>",
+                n(at[0]),
+                n(at[1]),
+                n(radius + clear)
+            );
+        };
+        for item in self.items.iter().filter(|item| item.panel == ground.panel) {
+            let reach = item.cover().max(item.drill()) / 2;
+            if reach > 0 {
+                round(item.at, reach);
+            }
+            // And every hole it is: a tab's, an ear's, a vent's.
+            for hole in item.openings() {
+                if hole.cut.is_none() && hole.drill > 0 && hole.at != item.at {
+                    round(hole.at, hole.drill / 2);
+                }
+            }
+        }
+        let mut boxes: Vec<[i32; 4]> = self
+            .items
+            .iter()
+            .filter(|item| item.panel == ground.panel)
+            .filter_map(|item| {
+                let [w, h] = item.cut()?;
+                Some([
+                    item.at[0] - w / 2,
+                    item.at[1] - h / 2,
+                    item.at[0] + w / 2,
+                    item.at[1] + h / 2,
+                ])
+            })
+            .collect();
+        for mark in &self.artwork.marks {
+            if mark.panel != ground.panel || mark.mark.is_ground() {
+                continue;
+            }
+            if let Drawn::Scale { what, radius, .. } = &mark.mark {
+                if let Some(control) = self.control(what, &mark.panel) {
+                    round(control.at, radius + TICK);
+                }
+                boxes.extend(self.scale_letters(mark));
+            } else if let Some(bounds) = self.mark_bounds(mark) {
+                boxes.push(bounds);
+            }
+        }
+        for [l, t, r, b] in boxes {
+            let _ = write!(
+                svg,
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#000000\"/>",
+                n(l - clear),
+                n(t - clear),
+                n(r - l + 2 * clear),
+                n(b - t + 2 * clear)
+            );
+        }
+        svg
     }
 
     /// Where on its panel a step of a scale is, so far from its control.
@@ -486,17 +879,43 @@ impl Enclosure {
                 height,
                 align,
                 turn,
+                font,
             } => {
-                let anchor = match align.as_deref() {
-                    Some("left") => "start",
-                    Some("right") => "end",
-                    _ => "middle",
-                };
                 let turned = turn
                     .filter(|turn| turn % 360 != 0)
                     .map_or_else(String::new, |turn| {
                         format!(" transform=\"rotate({turn} {} {})\"", n(at[0]), n(at[1]))
                     });
+                if font.as_deref() == Some("deco") {
+                    // Strokes of our own: paths wherever it goes.
+                    let wide = letters::width(text, *height);
+                    let left = match align.as_deref() {
+                        Some("left") => at[0],
+                        Some("right") => at[0] - wide,
+                        _ => at[0] - wide / 2,
+                    };
+                    let mut data = String::new();
+                    for stroke in letters::strokes(text, [left, at[1]], *height) {
+                        for (index, [x, y]) in stroke.iter().enumerate() {
+                            data.push(if index == 0 { 'M' } else { 'L' });
+                            data.push_str(&n(*x));
+                            data.push(' ');
+                            data.push_str(&n(*y));
+                        }
+                    }
+                    let _ = write!(
+                        svg,
+                        "<path d=\"{data}\" fill=\"none\" stroke=\"{ink}\" stroke-width=\"{}\" \
+                         stroke-linecap=\"round\" stroke-linejoin=\"round\"{turned}/>",
+                        n(height * letters::WEIGHT / 1000)
+                    );
+                    return svg;
+                }
+                let anchor = match align.as_deref() {
+                    Some("left") => "start",
+                    Some("right") => "end",
+                    _ => "middle",
+                };
                 let _ = write!(
                     svg,
                     "<text x=\"{}\" y=\"{}\" font-size=\"{}\" text-anchor=\"{anchor}\" \
@@ -519,12 +938,7 @@ impl Enclosure {
                 };
                 let at = |step: u32, reach: i32| Self::scale_at(control.at, *ticks, step, reach);
                 let mut d = String::new();
-                for step in 0..*ticks {
-                    // The ends and the middle are longer.
-                    let long =
-                        step == 0 || step + 1 == *ticks || (ticks % 2 == 1 && step == ticks / 2);
-                    let reach = radius + if long { TICK } else { TICK * 6 / 10 };
-                    let (a, b) = (at(step, *radius), at(step, reach));
+                for (a, b) in self.scale_ticks(mark).into_iter().flatten() {
                     let _ = write!(d, "M{} {}L{} {}", n(a[0]), n(a[1]), n(b[0]), n(b[1]));
                 }
                 let _ = write!(
@@ -622,6 +1036,86 @@ impl Enclosure {
                 }
                 svg.push_str("</g>");
             }
+            Drawn::Pattern {
+                pattern: name,
+                pitch,
+                weight,
+                turn,
+                seed,
+                clear,
+            } => {
+                let Some(size) = self.shape.as_ref().and_then(|s| s.panel(&mark.panel)) else {
+                    return svg;
+                };
+                let (data, filled, _) =
+                    pattern(name, size, *pitch, turn.unwrap_or(0), *seed, *weight);
+                let drawn = if filled {
+                    format!("<path d=\"{data}\" fill=\"{ink}\"/>")
+                } else {
+                    format!(
+                        "<path d=\"{data}\" fill=\"none\" stroke=\"{ink}\" stroke-width=\"{}\" \
+                         stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                        n(*weight)
+                    )
+                };
+                match clear {
+                    Some(clear) => {
+                        // A name of its own for each time it is drawn.
+                        let name = format!("clear-{}-{}", mark.id, ink.trim_start_matches('#'));
+                        let _ = write!(
+                            svg,
+                            "<mask id=\"{name}\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" \
+                             width=\"{w}\" height=\"{h}\"><rect width=\"{w}\" height=\"{h}\" \
+                             fill=\"#ffffff\"/>{}</mask><g mask=\"url(#{name})\">{drawn}</g>",
+                            self.kept_clear(mark, *clear),
+                            w = n(size[0]),
+                            h = n(size[1])
+                        );
+                    }
+                    None => svg.push_str(&drawn),
+                }
+            }
+            Drawn::Gradient { to, turn } => {
+                let Some([w, h]) = self.shape.as_ref().and_then(|s| s.panel(&mark.panel)) else {
+                    return svg;
+                };
+                // Drawn in another ink than its own it is that ink all
+                // over: the white a printer lays under it.
+                if ink != self.ink_of(mark) {
+                    let _ = write!(
+                        svg,
+                        "<rect width=\"{}\" height=\"{}\" fill=\"{ink}\"/>",
+                        n(w),
+                        n(h)
+                    );
+                    return svg;
+                }
+                let (sin, cos) = f64::from(turn.unwrap_or(0)).to_radians().sin_cos();
+                let (dx, dy) = (-sin, cos);
+                let half = (dx.abs() * f64::from(w) + dy.abs() * f64::from(h)) / 2.0;
+                let end = |sign: f64| {
+                    [
+                        n((f64::from(w) / 2.0 + sign * dx * half).round() as i32),
+                        n((f64::from(h) / 2.0 + sign * dy * half).round() as i32),
+                    ]
+                };
+                let (from, till) = (end(-1.0), end(1.0));
+                let name = format!("fade-{}", mark.id);
+                let _ = write!(
+                    svg,
+                    "<defs><linearGradient id=\"{name}\" gradientUnits=\"userSpaceOnUse\" \
+                     x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"><stop offset=\"0\" \
+                     stop-color=\"{ink}\"/><stop offset=\"1\" stop-color=\"{to}\"/>\
+                     </linearGradient></defs><rect width=\"{}\" height=\"{}\" \
+                     fill=\"url(#{name})\"/>",
+                    from[0],
+                    from[1],
+                    till[0],
+                    till[1],
+                    n(w),
+                    n(h)
+                );
+            }
         }
         svg
     }
@@ -644,6 +1138,23 @@ impl Enclosure {
         let words = |text: &str| {
             !text.is_empty() && text.chars().count() <= 60 && !text.chars().any(char::is_control)
         };
+        for (name, colour) in &art.palette {
+            let named = name.len() <= 24
+                && name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                && name != "none";
+            if !named {
+                found.push(format!(
+                    "a colour's name is small letters, digits and `-`, at most 24, and not \
+                     `none`: not `{name}`"
+                ));
+            }
+            if !is_colour(colour) {
+                found.push(format!("the palette's `{name}` is written as `#rrggbb`"));
+            }
+        }
         for (index, mark) in art.marks.iter().enumerate() {
             let id = &mark.id;
             if id.is_empty()
@@ -677,7 +1188,29 @@ impl Enclosure {
                     height,
                     align,
                     turn,
+                    font,
                 } => {
+                    if let Some(font) = font
+                        && !letters::FONTS.iter().any(|(known, _)| known == font)
+                    {
+                        found.push(format!(
+                            "`{font}` is no lettering; there are: {}",
+                            letters::FONTS.map(|(known, _)| known).join(", ")
+                        ));
+                    }
+                    if font.as_deref() == Some("deco") {
+                        let lacks = letters::unwritten(text);
+                        if !lacks.is_empty() {
+                            found.push(format!(
+                                "the `deco` lettering has no {}: `{id}` cannot be written in it",
+                                lacks
+                                    .iter()
+                                    .map(|sign| format!("`{sign}`"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ));
+                        }
+                    }
                     place(at)
                         && words(text)
                         && (100..=100_000).contains(height)
@@ -685,6 +1218,29 @@ impl Enclosure {
                             .as_deref()
                             .is_none_or(|align| matches!(align, "left" | "middle" | "right"))
                         && turn.is_none_or(|turn| (-360..=360).contains(&turn))
+                }
+                Drawn::Pattern {
+                    pattern: name,
+                    pitch,
+                    weight,
+                    turn,
+                    clear,
+                    ..
+                } => {
+                    if !PATTERNS.iter().any(|(known, _)| known == name) {
+                        found.push(format!(
+                            "`{name}` is no pattern; there are: {}",
+                            PATTERNS.map(|(known, _)| known).join(", ")
+                        ));
+                    }
+                    (300..=100_000).contains(pitch)
+                        && (50..=50_000).contains(weight)
+                        && weight < pitch
+                        && turn.is_none_or(|turn| (-360..=360).contains(&turn))
+                        && clear.is_none_or(|clear| (0..=20_000).contains(&clear))
+                }
+                Drawn::Gradient { to, turn } => {
+                    is_colour(to) && turn.is_none_or(|turn| (-360..=360).contains(&turn))
                 }
                 Drawn::Scale {
                     what,
@@ -757,6 +1313,20 @@ impl Enclosure {
                 ));
                 continue;
             };
+            if mark.mark.is_ground() {
+                self.ground_check(mark, [w, h], faults);
+                continue;
+            }
+            let ticks = self.scale_ticks(mark);
+            let left_out = ticks.iter().filter(|tick| tick.is_none()).count();
+            if left_out > 0 {
+                notes.push(format!(
+                    "the scale `{}` is drawn without {left_out} of its {} ticks, which would lie \
+                     on a hole",
+                    mark.id,
+                    ticks.len()
+                ));
+            }
             let Some([left, top, right, bottom]) = self.mark_bounds(mark) else {
                 if let Drawn::Scale { what, .. } = &mark.mark {
                     faults.push(format!(
@@ -819,6 +1389,17 @@ impl Enclosure {
                     said(*height),
                     said(LEAST_LETTERS)
                 )),
+                Drawn::Text {
+                    height,
+                    font: Some(font),
+                    ..
+                } if font == "deco" && height * letters::WEIGHT / 1000 < LEAST_LINE => {
+                    faults.push(format!(
+                        "the strokes of `{id}` are {} wide: under {}, too thin to print",
+                        said(height * letters::WEIGHT / 1000),
+                        said(LEAST_LINE)
+                    ));
+                }
                 Drawn::Line { width, .. }
                 | Drawn::Rect {
                     width: Some(width), ..
@@ -833,7 +1414,42 @@ impl Enclosure {
                 _ => {}
             }
             let ink = self.ink_of(mark);
-            if contrast(&ink, &ground) < 2.5 {
+            // What it lies on: the grounds under it, or the box.
+            let under: Vec<&Mark> = self
+                .artwork
+                .marks
+                .iter()
+                .take_while(|other| other.id != mark.id)
+                .filter(|other| other.panel == mark.panel && other.mark.is_ground())
+                .collect();
+            let mut on_box = true;
+            for other in under {
+                let of = self.ink_of(other);
+                match &other.mark {
+                    Drawn::Gradient { to, .. } => {
+                        on_box = false;
+                        for end in [&of, to] {
+                            if contrast(&ink, end) < 2.5 {
+                                faults.push(format!(
+                                    "the mark `{id}` is {ink} on the gradient `{}` where it is \
+                                     {end}: too alike to be read",
+                                    other.id
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                    Drawn::Pattern { clear: None, .. } if contrast(&ink, &of) < 2.5 => {
+                        faults.push(format!(
+                            "the mark `{id}` is {ink} and the pattern `{}` of {of} runs under \
+                             it: too alike to be read; give the pattern a `clear`",
+                            other.id
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            if on_box && contrast(&ink, &ground) < 2.5 {
                 faults.push(format!(
                     "the mark `{id}` is {ink} on a box of {ground}: too alike to be read"
                 ));
@@ -848,6 +1464,125 @@ impl Enclosure {
                 said(LEAST_LINE)
             ));
         }
+    }
+
+    /// What of a ground cannot stay as it is.
+    fn ground_check(&self, mark: &Mark, size: [i32; 2], faults: &mut Vec<String>) {
+        let id = &mark.id;
+        let kind = mark.mark.kind();
+        // What it would hide: a mark that is no ground and lies under it.
+        let hidden: Vec<&str> = self
+            .artwork
+            .marks
+            .iter()
+            .take_while(|other| other.id != mark.id)
+            .filter(|other| other.panel == mark.panel && !other.mark.is_ground())
+            .map(|other| other.id.as_str())
+            .collect();
+        if !hidden.is_empty() {
+            faults.push(format!(
+                "the {kind} `{id}` lies over {}: put it under them (`art_order`, to the back)",
+                hidden.join(", ")
+            ));
+        }
+        if let Drawn::Pattern {
+            pattern: name,
+            pitch,
+            weight,
+            turn,
+            seed,
+            ..
+        } = &mark.mark
+        {
+            if *weight < LEAST_LINE {
+                faults.push(format!(
+                    "the pattern `{id}` is drawn {} wide: under {}, too thin to print",
+                    said(*weight),
+                    said(LEAST_LINE)
+                ));
+            }
+            if pitch - weight < LEAST_LINE {
+                faults.push(format!(
+                    "the pattern `{id}` leaves {} between its lines: under {}, they run together",
+                    said(pitch - weight),
+                    said(LEAST_LINE)
+                ));
+            }
+            // Counted before it is drawn: rows across the panel, or dots
+            // over it.
+            let rows = i64::from(size[0].max(size[1])) / i64::from((*pitch).max(1));
+            let many = if matches!(name.as_str(), "dots" | "noise") {
+                rows * rows
+            } else {
+                pattern(name, size, *pitch, turn.unwrap_or(0), *seed, *weight).2
+            };
+            if many > MOST {
+                faults.push(format!(
+                    "the pattern `{id}` is about {many} lines or dots: more than {MOST}, too \
+                     fine for a panel of this size"
+                ));
+            }
+        }
+    }
+
+    /// What of the artwork one way of putting it on a box cannot make:
+    /// a mark it has no means for, which is left out of its file, and
+    /// what is finer than it holds. The figures are [`least`]'s.
+    pub fn art_fine(&self, process: Process) -> Vec<String> {
+        let name = PROCESSES
+            .iter()
+            .find(|(_, known, _)| *known == process)
+            .map_or("", |(name, _, _)| name);
+        let [line, tall] = least(process);
+        let mut found = Vec::new();
+        for mark in &self.artwork.marks {
+            let (id, kind) = (&mark.id, mark.mark.kind());
+            if !mark.mark.suits(process) {
+                found.push(format!(
+                    "the {kind} `{id}` cannot be made by {name}, and is left out of its file"
+                ));
+                continue;
+            }
+            let width = match &mark.mark {
+                Drawn::Line { width, .. } => Some(*width),
+                Drawn::Rect { width, .. } | Drawn::Circle { width, .. } => *width,
+                Drawn::Pattern { weight, .. } => Some(*weight),
+                Drawn::Text {
+                    height,
+                    font: Some(font),
+                    ..
+                } if font == "deco" => Some(height * letters::WEIGHT / 1000),
+                _ => None,
+            };
+            if let Some(width) = width.filter(|width| *width < line) {
+                found.push(format!(
+                    "the {kind} `{id}` is drawn {} wide: under the {} {name} is taken to hold",
+                    said(width),
+                    said(line)
+                ));
+            }
+            let height = match &mark.mark {
+                Drawn::Text { height, .. } => Some(*height),
+                Drawn::Scale { .. } => Some(SCALE_LETTERS),
+                _ => None,
+            };
+            if let Some(height) = height.filter(|height| *height < tall) {
+                found.push(format!(
+                    "the letters of `{id}` are {} high: under the {} {name} is taken to hold",
+                    said(height),
+                    said(tall)
+                ));
+            }
+            if matches!(&mark.mark, Drawn::Text { font, .. } if font.as_deref() != Some("deco")) {
+                let note = "words in the computer's own letters are turned to outlines by \
+                            whoever prints them, or by saying `deco`"
+                    .to_owned();
+                if !found.contains(&note) {
+                    found.push(note);
+                }
+            }
+        }
+        found
     }
 
     /// The panels that have artwork.
@@ -941,6 +1676,12 @@ impl Enclosure {
         let layer = |svg: &mut String, id: &str, inner: &str| {
             let _ = write!(svg, "<g id=\"{id}\" font-family=\"sans-serif\">{inner}</g>");
         };
+        // What this way of making it has no means for is left out:
+        // `art_fine` says which.
+        let marks: Vec<&Mark> = marks
+            .into_iter()
+            .filter(|mark| mark.mark.suits(process))
+            .collect();
         let drawn = |ink: Option<&str>| -> String {
             marks
                 .iter()
@@ -955,6 +1696,29 @@ impl Enclosure {
                 layer(&mut svg, "colour", &drawn(None));
             }
             Process::Etch => layer(&mut svg, "etch", &drawn(Some("#000000"))),
+            Process::Screen => {
+                // A film for each ink, in the order they are first
+                // used: black where that ink goes.
+                let mut inks: Vec<String> = Vec::new();
+                for mark in &marks {
+                    let ink = self.ink_of(mark);
+                    if !inks.contains(&ink) {
+                        inks.push(ink);
+                    }
+                }
+                for (index, ink) in inks.iter().enumerate() {
+                    let film: String = marks
+                        .iter()
+                        .filter(|mark| &self.ink_of(mark) == ink)
+                        .map(|mark| self.mark_svg(mark, "#000000"))
+                        .collect();
+                    layer(
+                        &mut svg,
+                        &format!("screen-{}-{}", index + 1, ink.trim_start_matches('#')),
+                        &film,
+                    );
+                }
+            }
             Process::Waterslide | Process::WaterslideMirrored => {
                 let ground = format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
@@ -1038,8 +1802,17 @@ impl Enclosure {
     /// control with 0 and 10 at its ends, its name over it, and a title
     /// where there is room for one. Marks it made before are made again;
     /// the others stay.
-    pub fn art_first(&self, title: Option<&str>) -> Result<Vec<Mark>, String> {
+    pub fn art_first(&self, title: Option<&str>, font: Option<&str>) -> Result<Vec<Mark>, String> {
         let shape = self.shape.as_ref().ok_or("there is no box yet")?;
+        if let Some(font) = font
+            && !letters::FONTS.iter().any(|(known, _)| *known == font)
+        {
+            return Err(format!(
+                "`{font}` is no lettering; there are: {}",
+                letters::FONTS.map(|(known, _)| known).join(", ")
+            ));
+        }
+        let font = font.filter(|font| *font != "sans").map(str::to_owned);
         let mut made = Vec::new();
         let controls: Vec<&Item> = self
             .items
@@ -1085,6 +1858,7 @@ impl Enclosure {
                     height: 2_500,
                     align: None,
                     turn: None,
+                    font: font.clone(),
                 },
             });
         }
@@ -1127,10 +1901,11 @@ impl Enclosure {
                 reached = reached.max(bottom);
             }
             let room = gap[1] - gap[0];
-            let letters = i32::try_from(title.chars().count()).unwrap_or(60).max(1);
-            // As tall as the gap and the panel's width let it be.
+            // As tall as the gap and the panel's width let it be: how wide
+            // it is at a height of 10 mm says how tall it may be.
+            let at_ten = text_wide(title, 10_000, font.as_deref()).max(1);
             let height = (room - 2_000)
-                .min((w - 2 * SAFE - 2_000) * 10 / (letters * 6))
+                .min((i64::from(w - 2 * SAFE - 2_000) * 10_000 / i64::from(at_ten)) as i32)
                 .min(7_000);
             if height < LEAST_LETTERS {
                 return Err(format!(
@@ -1147,6 +1922,7 @@ impl Enclosure {
                     height,
                     align: None,
                     turn: None,
+                    font,
                 },
             });
         }
@@ -1195,9 +1971,11 @@ pub enum Process {
     WaterslideMirrored,
     /// Etched or engraved: one colour.
     Etch,
+    /// Printed through a screen: a film for each ink.
+    Screen,
 }
 
-pub const PROCESSES: [(&str, Process, &str); 4] = [
+pub const PROCESSES: [(&str, Process, &str); 5] = [
     (
         "uv",
         Process::Uv,
@@ -1218,6 +1996,12 @@ pub const PROCESSES: [(&str, Process, &str); 4] = [
         "etch",
         Process::Etch,
         "for etching or engraving: `etch` in one colour, and `drill`",
+    ),
+    (
+        "screen",
+        Process::Screen,
+        "for screen printing: a layer `screen-N-RRGGBB` for each ink, drawn black as a film \
+         is, and `drill`",
     ),
 ];
 
@@ -1256,6 +2040,13 @@ impl Mark {
             Drawn::Scale { what, .. } => {
                 return Err(format!(
                     "the scale `{}` is round {what} and goes where it goes",
+                    self.id
+                ));
+            }
+            Drawn::Pattern { .. } | Drawn::Gradient { .. } => {
+                return Err(format!(
+                    "the {} `{}` is over its whole panel and has no place to move from",
+                    self.mark.kind(),
                     self.id
                 ));
             }

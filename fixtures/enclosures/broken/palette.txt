@@ -1,0 +1,1 @@
+a colour's name is small letters, digits and `-`, at most 24, and not `none`: not `Teal`

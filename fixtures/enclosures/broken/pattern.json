@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "artwork": {
+    "marks": [
+      {
+        "id": "ground",
+        "panel": "top",
+        "mark": {
+          "kind": "pattern",
+          "pattern": "paisley",
+          "pitch": 5000,
+          "weight": 500
+        }
+      }
+    ]
+  }
+}

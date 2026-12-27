@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "artwork": {
+    "marks": [
+      {
+        "id": "title",
+        "panel": "top",
+        "mark": {
+          "kind": "text",
+          "at": [
+            33000,
+            60000
+          ],
+          "text": "50 %",
+          "height": 5000,
+          "font": "deco"
+        }
+      }
+    ]
+  }
+}
