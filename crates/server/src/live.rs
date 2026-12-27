@@ -5,11 +5,12 @@
 //! Nothing here plays. The compiled model is bytes for whatever does:
 //! the page's worklet, or the command that plays natively.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use daudio_core::circuit::{Circuit, ControlKind, Setting, Taper, kind_named, parse_pot};
 use daudio_core::models::Library;
 use daudio_core::netlist::{self, LOG_BASE, Options, Origin, POT_END, SWITCH_OFF, SWITCH_ON};
+use daudio_core::parts::{Part, key};
 use daudio_live::{Compiled, Deck, Hints, Knob, Wanted};
 use serde::Serialize;
 
@@ -21,7 +22,8 @@ pub const RATES: [f64; 4] = [44_100.0, 48_000.0, 88_200.0, 96_000.0];
 pub const LEFT_OUT: [(&str, &str); 14] = [
     (
         "resistor",
-        "temperature, noise, and the tolerance of the part that is fitted",
+        "temperature and noise. The tolerance of the part that is fitted is not in what plays: \
+         `daudio live spread` draws it",
     ),
     (
         "capacitor",
@@ -51,7 +53,8 @@ pub const LEFT_OUT: [(&str, &str); 14] = [
     ),
     (
         "potentiometer",
-        "the tolerance of its track and of its taper, its noise when turned",
+        "the tolerance of its taper, its noise when turned. The tolerance of its track is not in \
+         what plays: `daudio live spread` draws it",
     ),
     (
         "switch_spst",
@@ -75,94 +78,24 @@ const JFET: &str = "what its model says of the channel beyond the square law, it
     anything else of temperature (it is at 27 degrees), noise, and what its model's card says \
     besides what is taken of it, which is named with the part";
 
-/// The models a part of a kind may have, and what a model's card says
-/// that the live model takes, each with its unit.
-const TAKEN: [(&str, &[(&str, &str)]); 3] = [
-    (
-        "d",
-        &[
-            ("is", "A"),
-            ("n", ""),
-            ("rs", "Ω"),
-            ("cjo", "F"),
-            ("vj", "V"),
-            ("m", ""),
-            ("tt", "s"),
-            ("bv", "V"),
-            ("ibv", "A"),
-        ],
-    ),
-    (
-        "q",
-        &[
-            ("is", "A"),
-            ("bf", ""),
-            ("br", ""),
-            ("nf", ""),
-            ("nr", ""),
-            ("vaf", "V"),
-            ("var", "V"),
-            ("ikf", "A"),
-            ("ikr", "A"),
-            ("ise", "A"),
-            ("ne", ""),
-            ("isc", "A"),
-            ("nc", ""),
-            ("rb", "Ω"),
-            ("re", "Ω"),
-            ("rc", "Ω"),
-            ("cje", "F"),
-            ("vje", "V"),
-            ("mje", ""),
-            ("cjc", "F"),
-            ("vjc", "V"),
-            ("mjc", ""),
-            ("tf", "s"),
-            ("tr", "s"),
-        ],
-    ),
-    (
-        "j",
-        &[
-            ("vto", "V"),
-            ("beta", "A/V²"),
-            ("lambda", "/V"),
-            ("rd", "Ω"),
-            ("rs", "Ω"),
-            ("cgs", "F"),
-            ("cgd", "F"),
-            ("pb", "V"),
-            ("is", "A"),
-        ],
-    ),
-];
-
 /// What of a model's card the live model takes, written out, and what
 /// the card says besides.
 fn of_card(letter: &str, card: &daudio_live::Card) -> (String, Vec<String>) {
-    let takes = TAKEN
-        .iter()
-        .find(|(of, _)| *of == letter)
-        .map_or(&[][..], |(_, takes)| takes);
+    let takes = daudio_core::reduced::taken(letter);
     let taken: Vec<String> = takes
         .iter()
         .filter_map(|(key, unit)| {
-            let value = card.parameters.get(*key)?;
-            Some(if unit.is_empty() {
-                format!("{} {}", key.to_ascii_uppercase(), netlist::num(*value))
-            } else {
-                format!(
-                    "{} {}",
-                    key.to_ascii_uppercase(),
-                    daudio_core::results::eng(*value, unit)
-                )
-            })
+            Some(daudio_core::reduced::figure(
+                key,
+                *card.parameters.get(*key)?,
+                unit,
+            ))
         })
         .collect();
     let besides: Vec<String> = card
         .parameters
         .keys()
-        .filter(|key| !takes.iter().any(|(takes, _)| takes == key))
+        .filter(|key| !takes.iter().any(|(taken, _)| taken == key))
         .map(|key| key.to_ascii_uppercase())
         .collect();
     (taken.join(", "), besides)
@@ -181,6 +114,10 @@ pub struct Taken {
     pub part: Option<String>,
     /// Where what it is came from, in words.
     pub from: String,
+    /// Whether it plays the usual model of its kind because nothing
+    /// names one for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usual: bool,
 }
 
 /// A control of the live model.
@@ -207,6 +144,179 @@ fn judged_at() -> Vec<f64> {
 /// does. Ours: it leaves 0.2 dB of [`LIMIT`] for what else differs from
 /// ngspice.
 pub const STEPPED_WITHIN: f64 = 0.3;
+
+/// The library ngspice runs a circuit with, and the one the live engine
+/// is compiled from: the same, but for a model that a part's fitted
+/// figures stand in for.
+#[derive(Clone, Copy)]
+pub struct Both<'a> {
+    pub whole: &'a Library,
+    pub playing: &'a Library,
+}
+
+impl<'a> From<&'a Library> for Both<'a> {
+    fn from(library: &'a Library) -> Self {
+        Self {
+            whole: library,
+            playing: library,
+        }
+    }
+}
+
+/// A circuit made ready for the live engine with the catalogue.
+#[derive(Debug, Clone)]
+pub struct Ready {
+    /// The circuit, with a model for each device that names none: its
+    /// part's, or the usual one of its kind. ngspice runs this one too.
+    pub circuit: Circuit,
+    /// The library the live engine is compiled from.
+    pub playing: Library,
+    /// What was done for a component, by its reference.
+    pub said: BTreeMap<String, String>,
+    /// The models that fitted figures stand in for.
+    pub stands: Vec<String>,
+}
+
+/// Makes a circuit ready: a diode, a transistor or a JFET that names no
+/// model is given its part's, or where the part has none or none is
+/// chosen the usual one of its kind, and that is said; and each model a
+/// part's fitted figures stand for is their card in the library the
+/// engine is compiled from.
+pub fn ready(circuit: &Circuit, library: &Library, parts: &[Part]) -> Ready {
+    let mut circuit = circuit.clone();
+    let mut said = BTreeMap::new();
+    for component in &mut circuit.components {
+        if component.model.is_some() || daudio_core::reduced::device_of(&component.kind).is_none() {
+            continue;
+        }
+        let part = component
+            .part
+            .as_ref()
+            .and_then(|id| parts.iter().find(|part| key(&part.id) == key(id)));
+        let usual = crate::reduce::usual(&component.kind);
+        let (model, why) = match (part, usual) {
+            (Some(part), _) if library.get(&part.model).is_some() => (
+                part.model.clone(),
+                format!(
+                    "the circuit names no model for it: it plays {}, the model of the part \
+                     chosen, {}, here and in ngspice",
+                    part.model, part.id
+                ),
+            ),
+            (Some(part), Some(usual)) => (
+                usual.to_owned(),
+                format!(
+                    "the part chosen, {}, has no model, and the circuit names none: it plays the \
+                     usual one of its kind, {usual}, here and in ngspice, and not the part",
+                    part.id
+                ),
+            ),
+            (None, Some(usual)) => (
+                usual.to_owned(),
+                format!(
+                    "no part and no model is chosen for it: it plays the usual one of its kind, \
+                     {usual}, here and in ngspice"
+                ),
+            ),
+            (_, None) => continue,
+        };
+        component.model = Some(model);
+        said.insert(component.reference.clone(), why);
+    }
+    let (playing, stands) = crate::reduce::standing_in(library, parts);
+    Ready {
+        circuit,
+        playing,
+        said,
+        stands,
+    }
+}
+
+/// Says of each component what the catalogue knows of what it plays:
+/// where a device's figures came from, and a part's tolerance and taper.
+pub fn told(live: &mut Live, ready: &Ready, parts: &[Part]) {
+    for taken in &mut live.taken {
+        let component = ready
+            .circuit
+            .components
+            .iter()
+            .find(|component| component.reference == taken.reference);
+        let part = taken
+            .part
+            .as_ref()
+            .and_then(|id| parts.iter().find(|part| key(&part.id) == key(id)));
+        let mut more: Vec<String> = Vec::new();
+        if let Some(why) = ready.said.get(&taken.reference) {
+            taken.usual = true;
+            more.push(why.clone());
+        }
+        let model = component.and_then(|component| component.model.as_deref());
+        if daudio_core::reduced::device_of(&taken.kind).is_some() {
+            match (part, part.and_then(|part| part.live.as_ref()), model) {
+                (Some(part), Some(record), Some(model))
+                    if record.of.eq_ignore_ascii_case(model) =>
+                {
+                    if ready
+                        .stands
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(model))
+                    {
+                        more.push(format!(
+                            "{model} is a subcircuit the engine does not play part by part: a \
+                             card stands in for it here, and ngspice runs the model itself"
+                        ));
+                    }
+                    more.push(format!("{}'s live figures were {}", part.id, record.from()));
+                    if !record.note.is_empty() {
+                        more.push(record.note.trim_end_matches('.').to_owned());
+                    }
+                }
+                (Some(part), Some(record), Some(model)) => more.push(format!(
+                    "the live figures kept for {} are of {}, not of {model}, and are not what \
+                     plays",
+                    part.id,
+                    if record.of.is_empty() {
+                        "no model"
+                    } else {
+                        &record.of
+                    }
+                )),
+                (Some(part), None, _) => more.push(format!(
+                    "no record of where these figures came from is kept with {} (`daudio parts \
+                     live {}` keeps one)",
+                    part.id, part.id
+                )),
+                (None, _, _) if taken.part.is_some() => more.push(format!(
+                    "the part chosen, {}, is not in the catalogue",
+                    taken.part.as_deref().unwrap_or_default()
+                )),
+                _ => {}
+            }
+        } else if let Some(part) = part {
+            let mut of_part = Vec::new();
+            if let Some(tolerance) = part.params.get("tolerance") {
+                of_part.push(format!("tolerance {tolerance}"));
+            }
+            if let Some(taper) = part.params.get("taper") {
+                of_part.push(format!("taper {taper}"));
+            }
+            if of_part.is_empty() {
+                more.push(format!("{} states no tolerance", part.id));
+            } else {
+                more.push(format!(
+                    "{} states {}: the model plays the value as written, and `daudio live \
+                     spread` draws it within that",
+                    part.id,
+                    of_part.join(" and ")
+                ));
+            }
+        }
+        for one in more {
+            taken.from.push_str("; ");
+            taken.from.push_str(&one);
+        }
+    }
+}
 
 /// A circuit compiled for the live engine.
 #[derive(Debug, Clone)]
@@ -382,6 +492,7 @@ fn compiled(
                     is: String::new(),
                     part: component.part.clone(),
                     from: String::new(),
+                    usual: false,
                 });
             }
             "diode" | "led" | "zener" | "npn" | "pnp" | "jfet_n" | "jfet_p" => {
@@ -393,6 +504,7 @@ fn compiled(
                     is: String::new(),
                     part: component.part.clone(),
                     from: String::new(),
+                    usual: false,
                 });
             }
             "potentiometer" | "trimmer" => {
@@ -435,6 +547,7 @@ fn compiled(
                     is: value.clone(),
                     part: component.part.clone(),
                     from: chosen("its resistance with its taper"),
+                    usual: false,
                 });
             }
             "switch_spst" | "switch_spdt" => {
@@ -492,6 +605,7 @@ fn compiled(
                     is: value.clone(),
                     part: component.part.clone(),
                     from: chosen("its value"),
+                    usual: false,
                 });
             }
             _ => {}
@@ -744,9 +858,9 @@ pub struct Held {
 /// full model; the live model is what plays. A circuit with no control
 /// is held as it stands.
 #[allow(clippy::too_many_arguments)]
-pub async fn check(
+pub async fn check<'a>(
     runner: &crate::sim::Runner,
-    library: &Library,
+    library: impl Into<Both<'a>>,
     sounds: &crate::sounds::Library,
     circuit: &Circuit,
     directory: &std::path::Path,
@@ -754,7 +868,11 @@ pub async fn check(
     rate: f64,
     over: Option<usize>,
 ) -> Result<Vec<Held>, Vec<String>> {
-    let out = compile_stepping(circuit, library, rate, over)?;
+    let Both {
+        whole: library,
+        playing,
+    } = library.into();
+    let out = compile_stepping(circuit, playing, rate, over)?;
     // The report's gain is against the input's own net.
     let port = circuit
         .ports
@@ -763,7 +881,7 @@ pub async fn check(
         .ok_or_else(|| vec!["the circuit has no input".to_owned()])?;
     let into = compile_at(
         circuit,
-        library,
+        playing,
         rate,
         out.model.over,
         Some(&out.input),
@@ -903,9 +1021,9 @@ pub struct Bent {
 /// eight times the rate and brought down to it, so that both are
 /// without what lies above half the rate.
 #[allow(clippy::too_many_arguments)]
-pub async fn bent(
+pub async fn bent<'a>(
     runner: &crate::sim::Runner,
-    library: &Library,
+    library: impl Into<Both<'a>>,
     sounds: &crate::sounds::Library,
     circuit: &Circuit,
     directory: &std::path::Path,
@@ -913,7 +1031,11 @@ pub async fn bent(
     rate: f64,
     over: Option<usize>,
 ) -> Result<Vec<Bent>, Vec<String>> {
-    let out = compile_stepping(circuit, library, rate, over)?;
+    let Both {
+        whole: library,
+        playing,
+    } = library.into();
+    let out = compile_stepping(circuit, playing, rate, over)?;
     let mut places: Vec<(f64, usize, String, f64)> = LEVELS
         .iter()
         .map(|level| (*level, usize::MAX, String::new(), 0.0))
@@ -1291,6 +1413,12 @@ pub(crate) fn made(
     let mut circuit = shared.tried(project, &circuit);
     let directory = file.parent().unwrap_or(file);
     let source = source(asked, directory, &sounds, &mut circuit, rate, forced)?;
-    let live = compile_stepping(&circuit, &library, source.rate, asked.over)?;
+    let parts = {
+        let database = shared.database.lock().expect("database lock");
+        crate::parts::all(&database).map_err(|error| vec![error.to_string()])?
+    };
+    let ready = ready(&circuit, &library, &parts);
+    let mut live = compile_stepping(&ready.circuit, &ready.playing, source.rate, asked.over)?;
+    told(&mut live, &ready, &parts);
     Ok((live, source))
 }

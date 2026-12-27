@@ -57,7 +57,7 @@ fn words(text: &str) -> Vec<String> {
 }
 
 impl Database {
-    fn has_table(&self, name: &str) -> Result<bool, DbError> {
+    pub(super) fn has_table(&self, name: &str) -> Result<bool, DbError> {
         Ok(self.connection.query_row(
             "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1",
             [name],

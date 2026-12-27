@@ -73,6 +73,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/live/input", get(live_input))
         .route("/api/live/heard", post(live_heard))
         .route("/api/live/check", get(live_check))
+        .route("/api/live/spread", post(live_spread))
         .route("/api/sim/report", get(sim_report))
         .route("/api/models", get(models_list))
         .route("/api/models/import", post(models_import))
@@ -83,6 +84,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/parts/seed", post(parts_seed))
         .route("/api/parts/edit", post(parts_edit))
         .route("/api/parts/remove", post(parts_remove))
+        .route("/api/parts/live", post(parts_live))
         .route("/api/refs", get(refs_linked))
         .route("/api/refs/add", post(refs_add))
         .route("/api/refs/remove", post(refs_remove))
@@ -1642,10 +1644,24 @@ async fn live_check(
         )]));
     }
     let directory = file.parent().unwrap_or(&file);
-    let live = crate::live::compile_stepping(&circuit, &library, rate, of.over).map_err(refused)?;
+    // The circuit as the catalogue makes it ready: ngspice runs each
+    // part's whole model, the live engine a fitted card where one stands
+    // in for a model it cannot play.
+    let parts = {
+        let database = shared.database.lock().expect("database lock");
+        crate::parts::all(&database).map_err(|error| io(error.to_string()))?
+    };
+    let ready = crate::live::ready(&circuit, &library, &parts);
+    let circuit = ready.circuit.clone();
+    let library = crate::live::Both {
+        whole: &library,
+        playing: &ready.playing,
+    };
+    let live =
+        crate::live::compile_stepping(&circuit, library.playing, rate, of.over).map_err(refused)?;
     let held = crate::live::check(
         &shared.runner,
-        &library,
+        library,
         &sounds,
         &circuit,
         directory,
@@ -1662,7 +1678,7 @@ async fn live_check(
     } else {
         crate::live::bent(
             &shared.runner,
-            &library,
+            library,
             &sounds,
             &circuit,
             directory,
@@ -1695,6 +1711,65 @@ async fn live_check(
         "meets": held.iter().all(|one| one.meets) && bent.iter().all(|one| one.meets),
         "said": said,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiveSpread {
+    #[serde(default)]
+    project: Option<ProjectPath>,
+    #[serde(flatten)]
+    asked: crate::spread::Asked,
+}
+
+/// Plays the stored circuit with its parts' values drawn within their
+/// tolerances, and says how far what it does moves.
+async fn live_spread(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, Response> {
+    let refused = |problems: Vec<String>| {
+        refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            &problems.join("\n"),
+        )
+    };
+    let body: LiveSpread = serde_json::from_value(body).map_err(|error| {
+        refused(vec![format!(
+            "what is asked of a spread does not read: {error}"
+        )])
+    })?;
+    let (project, file) = circuit_file(&shared, body.project)?;
+    let io = |problem: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem);
+    let library = shared.library().map_err(io)?;
+    let sounds = shared.sounds().map_err(io)?;
+    let (_, circuit) = circuits::read(&file)
+        .map_err(|error| io(format!("the circuit cannot be read: {error}")))?;
+    let parts = {
+        let database = shared.database.lock().expect("database lock");
+        crate::parts::all(&database).map_err(|error| io(error.to_string()))?
+    };
+    let ready = crate::live::ready(&circuit, &library, &parts);
+    let directory = file.parent().unwrap_or(&file);
+    let spread = crate::spread::spread(
+        &shared.runner,
+        crate::live::Both {
+            whole: &library,
+            playing: &ready.playing,
+        },
+        &sounds,
+        &ready.circuit,
+        &parts,
+        directory,
+        &project,
+        &body.asked,
+    )
+    .await
+    .map_err(refused)?;
+    let mut answer = json!(spread);
+    answer["project"] = json!(project);
+    Ok(Json(answer))
 }
 
 /// What a pane says of what it plays. Kept, and told to nobody: a pane
@@ -2471,6 +2546,33 @@ async fn parts_edit(
 #[serde(deny_unknown_fields)]
 struct PartId {
     id: String,
+}
+
+/// Gets, takes, keeps or forgets a part's live figures.
+async fn parts_live(
+    State(shared): State<Arc<Shared>>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, Response> {
+    let id = body["id"].as_str().unwrap_or_default().to_owned();
+    let mut asked = body;
+    if let Some(fields) = asked.as_object_mut() {
+        fields.remove("id");
+    }
+    let asked: crate::reduce::Asked = serde_json::from_value(asked).map_err(|error| {
+        refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            &format!("what is asked of a part's live figures does not read: {error}"),
+        )
+    })?;
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let done = crate::reduce::change(&shared, &id, asked, &today)
+        .await
+        .map_err(|error| part_error(&error))?;
+    if done.changed {
+        shared.emit(Event::PartsChanged);
+    }
+    Ok(Json(json!(done)))
 }
 
 /// Takes a part out of the catalogue; its record goes to the trash.

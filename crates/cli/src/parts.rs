@@ -11,7 +11,7 @@ use daudio_core::parts::{Change, Condition, Measure, Part, Query, params};
 use daudio_server::client;
 use daudio_server::parts;
 use daudio_server::projects::Repository;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::projects::{Backend, backend, without_status};
 
@@ -148,6 +148,36 @@ pub enum PartsCommand {
     Seed {
         #[arg(long)]
         add: bool,
+    },
+    /// A part's live figures: what the live engine plays for it, and
+    /// where that came from. With an id alone, get them from the part's
+    /// model and keep them beside it: read from a card figure for
+    /// figure, or fitted to a diode's subcircuit by running it in
+    /// ngspice, with how far the fit is from the model. `--take SOURCE`
+    /// makes the figures somebody else's source offers the part's
+    /// model, for ngspice and live alike; `--given` does the same with
+    /// figures you measured or typed; `--forget` takes the record away.
+    /// `--offered` lists the figures that come with the app, each with
+    /// its source's terms, and `--all` gets them for every part that has
+    /// a model and no record. Needs the backend, but for `--offered`.
+    Live {
+        id: Option<String>,
+        /// The source to take the part's figures from: `livespice`,
+        /// `germaniumbjts`.
+        #[arg(long, value_name = "SOURCE")]
+        take: Option<String>,
+        /// Figures of your own as JSON, with where they are from:
+        /// `{"device": "d", "how": "measured", "params": {"is": "2e-9",
+        /// "n": "1.8"}, "source": "my bench, ten parts", "license":
+        /// "none stated"}`.
+        #[arg(long, value_name = "JSON")]
+        given: Option<String>,
+        #[arg(long)]
+        forget: bool,
+        #[arg(long)]
+        offered: bool,
+        #[arg(long)]
+        all: bool,
     },
     /// Confirm a part on a page of its maker or of a seller: the page
     /// is read through the search provider, and if it names the
@@ -314,6 +344,138 @@ pub(crate) async fn edit(
     }
 }
 
+/// What `daudio parts live` and its tool are asked.
+#[derive(Debug, Default)]
+pub(crate) struct Living {
+    pub id: Option<String>,
+    pub take: Option<String>,
+    pub given: Option<String>,
+    pub forget: bool,
+    pub offered: bool,
+    pub all: bool,
+}
+
+/// The figures that come with the app, in words.
+fn offered_text() -> String {
+    let (origins, records, left) = daudio_core::reduced::offered();
+    let mut text = String::new();
+    for origin in &origins {
+        text.push_str(&format!(
+            "{} ({}): {}, {}; commit {}, read {}\n  {}\n",
+            origin.id,
+            origin.name,
+            origin.address,
+            origin.license,
+            origin.commit,
+            origin.read,
+            origin.taken
+        ));
+        for offer in records.iter().filter(|offer| offer.from == origin.id) {
+            text.push_str(&format!(
+                "  {} ({}): {}\n",
+                offer.part,
+                offer.kind,
+                offer.record(origin, "").figures()
+            ));
+        }
+    }
+    text.push_str("left where they are:\n");
+    for one in &left {
+        text.push_str(&format!("  {one}\n"));
+    }
+    text.push_str(
+        "none is in use until it is taken for a part of the catalogue: `daudio parts live ID \
+         --take SOURCE`\n",
+    );
+    text
+}
+
+/// A part's live figures got, taken, given or forgotten; the answer as
+/// data and as words.
+pub(crate) async fn live(projects: &Path, asked: &Living) -> Result<(Value, String), Failure> {
+    if asked.offered {
+        let (origins, records, left) = daudio_core::reduced::offered();
+        return Ok((
+            json!({ "origins": origins, "records": records, "left": left }),
+            offered_text(),
+        ));
+    }
+    let Backend::Running(info) = backend(projects).await? else {
+        return Err(NEEDS_BACKEND.into());
+    };
+    let ask = |id: &str, mut body: Value| {
+        body["id"] = json!(id);
+        let info = info.clone();
+        async move {
+            client::post(&info, "/api/parts/live", &body)
+                .await
+                .map_err(without_status)
+        }
+    };
+    let said = |answer: &Value| -> String {
+        let mut text = String::new();
+        for line in answer["checks"].as_array().into_iter().flatten() {
+            text.push_str(&format!("{}\n", line.as_str().unwrap_or_default()));
+        }
+        for line in answer["said"].as_array().into_iter().flatten() {
+            text.push_str(&format!("{}\n", line.as_str().unwrap_or_default()));
+        }
+        if answer["changed"] == false {
+            text.push_str("nothing was different\n");
+        }
+        text
+    };
+    if asked.all {
+        let (mut done, mut text) = (Vec::new(), String::new());
+        for part in all(projects)? {
+            if part.live.is_some()
+                || part.model.is_empty()
+                || daudio_core::reduced::device_of(&part.kind).is_none()
+            {
+                continue;
+            }
+            match ask(&part.id, json!({ "op": "model" })).await {
+                Ok(answer) => {
+                    text.push_str(&said(&answer));
+                    done.push(answer);
+                }
+                Err(why) => {
+                    text.push_str(&format!("{}: {why}\n", part.id));
+                    done.push(json!({ "id": part.id, "refused": why.to_string() }));
+                }
+            }
+        }
+        if done.is_empty() {
+            text.push_str("every part that has a model the live engine plays has its figures\n");
+        }
+        return Ok((json!({ "parts": done }), text));
+    }
+    let Some(id) = asked.id.as_deref() else {
+        return Err("say which part: `daudio parts live ID`, or `--offered`, or `--all`".into());
+    };
+    let body = match (&asked.take, &asked.given, asked.forget) {
+        (Some(from), None, false) => json!({ "op": "take", "from": from }),
+        (None, Some(given), false) => {
+            let record: Value = serde_json::from_str(given)
+                .map_err(|error| format!("the figures given are not JSON: {error}"))?;
+            let mut record = record;
+            // What the backend fills in itself.
+            for (name, usual) in [("day", "2000-01-01"), ("license", ""), ("source", "")] {
+                if record.get(name).is_none() {
+                    record[name] = json!(usual);
+                }
+            }
+            json!({ "op": "given", "record": record })
+        }
+        (None, None, true) => json!({ "op": "forget" }),
+        (None, None, false) => json!({ "op": "model" }),
+        _ => return Err("one of `--take`, `--given` and `--forget` at a time".into()),
+    };
+    let answer = ask(id, body).await?;
+    let text = said(&answer);
+    Ok((answer, text))
+}
+
 pub(crate) async fn remove(projects: &Path, id: &str) -> Result<Part, Failure> {
     match backend(projects).await? {
         Backend::Running(info) => {
@@ -430,6 +592,7 @@ pub async fn run(
                     alternates: said.alternates,
                     source: said.source.unwrap_or_default(),
                     added: String::new(),
+                    live: None,
                 },
             };
             let added = add(&projects, &part).await?;
@@ -473,6 +636,32 @@ pub async fn run(
             let (gained, text) = seeded(&projects, add).await?;
             if as_json {
                 println!("{:#}", json!({ "gained": gained, "added": add }));
+            } else {
+                print!("{text}");
+            }
+        }
+        PartsCommand::Live {
+            id,
+            take,
+            given,
+            forget,
+            offered,
+            all,
+        } => {
+            let (data, text) = live(
+                &projects,
+                &Living {
+                    id,
+                    take,
+                    given,
+                    forget,
+                    offered,
+                    all,
+                },
+            )
+            .await?;
+            if as_json {
+                println!("{data:#}");
             } else {
                 print!("{text}");
             }

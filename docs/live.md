@@ -81,6 +81,28 @@ Values come from the netlist, and so from the part chosen for a component where 
 
 Series resistance of a capacitor and an inductor is on the list because no part's record states one yet and the netlist has no place for it; when it has (M9-03), ngspice and the live model get it from the same line.
 
+## Real parts
+
+Where what a component plays came from is said for each one (`daudio live status`, the pane's list): the model, the part chosen, and, for a diode, a transistor or a JFET whose part has **live figures** in the catalogue (`docs/parts.md`), how those were got, from what and under what terms. A part that has none says that none is kept.
+
+- A device that names no model plays its part's model. Where the part has none, or no part is chosen, it plays the usual one of its kind (`D_SIGNAL`, `QN_GP`, `JN_MID` and their like), in ngspice too, and is said to, and marked.
+- A diode whose model is a subcircuit the engine cannot play part by part plays the card fitted to it (`daudio parts live ID`), and says so with the fit's error. ngspice runs the subcircuit itself, so the check below is of the fit as well.
+- A resistor's, a capacitor's and a potentiometer's part says its tolerance and its taper where it is used. The value that plays is the one written.
+
+### A spread
+
+```sh
+daudio live spread                       # 8 draws, a 1 kHz sine of 100 mV
+daudio live spread --draws 32 --seed 7 --matched R3,R4 --level 50mV
+daudio live spread --ngspice             # every draw run offline too
+```
+
+`daudio live spread` and `live_spread` play the circuit with its values drawn within their parts' tolerances (`crates/core/src/spread.rs`, `crates/server/src/spread.rs`) and say how far it moves: its gain at 1 kHz, the shape of its response from 20 Hz to 20 kHz once the gain is taken off, and what a 1 kHz sine comes out as, its level and its distortion. A component is drawn if the part chosen for it states a tolerance; one with no part, or whose part states none, is left as written and listed, and no tolerance is assumed for it. Components said to be matched get the same share of theirs. With `--ngspice` each draw is run offline as well, and its range is said beside the live model's. Nothing is stored: a draw is a circuit in memory, the same every time for the same seed.
+
+The rule of a draw is ours, and is said with every answer: each value evenly within its tolerance. A maker's parts are not spread evenly, and no record says how they are, so the range is a wide one. A transistor's gain and a JFET's pinch-off are not drawn: their parts state a range, and a model has one figure.
+
+The reference overdrive with 5 % resistors, 10 % capacitors and 20 % potentiometer tracks chosen for it (found on 27 December 2026, seed 1, 8 draws, 100 mV): gain at 1 kHz 27.26 dB as written, from 25.76 to 28.74 dB; the response's shape moves by up to 1.33 dB; the sine comes out at 262 mV, from 248 to 279 mV, with 9.92 % distortion, from 9.69 to 10.32 %. Over three of those draws ngspice gives 26.44 to 28.74 dB and 257 to 279 mV, as the live model does. A test holds both.
+
 ## Held to ngspice
 
 `daudio live check`, the pane (once for each circuit that is played) and `live_check` hold the model to ngspice with every part's full model, in two ways (`crates/server/src/live.rs`).

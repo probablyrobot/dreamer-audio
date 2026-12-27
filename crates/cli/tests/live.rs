@@ -213,7 +213,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         );
         let transistor = said.lines().find(|line| line.starts_with("  Q1, ")).unwrap();
         assert!(
-            transistor.contains("BF 4.5e2") && transistor.contains("the model QN_SMALL") && transistor.contains("2N5088"),
+            transistor.contains("BF 450") && transistor.contains("the model QN_SMALL") && transistor.contains("2N5088"),
             "{transistor}"
         );
         assert!(said.contains("left out of every npn: "), "{said}");
@@ -232,6 +232,37 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             "{refused}"
         );
         home.run(&["live", "stop", "--project", "booster"]).unwrap();
+
+        // A spread draws what has a part with a tolerance: the booster as
+        // it is has none, and is told what to do; with parts chosen for
+        // its resistors it gives a range.
+        let refused = home
+            .run(&["live", "spread", "--project", "booster"])
+            .unwrap_err();
+        assert!(
+            refused.contains("there is nothing to draw") && refused.contains("no part is chosen for it"),
+            "{refused}"
+        );
+        for resistor in ["R1", "R2"] {
+            home.run(&["circuit", "set", resistor, "part", "R-CF-0.25W-5", "--project", "booster"])
+                .unwrap();
+        }
+        let spread = home
+            .run(&["live", "spread", "--draws", "4", "--matched", "R1,R2", "--level", "50mV", "--project", "booster"])
+            .unwrap();
+        eprintln!("{spread}");
+        assert!(
+            spread.starts_with("booster: 4 draws of 2 components within their parts' tolerances (seed 1), and a 1 kHz sine of 50.0 mV peak. In the live model: gain at 1 kHz "),
+            "{spread}"
+        );
+        assert_eq!(spread.lines().filter(|line| line.starts_with("  draw ")).count(), 4);
+        assert!(spread.contains("\ndrawn: R1 5.0%, R2 5.0%\n"), "{spread}");
+        assert!(spread.contains("\nleft: C1: no part is chosen for it"), "{spread}");
+        assert!(spread.contains("\nthe rule: each value is drawn evenly"), "{spread}");
+        let refused = home
+            .run(&["live", "spread", "--level", "loud", "--project", "booster"])
+            .unwrap_err();
+        assert!(refused.contains("`loud` is not a voltage"), "{refused}");
 
         if ngspice() {
             let held = home.run(&["live", "check", "--project", "tone"]).unwrap();

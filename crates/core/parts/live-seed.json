@@ -1,0 +1,679 @@
+{
+ "format": 1,
+ "origins": [
+  {
+   "id": "livespice",
+   "name": "LiveSPICE",
+   "address": "https://github.com/dsharlet/LiveSPICE",
+   "commit": "b2a4bb0ec4d3c4cdb158530ab4b20c13207030f7",
+   "license": "MIT",
+   "copyright": "Copyright (c) 2013 Dillon Sharlet",
+   "read": "2026-12-27",
+   "taken": "The saturation current and emission coefficient of its diodes and LEDs, the saturation current and the two gains of its bipolar transistors, and the four figures of its JFETs, for each entry that names a part. Nothing of its code. Its file of transistors has comments that name ltwiki.org's pages Standard.bjt and Standard.jft before runs of entries, without saying how far each reaches: where its figures are from is, for those, no more than that."
+  },
+  {
+   "id": "germaniumbjts",
+   "name": "germaniumbjts",
+   "address": "https://github.com/grwhitehead/germaniumbjts",
+   "commit": "7838a40f939eaee39b37afef1dac031ef45c276a",
+   "license": "MIT",
+   "copyright": "Copyright (c) 2020 Greg Whitehead",
+   "read": "2026-12-27",
+   "taken": "The figures of its two cards that a SPICE transistor's card has. Not its circuits, its plots or its recordings."
+  }
+ ],
+ "records": [
+  {
+   "part": "1N4001",
+   "kind": "diode",
+   "from": "livespice",
+   "file": "Circuit/Components/Diodes.xml",
+   "device": "d",
+   "how": "read",
+   "params": {
+    "is": "6.54e-11",
+    "n": "1.36"
+   }
+  },
+  {
+   "part": "1N914",
+   "kind": "diode",
+   "from": "livespice",
+   "file": "Circuit/Components/Diodes.xml",
+   "device": "d",
+   "how": "read",
+   "params": {
+    "is": "2.52e-09",
+    "n": "1.752"
+   }
+  },
+  {
+   "part": "1N4148",
+   "kind": "diode",
+   "from": "livespice",
+   "file": "Circuit/Components/Diodes.xml",
+   "device": "d",
+   "how": "read",
+   "params": {
+    "is": "2.52e-09",
+    "n": "1.752"
+   }
+  },
+  {
+   "part": "MA150",
+   "kind": "diode",
+   "from": "livespice",
+   "file": "Circuit/Components/Diodes.xml",
+   "device": "d",
+   "how": "read",
+   "params": {
+    "is": "2.52e-09",
+    "n": "1.752"
+   }
+  },
+  {
+   "part": "1N4448",
+   "kind": "diode",
+   "from": "livespice",
+   "file": "Circuit/Components/Diodes.xml",
+   "device": "d",
+   "how": "read",
+   "params": {
+    "is": "1e-13",
+    "n": "2.07"
+   }
+  },
+  {
+   "part": "1N916",
+   "kind": "diode",
+   "from": "livespice",
+   "file": "Circuit/Components/Diodes.xml",
+   "device": "d",
+   "how": "read",
+   "params": {
+    "is": "1e-13",
+    "n": "2.07"
+   }
+  },
+  {
+   "part": "1N34A",
+   "kind": "diode",
+   "from": "livespice",
+   "file": "Circuit/Components/Diodes.xml",
+   "device": "d",
+   "how": "read",
+   "params": {
+    "is": "2e-07",
+    "n": "1.3"
+   },
+   "cited": "http://qrp.kd4ab.org/1998/980218/0042.html"
+  },
+  {
+   "part": "2N5088",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "5.911e-15",
+    "bf": "1122.0",
+    "br": "1.271"
+   }
+  },
+  {
+   "part": "2N5089",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "5.911e-15",
+    "bf": "1434.0",
+    "br": "1.262"
+   }
+  },
+  {
+   "part": "2N5210",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "5.911e-15",
+    "bf": "809.9",
+    "br": "1.287"
+   }
+  },
+  {
+   "part": "2N4401",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "2.603e-14",
+    "bf": "4292.0",
+    "br": "1.01"
+   }
+  },
+  {
+   "part": "MPSA13",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "3.6e-13",
+    "bf": "337.0",
+    "br": "4.0"
+   }
+  },
+  {
+   "part": "MPSA18",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "3.358e-14",
+    "bf": "236.0",
+    "br": "5.774"
+   }
+  },
+  {
+   "part": "2SC1815",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "2.04e-15",
+    "bf": "400.0",
+    "br": "3.377"
+   }
+  },
+  {
+   "part": "2SC2240",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "1.32e-13",
+    "bf": "454.0",
+    "br": "7.41092"
+   }
+  },
+  {
+   "part": "BC107",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "4.072e-14",
+    "bf": "407.0",
+    "br": "7.41092"
+   }
+  },
+  {
+   "part": "BC107A",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "7.049e-15",
+    "bf": "375.5",
+    "br": "2.611"
+   }
+  },
+  {
+   "part": "BC107B",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "7.049e-15",
+    "bf": "381.7",
+    "br": "2.359"
+   }
+  },
+  {
+   "part": "BC108A",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "7.049e-15",
+    "bf": "375.5",
+    "br": "2.611"
+   }
+  },
+  {
+   "part": "BC108B",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "7.049e-15",
+    "bf": "381.7",
+    "br": "2.359"
+   }
+  },
+  {
+   "part": "BC108C",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "7.049e-15",
+    "bf": "677.0",
+    "br": "2.209"
+   }
+  },
+  {
+   "part": "BC109B",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "7.049e-15",
+    "bf": "381.7",
+    "br": "2.359"
+   }
+  },
+  {
+   "part": "BC109C",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "7.049e-15",
+    "bf": "677.0",
+    "br": "2.209"
+   }
+  },
+  {
+   "part": "BC549B",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "4.679e-14",
+    "bf": "458.7",
+    "br": "11.57"
+   }
+  },
+  {
+   "part": "BC549C",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "7.049e-15",
+    "bf": "493.2",
+    "br": "2.886"
+   }
+  },
+  {
+   "part": "AC127",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "1e-07",
+    "bf": "90.0",
+    "br": "20.0"
+   }
+  },
+  {
+   "part": "AC128",
+   "kind": "pnp",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pnp",
+   "how": "read",
+   "params": {
+    "is": "1e-07",
+    "bf": "90.0",
+    "br": "20.0"
+   }
+  },
+  {
+   "part": "2N2907",
+   "kind": "pnp",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pnp",
+   "how": "read",
+   "params": {
+    "is": "1e-14",
+    "bf": "250.0",
+    "br": "3.0"
+   }
+  },
+  {
+   "part": "2N3906",
+   "kind": "pnp",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pnp",
+   "how": "read",
+   "params": {
+    "is": "1e-14",
+    "bf": "200.0",
+    "br": "4.0"
+   }
+  },
+  {
+   "part": "2N4125",
+   "kind": "pnp",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pnp",
+   "how": "read",
+   "params": {
+    "is": "1.41e-15",
+    "bf": "85.04",
+    "br": "5.576"
+   }
+  },
+  {
+   "part": "2N5087",
+   "kind": "pnp",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pnp",
+   "how": "read",
+   "params": {
+    "is": "6.734e-15",
+    "bf": "254.1",
+    "br": "2.683"
+   }
+  },
+  {
+   "part": "2SA1015",
+   "kind": "pnp",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pnp",
+   "how": "read",
+   "params": {
+    "is": "1.00004e-14",
+    "bf": "239.283",
+    "br": "5.0"
+   }
+  },
+  {
+   "part": "MPSA43",
+   "kind": "pnp",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pnp",
+   "how": "read",
+   "params": {
+    "is": "1.59e-13",
+    "bf": "70.4",
+    "br": "17.6"
+   }
+  },
+  {
+   "part": "MPSA56",
+   "kind": "pnp",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pnp",
+   "how": "read",
+   "params": {
+    "is": "9.62586e-12",
+    "bf": "246.647",
+    "br": "0.1"
+   }
+  },
+  {
+   "part": "MPSA92",
+   "kind": "pnp",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pnp",
+   "how": "read",
+   "params": {
+    "is": "9.53e-14",
+    "bf": "98.0",
+    "br": "4.78"
+   }
+  },
+  {
+   "part": "2N5952",
+   "kind": "jfet_n",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "njf",
+   "how": "read",
+   "params": {
+    "is": "1e-14",
+    "beta": "0.0013143",
+    "vto": "-2.021",
+    "lambda": "0.004"
+   }
+  },
+  {
+   "part": "2N5457",
+   "kind": "jfet_n",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "njf",
+   "how": "read",
+   "params": {
+    "is": "1e-14",
+    "beta": "0.001125",
+    "vto": "-1.372",
+    "lambda": "0.0023"
+   }
+  },
+  {
+   "part": "2N5458",
+   "kind": "jfet_n",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "njf",
+   "how": "read",
+   "params": {
+    "is": "1e-14",
+    "beta": "0.0004889",
+    "vto": "-2.882",
+    "lambda": "0.003167"
+   }
+  },
+  {
+   "part": "2N4392",
+   "kind": "jfet_n",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "njf",
+   "how": "read",
+   "params": {
+    "is": "4.908e-16",
+    "beta": "0.004225",
+    "vto": "-2.208",
+    "lambda": "0.06403"
+   }
+  },
+  {
+   "part": "J112",
+   "kind": "jfet_n",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "njf",
+   "how": "read",
+   "params": {
+    "is": "8.879e-16",
+    "beta": "0.005972",
+    "vto": "-2.33",
+    "lambda": "0.023198"
+   }
+  },
+  {
+   "part": "J174",
+   "kind": "jfet_p",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "pjf",
+   "how": "read",
+   "params": {
+    "is": "9.7275e-16",
+    "beta": "0.00124461",
+    "vto": "-7.1507",
+    "lambda": "0.0201968"
+   }
+  },
+  {
+   "part": "BC239A",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "1e-14",
+    "bf": "170.0",
+    "br": "1.0"
+   },
+   "cited": "http://pdf.datasheetcatalog.com/datasheet/fairchild/BC239.pdf; the file says of these: \"These models are missing IS and BR.\""
+  },
+  {
+   "part": "BC239B",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "1e-14",
+    "bf": "320.0",
+    "br": "1.0"
+   },
+   "cited": "http://pdf.datasheetcatalog.com/datasheet/fairchild/BC239.pdf; the file says of these: \"These models are missing IS and BR.\""
+  },
+  {
+   "part": "BC239C",
+   "kind": "npn",
+   "from": "livespice",
+   "file": "Circuit/Components/Transistors.xml",
+   "device": "npn",
+   "how": "read",
+   "params": {
+    "is": "1e-14",
+    "bf": "590.0",
+    "br": "1.0"
+   },
+   "cited": "http://pdf.datasheetcatalog.com/datasheet/fairchild/BC239.pdf; the file says of these: \"These models are missing IS and BR.\""
+  },
+  {
+   "part": "OC44",
+   "kind": "pnp",
+   "from": "germaniumbjts",
+   "file": "germaniumbjts.lib",
+   "device": "pnp",
+   "how": "measured",
+   "params": {
+    "is": "1.423e-06",
+    "bf": "307.0",
+    "br": "20.27",
+    "nf": "1.022",
+    "nr": "1.025",
+    "vaf": "8.167",
+    "var": "14.84",
+    "ikf": "0.04382",
+    "ikr": "0.6117",
+    "ise": "3.054e-08",
+    "isc": "2.135e-07",
+    "ne": "1.316",
+    "nc": "1.258",
+    "rb": "32.83",
+    "re": "0.9687",
+    "rc": "0.0009899"
+   },
+   "cited": "B. Holmes, M. Holters, M. van Walstijn, \"Comparison of Germanium Bipolar Junction Transistor Models for Real-Time Circuit Simulation\", Proceedings of the 20th International Conference on Digital Audio Effects, Edinburgh, September 2017",
+   "besides": "VT=25.5m, CEB=410p, CCB=10p (names no SPICE transistor's card has: its thermal voltage and two capacitances, which are not taken as anything else)"
+  },
+  {
+   "part": "AC128",
+   "kind": "pnp",
+   "from": "germaniumbjts",
+   "file": "germaniumbjts.lib",
+   "device": "pnp",
+   "how": "measured",
+   "params": {
+    "is": "2.066e-05",
+    "bf": "229.6",
+    "br": "14.66",
+    "nf": "1.133",
+    "nr": "1.14",
+    "vaf": "19.68",
+    "var": "88.28",
+    "ikf": "0.463",
+    "ikr": "0.2415",
+    "ise": "2.19e-06",
+    "isc": "7.546e-06",
+    "ne": "1.796",
+    "nc": "1.364",
+    "rb": "1.885",
+    "re": "0.3064",
+    "rc": "1.727e-06"
+   },
+   "cited": "B. Holmes, M. Holters, M. van Walstijn, \"Comparison of Germanium Bipolar Junction Transistor Models for Real-Time Circuit Simulation\", Proceedings of the 20th International Conference on Digital Audio Effects, Edinburgh, September 2017",
+   "besides": "VT=25.5m, CCB=100p (names no SPICE transistor's card has: its thermal voltage and two capacitances, which are not taken as anything else)"
+  }
+ ],
+ "left": [
+  "LiveSPICE's Generic Silicon diode: it is of no part",
+  "LiveSPICE's Generic Germanium diode: it is of no part",
+  "LiveSPICE's Generic Zener diode: it is of no part",
+  "LiveSPICE's Generic red LED: it is of no part",
+  "LiveSPICE's Generic green LED: it is of no part",
+  "LiveSPICE's Generic blue LED: it is of no part",
+  "LiveSPICE's 1N4739A: a zener, and the source states no breakdown for it",
+  "LiveSPICE's 1N4742A: a zener, and the source states no breakdown for it",
+  "LiveSPICE's 1N4733: a zener, and the source states no breakdown for it",
+  "LiveSPICE's Generic Silicon NPN bipolar junction transistor (BJT): it is of no part",
+  "LiveSPICE's Generic Silicon PNP bipolar junction transistor (BJT): it is of no part",
+  "LiveSPICE's Generic Germanium NPN bipolar junction transistor (BJT): it is of no part",
+  "LiveSPICE's Generic Germanium PNP bipolar junction transistor (BJT): it is of no part",
+  "LiveSPICE's Generic Silicon N-type junction field effect transistor (JFET): it is of no part",
+  "LiveSPICE's Generic Silicon P-type junction field effect transistor (JFET): it is of no part",
+  "LiveSPICE's 2N2222: its entry does not say whether it is NPN or PNP",
+  "LiveSPICE's 2N2222A: its entry does not say whether it is NPN or PNP",
+  "LiveSPICE's 2N3904: its entry does not say whether it is NPN or PNP",
+  "LiveSPICE's MPS8599: its saturation current is written `120.32e-15 fA`, which is not a transistor's"
+ ]
+}

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `daudio parts live` keeps, beside a diode, a transistor or a JFET of the catalogue, the figures the live engine plays for it and where they came from: read from its model's card, fitted to a diode's subcircuit by running it in ngspice, or somebody else's figures made the part's model. Figures of LiveSPICE and of two measured germanium transistors come with the app under their own licences, none in use until taken.
+- A device that names no model plays its part's, or the usual one of its kind, and is said to.
+- `daudio live spread` plays a circuit with its values drawn within their parts' tolerances and says how far its gain, its response and its clipping move, offline through ngspice too.
+
 ## 0.1.0 (2026-12-27)
 
 The first version: an analog electronics workbench for Dreamer, for pedals, amplifiers and hi-fi circuits. It is built from source; no built programs are published.

@@ -108,7 +108,7 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
       ...(made?.taken ?? []).map((one) => {
         const row = document.createElement("li");
         row.textContent = `${one.ref}, ${one.is}: ${one.from}`;
-        if (!one.part) row.dataset.usual = "yes";
+        if (!one.part || one.usual) row.dataset.usual = "yes";
         return row;
       }),
       ...(made?.left_out ?? []).map((one) => {
