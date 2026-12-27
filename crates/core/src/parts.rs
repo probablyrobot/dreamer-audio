@@ -55,6 +55,9 @@ pub struct Part {
     /// The day it was added.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub added: String,
+    /// What the live engine plays for it, and where that came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<crate::reduced::Reduced>,
 }
 
 /// How a parameter's value is read.
@@ -423,6 +426,20 @@ impl Part {
         {
             found.push(problem);
         }
+        if let Some(live) = &self.live {
+            found.extend(
+                live.problems()
+                    .into_iter()
+                    .map(|problem| format!("its live figures: {problem}")),
+            );
+            if crate::reduced::device_of(&self.kind) != Some(live.device.as_str()) {
+                found.push(format!(
+                    "its live figures are of a device ({}) that does not play a {}",
+                    live.device.replace(|c: char| c.is_control(), " "),
+                    self.kind.replace(|c: char| c.is_control(), " ")
+                ));
+            }
+        }
         for (name, text) in &self.params {
             let plain = !name.is_empty()
                 && name.len() <= LONGEST_NAME
@@ -604,6 +621,11 @@ impl Part {
         say("notes", &self.notes);
         say("source", &self.source);
         say("added", &self.added);
+        if let Some(live) = &self.live {
+            say("live figures", &live.figures());
+            say("  got", &live.from());
+            say("  note", &live.note);
+        }
         text
     }
 }

@@ -1431,6 +1431,33 @@ fn sound_tools(project: &Value) -> Value {
                 "additionalProperties": false,
             },
         },
+        {
+            "name": "live_spread",
+            "description": "Play the circuit with its parts' values drawn within their \
+                tolerances, and say how far its gain at 1 kHz, the shape of its response and \
+                its clipping of a 1 kHz sine move over the draws. A component varies if the \
+                part chosen for it states a tolerance; the others are left as written and \
+                listed. `matched` components get the same share of their tolerance. With \
+                `ngspice`, every draw is run offline too and its range said beside the live \
+                model's. The rule of the draw is said with the answer. Nothing is stored. \
+                Needs the running window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "draws": { "type": "integer", "description": "How many: 8 if not given, 64 at most." },
+                    "seed": { "type": "integer", "description": "The same seed gives the same draws." },
+                    "matched": { "type": "array", "items": { "type": "string" }, "description":
+                        "Groups of matched components, each a text with commas between: \"R3,R4\"." },
+                    "level": { "type": "string", "description":
+                        "The sine's peak: 100mV if not given." },
+                    "ngspice": { "type": "boolean" },
+                    "rate": { "type": "number" },
+                    "over": { "type": "integer", "enum": [1, 2, 4, 8] },
+                },
+                "additionalProperties": false,
+            },
+        },
     ])
 }
 
@@ -1486,6 +1513,36 @@ fn catalogue_tools() -> Value {
                 "properties": {
                     "add": { "type": "boolean", "description":
                         "Give them to the catalogue; without it, only say." },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "parts_live",
+            "description": "A part's live figures: what the live engine plays for a diode, a \
+                transistor or a JFET, and where that came from. With `id` alone, get them from \
+                the part's model and keep them beside it: read from a `.model` card figure for \
+                figure, or fitted to a diode's subcircuit by running it in ngspice, with how far \
+                the fit is from the model. `take` makes the figures a source that comes with the \
+                app offers (`livespice`, `germaniumbjts`; `offered` lists them with their terms) \
+                the part's model, for ngspice and live alike. `given` does the same with figures \
+                that were measured or typed, which must say their source and licence, or `none \
+                stated`. `forget` takes the record away. `all` gets them for every part that has \
+                a model and no record. A part with no model is said to have none. Needs the \
+                backend, but for `offered`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The part's id." },
+                    "take": { "type": "string", "description":
+                        "The source to take its figures from: livespice, germaniumbjts." },
+                    "given": { "type": "object", "description":
+                        "Figures: {\"device\": \"d\", \"how\": \"measured\", \"params\": \
+                         {\"is\": \"2e-9\", \"n\": \"1.8\"}, \"source\": \"...\", \"license\": \
+                         \"none stated\"}." },
+                    "forget": { "type": "boolean" },
+                    "offered": { "type": "boolean" },
+                    "all": { "type": "boolean" },
                 },
                 "additionalProperties": false,
             },
@@ -2850,6 +2907,27 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let over = over_of(arguments)?;
                 live::check_said(&live::check(projects, project.as_ref(), rate, over).await?)
             }
+            "live_spread" => {
+                let project = project_of(arguments)?;
+                let matched: Vec<String> = arguments["matched"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|group| group.as_str().map(str::to_owned))
+                    .collect();
+                let asked = live::spread_asked(
+                    arguments["draws"]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok()),
+                    arguments["seed"].as_u64(),
+                    &matched,
+                    arguments["level"].as_str(),
+                    arguments["ngspice"].as_bool().unwrap_or(false),
+                    arguments["rate"].as_f64(),
+                    over_of(arguments)?,
+                )?;
+                live::spread_said(&live::spread(projects, project.as_ref(), asked).await?)
+            }
             "sim_set" => {
                 let project = project_of(arguments)?;
                 let analysis = sim::parsed(&arguments["settings"].to_string())?;
@@ -2931,6 +3009,24 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 parts::seeded(projects, arguments["add"].as_bool().unwrap_or(false))
                     .await?
                     .1
+            }
+            "parts_live" => {
+                parts::live(
+                    projects,
+                    &parts::Living {
+                        id: arguments["id"].as_str().map(str::to_owned),
+                        take: arguments["take"].as_str().map(str::to_owned),
+                        given: arguments
+                            .get("given")
+                            .filter(|given| given.is_object())
+                            .map(ToString::to_string),
+                        forget: arguments["forget"].as_bool().unwrap_or(false),
+                        offered: arguments["offered"].as_bool().unwrap_or(false),
+                        all: arguments["all"].as_bool().unwrap_or(false),
+                    },
+                )
+                .await?
+                .1
             }
             "parts_add" => {
                 let part: daudio_core::parts::Part = serde_json::from_value(arguments.clone())

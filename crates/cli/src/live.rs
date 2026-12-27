@@ -100,6 +100,141 @@ pub enum LiveCommand {
         #[arg(long, value_name = "TIMES")]
         over: Option<usize>,
     },
+    /// Play the circuit with its parts' values drawn within their
+    /// tolerances, and say how far its gain, its response and its
+    /// clipping move. A component varies if the part chosen for it
+    /// states a tolerance; the others are left and counted. Nothing is
+    /// stored.
+    Spread {
+        /// How many draws: 8 unless said, 64 at most.
+        #[arg(long, value_name = "N")]
+        draws: Option<usize>,
+        /// The same seed gives the same draws: 1 unless said.
+        #[arg(long, value_name = "N")]
+        seed: Option<u64>,
+        /// Components that are matched, with commas between: they get
+        /// the same share of their tolerance. May be given again for
+        /// another group.
+        #[arg(long, value_name = "REFS")]
+        matched: Vec<String>,
+        /// The peak of the 1 kHz sine clipping is measured with: 100mV
+        /// unless said.
+        #[arg(long, value_name = "VOLTS")]
+        level: Option<String>,
+        /// Run every draw in ngspice too, and say its range beside the
+        /// live model's.
+        #[arg(long)]
+        ngspice: bool,
+        /// Samples a second: 44100, 48000, 88200 or 96000.
+        #[arg(long, value_name = "HZ")]
+        rate: Option<f64>,
+        /// How many times a sample the model steps: 1, 2, 4 or 8.
+        #[arg(long, value_name = "TIMES")]
+        over: Option<usize>,
+    },
+}
+
+/// A spread asked of the backend: its answer.
+pub(crate) async fn spread(
+    projects: &Path,
+    project: Option<&ProjectPath>,
+    mut asked: Value,
+) -> Result<Value, Failure> {
+    let info = window(projects).await?;
+    if let Some(project) = project {
+        asked["project"] = json!(project);
+    }
+    client::post(&info, "/api/live/spread", &asked)
+        .await
+        .map_err(without_status)
+}
+
+/// What a spread is asked, from what the command or the tool was given.
+pub(crate) fn spread_asked(
+    draws: Option<usize>,
+    seed: Option<u64>,
+    matched: &[String],
+    level: Option<&str>,
+    ngspice: bool,
+    rate: Option<f64>,
+    over: Option<usize>,
+) -> Result<Value, Failure> {
+    let level = match level {
+        Some(text) => Some(
+            daudio_core::circuit::parse_quantity(text, daudio_core::circuit::Unit::Volt)
+                .ok_or_else(|| format!("`{text}` is not a voltage: write it like 100mV"))?,
+        ),
+        None => None,
+    };
+    let matched: Vec<Vec<String>> = matched
+        .iter()
+        .map(|group| {
+            group
+                .split(',')
+                .map(|reference| reference.trim().to_owned())
+                .filter(|reference| !reference.is_empty())
+                .collect()
+        })
+        .collect();
+    let mut asked = json!({ "matched": matched, "ngspice": ngspice });
+    for (name, value) in [
+        ("draws", draws.map(|n| json!(n))),
+        ("seed", seed.map(|n| json!(n))),
+        ("level", level.map(|v| json!(v))),
+        ("rate", rate.map(|v| json!(v))),
+        ("over", over.map(|n| json!(n))),
+    ] {
+        if let Some(value) = value {
+            asked[name] = value;
+        }
+    }
+    Ok(asked)
+}
+
+/// A spread in words: the sentence, the rule, and what was left.
+pub(crate) fn spread_said(answer: &Value) -> String {
+    let mut text = format!(
+        "{}: {}\n",
+        answer["project"].as_str().unwrap_or_default(),
+        answer["said"].as_str().unwrap_or_default()
+    );
+    let line = |one: &Value| -> String {
+        format!(
+            "gain {:.2} dB, shape {:.2} dB, out {:.4} V, distortion {:.2} %",
+            one["gain"].as_f64().unwrap_or(f64::NAN),
+            one["shape"].as_f64().unwrap_or(f64::NAN),
+            one["out"].as_f64().unwrap_or(f64::NAN),
+            one["thd"].as_f64().unwrap_or(f64::NAN) * 100.0
+        )
+    };
+    for (n, one) in answer["live"].as_array().into_iter().flatten().enumerate() {
+        text.push_str(&format!("  draw {}: {}", n + 1, line(one)));
+        if let Some(theirs) = answer["ngspice"][1].get(n) {
+            text.push_str(&format!("; in ngspice {}", line(theirs)));
+        }
+        text.push('\n');
+    }
+    let varied: Vec<String> = answer["plan"]["varied"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|one| {
+            format!(
+                "{} {}%",
+                one["ref"].as_str().unwrap_or_default(),
+                one["tolerance"]
+            )
+        })
+        .collect();
+    text.push_str(&format!("drawn: {}\n", varied.join(", ")));
+    for one in answer["plan"]["fixed"].as_array().into_iter().flatten() {
+        text.push_str(&format!("left: {}\n", one.as_str().unwrap_or_default()));
+    }
+    text.push_str(&format!(
+        "the rule: {}\n",
+        answer["rule"].as_str().unwrap_or_default()
+    ));
+    text
 }
 
 async fn window(projects: &Path) -> Result<daudio_core::ServerInfo, Failure> {
@@ -387,6 +522,24 @@ pub async fn run(
                 println!("{answer:#}");
             } else {
                 print!("{}", circuit::controls_text(&answer));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        LiveCommand::Spread {
+            draws,
+            seed,
+            matched,
+            level,
+            ngspice,
+            rate,
+            over,
+        } => {
+            let asked = spread_asked(draws, seed, &matched, level.as_deref(), ngspice, rate, over)?;
+            let answer = spread(&projects, project, asked).await?;
+            if target.json() {
+                println!("{answer:#}");
+            } else {
+                print!("{}", spread_said(&answer));
             }
             return Ok(ExitCode::SUCCESS);
         }

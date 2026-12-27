@@ -545,7 +545,7 @@ struct Bench {
     sign: f64,
 }
 
-fn part(reference: &str, kind: &str, value: &str, pins: &[(&str, &str)]) -> Value {
+pub(crate) fn part(reference: &str, kind: &str, value: &str, pins: &[(&str, &str)]) -> Value {
     let pins: serde_json::Map<String, Value> = pins
         .iter()
         .map(|(pin, net)| ((*pin).to_owned(), json!(net)))
@@ -553,7 +553,7 @@ fn part(reference: &str, kind: &str, value: &str, pins: &[(&str, &str)]) -> Valu
     json!({ "ref": reference, "kind": kind, "value": value, "pins": pins })
 }
 
-fn device(reference: &str, kind: &str, model: &str, pins: &[(&str, &str)]) -> Value {
+pub(crate) fn device(reference: &str, kind: &str, model: &str, pins: &[(&str, &str)]) -> Value {
     let pins: serde_json::Map<String, Value> = pins
         .iter()
         .map(|(pin, net)| ((*pin).to_owned(), json!(net)))
@@ -561,11 +561,11 @@ fn device(reference: &str, kind: &str, model: &str, pins: &[(&str, &str)]) -> Va
     json!({ "ref": reference, "kind": kind, "model": model, "pins": pins })
 }
 
-fn supply(name: &str, net: &str, volts: f64) -> Value {
+pub(crate) fn supply(name: &str, net: &str, volts: f64) -> Value {
     json!({ "name": name, "kind": "supply", "net": net, "voltage": format!("{volts}") })
 }
 
-fn circuit(components: Vec<Value>, ports: Vec<Value>) -> Value {
+pub(crate) fn circuit(components: Vec<Value>, ports: Vec<Value>) -> Value {
     json!({
         "format": 1,
         "name": "Model check",
@@ -891,7 +891,7 @@ fn bench(kind: &str, model: &str) -> Option<Bench> {
     })
 }
 
-fn operating_point(report: &Report) -> impl Fn(&str) -> f64 + '_ {
+pub(crate) fn operating_point(report: &Report) -> impl Fn(&str) -> f64 + '_ {
     |net: &str| {
         if net == "gnd" {
             return 0.0;

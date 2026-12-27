@@ -635,3 +635,117 @@ fn a_catalogue_is_told_what_the_seed_gained_and_given_it_only_when_asked() {
         "the catalogue has everything the seed of this build has"
     );
 }
+
+/// A part's live figures by the command and by the tool: what comes
+/// with the app is listed with its terms without a backend, figures are
+/// read from a part's model and kept, shown with the part and in the
+/// bill, and forgotten.
+#[test]
+fn a_parts_live_figures_are_kept_by_the_command_and_the_tool() {
+    let home = Home::with("booster");
+    let offered = home.run(&["parts", "live", "--offered"]).unwrap();
+    assert!(
+        offered.starts_with(
+            "livespice (LiveSPICE): https://github.com/dsharlet/LiveSPICE, MIT; commit \
+             b2a4bb0ec4d3c4cdb158530ab4b20c13207030f7, read 2026-12-27\n"
+        ),
+        "{offered}"
+    );
+    assert!(
+        offered.contains("  1N914 (diode): IS 2.52 nA, N 1.752\n"),
+        "{offered}"
+    );
+    assert!(
+        offered.contains("  AC128 (pnp): IS 20.7 µA, BF 229.6, "),
+        "{offered}"
+    );
+    assert!(
+        offered
+            .contains("  LiveSPICE's 1N4733: a zener, and the source states no breakdown for it\n"),
+        "{offered}"
+    );
+    assert!(
+        offered.contains("none is in use until it is taken"),
+        "{offered}"
+    );
+    let told = home.tools(&[("parts_live", json!({ "offered": true }))]);
+    assert_eq!(both(&told[0]).unwrap().trim_end(), offered);
+    // Keeping needs the backend.
+    assert!(
+        home.run(&["parts", "live", "1N914"])
+            .unwrap_err()
+            .contains("the backend is not running")
+    );
+    home.with_backend(|| {
+        let kept = home.run(&["parts", "live", "1N914"]).unwrap();
+        assert!(
+            kept.starts_with(
+                "1N914: IS 2.50 nA, N 1.75, RS 600 mΩ, CJO 4.00 pF, VJ 500 mV, M 0.33, TT 6.00 \
+                 ns, BV 100 V, IBV 100 µA\n  read from the model D_SIGNAL on "
+            ),
+            "{kept}"
+        );
+        assert!(kept.contains("not from any maker's model; licence: the app's own"), "{kept}");
+        assert!(
+            kept.contains("LiveSPICE offers IS 2.52 nA, N 1.752 for it (MIT; Copyright (c) 2013 Dillon Sharlet)"),
+            "{kept}"
+        );
+        let again = home.run(&["parts", "live", "1N914"]).unwrap();
+        assert!(again.ends_with("nothing was different"), "{again}");
+        let shown = home.run(&["parts", "show", "1N914"]).unwrap();
+        assert!(
+            shown.contains("  live figures: IS 2.50 nA, N 1.75, ")
+                && shown.contains("    got: read from the model D_SIGNAL on "),
+            "{shown}"
+        );
+        // What cannot be.
+        for (arguments, why) in [
+            (vec!["parts", "live"], "say which part"),
+            (
+                vec!["parts", "live", "TL072"],
+                "no device's equations for an opamp",
+            ),
+            (
+                vec!["parts", "live", "1N914", "--take", "livespice", "--forget"],
+                "one of `--take`, `--given` and `--forget` at a time",
+            ),
+            (
+                vec!["parts", "live", "1N914", "--take", "nowhere"],
+                "is not a source that comes with the app",
+            ),
+            (
+                vec!["parts", "live", "1N914", "--given", r#"{"device": "d", "how": "typed", "params": {"is": "1e-9"}}"#],
+                "where the figures came from is not said",
+            ),
+        ] {
+            let refused = home.run(&arguments).unwrap_err();
+            assert!(refused.contains(why), "{arguments:?}: {refused}");
+        }
+        let told = home.tools(&[
+            ("parts_live", json!({ "id": "1N914", "forget": true })),
+            ("parts_live", json!({ "id": "1N914" })),
+            ("parts_live", json!({ "all": true })),
+        ]);
+        assert!(
+            both(&told[0]).unwrap().contains("no live figures are kept for it"),
+            "{told:?}"
+        );
+        assert!(both(&told[1]).unwrap().contains("read from the model D_SIGNAL"), "{told:?}");
+        // Every other part with a model the engine plays gets its own.
+        let all = both(&told[2]).unwrap();
+        assert!(all.contains("2N5088: IS ") && all.contains("J201: VTO "), "{all}");
+        assert!(!all.contains("1N914: "), "{all}");
+        assert_eq!(
+            home.run(&["parts", "live", "--all"]).unwrap(),
+            "every part that has a model the live engine plays has its figures"
+        );
+        // The bill says them for the line of the booster's transistor.
+        let bill = home
+            .run(&["bom", "show", "--no-run", "--project", "booster"])
+            .unwrap();
+        assert!(
+            bill.contains("    live: IS ") && bill.contains("read from the model QN_SMALL on "),
+            "{bill}"
+        );
+    });
+}

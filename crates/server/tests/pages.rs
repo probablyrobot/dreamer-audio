@@ -6408,7 +6408,7 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
         .await;
     let taken = taken.as_str().unwrap();
     assert!(
-        taken.contains("BF 4.5e2")
+        taken.contains("BF 450")
             && taken.contains("the model QN_SMALL")
             && taken.contains("2N5088"),
         "{taken}"

@@ -29,6 +29,8 @@ Lines are in the order of the kinds, then by value, then by reference.
 
 A component with no part chosen is described by what the circuit needs: `any 4.7k resistor, 1%, 0.25 W or more`, `any 22n capacitor, 400 V or more`, `any NPN transistor like QN_SMALL`. The rating asked for is the next one such parts are sold in above what the run found with its margin. Without a run no rating is claimed. Under it are up to four parts of the catalogue that would do.
 
+A line whose part has live figures (`docs/parts.md`) says them, with where they came from: `live` in the data, `live:` in the text and **plays live as** in the pane.
+
 ## What a part must withstand
 
 The circuit is run at rest (the analysis `op`), and each line gets the most any of its components sees:

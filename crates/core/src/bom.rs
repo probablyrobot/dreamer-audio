@@ -635,6 +635,10 @@ pub struct Line {
     pub cost: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<Mark>,
+    /// What the live engine plays for the chosen part, and where that
+    /// came from, as its record has it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub live: String,
 }
 
 /// An extra line, with what it costs.
@@ -1225,6 +1229,10 @@ pub fn derive(
             price,
             cost,
             marks,
+            live: part
+                .and_then(|part| part.live.as_ref())
+                .map(|live| format!("{}; {}", live.figures(), live.from()))
+                .unwrap_or_default(),
         });
     }
     // Within a kind, by value and then by the first reference.
@@ -1383,6 +1391,9 @@ impl Bom {
             }
             if !line.candidates.is_empty() {
                 writeln!(text, "    in the catalogue: {}", line.candidates.join(", ")).ok();
+            }
+            if !line.live.is_empty() {
+                writeln!(text, "    live: {}", line.live).ok();
             }
             if !line.note.is_empty() {
                 writeln!(text, "    note: {}", line.note).ok();

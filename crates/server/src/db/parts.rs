@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use daudio_core::parts::{Part, key, seed};
+use daudio_core::reduced::Reduced;
 use rusqlite::{Connection, params};
 
 use super::{Database, DbError};
@@ -63,11 +64,7 @@ fn pair(connection: &Connection, one: &str, other: &str) -> Result<(), DbError> 
 
 impl Database {
     fn has_parts(&self) -> Result<bool, DbError> {
-        Ok(self.connection.query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'part'",
-            [],
-            |row| row.get::<_, u32>(0),
-        )? > 0)
+        self.has_table("part")
     }
 
     /// Every part, by id; `None` for a database from before there were
@@ -94,6 +91,7 @@ impl Database {
                     added: row.get(8)?,
                     params: BTreeMap::new(),
                     alternates: Vec::new(),
+                    live: None,
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -136,6 +134,62 @@ impl Database {
             parts[one].alternates.push(second);
             parts[other].alternates.push(first);
         }
+        // A database from before there were live figures has none.
+        if self.has_table("part_live")? {
+            let mut rows = self.connection.prepare(
+                "SELECT part, device, how, of_model, source, license, day, error, note \
+                 FROM part_live ORDER BY part",
+            )?;
+            let rows = rows.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    Reduced {
+                        device: row.get(1)?,
+                        how: row.get(2)?,
+                        of: row.get(3)?,
+                        source: row.get(4)?,
+                        license: row.get(5)?,
+                        day: row.get(6)?,
+                        error: row.get(7)?,
+                        note: row.get(8)?,
+                        params: BTreeMap::new(),
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (part, live) = row?;
+                if let Some(&at) = at.get(&key(&part)) {
+                    parts[at].live = Some(live);
+                }
+            }
+            let mut rows = self
+                .connection
+                .prepare("SELECT part, name, value FROM part_live_param ORDER BY part, name")?;
+            let rows = rows.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (part, name, value) = row?;
+                if let Some(live) = at.get(&key(&part)).and_then(|at| parts[*at].live.as_mut()) {
+                    live.params.insert(name, value);
+                }
+            }
+            // One that does not read back as a record is not one: a card
+            // is made of it.
+            for part in &mut parts {
+                if part
+                    .live
+                    .as_ref()
+                    .is_some_and(|live| !live.problems().is_empty())
+                {
+                    part.live = None;
+                }
+            }
+        }
         for part in &mut parts {
             part.alternates.sort_by_key(|id| key(id));
             part.alternates.dedup_by_key(|id| key(id));
@@ -161,10 +215,12 @@ impl Database {
             Part {
                 params: BTreeMap::new(),
                 alternates: Vec::new(),
+                live: None,
                 ..old.clone()
             } == Part {
                 params: BTreeMap::new(),
                 alternates: Vec::new(),
+                live: None,
                 ..part.clone()
             }
         });
@@ -205,6 +261,38 @@ impl Database {
                 )?;
             }
         }
+        let was = had.as_ref().and_then(|old| old.live.as_ref());
+        if was != part.live.as_ref() {
+            transaction.execute(
+                "DELETE FROM part_live_param WHERE part = ?1",
+                params![part.id],
+            )?;
+            transaction.execute("DELETE FROM part_live WHERE part = ?1", params![part.id])?;
+            if let Some(live) = &part.live {
+                transaction.execute(
+                    "INSERT INTO part_live \
+                     (part, device, how, of_model, source, license, day, error, note) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        part.id,
+                        live.device,
+                        live.how,
+                        live.of,
+                        live.source,
+                        live.license,
+                        live.day,
+                        live.error,
+                        live.note,
+                    ],
+                )?;
+                for (name, value) in &live.params {
+                    transaction.execute(
+                        "INSERT INTO part_live_param (part, name, value) VALUES (?1, ?2, ?3)",
+                        params![part.id, name, value],
+                    )?;
+                }
+            }
+        }
         let old: Vec<String> = had.map(|old| old.alternates).unwrap_or_default();
         let has = |list: &[String], id: &str| list.iter().any(|other| key(other) == key(id));
         for gone in old.iter().filter(|other| !has(&part.alternates, other)) {
@@ -235,6 +323,8 @@ impl Database {
             params![id],
         )?;
         transaction.execute("DELETE FROM part_param WHERE part = ?1", params![id])?;
+        transaction.execute("DELETE FROM part_live_param WHERE part = ?1", params![id])?;
+        transaction.execute("DELETE FROM part_live WHERE part = ?1", params![id])?;
         let removed = transaction.execute("DELETE FROM part WHERE id = ?1", params![id])? > 0;
         transaction.commit()?;
         Ok(removed)

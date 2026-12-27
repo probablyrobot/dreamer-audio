@@ -102,7 +102,7 @@ fn the_reference_circuits_compile_with_their_knobs() {
         .find(|taken| taken.reference == "Q1")
         .unwrap();
     assert!(
-        transistor.is.contains("BF 4.5e2") && transistor.is.contains("CJE 11.0 pF"),
+        transistor.is.contains("BF 450") && transistor.is.contains("CJE 11.0 pF"),
         "{}",
         transistor.is
     );

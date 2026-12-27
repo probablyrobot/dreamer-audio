@@ -83,6 +83,7 @@ function rowsOf(bom) {
     quantity: line.quantity,
     what: line.description,
     fit: line.fit,
+    live: line.live ?? "",
     note: line.note ?? "",
     needs: line.needs ?? [],
     marks: line.marks ?? [],
@@ -286,6 +287,7 @@ function describe() {
     ...row.marks.map((mark) => [MARKS[mark.kind]?.[0] ?? mark.kind, mark.message]),
     ["would do", row.candidates.join(", ")],
     ["fitted", row.fit ? "" : "no"],
+    ["plays live as", row.live],
     ["note", row.note],
     [
       "price",

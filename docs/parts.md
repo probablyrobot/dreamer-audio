@@ -62,6 +62,55 @@ A part may have others (`colour`, `lead_spacing`); they are words, or numbers if
 
 A parameter that the source does not give is left out. Nothing is guessed.
 
+## Live figures
+
+A diode, a transistor or a JFET may have **live figures** beside its model (`live` in the record; `crates/core/src/reduced.rs`): the figures of the device's equations the live engine plays (`docs/live.md`), by the names a `.model` card has for them, with
+
+| | |
+| --- | --- |
+| `how` | how they were got: `read` from a model's card figure for figure, `fitted` to runs of a model in ngspice, `measured` on parts by whoever the source names, or `typed` |
+| `of` | the model they are of |
+| `source`, `license` | where they came from and under what terms, or `none stated`: both are said by whoever brings them and never guessed |
+| `day` | the day they were got |
+| `error` | for a fit, how far it is from the model: "within 254 µV of the model's forward voltage from 88 nA to 676 mA" |
+
+A record never decides a sound by itself. The live engine plays what the netlist says, and so does ngspice, so figures come in one of three ways and none makes the two differ:
+
+```sh
+daudio parts live 1N914                  # from its model: read from a card, or fitted to a diode's subcircuit
+daudio parts live --all                  # the same for every part with a model and no record
+daudio parts live 1N914 --take livespice # somebody else's figures, made the part's model
+daudio parts live 1N5817 --given '{"device": "d", "how": "measured", "params": {"is": "3e-6", "n": "1.05"}, "source": "ten parts on my bench", "license": "none stated"}'
+daudio parts live 1N914 --forget         # the record goes, the model stays
+daudio parts live --offered              # what comes with the app, with its terms
+```
+
+- **Read.** The part's model is a `.model` card: the record is the card's figures that the engine takes, and says what the card states besides. Its source and licence are the model's.
+- **Fitted.** The model is a subcircuit the engine cannot play part by part. A diode's is run in ngspice from 9 V through nine resistors (90 nA to most of an ampere) and backwards from 100 V: `IS` and `N` are the line its small currents make, `RS` what the large ones are above it, `BV` where it broke down. The card is then run in the same circuit, and the largest difference is the error that is kept. The live engine plays the card in the subcircuit's place; ngspice goes on running the subcircuit, and `daudio live check` holds the one to the other. Its charge is not fitted, and the record says so. A transistor's subcircuit is not fitted yet: it is played part by part where the engine plays every part of it, and refused by name where it does not.
+- **Taken or given.** Figures that are of no model of the library are made one: a card named after the part (`1N914_LIVESPICE`, `1N5817_LIVE`), imported like any model, so run in its kind's test circuit first, with the source and the licence in its record, and made the part's model. From then on ngspice and the live engine both run it. A component of a circuit names its own model: `daudio bom` marks one that differs from its part's.
+
+A part with no model says so, and a component that names none plays its part's, or where that has none the usual one of its kind (`reduce::USUAL`: `D_SIGNAL`, `QN_GP`, `JN_MID` and their like), which is said wherever the part is used and marked in the pane.
+
+### The figures that come with the app
+
+`crates/core/parts/live-seed.json` holds other people's figures for 46 parts, none in use until somebody takes one. Each source is named with its address, the commit it was read at, the day, its licence and its copyright line, and `crates/core/parts/live-seed.LICENSES.md` has both notices.
+
+| Source | Terms | What is taken |
+| --- | --- | --- |
+| [LiveSPICE](https://github.com/dsharlet/LiveSPICE) | MIT, Copyright (c) 2013 Dillon Sharlet | `IS` and `N` of its diodes and LEDs, `IS`, `BF` and `BR` of its bipolar transistors, `IS`, `BETA`, `VTO` and `LAMBDA` of its JFETs, for each entry that names a part. No code. |
+| [germaniumbjts](https://github.com/grwhitehead/germaniumbjts) | MIT, Copyright (c) 2020 Greg Whitehead | The OC44 and the AC128 that Holmes, Holters and van Walstijn measured (DAFx-17): the figures a SPICE transistor's card has. Its `VT`, `CEB` and `CCB` are names no such card has, and are not taken as anything else. |
+
+What was left is listed in the file with its reason (`daudio parts live --offered`): LiveSPICE's generic entries, which are of no part; its zeners, which state no breakdown; three transistors whose entries do not say NPN or PNP; and one whose saturation current is not a transistor's. LiveSPICE's file names ltwiki.org's `Standard.bjt` and `Standard.jft` pages before runs of its entries without saying how far each reaches: where its own figures are from is no more certain than that, and the record says it.
+
+### Adding a part's behaviour, and what the usual sources allow
+
+1. Find the part's model or figures. `daudio search` and the agent's own tools fetch; the backend fetches nothing.
+2. Read the terms before keeping anything. A **maker's SPICE model** is usually offered for use in simulating the maker's part and not for passing on: it goes into your projects repository (`daudio models import`, with its `--source` and `--license` as the page states them), never into this one, and whether your projects repository may be shared with it in is for you to find out. A **distributor's page** gives no model and no right to its data. A **datasheet's figures** typed into a card are facts about a part; say the datasheet as the source and `none stated` as the licence unless it states one. **Figures from a paper or an open project** carry that work's licence and want its notice: say both.
+3. `daudio models import FILE --for KIND --source ... --license ...`, then `daudio parts edit ID --model NAME`, then `daudio parts live ID`: the record is read from the card, or fitted to a diode's subcircuit.
+4. `daudio live check` in a project that uses the part: the record is only as good as that says.
+
+What could not be found is said, not filled in: a part with no model has none.
+
 ## The seed
 
 A new database is given the parts in `crates/core/parts/seed.json`: resistor and capacitor classes by rating and dielectric, potentiometers by taper, and the small-signal transistors, JFETs, op-amps, diodes, zeners, LEDs and tubes an audio builder reaches for, each with the generic model of its class. Their source is "the seed that comes with dreamer-audio".

@@ -1,0 +1,502 @@
+//! What the live engine plays for a part, kept beside the part: the
+//! figures of its device's equations, how they were got, from what and
+//! under what terms. No I/O.
+//!
+//! A record is never what decides a sound by itself. The live engine
+//! plays what the netlist says, and so does ngspice: a record that was
+//! read from the part's model says where that model's figures came
+//! from, one that was fitted stands for a model the engine cannot play
+//! part by part, and one from somewhere else plays only once it has
+//! been made the part's model, for both.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::reference::is_day;
+
+/// How a record's figures were got.
+pub const HOW: [(&str, &str); 4] = [
+    ("read", "read from a model's card, figure for figure"),
+    (
+        "fitted",
+        "fitted to runs of the part's model in ngspice, with the error kept",
+    ),
+    ("measured", "measured on parts, by whoever the source names"),
+    ("typed", "typed in by whoever keeps the catalogue"),
+];
+
+/// What is said for a licence when the source states none.
+pub const NONE_STATED: &str = "none stated";
+
+/// The devices a record may be of, with the kinds of component each
+/// plays and the word a `.model` card has for it.
+pub const DEVICES: [(&str, &[&str], &str); 5] = [
+    ("d", &["diode", "led", "zener"], "D"),
+    ("npn", &["npn"], "NPN"),
+    ("pnp", &["pnp"], "PNP"),
+    ("njf", &["jfet_n"], "NJF"),
+    ("pjf", &["jfet_p"], "PJF"),
+];
+
+/// What of a model's card the live engine takes, for the letter of each
+/// family of devices, each with its unit.
+pub const TAKEN: [(&str, &[(&str, &str)]); 3] = [
+    (
+        "d",
+        &[
+            ("is", "A"),
+            ("n", ""),
+            ("rs", "Ω"),
+            ("cjo", "F"),
+            ("vj", "V"),
+            ("m", ""),
+            ("tt", "s"),
+            ("bv", "V"),
+            ("ibv", "A"),
+        ],
+    ),
+    (
+        "q",
+        &[
+            ("is", "A"),
+            ("bf", ""),
+            ("br", ""),
+            ("nf", ""),
+            ("nr", ""),
+            ("vaf", "V"),
+            ("var", "V"),
+            ("ikf", "A"),
+            ("ikr", "A"),
+            ("ise", "A"),
+            ("ne", ""),
+            ("isc", "A"),
+            ("nc", ""),
+            ("rb", "Ω"),
+            ("re", "Ω"),
+            ("rc", "Ω"),
+            ("cje", "F"),
+            ("vje", "V"),
+            ("mje", ""),
+            ("cjc", "F"),
+            ("vjc", "V"),
+            ("mjc", ""),
+            ("tf", "s"),
+            ("tr", "s"),
+        ],
+    ),
+    (
+        "j",
+        &[
+            ("vto", "V"),
+            ("beta", "A/V²"),
+            ("lambda", "/V"),
+            ("rd", "Ω"),
+            ("rs", "Ω"),
+            ("cgs", "F"),
+            ("cgd", "F"),
+            ("pb", "V"),
+            ("is", "A"),
+        ],
+    ),
+];
+
+/// The letter of the family a device is of: `q` for `npn` and `pnp`.
+pub fn family(device: &str) -> Option<&'static str> {
+    match device {
+        "d" => Some("d"),
+        "npn" | "pnp" => Some("q"),
+        "njf" | "pjf" => Some("j"),
+        _ => None,
+    }
+}
+
+/// What the live engine takes of a card of this family.
+pub fn taken(family: &str) -> &'static [(&'static str, &'static str)] {
+    TAKEN
+        .iter()
+        .find(|(of, _)| *of == family)
+        .map_or(&[][..], |(_, takes)| takes)
+}
+
+/// The device that plays a kind of component.
+pub fn device_of(kind: &str) -> Option<&'static str> {
+    DEVICES
+        .iter()
+        .find(|(_, kinds, _)| kinds.contains(&kind))
+        .map(|(device, _, _)| *device)
+}
+
+/// The live engine's figures for one part.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reduced {
+    /// Which device's equations: see [`DEVICES`].
+    pub device: String,
+    /// The figures, by the name a `.model` card has for each, in lower
+    /// case, each a number as a program writes one (`2.52e-9`).
+    pub params: BTreeMap<String, String>,
+    /// How they were got: see [`HOW`].
+    pub how: String,
+    /// The model they were read from or fitted to; nothing for figures
+    /// that are of no model.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub of: String,
+    /// Where they came from: a file of a project, a paper, a bench.
+    pub source: String,
+    /// The terms the source states for them, or [`NONE_STATED`].
+    pub license: String,
+    /// The day they were got.
+    pub day: String,
+    /// How far a fit is from what it was fitted to, in words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+fn plain(what: &str, text: &str, needed: bool) -> Option<String> {
+    if text.is_empty() {
+        return needed.then(|| format!("{what} is not said"));
+    }
+    if text.chars().count() > crate::parts::LONGEST_TEXT {
+        return Some(format!(
+            "{what} is longer than {} characters",
+            crate::parts::LONGEST_TEXT
+        ));
+    }
+    text.chars()
+        .any(char::is_control)
+        .then(|| format!("{what} has a character that is not text in it"))
+}
+
+impl Reduced {
+    /// Everything about the record that cannot be kept, in words.
+    pub fn problems(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        let Some(family) = family(&self.device) else {
+            found.push(format!(
+                "`{}` is not a device the live engine has: {}",
+                self.device.replace(|c: char| c.is_control(), " "),
+                DEVICES
+                    .iter()
+                    .map(|(device, _, _)| *device)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+            return found;
+        };
+        if !HOW.iter().any(|(how, _)| *how == self.how) {
+            found.push(format!(
+                "how the figures were got is one of {}",
+                HOW.iter()
+                    .map(|(how, _)| *how)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if self.params.is_empty() {
+            found.push("a record has at least one figure".to_owned());
+        }
+        let takes = taken(family);
+        for (name, value) in &self.params {
+            if !takes.iter().any(|(taken, _)| taken == name) {
+                found.push(format!(
+                    "`{}` is not a figure the live engine takes of such a device: {}",
+                    name.replace(|c: char| c.is_control(), " "),
+                    takes
+                        .iter()
+                        .map(|(name, _)| *name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            } else if !value.parse::<f64>().is_ok_and(f64::is_finite)
+                || !value
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
+            {
+                found.push(format!(
+                    "{name} is a number written as a program writes one, like 2.52e-9"
+                ));
+            }
+        }
+        if !self.of.is_empty()
+            && let Some(problem) = crate::models::name_problem(&self.of)
+        {
+            found.push(problem);
+        }
+        if matches!(self.how.as_str(), "read" | "fitted") && self.of.is_empty() {
+            found.push(format!(
+                "figures that were {} say which model they are of",
+                self.how
+            ));
+        }
+        found.extend(plain("where the figures came from", &self.source, true));
+        found.extend(plain(
+            "the licence (say `none stated` where the source states none)",
+            &self.license,
+            true,
+        ));
+        found.extend(plain("the fit's error", &self.error, self.how == "fitted"));
+        found.extend(plain("the note", &self.note, false));
+        if !is_day(&self.day) {
+            found.push("the day the figures were got is written like 2026-12-27".to_owned());
+        }
+        found
+    }
+
+    /// A figure as a number.
+    pub fn number(&self, name: &str) -> Option<f64> {
+        self.params.get(name)?.parse().ok()
+    }
+
+    /// The `.model` card these figures make, under a name.
+    pub fn card(&self, name: &str) -> String {
+        let word = DEVICES
+            .iter()
+            .find(|(device, _, _)| *device == self.device)
+            .map_or("D", |(_, _, word)| *word);
+        let figures: Vec<String> = self
+            .params
+            .iter()
+            .map(|(key, value)| format!("{}={value}", key.to_ascii_uppercase()))
+            .collect();
+        format!(".model {name} {word}({})", figures.join(" "))
+    }
+
+    /// The figures in a line, each with its unit.
+    pub fn figures(&self) -> String {
+        let takes = family(&self.device).map_or(&[][..], taken);
+        takes
+            .iter()
+            .filter_map(|(name, unit)| Some(figure(name, self.number(name)?, unit)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// Where the figures came from, in a sentence without its full stop.
+    pub fn from(&self) -> String {
+        let how = match (self.how.as_str(), self.of.as_str()) {
+            ("read", of) => format!("read from the model {of}"),
+            ("fitted", of) => format!("fitted to the model {of} ({})", self.error),
+            ("measured", "") => "measured".to_owned(),
+            ("measured", of) => format!("measured, and written as the model {of}"),
+            (_, "") => "typed in".to_owned(),
+            (_, of) => format!("typed in, and written as the model {of}"),
+        };
+        format!(
+            "{how} on {}; from {}; licence: {}",
+            self.day, self.source, self.license
+        )
+    }
+}
+
+/// One figure as it is said: its name as a card has it, and its
+/// value with its unit, or as a plain number where it has none.
+pub fn figure(name: &str, value: f64, unit: &str) -> String {
+    let name = name.to_ascii_uppercase();
+    if unit.is_empty() {
+        let written = format!("{value:.6}");
+        let written = written.trim_end_matches('0').trim_end_matches('.');
+        format!("{name} {written}")
+    } else {
+        format!("{name} {}", crate::results::eng(value, unit))
+    }
+}
+
+/// A source of figures that comes with the app: whose it is, where, as
+/// of which commit, under what terms, and the day it was read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Origin {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    pub commit: String,
+    pub license: String,
+    pub copyright: String,
+    pub read: String,
+    /// What of it is taken and what is not, in words.
+    pub taken: String,
+}
+
+/// One part's figures in a source that comes with the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Offered {
+    /// The part's number, as the source writes it.
+    pub part: String,
+    /// The kind of component it is.
+    pub kind: String,
+    /// Which [`Origin`].
+    pub from: String,
+    /// The file of the source it is in.
+    pub file: String,
+    pub device: String,
+    pub how: String,
+    pub params: BTreeMap<String, String>,
+    /// What the source itself names as where its figures are from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cited: String,
+    /// What the source states for the part that is not taken.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub besides: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Seed {
+    format: u32,
+    origins: Vec<Origin>,
+    records: Vec<Offered>,
+    /// What of the sources was left, each with its reason.
+    left: Vec<String>,
+}
+
+const SEED: &str = include_str!("../parts/live-seed.json");
+
+/// The figures that come with the app: other people's, each under its
+/// source's terms and named with them. None is in use until somebody
+/// takes it for a part.
+pub fn offered() -> (Vec<Origin>, Vec<Offered>, Vec<String>) {
+    let seed: Seed = serde_json::from_str(SEED).expect("the seed of live figures reads");
+    assert_eq!(
+        seed.format, 1,
+        "the seed of live figures is in a format this build reads"
+    );
+    (seed.origins, seed.records, seed.left)
+}
+
+impl Offered {
+    /// The record this makes for a part once it is the model `of`.
+    pub fn record(&self, origin: &Origin, of: &str) -> Reduced {
+        let mut note = String::new();
+        if !self.cited.is_empty() {
+            note.push_str(&format!("The source names {} for it. ", self.cited));
+        }
+        if !self.besides.is_empty() {
+            note.push_str(&format!("Not taken of it: {}.", self.besides));
+        }
+        Reduced {
+            device: self.device.clone(),
+            params: self.params.clone(),
+            how: self.how.clone(),
+            of: of.to_owned(),
+            source: format!(
+                "{}, {} at commit {}, {} ({})",
+                origin.name,
+                self.file,
+                &origin.commit[..origin.commit.len().min(12)],
+                origin.address,
+                origin.copyright
+            ),
+            license: origin.license.clone(),
+            day: origin.read.clone(),
+            error: String::new(),
+            note: note.trim_end().to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn diode() -> Reduced {
+        Reduced {
+            device: "d".to_owned(),
+            params: [("is", "2.52e-9"), ("n", "1.752")]
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
+            how: "read".to_owned(),
+            of: "D_SIGNAL".to_owned(),
+            source: "the app's own library".to_owned(),
+            license: NONE_STATED.to_owned(),
+            day: "2026-12-27".to_owned(),
+            error: String::new(),
+            note: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_record_is_a_card_and_says_where_it_is_from() {
+        let record = diode();
+        assert_eq!(record.problems(), Vec::<String>::new());
+        assert_eq!(record.card("X"), ".model X D(IS=2.52e-9 N=1.752)");
+        assert_eq!(record.figures(), "IS 2.52 nA, N 1.752");
+        assert_eq!(
+            record.from(),
+            "read from the model D_SIGNAL on 2026-12-27; from the app's own library; licence: \
+             none stated"
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_kept_is_said() {
+        let wrong = |change: &dyn Fn(&mut Reduced)| {
+            let mut record = diode();
+            change(&mut record);
+            record.problems().join("; ")
+        };
+        assert!(wrong(&|r| r.device = "triode".to_owned()).contains("not a device"));
+        assert!(wrong(&|r| r.how = "guessed".to_owned()).contains("read, fitted, measured, typed"));
+        assert!(
+            wrong(&|r| {
+                r.params.insert("bf".to_owned(), "100".to_owned());
+            })
+            .contains("`bf` is not a figure")
+        );
+        // A number and nothing else: a card is made of it.
+        for bad in ["2.52n", "1)", "nan", "inf", "1 .include x", ""] {
+            assert!(
+                wrong(&|r| {
+                    r.params.insert("is".to_owned(), bad.to_owned());
+                })
+                .contains("is is a number"),
+                "{bad}"
+            );
+        }
+        assert!(wrong(&|r| r.license = String::new()).contains("the licence"));
+        assert!(wrong(&|r| r.source = String::new()).contains("is not said"));
+        assert!(wrong(&|r| r.day = "today".to_owned()).contains("the day"));
+        assert!(wrong(&|r| r.of = String::new()).contains("which model"));
+        assert!(wrong(&|r| r.how = "fitted".to_owned()).contains("the fit's error"));
+        assert!(!wrong(&|r| r.of = "a b".to_owned()).is_empty());
+    }
+
+    /// Every figure that comes with the app is one a record can keep,
+    /// from a source that says its terms, and of a part named once for
+    /// a source.
+    #[test]
+    fn the_figures_that_come_with_the_app_can_each_be_kept() {
+        let (origins, records, left) = offered();
+        assert!(!records.is_empty() && !left.is_empty());
+        for origin in &origins {
+            assert!(crate::parts::is_address(&origin.address), "{}", origin.id);
+            assert!(is_day(&origin.read), "{}", origin.id);
+            assert_eq!(origin.commit.len(), 40, "{}", origin.id);
+            assert!(!origin.license.is_empty() && !origin.copyright.is_empty());
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for offer in &records {
+            let origin = origins
+                .iter()
+                .find(|origin| origin.id == offer.from)
+                .unwrap_or_else(|| panic!("{} names a source there is", offer.part));
+            assert_eq!(
+                device_of(&offer.kind),
+                Some(offer.device.as_str()),
+                "{}",
+                offer.part
+            );
+            let record = offer.record(origin, "NAME");
+            assert_eq!(record.problems(), Vec::<String>::new(), "{}", offer.part);
+            assert!(
+                seen.insert((offer.from.clone(), offer.part.to_ascii_lowercase())),
+                "{} is there twice",
+                offer.part
+            );
+        }
+    }
+}
