@@ -6280,13 +6280,45 @@ async fn the_plan_page_shows_the_gates_the_steps_with_their_pictures_and_the_wir
     server.shutdown().await.unwrap();
 }
 
+/// Whether the live engine's module is built, from the crates as they
+/// are now.
+fn live_built() -> bool {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let built = root.join("web/pkg/daudio_live.wasm");
+    if !built.exists() {
+        assert!(
+            std::env::var("DAUDIO_PAGE_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_PAGE_TESTS=required, and web/pkg has no live engine: run tools/build-web.sh"
+        );
+        eprintln!("skipped: web/pkg has no live engine; run tools/build-web.sh");
+        return false;
+    }
+    let changed = |path: &std::path::Path| fs::metadata(path).unwrap().modified().unwrap();
+    let newest = ["crates/live/src", "crates/live-wasm/src"]
+        .into_iter()
+        .flat_map(|directory| fs::read_dir(root.join(directory)).unwrap())
+        .map(|entry| changed(&entry.unwrap().path()))
+        .max()
+        .unwrap();
+    assert!(
+        changed(&built) >= newest,
+        "web/pkg's live engine is older than its crate: run tools/build-web.sh"
+    );
+    true
+}
+
 /// Live play: one press of Live plays the generator through the tone
 /// stack's live model in the test browser's (muted) audio, a knob
 /// turned while it plays changes the spectrum of what is going out by
 /// what the model says it should, and nothing is rendered for it. The
 /// pane says how long a block takes, and how near ngspice the model is.
 #[tokio::test]
-async fn a_knob_turned_while_the_circuit_plays_live_changes_the_spectrum_with_no_render() {
+async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_with_no_render() {
+    // With the tests that need what tools/build-web.sh builds: the job
+    // that has ngspice builds it.
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
     let Some(mut browser) = Browser::start().await else {
         return;
     };
