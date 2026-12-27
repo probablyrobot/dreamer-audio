@@ -174,6 +174,12 @@ impl Started {
                         clipped: said["clipped"].as_u64().unwrap_or(0),
                         before: said["before"].as_f64(),
                         coarse: false,
+                        #[allow(clippy::cast_possible_truncation)]
+                        over: said["over"].as_u64().unwrap_or(0) as u32,
+                        solver: said["solver"].as_f64(),
+                        #[allow(clippy::cast_possible_truncation)]
+                        most: said["most"].as_u64().unwrap_or(0) as u32,
+                        held: said["held"].as_u64().unwrap_or(0),
                         said: problem,
                     });
                 }
@@ -201,7 +207,7 @@ impl Started {
             project: project.clone(),
             serial,
             rate,
-            shape: crate::live::shape(&live.model),
+            shape: live.shape.clone(),
             child: self.child,
             stdin: self.stdin,
         });
@@ -265,7 +271,7 @@ async fn follow(shared: &Shared, project: &ProjectPath) {
         // pane and the status say what is wrong with it.
         return;
     };
-    let shape = crate::live::shape(&live.model);
+    let shape = live.shape.clone();
     let sent = if shape == engine.shape {
         let lines: String = live
             .controls

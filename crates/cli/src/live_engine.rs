@@ -98,6 +98,11 @@ struct Desk {
     overruns: AtomicU64,
     clipped: AtomicU64,
     frames: AtomicU64,
+    /// How many times a sample the model steps, and what the solver of
+    /// its devices' equations did: the steps of the model, the solver's
+    /// in all, the most for one, and those it had no answer for.
+    over: AtomicU64,
+    solved: [AtomicU64; 4],
 }
 
 /// The callback's own.
@@ -166,6 +171,13 @@ impl Voice {
         desk.worst.fetch_max(took, Ordering::Relaxed);
         desk.clipped.fetch_add(clipped, Ordering::Relaxed);
         desk.frames.store(frames as u64, Ordering::Relaxed);
+        let solved = current.runtime.solved();
+        desk.over
+            .store(current.runtime.model().over as u64, Ordering::Relaxed);
+        desk.solved[0].fetch_add(solved.steps, Ordering::Relaxed);
+        desk.solved[1].fetch_add(solved.iterations, Ordering::Relaxed);
+        desk.solved[2].fetch_max(u64::from(solved.worst), Ordering::Relaxed);
+        desk.solved[3].fetch_add(solved.held, Ordering::Relaxed);
         #[allow(clippy::cast_precision_loss)]
         if took as f64 > frames as f64 / self.rate * 1e9 {
             desk.overruns.fetch_add(1, Ordering::Relaxed);
@@ -328,6 +340,8 @@ pub fn run(device: &str) -> ExitCode {
         worst: AtomicU64::new(0),
         overruns: AtomicU64::new(0),
         clipped: AtomicU64::new(0),
+        over: AtomicU64::new(0),
+        solved: [const { AtomicU64::new(0) }; 4],
         frames: AtomicU64::new(BLOCK as u64),
     });
     let started = match device {
@@ -366,6 +380,9 @@ pub fn run(device: &str) -> ExitCode {
                 let blocks = desk.blocks.swap(0, Ordering::Relaxed);
                 let nanos = desk.nanos.swap(0, Ordering::Relaxed);
                 let worst = desk.worst.swap(0, Ordering::Relaxed);
+                let steps = desk.solved[0].swap(0, Ordering::Relaxed);
+                let taken = desk.solved[1].swap(0, Ordering::Relaxed);
+                let most = desk.solved[2].swap(0, Ordering::Relaxed);
                 let playing = desk.playing.load(Ordering::Relaxed);
                 if !playing {
                     continue;
@@ -379,6 +396,10 @@ pub fn run(device: &str) -> ExitCode {
                     "worst": worst as f64 / 1e3,
                     "overruns": desk.overruns.load(Ordering::Relaxed),
                     "clipped": desk.clipped.load(Ordering::Relaxed),
+                    "over": desk.over.load(Ordering::Relaxed),
+                    "solver": if steps == 0 { json!(null) } else { json!(taken as f64 / steps as f64) },
+                    "most": most,
+                    "held": desk.solved[3].load(Ordering::Relaxed),
                     "before": if before.is_finite() { json!(before) } else { json!(null) },
                 }));
             }
@@ -505,6 +526,7 @@ mod tests {
             &deck,
             &Wanted {
                 rate: 48_000.0,
+                over: 1,
                 output: "out".to_owned(),
                 knobs: vec![],
             },
@@ -527,6 +549,8 @@ mod tests {
             worst: AtomicU64::new(0),
             overruns: AtomicU64::new(0),
             clipped: AtomicU64::new(0),
+            over: AtomicU64::new(0),
+            solved: [const { AtomicU64::new(0) }; 4],
             frames: AtomicU64::new(0),
         });
         let mut voice = Voice {

@@ -15,10 +15,15 @@
 //! model is the circuit as trapezoidal integration has it, at a fixed
 //! step. ngspice is what a model is held to, and never what plays.
 //!
-//! This stage is linear: resistors, capacitors, inductors, sources,
-//! ideal op-amps, potentiometers and switches. What it cannot play it
-//! refuses by name ([`deck::Deck::refused`]); nothing is left out of a
-//! circuit silently.
+//! What bends a signal is solved for at each step: diodes, bipolar
+//! transistors and JFETs by their own equations ([`device`]), with
+//! Newton's method from where the last step left them, a group of
+//! devices at a time, and a cap on its steps. A subcircuit is the
+//! elements it is made of where the engine plays them all, an op-amp's
+//! own model among them. A model may step two, four or eight times a
+//! sample, with a filter either side ([`over`]). What the engine cannot
+//! play it refuses by name ([`deck::Deck::refused`]); nothing is left
+//! out of a circuit silently.
 //!
 //! The crate has no dependencies, no threads, no files and no clocks,
 //! so it builds for `wasm32-unknown-unknown` as it is.
@@ -28,11 +33,14 @@
 
 pub mod compile;
 pub mod deck;
+pub mod device;
 pub mod linear;
 pub mod model;
+pub mod over;
 pub mod runtime;
 
 pub use compile::{Knob, Wanted, compile};
-pub use deck::{Deck, Element, Hints};
-pub use model::{Compiled, Control, Law, Taper};
-pub use runtime::Runtime;
+pub use deck::{Card, Deck, Element, Hints};
+pub use device::{Device, Part};
+pub use model::{Compiled, Control, Law, OVER, Taper};
+pub use runtime::{CAP, Runtime, Solved, WITHIN};

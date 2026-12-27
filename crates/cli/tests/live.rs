@@ -21,6 +21,7 @@ impl Home {
         for (project, circuit) in [
             ("tone", "live/tone-stack.json"),
             ("booster", "circuits/booster.json"),
+            ("tube", "circuits/tube-amp.json"),
         ] {
             home.run(&["projects", "new", project]).unwrap();
             let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/");
@@ -187,14 +188,50 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         );
         home.run(&["live", "stop", "--project", "tone"]).unwrap();
 
-        // A circuit with a transistor is refused by its name.
-        let transistor = home
-            .run(&["live", "start", "--native", "--project", "booster"])
+        // A circuit with a valve is refused by the valve's name.
+        let valve = home
+            .run(&["live", "start", "--native", "--project", "tube"])
             .unwrap_err();
+        assert!(valve.contains("V1a is a subcircuit"), "{valve}");
         assert!(
-            transistor.contains("Q1 is a bipolar transistor"),
+            valve.contains("T1 is coupled windings: the live engine does not play one yet"),
+            "{valve}"
+        );
+
+        // One with a transistor is played: the solver of its equations
+        // says what it takes, its figures are its model's, and it steps
+        // as often as is advised unless another number is asked for.
+        home.run(&["live", "start", "--native", "--project", "booster"])
+            .unwrap();
+        let said = home.status_with("booster", "the devices' equations take");
+        eprintln!("the native engine on this computer, the booster:\n{said}");
+        assert!(said.contains("the model steps 4 times a sample"), "{said}");
+        assert!(said.contains("none of them without an answer"), "{said}");
+        assert!(
+            said.contains("  the model steps as advised: 4 times a sample is advised: it has parts that bend a signal"),
+            "{said}"
+        );
+        let transistor = said.lines().find(|line| line.starts_with("  Q1, ")).unwrap();
+        assert!(
+            transistor.contains("BF 4.5e2") && transistor.contains("the model QN_SMALL") && transistor.contains("2N5088"),
             "{transistor}"
         );
+        assert!(said.contains("left out of every npn: "), "{said}");
+        home.run(&["live", "start", "--native", "--over", "8", "--project", "booster"])
+            .unwrap();
+        let said = home.status_with("booster", "the model steps 8 times a sample;");
+        assert!(
+            said.contains("  the model steps 8 times a sample as asked, and 4 times a sample is advised"),
+            "{said}"
+        );
+        let refused = home
+            .run(&["live", "start", "--over", "3", "--project", "booster"])
+            .unwrap_err();
+        assert!(
+            refused.contains("a model steps 1, 2, 4 or 8 times a sample, not 3"),
+            "{refused}"
+        );
+        home.run(&["live", "stop", "--project", "booster"]).unwrap();
 
         if ngspice() {
             let held = home.run(&["live", "check", "--project", "tone"]).unwrap();
@@ -203,6 +240,21 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
                 "{held}"
             );
             assert_eq!(held.lines().count(), 16, "{held}");
+            // A circuit that clips is held with a sine besides: three
+            // levels, and the other ends of its knob and its switch.
+            let held = home.run(&["live", "check", "--project", "booster"]).unwrap();
+            eprintln!("{held}");
+            assert!(held.starts_with("booster: Stepping 4 times a sample."), "{held}");
+            assert!(
+                held.contains("It meets the limit of 0.5 dB to 10 kHz everywhere.")
+                    && held.contains("It meets the limit of 0.5 dB everywhere."),
+                "{held}"
+            );
+            assert_eq!(
+                held.lines().filter(|line| line.contains("ngspice's")).count() - 1,
+                6,
+                "{held}"
+            );
         }
     });
 }

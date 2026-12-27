@@ -1,0 +1,229 @@
+{
+  "format": 1,
+  "name": "Two-transistor fuzz",
+  "description": "Two common-emitter stages, each biased from its own collector, with a control between them for how hard the second is driven and a volume control.",
+  "stages": [
+    {
+      "id": "first",
+      "name": "First stage"
+    },
+    {
+      "id": "second",
+      "name": "Second stage"
+    }
+  ],
+  "components": [
+    {
+      "ref": "C1",
+      "kind": "capacitor",
+      "value": "100n",
+      "pins": {
+        "1": "in",
+        "2": "b1"
+      },
+      "stage": "first"
+    },
+    {
+      "ref": "C2",
+      "kind": "capacitor",
+      "value": "100n",
+      "pins": {
+        "1": "c1",
+        "2": "f"
+      },
+      "stage": "first"
+    },
+    {
+      "ref": "C3",
+      "kind": "capacitor",
+      "value": "100n",
+      "pins": {
+        "1": "w",
+        "2": "b2"
+      },
+      "stage": "second"
+    },
+    {
+      "ref": "C4",
+      "kind": "capacitor",
+      "value": "100n",
+      "pins": {
+        "1": "c2",
+        "2": "v"
+      },
+      "stage": "second"
+    },
+    {
+      "ref": "Q1",
+      "kind": "npn",
+      "model": "QN_SMALL",
+      "part": "2N5088",
+      "pins": {
+        "c": "c1",
+        "b": "b1",
+        "e": "gnd"
+      },
+      "stage": "first"
+    },
+    {
+      "ref": "Q2",
+      "kind": "npn",
+      "model": "QN_SMALL",
+      "part": "2N5088",
+      "pins": {
+        "c": "c2",
+        "b": "b2",
+        "e": "gnd"
+      },
+      "stage": "second"
+    },
+    {
+      "ref": "R1",
+      "kind": "resistor",
+      "value": "10k",
+      "pins": {
+        "1": "vcc",
+        "2": "c1"
+      },
+      "stage": "first"
+    },
+    {
+      "ref": "R2",
+      "kind": "resistor",
+      "value": "1M",
+      "pins": {
+        "1": "c1",
+        "2": "b1"
+      },
+      "stage": "first"
+    },
+    {
+      "ref": "R3",
+      "kind": "resistor",
+      "value": "10k",
+      "pins": {
+        "1": "vcc",
+        "2": "c2"
+      },
+      "stage": "second"
+    },
+    {
+      "ref": "R4",
+      "kind": "resistor",
+      "value": "470k",
+      "pins": {
+        "1": "c2",
+        "2": "b2"
+      },
+      "stage": "second"
+    },
+    {
+      "ref": "RV1",
+      "kind": "potentiometer",
+      "value": "100k",
+      "pins": {
+        "1": "gnd",
+        "2": "w",
+        "3": "f"
+      },
+      "stage": "first"
+    },
+    {
+      "ref": "RV2",
+      "kind": "potentiometer",
+      "value": "100k log",
+      "pins": {
+        "1": "gnd",
+        "2": "out",
+        "3": "v"
+      },
+      "stage": "second"
+    }
+  ],
+  "nets": [
+    {
+      "name": "b1",
+      "class": "signal"
+    },
+    {
+      "name": "b2",
+      "class": "signal"
+    },
+    {
+      "name": "c1",
+      "class": "signal"
+    },
+    {
+      "name": "c2",
+      "class": "signal"
+    },
+    {
+      "name": "f",
+      "class": "signal"
+    },
+    {
+      "name": "gnd",
+      "class": "ground"
+    },
+    {
+      "name": "in",
+      "class": "signal"
+    },
+    {
+      "name": "out",
+      "class": "signal"
+    },
+    {
+      "name": "v",
+      "class": "signal"
+    },
+    {
+      "name": "vcc",
+      "class": "supply"
+    },
+    {
+      "name": "w",
+      "class": "signal"
+    }
+  ],
+  "controls": [
+    {
+      "ref": "RV1",
+      "name": "Fuzz",
+      "setting": 0.5
+    },
+    {
+      "ref": "RV2",
+      "name": "Volume",
+      "setting": 0.7
+    }
+  ],
+  "ports": [
+    {
+      "name": "in",
+      "kind": "input",
+      "net": "in",
+      "source": {
+        "kind": "pickup",
+        "resistance": "6k",
+        "inductance": "2.5",
+        "capacitance": "500p"
+      }
+    },
+    {
+      "name": "out",
+      "kind": "output",
+      "net": "out",
+      "load": {
+        "kind": "resistive",
+        "resistance": "1M"
+      }
+    },
+    {
+      "name": "9V",
+      "kind": "supply",
+      "net": "vcc",
+      "voltage": "9"
+    }
+  ]
+}

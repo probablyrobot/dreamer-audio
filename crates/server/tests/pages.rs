@@ -5308,6 +5308,9 @@ async fn without_3d_the_enclosure_is_its_drawing_and_a_command_to_turn_it_harms_
 /// page that is right.
 const TEXTS: &str = r#"(() => {
   const seen = (element) => {
+    // What a closed <details> holds is not drawn, and the browser may
+    // still give the place it would have: that is no text of the page.
+    if (!element.checkVisibility()) return false;
     for (let e = element; e; e = e.parentElement) {
       const style = getComputedStyle(e);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
@@ -6323,6 +6326,203 @@ fn live_built() -> bool {
         "web/pkg's live engine is older than its crate: run tools/build-web.sh"
     );
     true
+}
+
+/// A circuit that clips is played live in the pane: the booster, whose
+/// transistor bends the sine, so that harmonics are in what goes out.
+/// The pane says how often the model steps and why, what the solver of
+/// the devices' equations takes, and lets the stepping be chosen; and
+/// it holds the model's sine to ngspice's.
+#[tokio::test]
+async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_chosen() {
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    let text = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/circuits/booster.json"
+    ))
+    .unwrap();
+    fs::write(store.directory(&made).join("circuit.json"), &text).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "booster" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 1100).await;
+    page.wait_for(
+        "window.daudioAnalysis?.source !== undefined && window.daudioAnalysis?.generator !== undefined \
+         && Boolean(window.daudioAnalysis?.live) && Boolean(window.daudioAnalysis?.controls)",
+    )
+    .await;
+    page.wait_for("!document.querySelector('[data-play-live]').disabled")
+        .await;
+    let state = "window.daudioAnalysis.live.state()";
+    let over = "document.querySelector('[data-live-over]')";
+    // Until something plays there is no stepping to choose, and the
+    // control says so.
+    assert_eq!(page.eval(&format!("{over}.disabled")).await, true);
+    assert_eq!(
+        page.eval(&format!("{over}.title")).await,
+        "Nothing is played live: how often the model steps is chosen while it plays."
+    );
+
+    page.click("[data-play-live]").await;
+    page.wait_for(&format!("{state}.state === 'playing'")).await;
+    // It steps as often as is advised for it, and the advice is shown
+    // in the backend's words.
+    assert_eq!(page.eval(&format!("{state}.made.over")).await, 4);
+    assert_eq!(page.eval(&format!("{state}.made.advised")).await, 4);
+    let advice = page
+        .eval("document.querySelector('[data-live-advice]').textContent")
+        .await;
+    assert!(
+        advice
+            .as_str()
+            .unwrap()
+            .starts_with("4 times a sample is advised: it has parts that bend a signal"),
+        "{advice}"
+    );
+    assert_eq!(page.eval(&format!("{over}.disabled")).await, false);
+    assert_eq!(page.eval(&format!("{over}.value")).await, "");
+    // The transistor is listed with its model's figures and the part
+    // the model is of.
+    let taken = page
+        .eval("[...document.querySelectorAll('[data-live-taken] li')].map((row) => row.textContent).find((row) => row.startsWith('Q1, '))")
+        .await;
+    let taken = taken.as_str().unwrap();
+    assert!(
+        taken.contains("BF 4.5e2")
+            && taken.contains("the model QN_SMALL")
+            && taken.contains("2N5088"),
+        "{taken}"
+    );
+
+    // The sine comes out bent: its second harmonic is within 30 dB of
+    // its fundamental, as ngspice has it for this circuit (8 dB at a
+    // tenth of a volt), where a circuit that bent nothing would have
+    // none.
+    let level = |hertz: u32| format!("window.daudioAnalysis.live.levelAt({hertz})");
+    page.wait_for(&format!(
+        "{} !== null && {} > {} - 30",
+        level(1000),
+        level(2000),
+        level(1000)
+    ))
+    .await;
+
+    // What the solver takes is said, by the pane and by the backend.
+    page.wait_for(&format!(
+        "{state}.told.includes('the model steps 4 times a sample') \
+         && {state}.told.includes(\"the devices' equations take\") \
+         && {state}.told.includes('none of them without an answer')"
+    ))
+    .await;
+    let asked = client::get(&info, "/api/live?project=booster")
+        .await
+        .unwrap();
+    assert_eq!(asked["live"]["heard"]["over"], 4, "{asked}");
+    assert!(
+        asked["live"]["heard"]["solver"].as_f64().unwrap() >= 1.0,
+        "{asked}"
+    );
+    eprintln!("live in the test browser, the booster: {}", asked["told"]);
+
+    // The model's sine is held to ngspice's: three levels, and the
+    // other ends of the knob and the switch.
+    page.wait_for(&format!("Array.isArray({state}.held?.bent)"))
+        .await;
+    let held = page.eval(&format!("{state}.held")).await;
+    assert_eq!(held["over"], 4, "{held}");
+    assert_eq!(held["bent"].as_array().map(Vec::len), Some(6), "{held}");
+    assert_eq!(held["meets"], true, "{held}");
+    assert!(
+        held["said"]
+            .as_str()
+            .unwrap()
+            .contains("It meets the limit of 0.5 dB everywhere."),
+        "{held}"
+    );
+    assert_eq!(
+        page.eval("document.querySelectorAll('[data-live-held] li[data-bent]').length")
+            .await,
+        6
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-live-held-says]').dataset.meets")
+            .await,
+        "true"
+    );
+
+    // Eight times a sample, chosen as a person chooses it: the same
+    // signal is asked for again, and the model that plays steps so.
+    page.eval(&format!(
+        "(() => {{ const one = {over}; one.value = '8'; \
+         one.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
+    ))
+    .await;
+    page.wait_for(&format!(
+        "{state}.live?.asked?.over === 8 && {state}.made?.over === 8 && {state}.state === 'playing' \
+         && {state}.told.includes('the model steps 8 times a sample')"
+    ))
+    .await;
+    let advice = page
+        .eval("document.querySelector('[data-live-advice]').textContent")
+        .await;
+    assert!(
+        advice
+            .as_str()
+            .unwrap()
+            .starts_with("It steps 8 times a sample as asked. 4 times a sample is advised"),
+        "{advice}"
+    );
+    assert_eq!(page.eval(&format!("{over}.value")).await, "8");
+    page.shot("live-clipping").await;
+    // And as advised again.
+    page.eval(&format!(
+        "(() => {{ const one = {over}; one.value = ''; \
+         one.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
+    ))
+    .await;
+    page.wait_for(&format!(
+        "{state}.live?.asked?.over === undefined && {state}.made?.over === 4 && {state}.state === 'playing'"
+    ))
+    .await;
+
+    // A number of steps no model takes is refused in words.
+    let refused = client::post(
+        &info,
+        "/api/live",
+        &json!({ "project": "booster", "op": "start", "over": 3,
+                 "signal": { "kind": "generator", "wave": "sine", "frequency": "1kHz" } }),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("a model steps 1, 2, 4 or 8 times a sample, not 3"),
+        "{refused}"
+    );
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{state}.state === 'stopped'")).await;
+    assert_eq!(page.eval(&format!("{over}.disabled")).await, true);
 }
 
 /// Live play: one press of Live plays the generator through the tone

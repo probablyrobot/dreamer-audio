@@ -1,0 +1,101 @@
+{
+  "format": 1,
+  "name": "Diode clipper",
+  "description": "A resistor into two diodes back to back, and a level control: the least there is that clips.",
+  "stages": [
+    {
+      "id": "clip",
+      "name": "Clipper"
+    }
+  ],
+  "components": [
+    {
+      "ref": "D1",
+      "kind": "diode",
+      "model": "D_SIGNAL",
+      "part": "1N914",
+      "pins": {
+        "a": "c",
+        "k": "gnd"
+      },
+      "stage": "clip"
+    },
+    {
+      "ref": "D2",
+      "kind": "diode",
+      "model": "D_SIGNAL",
+      "part": "1N914",
+      "pins": {
+        "a": "gnd",
+        "k": "c"
+      },
+      "stage": "clip"
+    },
+    {
+      "ref": "R1",
+      "kind": "resistor",
+      "value": "10k",
+      "pins": {
+        "1": "in",
+        "2": "c"
+      },
+      "stage": "clip"
+    },
+    {
+      "ref": "RV1",
+      "kind": "potentiometer",
+      "value": "100k log",
+      "pins": {
+        "1": "gnd",
+        "2": "out",
+        "3": "c"
+      },
+      "stage": "clip"
+    }
+  ],
+  "nets": [
+    {
+      "name": "c",
+      "class": "signal"
+    },
+    {
+      "name": "gnd",
+      "class": "ground"
+    },
+    {
+      "name": "in",
+      "class": "signal"
+    },
+    {
+      "name": "out",
+      "class": "signal"
+    }
+  ],
+  "controls": [
+    {
+      "ref": "RV1",
+      "name": "Level",
+      "setting": 0.7
+    }
+  ],
+  "ports": [
+    {
+      "name": "in",
+      "kind": "input",
+      "net": "in",
+      "source": {
+        "kind": "line",
+        "resistance": "600"
+      }
+    },
+    {
+      "name": "out",
+      "kind": "output",
+      "net": "out",
+      "load": {
+        "kind": "resistive",
+        "resistance": "1M"
+      }
+    }
+  ]
+}

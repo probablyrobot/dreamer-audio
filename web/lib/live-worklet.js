@@ -14,8 +14,13 @@
 //   { measure: true }                           time a block, before sound
 //   { playing }
 // and tells, four times a second, how long a block takes:
-//   { mean, worst, overruns, clipped, block, position, before, clock }
-// in microseconds, or { failed } with what went wrong.
+//   { mean, worst, overruns, clipped, block, position, before, clock,
+//     over, solver, most, held }
+// in microseconds, or { failed } with what went wrong. `over` is how
+// many times a sample the model steps; `solver` the steps the solver
+// of the devices' equations took for a step of the model in that
+// quarter of a second, `most` the most for one, `held` the steps it
+// had no answer for since it started.
 //
 // Nothing is allocated while it plays: the engine's memory is written
 // and read where the engine says.
@@ -45,6 +50,7 @@ class Live extends AudioWorkletProcessor {
     this.worst = 0;
     this.overruns = 0;
     this.clipped = 0;
+    this.held = 0;
     this.since = 0;
     this.port.onmessage = (event) => {
       try {
@@ -97,6 +103,9 @@ class Live extends AudioWorkletProcessor {
         this.worst = 0;
         this.overruns = 0;
         this.clipped = 0;
+        this.held = 0;
+        // What the solver did before this is not of what is heard.
+        if (this.loaded) this.engine.live_solved();
       }
       this.playing = asked.playing;
       this.since = 0;
@@ -124,6 +133,7 @@ class Live extends AudioWorkletProcessor {
     }
     this.before = ((now - began) * 1000) / blocks;
     this.engine.live_settle();
+    this.engine.live_solved();
     // Said at once: a page that may not make sound yet has this much.
     this.port.postMessage({ before: this.before, clock: fine ? "fine" : "milliseconds" });
   }
@@ -163,7 +173,13 @@ class Live extends AudioWorkletProcessor {
     if (took > (frames / sampleRate) * 1e6) this.overruns += 1;
     this.since += frames;
     if (this.since >= sampleRate / 4) {
+      const solved = new Float64Array(this.engine.memory.buffer, this.engine.live_solved(), 4);
+      this.held += solved[3];
       this.port.postMessage({
+        over: this.engine.live_over(),
+        solver: solved[0] > 0 ? solved[1] / solved[0] : null,
+        most: solved[2],
+        held: this.held,
         mean: this.sum / this.count,
         worst: this.worst,
         overruns: this.overruns,
