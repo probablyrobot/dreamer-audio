@@ -1768,7 +1768,10 @@ fn catalogue_tools() -> Value {
                 what it is made of (plastic, metal) and the gloss (matte, satin, gloss) of \
                 what of a thing stands out of its panel, a knob, a lever, a lamp's lens; \
                 without `what`, the box's colour and gloss; `none` is the usual again. It is \
-                looks only and changes no check. The user sees the same in the chassis pane. \
+                looks only and changes no check. A control's knob is `knob`: `what`, a `knob` \
+                and a `shaft` of enclosure_hardware; one that does not go on the shaft is \
+                refused, and one in its neighbour's way is said by enclosure_show. The user \
+                sees the same in the chassis pane. \
                 Look with enclosure_picture, shaded, from the top.",
             "inputSchema": {
                 "type": "object",
@@ -1916,6 +1919,18 @@ fn catalogue_tools() -> Value {
                 "properties": {
                     "name": { "type": "string", "description": "One kind; all of them without." },
                 },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_hardware",
+            "description": "The knobs there are for a control and the shafts a control can \
+                have: each knob's size and hole, which shafts it goes on, the maker's \
+                catalogue its figures were read from with the day, and which figures are \
+                ours. Read it before giving a control a knob with enclosure_edit's `knob`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
                 "additionalProperties": false,
             },
         },
@@ -3323,6 +3338,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             }
             "enclosure_boxes" => enclosure::boxes_text(arguments["name"].as_str())?,
             "enclosure_kinds" => daudio_core::enclosure::kinds_text(arguments["name"].as_str())?,
+            "enclosure_hardware" => daudio_core::enclosure::hardware::text(),
             "enclosure_export" => {
                 let project = project_of(arguments)?;
                 let directory = arguments["directory"].as_str().unwrap_or_default();

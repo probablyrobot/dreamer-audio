@@ -87,6 +87,11 @@ pub enum EnclosureCommand {
     /// read from with the day, which figures are ours, and what the
     /// sheet does not state. Needs no project and no backend.
     Kinds { name: Option<String> },
+    /// The knobs there are for a control and the shafts a control can
+    /// have: each knob's size and hole, which shafts it goes on, the
+    /// maker's catalogue its figures were read from with the day, and
+    /// which figures are ours. Needs no project and no backend.
+    Hardware,
     /// Size a box of one's own.
     Shape {
         /// folded, extrusion or cabinet
@@ -183,6 +188,26 @@ pub enum EnclosureCommand {
         /// How much it shines: matte, satin, gloss
         #[arg(long, value_name = "NAME")]
         gloss: Option<String>,
+    },
+    /// The knob on a control's shaft, one of `daudio enclosure
+    /// hardware`: `none` is the plain one again.
+    ///
+    /// A knob that does not go on the control's shaft is refused, with
+    /// why. What it takes of the panel as it is turned is checked like
+    /// any other thing: a knob in its neighbour's way is said by `show`.
+    /// It is drawn in the shaded picture and the STL and STEP files, and
+    /// is a line of the bill of materials.
+    Knob {
+        /// The control: RV1
+        what: String,
+        /// The knob: davies-1900, chicken-head, none
+        knob: Option<String>,
+        /// The control's shaft: round-6, flat-6, knurled-6, round-6.35
+        #[arg(long, value_name = "NAME")]
+        shaft: Option<String>,
+        /// The knob's colour, as #rrggbb: the same as `finish` gives it
+        #[arg(long, value_name = "#RRGGBB")]
+        colour: Option<String>,
     },
     /// Write words on a panel: the middle of their baseline.
     Legend {
@@ -804,9 +829,25 @@ pub(crate) async fn export(
             ));
             shells.push(solid);
         }
+        // What is on it, as it is drawn: the knobs chosen, the nuts, the
+        // levers.
+        let fitted = daudio_core::enclosure::solid::fitted(&model);
+        if !fitted.is_empty() {
+            let all: Vec<&daudio_core::enclosure::solid::Solid> = fitted.iter().collect();
+            files.push((
+                format!("{name}-hardware.stl"),
+                "what is on the box as solids, each closed: the knobs chosen, the nuts, the \
+                 levers, the lenses; shapes of ours, for the look"
+                    .to_owned(),
+                daudio_core::enclosure::solid::together("hardware", &all)
+                    .stl(&format!("{name} hardware"))
+                    .into_bytes(),
+            ));
+        }
+        shells.extend(fitted.iter());
         files.push((
             format!("{name}.step"),
-            "the same as STEP (AP214), as flat faces".to_owned(),
+            "the same as STEP (AP214), as flat faces, with what is on the box".to_owned(),
             daudio_core::enclosure::solid::step(&name, &shells).into_bytes(),
         ));
     }
@@ -982,6 +1023,10 @@ pub async fn run(
                 "{}",
                 daudio_core::enclosure::kinds_text(name.as_deref()).map_err(Failure::from)?
             );
+            return Ok(ExitCode::SUCCESS);
+        }
+        EnclosureCommand::Hardware => {
+            print!("{}", daudio_core::enclosure::hardware::text());
             return Ok(ExitCode::SUCCESS);
         }
         EnclosureCommand::Boxes { name } => {
@@ -1308,6 +1353,38 @@ pub async fn run(
             made_of,
             gloss,
         },
+        EnclosureCommand::Knob {
+            what,
+            knob,
+            shaft,
+            colour,
+        } => {
+            // With a colour it is two changes, made together or not at
+            // all.
+            let mut ops = Vec::new();
+            if knob.is_some() || shaft.is_some() || colour.is_none() {
+                ops.push(EnclosureOp::Knob {
+                    what: what.clone(),
+                    knob,
+                    shaft,
+                });
+            }
+            if colour.is_some() {
+                ops.push(EnclosureOp::Finish {
+                    what: Some(what),
+                    colour,
+                    made_of: None,
+                    gloss: None,
+                });
+            }
+            let (project, said) = edit(&projects, chosen, &ops).await?;
+            if target.json {
+                println!("{:#}", json!({ "project": project, "result": said }));
+            } else {
+                println!("{project}: {}", said.join("; "));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         EnclosureCommand::Legend {
             panel,
             at,

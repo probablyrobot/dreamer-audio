@@ -299,6 +299,45 @@
    }
   },
   {
+   "description": "The knob on a control's shaft, and the shaft: each one of `daudio enclosure hardware`. One not given is as it was, and `none` is the usual again. A knob that does not go on the shaft is refused.",
+   "type": "object",
+   "required": [
+    "op",
+    "what"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "knob"
+    },
+    "what": {
+     "type": "string"
+    },
+    "knob": {
+     "enum": [
+      "plain",
+      "davies-1900",
+      "davies-1510",
+      "davies-1400",
+      "davies-1470",
+      "davies-1910",
+      "chicken-head",
+      "aluminium",
+      "none"
+     ]
+    },
+    "shaft": {
+     "enum": [
+      "round-6",
+      "flat-6",
+      "knurled-6",
+      "round-6.35",
+      "none"
+     ]
+    }
+   }
+  },
+  {
    "description": "Write words on a panel, new or in place of the same words there.",
    "type": "object",
    "required": [

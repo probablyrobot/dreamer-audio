@@ -927,6 +927,7 @@ fn the_schema_lists_what_the_code_knows() {
             { "op": "legend", "panel": "top", "at": [33000, 90000], "text": "BYPASS", "height": 2500 },
             { "op": "finish", "gloss": "satin" },
             { "op": "finish", "what": "RV1", "colour": "#F2E8C9", "made_of": "metal", "gloss": "gloss" },
+            { "op": "knob", "what": "RV1", "knob": "davies-1900", "shaft": "round-6.35" },
         ]),
     );
     let written: Value = serde_json::from_str(&full.to_json()).unwrap();
@@ -1002,6 +1003,7 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "remove", "what": "RV1" },
         { "op": "finish", "what": "RV1", "colour": "#f2e8c9", "made_of": "metal", "gloss": "satin" },
         { "op": "finish", "gloss": "none" },
+        { "op": "knob", "what": "RV1", "knob": "chicken-head", "shaft": "flat-6" },
         { "op": "legend", "panel": "top", "at": [33000, 30000], "text": "GAIN", "height": 3000 },
         { "op": "art", "id": "a", "panel": "top", "colour": "#ffffff", "mark":
           { "kind": "text", "at": [33000, 60000], "text": "GAIN", "height": 3000, "align": "left", "turn": 90 } },
@@ -2422,8 +2424,12 @@ fn a_finish_is_of_the_knob_the_lens_and_the_box_and_is_drawn() {
                 .filter(|point| like(point))
                 .count()
         };
-    let cream_like: fn(&[u8]) -> bool =
-        |point| point[0] > 150 && point[1] > point[2] + 10 && point[0] > point[1] && point[2] > 100;
+    let cream_like: fn(&[u8]) -> bool = |point| {
+        point[0] > 150
+            && point[1] > point[2].saturating_add(10)
+            && point[0] > point[1]
+            && point[2] > 100
+    };
     let red_like: fn(&[u8]) -> bool = |point| point[0] > 90 && point[1] < 70 && point[2] < 70;
     assert_eq!(count(&plain, &found, cream_like), 0);
     assert!(count(&model, &dressed, cream_like) > 40);
@@ -2623,4 +2629,453 @@ fn the_chassis_is_listed_with_each_things_place_and_look() {
     assert_eq!(choices.panels, PANELS);
     assert_eq!(choices.kinds.len(), ITEM_KINDS.len());
     assert!(choices.boxes.contains(&"125B"));
+}
+
+/// A length the catalogue writes as a fraction of an inch, in
+/// millimetres.
+fn inches(whole: f64, parts: f64, of: f64) -> f64 {
+    (whole + parts / of) * 25.4
+}
+
+/// A solid's extents on its panel and out of it, for a thing on the
+/// top: across, along, and from how far out to how far out.
+fn extents(solid: &daudio_core::enclosure::solid::Solid) -> [[f64; 2]; 3] {
+    let mut found = [[f64::MAX, f64::MIN]; 3];
+    for point in &solid.points {
+        // On the top a place is its own two lengths, and out is up.
+        for (axis, value) in [point[0], point[1], -point[2]].into_iter().enumerate() {
+            let value = f64::from(value) / 1000.0;
+            found[axis] = [found[axis][0].min(value), found[axis][1].max(value)];
+        }
+    }
+    found
+}
+
+/// Whether every edge of a solid is shared by two triangles, each way
+/// once: closed, with no seam.
+fn closed(solid: &daudio_core::enclosure::solid::Solid) -> bool {
+    let mut edges: BTreeMap<(u32, u32), i32> = BTreeMap::new();
+    for [a, b, c] in &solid.triangles {
+        for (from, to) in [(a, b), (b, c), (c, a)] {
+            *edges.entry((*from, *to)).or_default() += 1;
+        }
+    }
+    edges
+        .iter()
+        .all(|((from, to), count)| *count == 1 && edges.get(&(*to, *from)) == Some(&1))
+}
+
+#[test]
+fn each_knob_is_the_size_its_sheet_says_and_goes_only_on_a_shaft_it_fits() {
+    use daudio_core::enclosure::hardware::{self, Form, KNOBS, SHAFTS};
+    let (circuit, catalogue, found) = overdrive_box();
+    let change = |from: &Enclosure, op: Value| {
+        let op: EnclosureOp = serde_json::from_value(op).unwrap();
+        from.changed_by(&circuit, None, &catalogue, &op)
+    };
+    let knob_of = |of: &Enclosure| {
+        of.model(None, 0)
+            .unwrap()
+            .solids
+            .into_iter()
+            .find(|solid| solid.name == "RV1" && solid.role == "knob")
+            .unwrap()
+    };
+    let rv1 = found
+        .items
+        .iter()
+        .find(|item| item.what == "RV1")
+        .unwrap()
+        .at
+        .map(|length| f64::from(length) / 1000.0);
+
+    // The catalogue's figures, as it writes them: A, B and C in inches.
+    // Davies Molding's catalog 56, pages 26 (Instrument), 27 (Pointer)
+    // and 29 (Skirted).
+    let sheets = [
+        (
+            "davies-1900",
+            inches(0.0, 1.0, 2.0),
+            inches(0.0, 5.0, 8.0),
+            inches(0.0, 15.0, 32.0),
+        ),
+        (
+            "davies-1510",
+            inches(0.0, 3.0, 4.0),
+            inches(0.0, 9.0, 16.0),
+            inches(0.0, 13.0, 32.0),
+        ),
+        (
+            "davies-1400",
+            inches(0.0, 27.0, 32.0),
+            inches(0.0, 13.0, 32.0),
+            inches(0.0, 11.0, 32.0),
+        ),
+        (
+            "davies-1470",
+            inches(1.0, 1.0, 8.0),
+            inches(0.0, 1.0, 2.0),
+            inches(0.0, 7.0, 16.0),
+        ),
+        (
+            "davies-1910",
+            inches(0.0, 3.0, 4.0),
+            inches(0.0, 1.0, 2.0),
+            inches(0.0, 17.0, 32.0),
+        ),
+    ];
+    // Every knob that names a sheet is held to it here, and no other is
+    // said to be a maker's.
+    let with_sheet: Vec<&str> = KNOBS
+        .iter()
+        .filter(|knob| knob.sheet.is_some())
+        .map(|knob| knob.name)
+        .collect();
+    assert_eq!(
+        with_sheet,
+        sheets.iter().map(|(name, ..)| *name).collect::<Vec<_>>()
+    );
+    // A micrometre's rounding at each end.
+    let near = |a: f64, b: f64| (a - b).abs() < 0.0025;
+    for (name, a, b, c) in sheets {
+        let knob = hardware::knob(name).unwrap();
+        // Each has a quarter-inch hole: it goes on the round 6.35 mm
+        // shaft with nothing to say.
+        assert!(near(f64::from(knob.hole) / 1000.0, 6.35), "{name}");
+        let (fitted, did) = change(
+            &found,
+            json!({ "op": "knob", "what": "RV1", "knob": name, "shaft": "round-6.35" }),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(
+            did,
+            format!("RV1 has the `{name}` knob on its round-6.35 shaft")
+        );
+        let solid = knob_of(&fitted);
+        assert!(closed(&solid), "{name}");
+        let [across, along, out] = extents(&solid);
+        // Its height is the sheet's B.
+        assert!(near(out[1] - out[0], b), "{name}: {out:?}");
+        match knob.form {
+            // A round one is A wide at its foot, and C at its top where
+            // it is narrowest but for the edge taken off it.
+            Form::Round => {
+                assert!(near(across[1] - across[0], a) && near(along[1] - along[0], a));
+                let top = f64::from(knob.third) / 1000.0;
+                assert!(near(top, c), "{name}");
+            }
+            // A skirted one is A wide at its skirt, and its body C.
+            Form::Skirted => {
+                assert!(near(across[1] - across[0], a) && near(along[1] - along[0], a));
+                assert!(near(f64::from(knob.third) / 1000.0, c), "{name}");
+            }
+            // One with a pointer is A long, and its back C behind the
+            // middle of its shaft.
+            Form::Pointer | Form::Bar => {
+                assert!(near(along[1] - along[0], a), "{name}: {along:?}");
+                assert!(near(along[1] - rv1[1], c), "{name}: {along:?}");
+                assert!(across[1] - across[0] < a, "{name}");
+            }
+        }
+        // What it sweeps as it is turned is what the checks take it for.
+        let item = fitted.items.iter().find(|item| item.what == "RV1").unwrap();
+        let reach = f64::from(item.outside().unwrap().size[0]) / 2000.0;
+        let swept = match knob.form {
+            Form::Round | Form::Skirted => a / 2.0,
+            Form::Pointer | Form::Bar => c.max(a - c),
+        };
+        assert!(near(reach, swept), "{name}: {reach}");
+    }
+    // The shafts are the potentiometer's sheet's: 6 mm round, flatted to
+    // 4.5 mm and knurled, and 6.35 mm round.
+    let shafts: Vec<(&str, i32, Option<i32>, bool)> = SHAFTS
+        .iter()
+        .map(|shaft| (shaft.name, shaft.across, shaft.flat, shaft.knurled))
+        .collect();
+    assert_eq!(
+        shafts,
+        [
+            ("round-6", 6_000, None, false),
+            ("flat-6", 6_000, Some(4_500), false),
+            ("knurled-6", 6_000, None, true),
+            ("round-6.35", 6_350, None, false),
+        ]
+    );
+
+    // A knob of ours has a 6 mm hole: it does not go on the wider shaft.
+    let refused = change(
+        &found,
+        json!({ "op": "knob", "what": "RV1", "knob": "chicken-head", "shaft": "round-6.35" }),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused,
+        "RV1: `chicken-head` has a hole of 6 mm and the round-6.35 shaft is 6.35 mm across: it \
+         does not go on"
+    );
+    // None that is held by a set screw goes on the knurled one.
+    for knob in &KNOBS {
+        let refused = change(
+            &found,
+            json!({ "op": "knob", "what": "RV1", "knob": knob.name, "shaft": "knurled-6" }),
+        )
+        .unwrap_err();
+        assert!(refused.contains("knurled and slotted"), "{refused}");
+    }
+    // The shaft may be changed under a knob only to one it goes on.
+    let (on_flat, _) = change(
+        &found,
+        json!({ "op": "knob", "what": "RV1", "knob": "chicken-head", "shaft": "flat-6" }),
+    )
+    .unwrap();
+    assert!(
+        change(
+            &on_flat,
+            json!({ "op": "knob", "what": "RV1", "shaft": "round-6.35" })
+        )
+        .is_err()
+    );
+    // A quarter-inch hole on the 6 mm shaft goes on, and what is to be
+    // known of it is said: in the answer, and with the check.
+    let (loose, did) = change(
+        &found,
+        json!({ "op": "knob", "what": "RV1", "knob": "davies-1900" }),
+    )
+    .unwrap();
+    assert_eq!(
+        did,
+        "RV1 has the `davies-1900` knob on its round-6 shaft: its hole of 6.35 mm is 0.35 mm \
+          wider than the round-6 shaft: the set screw takes that up, and the knob sits that much \
+          off its middle"
+    );
+    let check = loose.check(&circuit, None, &catalogue);
+    assert_eq!(
+        check
+            .notes
+            .iter()
+            .filter(|note| note.starts_with("the `davies-1900` knob: its hole of 6.35 mm"))
+            .count(),
+        1
+    );
+    // A name that is no knob or no shaft is refused with the names
+    // there are; a knob is a control's; and nothing said is refused.
+    let unknown = change(
+        &found,
+        json!({ "op": "knob", "what": "RV1", "knob": "round" }),
+    )
+    .unwrap_err();
+    assert!(unknown.starts_with("`round` is not a knob; there are: plain, davies-1900,"));
+    let unknown = change(&found, json!({ "op": "knob", "what": "RV1", "shaft": "d" })).unwrap_err();
+    assert!(unknown.starts_with("`d` is not a shaft; there are: round-6, flat-6,"));
+    assert_eq!(
+        change(
+            &found,
+            json!({ "op": "knob", "what": "in", "knob": "plain" })
+        )
+        .unwrap_err(),
+        "in is a jack: a knob goes on a control's shaft"
+    );
+    assert!(change(&found, json!({ "op": "knob", "what": "RV1" })).is_err());
+    // `none` is the plain one again, and nothing is written of it.
+    let (back, did) = change(
+        &loose,
+        json!({ "op": "knob", "what": "RV1", "knob": "none" }),
+    )
+    .unwrap();
+    assert_eq!(did, "RV1 has a plain knob on its round-6 shaft");
+    assert_eq!(back.to_json(), found.to_json());
+    // Moved, a control keeps its knob.
+    let (moved, _) = change(
+        &loose,
+        json!({ "op": "place", "what": "RV1", "panel": "top", "at": [20000, 30000] }),
+    )
+    .unwrap();
+    assert_eq!(
+        moved
+            .items
+            .iter()
+            .find(|item| item.what == "RV1")
+            .unwrap()
+            .knob
+            .as_deref(),
+        Some("davies-1900")
+    );
+
+    // A knob too large for where its control is is in its neighbour's
+    // way, and said to be: nothing about choosing one is refused for it.
+    let (large, _) = change(
+        &found,
+        json!({ "op": "knob", "what": "RV1", "knob": "davies-1470" }),
+    )
+    .unwrap();
+    let before = found.check(&circuit, None, &catalogue).faults;
+    let after = large.check(&circuit, None, &catalogue).faults;
+    let new: Vec<&String> = after
+        .iter()
+        .filter(|fault| !before.contains(fault))
+        .collect();
+    assert!(
+        new.iter().any(|fault| fault.contains("RV1's knob")),
+        "{new:?}"
+    );
+
+    // What is chosen is a line to buy, by its maker's number; a control
+    // with none chosen is the plain line as before.
+    let two = made(
+        &circuit,
+        None,
+        &catalogue,
+        &found,
+        json!([
+            { "op": "knob", "what": "RV1", "knob": "davies-1900" },
+            { "op": "knob", "what": "RV2", "knob": "davies-1900" },
+        ]),
+    );
+    let lines: Vec<(String, String, u32)> = two
+        .hardware()
+        .into_iter()
+        .filter(|line| line.id.starts_with("knob"))
+        .map(|line| (line.id, line.description, line.quantity))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (
+                "knob-davies-1900".to_owned(),
+                "Davies Molding 1900 knob, 12.7 mm across and 15.875 mm tall, for a shaft of \
+                 6.35 mm"
+                    .to_owned(),
+                2
+            ),
+            ("knob".to_owned(), "knob for a 6 mm shaft".to_owned(), 1),
+        ]
+    );
+    // The list a command gives names every knob and shaft, and each
+    // sheet with its day.
+    let text = hardware::text();
+    for knob in &KNOBS {
+        assert!(
+            text.contains(&format!("  {}: ", knob.name)),
+            "{}",
+            knob.name
+        );
+    }
+    assert!(text.contains("from Davies Molding, catalog 56: 1510, Pointer, page 27"));
+    assert!(text.contains("read 2026-12-27"));
+    assert!(text.contains("goes on: round-6, flat-6\n"));
+    assert!(text.contains("goes on: round-6, flat-6, round-6.35\n"));
+}
+
+#[test]
+fn the_overdrives_picture_shows_three_different_knobs_and_real_shapes() {
+    use daudio_core::enclosure::shade::{LOOKS, Look, shade};
+    let (circuit, catalogue, found) = overdrive_box();
+    let dressed = made(
+        &circuit,
+        None,
+        &catalogue,
+        &found,
+        json!([
+            { "op": "knob", "what": "RV1", "knob": "davies-1900" },
+            { "op": "knob", "what": "RV2", "knob": "davies-1400" },
+            { "op": "knob", "what": "RV3", "knob": "chicken-head" },
+        ]),
+    );
+    let model = dressed.model(None, 0).unwrap();
+    // Every solid of what is on the panels is closed, the hollow of a
+    // jack's bush and the lean of a switch's bat with them.
+    for solid in model.solids.iter().filter(|solid| solid.what.is_some()) {
+        assert!(closed(solid), "{} {}", solid.name, solid.role);
+    }
+    // Seen from straight above, each knob coloured by itself and
+    // everything else left dark: the three are three sizes in the
+    // picture, each as much of it as its outline is of the top.
+    let from_above = Look {
+        orbit: LOOKS.iter().find(|(name, _)| *name == "top").unwrap().1,
+        ..Look::default()
+    };
+    let paint = |solid: &daudio_core::enclosure::solid::Solid| {
+        let colour = match (solid.role, solid.name.as_str()) {
+            ("knob", "RV1") => [255, 0, 0],
+            ("knob", "RV2") => [0, 255, 0],
+            ("knob", "RV3") => [0, 0, 255],
+            _ => [0, 0, 0],
+        };
+        daudio_core::enclosure::shade::Surface { colour, shine: 0.0 }
+    };
+    let picture = shade(&model, &from_above, [300, 400], &paint, [0, 0, 0], &[]);
+    let seen = |channel: usize| {
+        picture
+            .chunks(4)
+            .filter(|point| {
+                point[channel] > 60 && (0..3).all(|other| other == channel || point[other] < 30)
+            })
+            .count() as f64
+    };
+    // What each covers of its panel: the area of its widest ring.
+    let covers = |what: &str| {
+        let item = dressed.items.iter().find(|item| item.what == what).unwrap();
+        let rings = item.fitted().unwrap().rings(item.at);
+        let outline = &rings[0].0;
+        let mut twice = 0.0;
+        for (index, [u, v]) in outline.iter().enumerate() {
+            let [nu, nv] = outline[(index + 1) % outline.len()];
+            twice += f64::from(*u) * f64::from(nv) - f64::from(nu) * f64::from(*v);
+        }
+        twice.abs() / 2.0
+    };
+    let (one, two, three) = (seen(0), seen(1), seen(2));
+    assert!(
+        one > 100.0 && two > 100.0 && three > 100.0,
+        "{one} {two} {three}"
+    );
+    for (pair, (a, b)) in [(("RV1", "RV2"), (one, two)), (("RV2", "RV3"), (two, three))] {
+        let drawn = a / b;
+        let made = covers(pair.0) / covers(pair.1);
+        assert!(
+            (drawn / made - 1.0).abs() < 0.12,
+            "{pair:?}: {drawn} in the picture, {made} as made"
+        );
+    }
+    // And they are three shapes: how long each is drawn for its width
+    // is its own outline's, round, with a nose, and a bar.
+    let drawn = |channel: usize| {
+        let (mut across, mut along) = ([usize::MAX, 0], [usize::MAX, 0]);
+        for (index, point) in picture.chunks(4).enumerate() {
+            if point[channel] > 60 && (0..3).all(|other| other == channel || point[other] < 30) {
+                let (x, y) = (index % 300, index / 300);
+                across = [across[0].min(x), across[1].max(x)];
+                along = [along[0].min(y), along[1].max(y)];
+            }
+        }
+        (along[1] - along[0] + 1) as f64 / (across[1] - across[0] + 1) as f64
+    };
+    let made = |what: &str| {
+        let item = dressed.items.iter().find(|item| item.what == what).unwrap();
+        let rings = item.fitted().unwrap().rings(item.at);
+        let span = |axis: usize| {
+            let of = rings[0].0.iter().map(|corner| corner[axis]);
+            f64::from(of.clone().max().unwrap() - of.min().unwrap())
+        };
+        span(1) / span(0)
+    };
+    let shapes: Vec<f64> = [("RV1", 0), ("RV2", 1), ("RV3", 2)]
+        .into_iter()
+        .map(|(what, channel)| {
+            let (seen, is) = (drawn(channel), made(what));
+            assert!(
+                (seen / is - 1.0).abs() < 0.1,
+                "{what}: {seen} drawn, {is} made"
+            );
+            is
+        })
+        .collect();
+    assert!(
+        (shapes[0] - 1.0).abs() < 0.01,
+        "a round one is as long as wide"
+    );
+    assert!(
+        shapes[1] > shapes[0] + 0.15 && shapes[2] > shapes[1] + 0.15,
+        "{shapes:?}"
+    );
 }

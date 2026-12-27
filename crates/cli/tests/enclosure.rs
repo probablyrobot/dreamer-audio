@@ -300,7 +300,7 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
     let said = home
         .on(&["enclosure", "export", out.to_str().unwrap()])
         .unwrap();
-    assert!(said.starts_with("overdrive: wrote 8 files\n"), "{said}");
+    assert!(said.starts_with("overdrive: wrote 9 files\n"), "{said}");
     let mut names: Vec<String> = fs::read_dir(&out)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -312,6 +312,7 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
             "overdrive-art-top-proof.pdf",
             "overdrive-art-top-uv.svg",
             "overdrive-body.stl",
+            "overdrive-hardware.stl",
             "overdrive-legend-top.svg",
             "overdrive-lid.stl",
             "overdrive-panel-back.pdf",
@@ -605,9 +606,9 @@ fn the_tube_amplifier_gets_a_folded_chassis_through_the_tools() {
     );
 
     let wrote = said[4].as_ref().unwrap();
-    // Three templates, the flat pattern twice, and the chassis as a
-    // solid twice: it has no lid.
-    assert!(wrote.starts_with("tube-amp: wrote 7 files\n"), "{wrote}");
+    // Three templates, the flat pattern twice, the chassis as a solid
+    // twice, it has no lid, and what is on it as solids.
+    assert!(wrote.starts_with("tube-amp: wrote 8 files\n"), "{wrote}");
     // The flat pattern is the one kept with the fixtures.
     for ending in ["svg", "dxf"] {
         assert_eq!(
@@ -756,8 +757,11 @@ fn the_harness_takes_the_overdrive_from_a_bare_box_to_a_finished_look() {
         .unwrap();
     home.on(&["enclosure", "place-all"]).unwrap();
     let bare = seen("bare.png");
-    assert_eq!([bare[1], bare[2]], [0, 0], "{bare:?}");
-    assert!(bare[0] < 30, "only the lamp's lens is red: {bare:?}");
+    assert_eq!(bare[2], 0, "{bare:?}");
+    assert!(
+        bare[0] < 200 && bare[1] < 30,
+        "only the lamp's lens is red, and where it shines nearly cream: {bare:?}"
+    );
 
     // Its look, by commands.
     assert_eq!(
@@ -842,4 +846,164 @@ fn the_harness_takes_the_overdrive_from_a_bare_box_to_a_finished_look() {
             .unwrap_err()
             .contains("is its `material`")
     );
+}
+
+#[test]
+fn the_overdrive_gets_three_knobs_by_commands_in_its_picture_its_files_and_its_bill() {
+    use resvg::tiny_skia::Pixmap;
+    let home = Home::with("overdrive");
+    home.on(&["enclosure", "box", "125B"]).unwrap();
+    home.on(&["enclosure", "material", "AL-DIECAST", "--finish", "powder"])
+        .unwrap();
+    home.on(&["enclosure", "place-all"]).unwrap();
+
+    // What there is to choose among, without a project or a backend.
+    let listed = home.on(&["enclosure", "hardware"]).unwrap();
+    for name in ["davies-1900", "davies-1400", "chicken-head", "round-6.35"] {
+        assert!(listed.contains(&format!("  {name}: ")), "{listed}");
+    }
+    assert!(
+        listed.contains("from Davies Molding, catalog 56"),
+        "{listed}"
+    );
+
+    // Three knobs, each its own colour: by the command, and by the tool.
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "knob",
+            "RV1",
+            "davies-1900",
+            "--colour",
+            "#E030E0"
+        ])
+        .unwrap(),
+        "overdrive: RV1 has the `davies-1900` knob on its round-6 shaft: its hole of 6.35 mm is \
+         0.35 mm wider than the round-6 shaft: the set screw takes that up, and the knob sits \
+         that much off its middle; RV1 is #e030e0"
+    );
+    assert_eq!(
+        home.on(&[
+            "enclosure",
+            "knob",
+            "RV2",
+            "davies-1400",
+            "--shaft",
+            "round-6.35",
+            "--colour",
+            "#e0e030"
+        ])
+        .unwrap(),
+        "overdrive: RV2 has the `davies-1400` knob on its round-6.35 shaft; RV2 is #e0e030"
+    );
+    let said = home.tools(&[
+        ("enclosure_hardware", json!({})),
+        (
+            "enclosure_edit",
+            json!({ "project": "overdrive", "ops": [
+                { "op": "knob", "what": "RV3", "knob": "chicken-head" },
+                { "op": "finish", "what": "RV3", "colour": "#30e0e0" },
+            ] }),
+        ),
+        ("enclosure_show", json!({ "project": "overdrive" })),
+    ]);
+    assert_eq!(said[0].as_ref().unwrap().trim_end(), listed);
+    assert!(
+        said[1]
+            .as_ref()
+            .unwrap()
+            .contains("RV3 has the `chicken-head` knob on its round-6 shaft"),
+        "{said:?}"
+    );
+    let shown = said[2].as_ref().unwrap();
+    assert!(
+        shown.contains("the `davies-1400` knob; a round-6.35 shaft; #e0e030"),
+        "{shown}"
+    );
+    // One that does not go on its shaft is refused, and nothing changes.
+    assert_eq!(
+        home.on(&["enclosure", "knob", "RV2", "chicken-head"])
+            .unwrap_err(),
+        "daudio: RV2: `chicken-head` has a hole of 6 mm and the round-6.35 shaft is 6.35 mm \
+         across: it does not go on"
+    );
+
+    // The picture from above: three knobs of three colours and three
+    // shapes, each as long for its width as its kind is.
+    let file = home.dir.path().join("knobs.png");
+    home.on(&[
+        "enclosure",
+        "render",
+        "--shaded",
+        "--orbit",
+        "top",
+        "--pixels",
+        "360x480",
+        "--png",
+        file.to_str().unwrap(),
+    ])
+    .unwrap();
+    // Kept for whoever wants to look at it.
+    if let Some(kept) = std::env::var_os("DAUDIO_PAGE_SHOTS") {
+        let _ = fs::copy(&file, PathBuf::from(kept).join("knobs.png"));
+    }
+    let picture = Pixmap::decode_png(&fs::read(&file).unwrap()).unwrap();
+    let shape = |like: fn(u8, u8, u8) -> bool| -> (usize, f64) {
+        let (mut across, mut along, mut count) = ([usize::MAX, 0], [usize::MAX, 0], 0);
+        for (index, point) in picture.pixels().iter().enumerate() {
+            if like(point.red(), point.green(), point.blue()) {
+                let (x, y) = (index % 360, index / 360);
+                across = [across[0].min(x), across[1].max(x)];
+                along = [along[0].min(y), along[1].max(y)];
+                count += 1;
+            }
+        }
+        assert!(count > 150, "{count}");
+        (
+            count,
+            (along[1] - along[0] + 1) as f64 / (across[1] - across[0] + 1) as f64,
+        )
+    };
+    // Magenta, yellow and cyan: nothing else on the box is like them.
+    let (_, round) = shape(|r, g, b| r > 110 && b > 110 && g < r / 2);
+    let (_, nosed) = shape(|r, g, b| r > 110 && g > 110 && b < r / 2 && r.abs_diff(g) < 40);
+    let (_, bar) = shape(|r, g, b| g > 110 && b > 110 && r < g / 2);
+    // The 1900 is round; the 1400 is 27/32 in long on a body of twice
+    // 11/32 in; the chicken head is 23 mm long and half as wide.
+    assert!((round - 1.0).abs() < 0.12, "{round}");
+    assert!((nosed - 27.0 / 22.0).abs() < 0.15, "{nosed}");
+    assert!(bar > 1.5, "{bar}");
+
+    // The files a workshop is given have them as solids, and the bill
+    // has each chosen knob as a line to buy.
+    let out = home.dir.path().join("out");
+    let said = home
+        .on(&["enclosure", "export", out.to_str().unwrap()])
+        .unwrap();
+    assert!(said.contains("overdrive-hardware.stl"), "{said}");
+    let stl = fs::read_to_string(out.join("overdrive-hardware.stl")).unwrap();
+    assert!(
+        stl.starts_with("solid overdrive hardware\n"),
+        "{}",
+        &stl[..60]
+    );
+    let step = fs::read_to_string(out.join("overdrive.step")).unwrap();
+    for name in [
+        "'body'",
+        "'RV1 knob 5'",
+        "'RV2 knob 5'",
+        "'RV3 knob 5'",
+        "'footswitch metal 5'",
+    ] {
+        assert!(step.contains(name), "{name}");
+    }
+    let bill = home.on(&["bom", "show", "--no-run"]).unwrap();
+    for line in [
+        "Davies Molding 1900 knob, 12.7 mm across and 15.875 mm tall, for a shaft of 6.35 mm",
+        "Davies Molding 1400 knob, 21.431 mm across and 10.319 mm tall, for a shaft of 6.35 mm",
+        "chicken-head knob, 23 mm across and 14 mm tall, for a 6 mm shaft",
+    ] {
+        assert!(bill.contains(line), "{line}\n{bill}");
+    }
+    assert!(!bill.contains("knob for a 6 mm shaft"), "{bill}");
 }

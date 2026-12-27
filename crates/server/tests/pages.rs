@@ -5731,6 +5731,75 @@ async fn the_chassis_pane_lists_the_box_and_changes_it_by_hand() {
     page.click("[data-usual]").await;
     page.wait_for(&finish_shown("RV1", "metal, gloss")).await;
 
+    // A knob, chosen among the ones the backend lists: the operation is
+    // the command's, and the solid's knob is another shape for it.
+    let knob_of = |solid: &serde_json::Value| {
+        solid["model"]["solids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|solid| solid["name"] == "RV1" && solid["role"] == "knob")
+            .unwrap()["points"]
+            .clone()
+    };
+    let plain_knob = knob_of(&solid);
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-knob]').value, \
+             document.querySelector('[data-shaft]').value, \
+             document.querySelector('[data-knob]').options.length, \
+             document.querySelector('[data-shaft]').options.length]"
+        )
+        .await,
+        json!(["plain", "round-6", 8, 4])
+    );
+    page.eval(&set("[data-shaft]", "round-6.35")).await;
+    page.wait_for(
+        "document.querySelector('[data-state]').textContent \
+         === 'RV1 has a plain knob on its round-6.35 shaft'",
+    )
+    .await;
+    page.eval(&set("[data-knob]", "davies-1400")).await;
+    page.wait_for(
+        "document.querySelector('[data-state]').textContent \
+         === 'RV1 has the `davies-1400` knob on its round-6.35 shaft'",
+    )
+    .await;
+    let fitted = item(&kept(), "RV1").unwrap();
+    assert_eq!(
+        (fitted["knob"].clone(), fitted["shaft"].clone()),
+        (json!("davies-1400"), json!("round-6.35"))
+    );
+    let with_knob = client::get(&info, "/api/enclosure/solid?project=overdrive")
+        .await
+        .unwrap();
+    assert_ne!(knob_of(&with_knob), plain_knob);
+    // One that does not go on the shaft is refused in words, the knob
+    // stays the one it was, and the pane goes on working.
+    page.eval(&set("[data-knob]", "chicken-head")).await;
+    page.wait_for(
+        "document.querySelector('[data-state]').textContent.includes('it does not go on') \
+         && document.querySelector('[data-knob]').value === 'davies-1400' \
+         && !document.querySelector('[data-knob]').disabled",
+    )
+    .await;
+    assert_eq!(item(&kept(), "RV1").unwrap()["knob"], json!("davies-1400"));
+    page.shot("chassis-knob").await;
+    // The usual shaft again, and then the plain knob, which goes on no
+    // wider one: for what follows.
+    page.eval(&set("[data-shaft]", "round-6")).await;
+    page.wait_for(
+        "document.querySelector('[data-state]').textContent.startsWith(\
+         'RV1 has the `davies-1400` knob on its round-6 shaft: its hole of 6.35 mm is 0.35 mm wider')",
+    )
+    .await;
+    page.eval(&set("[data-knob]", "plain")).await;
+    page.wait_for(
+        "document.querySelector('[data-state]').textContent \
+         === 'RV1 has the `plain` knob on its round-6 shaft'",
+    )
+    .await;
+
     // Moved by a drag on its panel: where it is let go is its place, to
     // the half millimetre, on the same panel.
     let middle = page

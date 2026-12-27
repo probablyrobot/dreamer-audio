@@ -2363,5 +2363,17 @@ body.pane {
 
 .chassis-things td:last-child {
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+/* A long choice is cut short where the pane is narrow, not let out of it. */
+.chassis-thing label {
+  max-width: 100%;
+}
+
+.chassis-thing select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
