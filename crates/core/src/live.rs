@@ -82,8 +82,12 @@ pub struct Heard {
     pub serial: u64,
     /// `loading`, `playing`, `waiting for a click`, `failed`.
     pub state: String,
-    /// What plays it: `wasm` in a page.
+    /// What plays it: `wasm` in a page, `native` a process of the
+    /// backend's.
     pub engine: String,
+    /// What the native engine plays into, in its own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     /// Samples a second.
     pub rate: f64,
     /// How many samples a block is, and so how long it may take.
@@ -120,7 +124,10 @@ impl Heard {
              ({:.2} %), the longest {:.0} us; {}",
             self.state,
             self.rate,
-            self.engine,
+            match &self.device {
+                Some(device) => format!("{} into {device}", self.engine),
+                None => self.engine.clone(),
+            },
             self.block,
             self.mean,
             budget,
@@ -208,6 +215,7 @@ mod tests {
             serial,
             state: "playing".to_owned(),
             engine: "wasm".to_owned(),
+            device: None,
             rate: 48_000.0,
             block: 128,
             mean: 3.1,

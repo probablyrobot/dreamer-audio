@@ -12,6 +12,7 @@ mod enclosure;
 mod heat;
 mod import;
 mod live;
+mod live_engine;
 mod mcp;
 mod measure;
 mod models;

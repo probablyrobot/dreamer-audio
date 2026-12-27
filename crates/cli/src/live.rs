@@ -70,6 +70,15 @@ pub enum LiveCommand {
         /// A turn from 0 to 1, or a switch's position.
         position: String,
     },
+    /// The native engine itself, for the backend to start: it is told
+    /// what to play on its standard input.
+    #[command(hide = true)]
+    Engine {
+        /// `default`, `silent` or `none`; what `DAUDIO_LIVE_DEVICE`
+        /// says if not given, and `default` without that.
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Hold the live model to ngspice at five positions of each knob.
     Check {
         /// Samples a second: 44100, 48000, 88200 or 96000.
@@ -211,7 +220,7 @@ pub(crate) fn said(answer: &Value) -> String {
         for one in taken {
             text.push_str(&format!(
                 "  {}, {}: {}\n",
-                one["reference"].as_str().unwrap_or_default(),
+                one["ref"].as_str().unwrap_or_default(),
                 one["is"].as_str().unwrap_or_default(),
                 one["from"].as_str().unwrap_or_default()
             ));
@@ -278,9 +287,19 @@ pub async fn run(
     target: circuit::Target,
     projects: std::io::Result<PathBuf>,
 ) -> Result<ExitCode, Failure> {
+    if let Some(LiveCommand::Engine { device }) = &command {
+        let device = device
+            .clone()
+            .or_else(|| std::env::var("DAUDIO_LIVE_DEVICE").ok())
+            .unwrap_or_else(|| "default".to_owned());
+        // It reads its input for as long as it lives: on a thread of
+        // its own.
+        return Ok(tokio::task::spawn_blocking(move || crate::live_engine::run(&device)).await?);
+    }
     let projects = projects?;
     let project = target.project();
     let op = match command.unwrap_or(LiveCommand::Status) {
+        LiveCommand::Engine { .. } => unreachable!("handled above"),
         LiveCommand::Status => {
             let answer = status(&projects, project).await?;
             if target.json() {

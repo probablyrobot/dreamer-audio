@@ -56,11 +56,22 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
 
   const query = () => `?project=${encodeURIComponent(project())}`;
   const playing = () => state?.playing === true;
+  // Played by a process of the backend's, and not in this pane.
+  const native = () => state?.asked?.engine === "native";
   const engine = () => sound()?.engine ?? null;
 
   function word() {
     if (failed) return ["bad", `cannot play live: ${failed}`, "failed"];
     if (!playing()) return ["ok", "stopped", "stopped"];
+    if (native()) {
+      const heard = state.heard;
+      if (!heard) return ["run", "the native engine is starting", "loading"];
+      if (heard.state === "failed") return ["bad", `cannot play live: ${heard.said ?? "the native engine stopped"}`, "failed"];
+      if (heard.overruns > 0) {
+        return ["warn", `playing live by the native engine, ${heard.overruns} ${heard.overruns === 1 ? "block" : "blocks"} late`, "playing"];
+      }
+      return ["run", "playing live by the native engine", "playing"];
+    }
     if (loaded !== state.serial) return ["run", "loading", "loading"];
     const now = engine()?.state;
     if (now === "waiting") {
@@ -84,7 +95,7 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     taken.replaceChildren(
       ...(made?.taken ?? []).map((one) => {
         const row = document.createElement("li");
-        row.textContent = `${one.reference}, ${one.is}: ${one.from}`;
+        row.textContent = `${one.ref}, ${one.is}: ${one.from}`;
         if (!one.part) row.dataset.usual = "yes";
         return row;
       }),
@@ -140,6 +151,18 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     }
     if (loaded === state.serial) return show();
     failed = null;
+    if (native()) {
+      // The backend's process plays it: this pane only says so.
+      if (player.isLive) player.set({ playing: false });
+      loaded = state.serial;
+      try {
+        const next = await request(`/api/live/made${query()}`);
+        if (mine === applying) made = next;
+      } catch {
+        // What it is made of is asked for again with the next asking.
+      }
+      return show();
+    }
     show();
     try {
       const next = await model();
@@ -197,7 +220,7 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
   let turning = false;
   let again = false;
   async function turned() {
-    if (!playing() || loaded !== state.serial || !engine()?.isLive) return;
+    if (!playing() || native() || loaded !== state.serial || !engine()?.isLive) return;
     if (turning) {
       again = true;
       return;
@@ -247,6 +270,19 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
   // backend makes of it.
   async function hear() {
     if (!playing() || loaded !== state.serial) return;
+    if (native()) {
+      // What the backend's process said last, in the backend's words.
+      try {
+        const answer = await request(`/api/live${query()}`);
+        if (answer.live?.serial === state.serial) {
+          state = answer.live;
+          told = answer.told ?? "";
+        }
+      } catch {
+        // Asked again in half a second.
+      }
+      return show();
+    }
     const stats = engine()?.liveStats();
     const [, , doing] = word();
     if (!stats || (stats.mean === undefined && !stats.failed)) return show();
@@ -282,12 +318,14 @@ export function live(root, { project, dsp, sound, onChange = () => {} }) {
     before = now;
     const block = playing() ? engine()?.liveBlock() : null;
     if (!block) {
+      const outside = playing() && native() ? "The native engine plays it outside this pane: nothing of it is drawn here." : "";
+      if (!last && figures.textContent !== outside) figures.textContent = outside;
       if (last) {
         last.spectrum.free();
         last = null;
         plots.scope.set([]);
         plots.spectrum.set([]);
-        figures.textContent = "";
+        figures.textContent = outside;
       }
       return;
     }

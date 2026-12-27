@@ -1,0 +1,304 @@
+//! The native live engine, started and watched by the backend.
+//!
+//! `daudio live engine` is a process of this program that plays a
+//! compiled circuit in this computer's audio callback
+//! (`crates/cli/src/live_engine.rs`). The backend starts one when live
+//! play is asked for with the `native` engine, gives it the circuit and
+//! the signal, passes on every knob that is turned, and keeps what it
+//! says of its blocks as what is heard of the playing. It is stopped
+//! with the playing, and goes when the backend goes: its input ends.
+
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use daudio_core::Event;
+use daudio_core::ProjectPath;
+use daudio_core::live::Heard;
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+use crate::Shared;
+use crate::live::{Live, Source};
+
+/// How long the engine has to say it is ready, or that it took a
+/// circuit.
+const ANSWER: Duration = Duration::from_secs(10);
+
+/// The engine that is running.
+pub struct Native {
+    pub project: ProjectPath,
+    pub serial: u64,
+    /// Samples a second of the sound output: what the circuit is
+    /// compiled for.
+    pub rate: f64,
+    shape: String,
+    child: Child,
+    stdin: ChildStdin,
+}
+
+/// A started engine that plays nothing yet.
+pub struct Started {
+    pub rate: f64,
+    pub device: String,
+    child: Child,
+    stdin: ChildStdin,
+    lines: Lines<BufReader<ChildStdout>>,
+}
+
+/// The program that is the engine: what `DAUDIO_LIVE_ENGINE` names, or
+/// this program if it is `daudio`.
+fn program() -> Result<PathBuf, String> {
+    if let Some(named) = std::env::var_os("DAUDIO_LIVE_ENGINE") {
+        return Ok(PathBuf::from(named));
+    }
+    let own = std::env::current_exe().map_err(|error| error.to_string())?;
+    if own.file_stem().and_then(|name| name.to_str()) == Some("daudio") {
+        Ok(own)
+    } else {
+        Err("this backend was not started by `daudio`, and has no native engine".to_owned())
+    }
+}
+
+async fn answer(lines: &mut Lines<BufReader<ChildStdout>>, key: &str) -> Result<Value, String> {
+    loop {
+        let line = tokio::time::timeout(ANSWER, lines.next_line())
+            .await
+            .map_err(|_| "the native engine did not answer".to_owned())?
+            .map_err(|error| format!("the native engine cannot be read: {error}"))?
+            .ok_or("the native engine stopped before it answered")?;
+        let Ok(said) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if let Some(problem) = said["failed"].as_str() {
+            return Err(problem.to_owned());
+        }
+        if said[key] == Value::Bool(true) {
+            return Ok(said);
+        }
+    }
+}
+
+/// Starts the engine and hears what it plays into.
+pub async fn start() -> Result<Started, String> {
+    let mut child = Command::new(program()?)
+        .args(["live", "engine"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| format!("the native engine did not start: {error}"))?;
+    let stdin = child.stdin.take().ok_or("the native engine has no input")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("the native engine has no output")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let ready = answer(&mut lines, "ready").await?;
+    Ok(Started {
+        rate: ready["rate"].as_f64().unwrap_or(0.0),
+        device: ready["device"].as_str().unwrap_or_default().to_owned(),
+        child,
+        stdin,
+        lines,
+    })
+}
+
+fn positions(live: &Live) -> String {
+    live.controls
+        .iter()
+        .map(|control| format!(" {}", control.at))
+        .collect()
+}
+
+impl Started {
+    /// Gives it the circuit and the signal, has it play, and keeps it
+    /// as the engine of this asking: what it says from here on is what
+    /// is heard of the playing.
+    pub async fn play(
+        mut self,
+        shared: &Arc<Shared>,
+        project: &ProjectPath,
+        serial: u64,
+        live: &Live,
+        source: &Source,
+    ) -> Result<(), String> {
+        let model = live.model.to_bytes();
+        let signal: Vec<u8> = source
+            .volts
+            .iter()
+            .flat_map(|volt| {
+                #[allow(clippy::cast_possible_truncation)]
+                (*volt as f32).to_le_bytes()
+            })
+            .collect();
+        let gone = |error: std::io::Error| format!("the native engine went: {error}");
+        let head = format!(
+            "load {} {} {} {}{}\n",
+            source.rate,
+            source.scale,
+            model.len(),
+            signal.len(),
+            positions(live)
+        );
+        self.stdin.write_all(head.as_bytes()).await.map_err(gone)?;
+        self.stdin.write_all(&model).await.map_err(gone)?;
+        self.stdin.write_all(&signal).await.map_err(gone)?;
+        self.stdin.flush().await.map_err(gone)?;
+        answer(&mut self.lines, "loaded").await?;
+        self.stdin.write_all(b"play\n").await.map_err(gone)?;
+        self.stdin.flush().await.map_err(gone)?;
+
+        let rate = self.rate;
+        let device = self.device.clone();
+        let mut lines = self.lines;
+        let listening = Arc::clone(shared);
+        tokio::spawn(async move {
+            let hear = |state: &str, said: &Value, problem: Option<String>| {
+                let mut held = listening.live.lock().expect("live lock");
+                if let Some(now) = held.as_mut() {
+                    now.hear(Heard {
+                        serial,
+                        state: state.to_owned(),
+                        engine: "native".to_owned(),
+                        device: Some(device.clone()),
+                        rate,
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        block: said["block"].as_u64().unwrap_or(0) as u32,
+                        mean: said["mean"].as_f64().unwrap_or(0.0),
+                        worst: said["worst"].as_f64().unwrap_or(0.0),
+                        overruns: said["overruns"].as_u64().unwrap_or(0),
+                        clipped: said["clipped"].as_u64().unwrap_or(0),
+                        before: said["before"].as_f64(),
+                        said: problem,
+                    });
+                }
+            };
+            let mut last = Value::Null;
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Ok(said) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                if said["state"].is_string() {
+                    hear("playing", &said, None);
+                    last = said;
+                } else if let Some(problem) = said["failed"].as_str() {
+                    hear("playing", &last, Some(problem.to_owned()));
+                }
+            }
+            // It went. If that was not asked for, it is said.
+            hear(
+                "failed",
+                &last,
+                Some("the native engine stopped".to_owned()),
+            );
+        });
+        let old = shared.live_native.lock().await.replace(Native {
+            project: project.clone(),
+            serial,
+            rate,
+            shape: crate::live::shape(&live.model),
+            child: self.child,
+            stdin: self.stdin,
+        });
+        if let Some(old) = old {
+            old.end().await;
+        }
+        Ok(())
+    }
+}
+
+impl Native {
+    async fn end(mut self) {
+        let _ = self.stdin.write_all(b"quit\n").await;
+        let _ = self.stdin.flush().await;
+        drop(self.stdin);
+        if tokio::time::timeout(Duration::from_secs(2), self.child.wait())
+            .await
+            .is_err()
+        {
+            let _ = self.child.kill().await;
+        }
+    }
+}
+
+/// Stops the engine, if one is running for this project (or any, with
+/// none named).
+pub async fn stop(shared: &Shared, project: Option<&ProjectPath>) {
+    let taken = {
+        let mut native = shared.live_native.lock().await;
+        match native.as_ref() {
+            Some(one) if project.is_none_or(|project| *project == one.project) => native.take(),
+            _ => None,
+        }
+    };
+    if let Some(native) = taken {
+        native.end().await;
+    }
+}
+
+/// A knob was turned or the circuit changed: the engine's knobs are
+/// turned to where the circuit's stand, or the changed circuit is put
+/// in the place of the one that plays.
+async fn follow(shared: &Shared, project: &ProjectPath) {
+    let mut native = shared.live_native.lock().await;
+    let Some(engine) = native.as_mut().filter(|one| one.project == *project) else {
+        return;
+    };
+    let asked = shared
+        .live
+        .lock()
+        .expect("live lock")
+        .as_ref()
+        .filter(|state| state.serial == engine.serial && state.playing)
+        .and_then(|state| state.asked.clone());
+    let Some(asked) = asked else {
+        return;
+    };
+    let file = shared.store.directory(project).join("circuit.json");
+    let Ok((live, _)) = crate::live::made(shared, project, &file, &asked, engine.rate, true) else {
+        // A circuit that cannot be played now goes on as it was: the
+        // pane and the status say what is wrong with it.
+        return;
+    };
+    let shape = crate::live::shape(&live.model);
+    let sent = if shape == engine.shape {
+        let lines: String = live
+            .controls
+            .iter()
+            .enumerate()
+            .map(|(control, at)| format!("set {control} {}\n", at.at))
+            .collect();
+        engine.stdin.write_all(lines.as_bytes()).await
+    } else {
+        let model = live.model.to_bytes();
+        let head = format!("swap {}{}\n", model.len(), positions(&live));
+        match engine.stdin.write_all(head.as_bytes()).await {
+            Ok(()) => engine.stdin.write_all(&model).await,
+            Err(error) => Err(error),
+        }
+    };
+    if sent.is_ok() && engine.stdin.flush().await.is_ok() {
+        engine.shape = shape;
+    }
+}
+
+/// Follows the backend's events for as long as it runs.
+pub fn watch(shared: &Arc<Shared>) {
+    let mut events = shared.events.subscribe();
+    let shared = Arc::clone(shared);
+    tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(Event::ControlsChanged { project } | Event::CircuitChanged { project }) => {
+                    follow(&shared, &project).await;
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
+}

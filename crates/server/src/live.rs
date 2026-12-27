@@ -269,7 +269,7 @@ fn compiled(
                     kind: kind.name.to_owned(),
                     is: value.clone(),
                     part: component.part.clone(),
-                    from: chosen("its resistance and its taper"),
+                    from: chosen("its resistance with its taper"),
                 });
             }
             "switch_spst" | "switch_spdt" => {
@@ -521,17 +521,21 @@ pub struct Source {
 
 /// Makes what is asked into samples. A sound of the library brings the
 /// source to model behind it, as it does for a run: the circuit's input
-/// is given it. `rate` is for a signal that has none of its own.
+/// is given it. `rate` is for a signal that has none of its own; with
+/// `forced` it is the rate of all, and a sound at another is brought to
+/// it.
 pub fn source(
     asked: &daudio_core::live::Asked,
     directory: &std::path::Path,
     sounds: &crate::sounds::Library,
     circuit: &mut Circuit,
     rate: f64,
+    forced: bool,
 ) -> Result<Source, Vec<String>> {
     use daudio_core::analysis::Signal;
     use daudio_core::circuit::{Unit, parse_quantity};
     let one = |problem: String| vec![problem];
+    let asked_rate = rate;
     let seconds = match &asked.time {
         Some(time) => Some(
             parse_quantity(&time.0, Unit::Second)
@@ -620,6 +624,17 @@ pub fn source(
             ));
         }
     };
+    // A sound output has its own rate: what is at another is brought
+    // to it.
+    let (volts, own) = (volts, rate);
+    let (volts, rate) = if forced && (own - asked_rate).abs() > 0.5 {
+        (
+            daudio_dsp::resample::to_rate(&volts, own, asked_rate),
+            asked_rate,
+        )
+    } else {
+        (volts, own)
+    };
     if !RATES.contains(&rate) {
         return Err(one(format!(
             "{said} is at {rate} samples a second; live play is at 44100, 48000, 88200 or 96000"
@@ -689,4 +704,25 @@ pub fn shape(model: &daudio_live::Compiled) -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     still.to_bytes().hash(&mut hasher);
     format!("{:016x}", hasher.finish())
+}
+
+/// A project's circuit as it is tried, compiled for what is asked, with
+/// the samples that go in.
+pub(crate) fn made(
+    shared: &crate::Shared,
+    project: &daudio_core::ProjectPath,
+    file: &std::path::Path,
+    asked: &daudio_core::live::Asked,
+    rate: f64,
+    forced: bool,
+) -> Result<(Live, Source), Vec<String>> {
+    let library = shared.library().map_err(|problem| vec![problem])?;
+    let sounds = shared.sounds().map_err(|problem| vec![problem])?;
+    let (_, circuit) = crate::circuits::read(file)
+        .map_err(|error| vec![format!("the circuit cannot be read: {error}")])?;
+    let mut circuit = shared.tried(project, &circuit);
+    let directory = file.parent().unwrap_or(file);
+    let source = source(asked, directory, &sounds, &mut circuit, rate, forced)?;
+    let live = compile(&circuit, &library, source.rate, None, None)?;
+    Ok((live, source))
 }

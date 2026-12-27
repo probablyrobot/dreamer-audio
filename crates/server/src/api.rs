@@ -1333,6 +1333,7 @@ async fn play_change(
             }
         };
         if stopped {
+            crate::live_native::stop(&shared, Some(&project)).await;
             shared.emit(Event::LiveChanged {
                 project: project.clone(),
             });
@@ -1385,6 +1386,22 @@ async fn live_change(
         }
         live_made(&shared, &project, &file, asked, crate::live::RATES[1])?;
     }
+    // The native engine is started before anything is said to be
+    // playing: one that cannot start is a refusal, and nothing changed.
+    let refused = |problem: String| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", &problem);
+    let native = match &body.op {
+        daudio_core::live::LiveOp::Start(asked) if asked.native() => {
+            crate::live_native::stop(&shared, None).await;
+            let engine = crate::live_native::start().await.map_err(refused)?;
+            let made = crate::live::made(&shared, &project, &file, asked, engine.rate, true)
+                .map_err(|problems| refused(problems.join("\n")))?;
+            Some((engine, made))
+        }
+        _ => {
+            crate::live_native::stop(&shared, None).await;
+            None
+        }
+    };
     let next = {
         let mut live = shared.live.lock().expect("live lock");
         let before = live.as_ref().filter(|state| state.project == project);
@@ -1392,6 +1409,19 @@ async fn live_change(
         *live = Some(next.clone());
         next
     };
+    if let Some((engine, (made, source))) = native
+        && let Err(problem) = engine
+            .play(&shared, &project, next.serial, &made, &source)
+            .await
+    {
+        let mut live = shared.live.lock().expect("live lock");
+        *live = Some(daudio_core::live::LiveState::changed_by(
+            &project,
+            Some(&next),
+            &daudio_core::live::LiveOp::Stop,
+        ));
+        return Err(refused(problem));
+    }
     // One thing sounds at a time: what was playing made beforehand stops.
     if next.playing {
         let stopped = {
@@ -1425,25 +1455,13 @@ fn live_made(
     asked: &daudio_core::live::Asked,
     rate: f64,
 ) -> Result<(crate::live::Live, crate::live::Source), Response> {
-    let refused = |problems: Vec<String>| {
+    crate::live::made(shared, project, file, asked, rate, false).map_err(|problems| {
         refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
             "refused",
             &problems.join("\n"),
         )
-    };
-    let io = |problem: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem);
-    let library = shared.library().map_err(io)?;
-    let sounds = shared.sounds().map_err(io)?;
-    let (_, circuit) =
-        circuits::read(file).map_err(|error| io(format!("the circuit cannot be read: {error}")))?;
-    let mut circuit = shared.tried(project, &circuit);
-    let directory = file.parent().unwrap_or(file);
-    let source =
-        crate::live::source(asked, directory, &sounds, &mut circuit, rate).map_err(refused)?;
-    let live =
-        crate::live::compile(&circuit, &library, source.rate, None, None).map_err(refused)?;
-    Ok((live, source))
+    })
 }
 
 #[derive(Deserialize)]
