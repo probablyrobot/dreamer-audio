@@ -19,7 +19,7 @@ pub const RATES: [f64; 4] = [44_100.0, 48_000.0, 88_200.0, 96_000.0];
 
 /// What the live model leaves out of each kind of part at this stage,
 /// said wherever a model is shown.
-pub const LEFT_OUT: [(&str, &str); 14] = [
+pub const LEFT_OUT: [(&str, &str); 17] = [
     (
         "resistor",
         "temperature and noise. The tolerance of the part that is fitted is not in what plays: \
@@ -46,10 +46,21 @@ pub const LEFT_OUT: [(&str, &str); 14] = [
         "opamp",
         "nothing of its model where that is made of parts the engine plays, which are then \
          played as they are and leave out what their own kinds leave out; what the model itself \
-         leaves out of the part (the one that comes with the app has one pole, no slew limit, \
-         no bias current, no noise and takes nothing from its supplies) is left out here too. \
-         One whose model has other parts is ideal, and is said to be: no limit of gain or \
-         bandwidth, and no supplies to stop at",
+         leaves out of the part (the ones that come with the app have one pole, no noise and \
+         take nothing from their supplies, and each says in the library whether it has a slew \
+         limit) is left out here too. One written from a part's own figures (`daudio parts \
+         live ID --stated`) has that part's gain-bandwidth, slew rate, swing and input \
+         current, and nothing else of it. One whose model has other parts is ideal, and is \
+         said to be: no limit of gain or bandwidth, and no supplies to stop at; so is one \
+         whose model is OPAMP_IDEAL, which is chosen to hear what a circuit owes its op-amp",
+    ),
+    ("triode", TUBE),
+    ("pentode", TUBE),
+    (
+        "rectifier_tube",
+        "nothing of its model, whose diodes are played as diodes; what the model leaves out of \
+         the tube is left out here too: its warming up, and the sag of a supply is only what \
+         its diodes' resistance gives",
     ),
     (
         "potentiometer",
@@ -68,6 +79,11 @@ pub const LEFT_OUT: [(&str, &str); 14] = [
     ),
 ];
 
+const TUBE: &str = "nothing of its model: the expressions of its sources are played as they are \
+    written, and its other parts as their kinds are. What the model itself leaves out of the tube \
+    is left out here too: its heater and its warming up, microphonics, noise, how its figures \
+    change as it ages and from one tube to the next, and any grid current but what the model's \
+    one diode gives";
 const DIODE: &str = "its warming and anything else of temperature (it is at 27 degrees), noise, \
     and what its model's card says besides what is taken of it, which is named with the part";
 const BIPOLAR: &str = "the change of its base resistance with current, quasi-saturation, the \
@@ -482,6 +498,18 @@ fn compiled(
             None => format!("{what} is the circuit's; no part is chosen for it"),
         };
         match kind.name {
+            "triode" | "pentode" | "rectifier_tube" => {
+                kinds.insert(kind.name);
+                devices.push((reference, kind.name, elements.clone(), taken.len()));
+                taken.push(Taken {
+                    reference: reference.to_owned(),
+                    kind: kind.name.to_owned(),
+                    is: String::new(),
+                    part: component.part.clone(),
+                    from: String::new(),
+                    usual: false,
+                });
+            }
             "opamp" => {
                 opamps.extend(elements.iter().copied());
                 kinds.insert("opamp");
@@ -641,7 +669,20 @@ fn compiled(
         let part = component.and_then(|component| component.part.clone());
         let chosen = component.and_then(|component| component.model.clone());
         let lower: Vec<String> = elements.iter().map(|e| e.to_ascii_lowercase()).collect();
-        let (is, from) = if kind == "opamp" {
+        // A device whose model is a subcircuit is played as its model
+        // is written, as an op-amp or a tube is.
+        let is_device = deck.elements.iter().any(|element| {
+            matches!(
+                element,
+                daudio_live::Element::Diode { name, .. }
+                    | daudio_live::Element::Bipolar { name, .. }
+                    | daudio_live::Element::Jfet { name, .. }
+                    if lower.contains(name)
+            )
+        });
+        let (is, from) = if matches!(kind, "opamp" | "triode" | "pentode" | "rectifier_tube")
+            || !is_device
+        {
             let ideal = deck.ideal.iter().find(|(name, _)| lower.contains(name));
             let model = made
                 .text
@@ -673,8 +714,47 @@ fn compiled(
                                 .any(|name| element.name().starts_with(&format!("{name}.")))
                         })
                         .count();
+                    // The figures its model's equations are written
+                    // with, where it gives them names.
+                    let given = deck
+                        .given
+                        .get(&model.to_ascii_lowercase())
+                        .filter(|given| !given.is_empty())
+                        .map(|given| {
+                            let figures: Vec<String> = given
+                                .iter()
+                                .map(|(name, value)| format!("{name} {value}"))
+                                .collect();
+                            format!(" ({})", figures.join(", "))
+                        })
+                        .unwrap_or_default();
+                    // A model that is only gain, with nothing in it
+                    // that takes time or bends: said as what it is.
+                    let only_gain = kind == "opamp"
+                        && deck
+                            .elements
+                            .iter()
+                            .filter(|element| {
+                                lower
+                                    .iter()
+                                    .any(|name| element.name().starts_with(&format!("{name}.")))
+                            })
+                            .all(|element| {
+                                matches!(
+                                    element,
+                                    daudio_live::Element::Follower { .. }
+                                        | daudio_live::Element::Resistor { .. }
+                                )
+                            });
                     (
-                        format!("{model}, part by part"),
+                        if only_gain {
+                            format!(
+                                "{model}, ideal: the model is only a gain, with no pole, no slew \
+                                 limit and no supplies to stop at"
+                            )
+                        } else {
+                            format!("{model}{given}, part by part")
+                        },
                         match &part {
                             Some(part) => format!(
                                 "the {parts} parts of the model {model}, the one the offline \
@@ -1031,6 +1111,26 @@ pub async fn bent<'a>(
     rate: f64,
     over: Option<usize>,
 ) -> Result<Vec<Bent>, Vec<String>> {
+    bent_at(
+        runner, library, sounds, circuit, directory, project, rate, over, TONE,
+    )
+    .await
+}
+
+/// As [`bent`], with a sine of another frequency: one whose fifth
+/// harmonic is under half the rate.
+#[allow(clippy::too_many_arguments)]
+pub async fn bent_at<'a>(
+    runner: &crate::sim::Runner,
+    library: impl Into<Both<'a>>,
+    sounds: &crate::sounds::Library,
+    circuit: &Circuit,
+    directory: &std::path::Path,
+    project: &daudio_core::ProjectPath,
+    rate: f64,
+    over: Option<usize>,
+    tone: f64,
+) -> Result<Vec<Bent>, Vec<String>> {
     let Both {
         whole: library,
         playing,
@@ -1079,7 +1179,7 @@ pub async fn bent<'a>(
         }
         let analysis: daudio_core::analysis::Analysis = serde_json::from_value(serde_json::json!({
             "name": "live-bent", "kind": "tran", "output": out.output,
-            "signal": { "kind": "sine", "frequency": format!("{TONE}Hz"), "amplitude": format!("{level}V") },
+            "signal": { "kind": "sine", "frequency": format!("{tone}Hz"), "amplitude": format!("{level}V") },
             "time": format!("{seconds}s"), "rate": format!("{}Hz", rate * 8.0),
         }))
         .map_err(|error| vec![error.to_string()])?;
@@ -1102,19 +1202,19 @@ pub async fn bent<'a>(
             clippy::cast_precision_loss
         )]
         let input: Vec<f64> = (0..(seconds * rate) as usize + delay)
-            .map(|n| level * (std::f64::consts::TAU * TONE * n as f64 / rate).sin())
+            .map(|n| level * (std::f64::consts::TAU * tone * n as f64 / rate).sin())
             .collect();
         let mut ours = vec![0.0; input.len()];
         runtime.process(&input, &mut ours);
         let ours = &ours[delay..];
         let count = ours.len().min(theirs.len());
-        let window = daudio_dsp::tone::whole_cycles(rate, TONE, count / 3);
+        let window = daudio_dsp::tone::whole_cycles(rate, tone, count / 3);
         if window == 0 {
             return Err(vec!["the run is too short to measure".to_owned()]);
         }
         let (ours, theirs) = (&ours[count - window..count], &theirs[count - window..count]);
-        let of_ours = daudio_dsp::tone::harmonics(ours, rate, TONE, HARMONICS);
-        let of_theirs = daudio_dsp::tone::harmonics(theirs, rate, TONE, HARMONICS);
+        let of_ours = daudio_dsp::tone::harmonics(ours, rate, tone, HARMONICS);
+        let of_theirs = daudio_dsp::tone::harmonics(theirs, rate, tone, HARMONICS);
         let decibels = |a: f64, b: f64| 20.0 * (a / b).log10();
         let fundamental = decibels(of_ours.fundamental, of_theirs.fundamental).abs();
         let harmonics = of_ours

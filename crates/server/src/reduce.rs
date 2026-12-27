@@ -10,6 +10,13 @@
 //! Taken: figures of somebody else's (`daudio_core::reduced::offered`)
 //! are made a model of the library, run in its kind's test circuit like
 //! any import, and made the part's model, for ngspice and live alike.
+//!
+//! A tube's model is a subcircuit the engine plays as it is written, so
+//! its figures are read: the numbers its equations are written with,
+//! and its capacitances. An op-amp's are what its own record states
+//! (`stated`), written as a model of the library with ours for what the
+//! record does not state, each said; that model is then the part's, for
+//! both.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -20,7 +27,7 @@ use daudio_core::circuit::Circuit;
 use daudio_core::models::{Library, ModelKind, Trust};
 use daudio_core::parts::{Part, key};
 use daudio_core::reduced::{
-    NONE_STATED, Offered, Origin, Reduced, device_of, family, offered, taken,
+    NONE_STATED, Offered, Origin, Reduced, device_of, family, is_card, offered, taken,
 };
 use daudio_core::results::eng;
 use serde_json::json;
@@ -107,9 +114,18 @@ pub fn read(library: &Library, part: &Part, today: &str) -> Result<(Reduced, Vec
     let Some(device) = device_of(&part.kind) else {
         return Err(no_device(part));
     };
+    if device == "opamp" {
+        return Err(format!(
+            "an op-amp's live figures are not read from its model: they are the ones its own record states, written as a model. `daudio parts live {} --stated` does that",
+            part.id
+        ));
+    }
     let Some(model) = library.get(&part.model) else {
         return Err(no_model(part));
     };
+    if !is_card(device) {
+        return read_tube(device, model, part, today);
+    }
     let ModelKind::Device(_) = &model.kind else {
         return Err(format!(
             "the model of {}, {}, is a subcircuit: its figures are fitted, not read",
@@ -161,6 +177,191 @@ pub fn read(library: &Library, part: &Part, today: &str) -> Result<(Reduced, Vec
         },
         besides,
     ))
+}
+
+/// The figures of a tube whose model is a subcircuit of Koren's
+/// equations: the numbers its `.param` line gives them, and the
+/// capacitors and the grid's resistor beside them.
+fn read_tube(
+    device: &str,
+    model: &daudio_core::models::Model,
+    part: &Part,
+    today: &str,
+) -> Result<(Reduced, Vec<String>), String> {
+    let ModelKind::Subcircuit(_) = &model.kind else {
+        return Err(format!(
+            "the model of {}, {}, is a card, and a tube's is a subcircuit",
+            part.id, model.name
+        ));
+    };
+    let deck = daudio_live::Deck::read(&model.text, &daudio_live::Hints::default());
+    let given = deck
+        .given
+        .get(&model.name.to_ascii_lowercase())
+        .cloned()
+        .unwrap_or_default();
+    let takes = taken(device);
+    let mut params: BTreeMap<String, String> = takes
+        .iter()
+        .filter_map(|(name, _)| {
+            Some((
+                (*name).to_owned(),
+                daudio_core::netlist::num(*given.get(*name)?),
+            ))
+        })
+        .collect();
+    // The parts beside the equations, by the names the tubes that come
+    // with the app give them.
+    for line in model.text.lines() {
+        let mut words = line.split_whitespace();
+        let (Some(name), Some(_), Some(_), Some(value)) =
+            (words.next(), words.next(), words.next(), words.next())
+        else {
+            continue;
+        };
+        let name = name.to_ascii_lowercase();
+        if matches!(name.as_str(), "cgk" | "cgp" | "cpk" | "rgi")
+            && let Some(value) = daudio_core::circuit::parse_quantity(
+                value,
+                if name == "rgi" {
+                    daudio_core::circuit::Unit::Ohm
+                } else {
+                    daudio_core::circuit::Unit::Farad
+                },
+            )
+        {
+            params.insert(name, daudio_core::netlist::num(value));
+        }
+    }
+    let lacks: Vec<&str> = daudio_core::reduced::needs(device)
+        .iter()
+        .copied()
+        .filter(|name| !params.contains_key(*name))
+        .collect();
+    if !lacks.is_empty() {
+        return Err(format!(
+            "the model of {}, {}, does not give {} in a `.param` line: it is not written with \
+             Koren's equations as the tubes that come with the app are, and there are no \
+             figures of his to keep. The live engine plays it as it is written all the same",
+            part.id,
+            model.name,
+            lacks.join(", ")
+        ));
+    }
+    let besides: Vec<String> = given
+        .keys()
+        .filter(|key| !takes.iter().any(|(name, _)| name == key))
+        .map(|key| key.to_ascii_uppercase())
+        .collect();
+    let (source, license) = whose(model);
+    Ok((
+        Reduced {
+            device: device.to_owned(),
+            params,
+            how: "read".to_owned(),
+            of: model.name.clone(),
+            source,
+            license,
+            day: today.to_owned(),
+            error: String::new(),
+            note: if besides.is_empty() {
+                String::new()
+            } else {
+                format!("Not taken of the model: {}.", besides.join(", "))
+            },
+        },
+        besides,
+    ))
+}
+
+/// What an op-amp is written with where its record does not say: ours,
+/// and said with each record they are in. The gain, how far short of a
+/// supply the output stops, and the resistance and capacitance of the
+/// inputs and of the output are those of a usual audio op-amp, as the
+/// ones that come with the app have them; no input current.
+pub const OURS: [(&str, f64); 6] = [
+    ("aol", 100.0),
+    ("swing", 1.5),
+    ("ib", 0.0),
+    ("rin", 1e6),
+    ("cin", 3e-12),
+    ("rout", 100.0),
+];
+
+/// An op-amp's figures as its own record states them, with [`OURS`]
+/// for what it does not, each said in the note.
+pub fn stated(part: &Part, today: &str) -> Result<Reduced, String> {
+    if device_of(&part.kind) != Some("opamp") {
+        return Err(format!(
+            "figures a record states are made a model for an op-amp, and {} is a {}",
+            part.id, part.kind
+        ));
+    }
+    let lacks: Vec<&str> = ["gbw", "slew"]
+        .into_iter()
+        .filter(|name| part.number(name).is_none_or(|value| value <= 0.0))
+        .collect();
+    if !lacks.is_empty() {
+        return Err(format!(
+            "the record of {} does not state {}: without its gain-bandwidth product (`gbw`) and \
+             its slew rate (`slew`, in volts a microsecond) there is no op-amp to write. \
+             `daudio parts edit {} --set gbw=... --set slew=...` with its datasheet's figures",
+            part.id,
+            lacks.join(" or "),
+            part.id
+        ));
+    }
+    let mut params = BTreeMap::new();
+    let mut ours = Vec::new();
+    for (name, unit) in taken("opamp") {
+        let value = match part.number(name) {
+            Some(value) => value,
+            None => {
+                let Some((_, value)) = OURS.iter().find(|(of, _)| of == name) else {
+                    continue;
+                };
+                ours.push(daudio_core::reduced::figure(name, *value, unit));
+                *value
+            }
+        };
+        params.insert((*name).to_owned(), daudio_core::netlist::num(value));
+    }
+    let source = match (part.datasheet.is_empty(), part.source.is_empty()) {
+        (false, _) => format!(
+            "the record of {} in the catalogue, whose datasheet is {}",
+            part.id, part.datasheet
+        ),
+        (true, false) => format!(
+            "the record of {} in the catalogue, from {}",
+            part.id, part.source
+        ),
+        (true, true) => format!(
+            "the record of {} in the catalogue, which names no datasheet",
+            part.id
+        ),
+    };
+    Ok(Reduced {
+        device: "opamp".to_owned(),
+        params,
+        how: "stated".to_owned(),
+        of: String::new(),
+        source,
+        license: NONE_STATED.to_owned(),
+        day: today.to_owned(),
+        error: String::new(),
+        note: format!(
+            "One pole, and an input stage that runs out of current at the slew rate. {}It has \
+             no noise of its own and takes no current from its supplies.",
+            if ours.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "The record does not state, and ours are used for: {}. ",
+                    ours.join(", ")
+                )
+            }
+        ),
+    })
 }
 
 /// What to say of a part of a kind the engine has no equations for.
@@ -638,6 +839,9 @@ pub enum Asked {
     /// Make figures somebody gives the part's model, and keep them:
     /// `how` is `typed` or `measured`, and `of` is not said.
     Given { record: Reduced },
+    /// Write an op-amp's model from the figures its own record states,
+    /// make it the part's and keep them.
+    Stated,
     /// Take the record away. The part's model stays.
     Forget,
 }
@@ -679,10 +883,11 @@ pub(crate) async fn change(
             if device_of(&part.kind).is_none() {
                 return Err(refused(no_device(&part)));
             }
-            let is_card = library
+            let read_as_it_is = library
                 .get(&part.model)
-                .is_some_and(|model| matches!(model.kind, ModelKind::Device(_)));
-            let record = if is_card || library.get(&part.model).is_none() {
+                .is_some_and(|model| matches!(model.kind, ModelKind::Device(_)))
+                || !is_card(device_of(&part.kind).unwrap_or_default());
+            let record = if read_as_it_is || library.get(&part.model).is_none() {
                 read(&library, &part, today).map_err(refused)?.0
             } else {
                 fit(&shared.runner, &library, &part, today)
@@ -697,7 +902,13 @@ pub(crate) async fn change(
             checks = imported(shared, &library, &import, today).await?;
             (Some(record), Some(name))
         }
-        Asked::Given { mut record } => {
+        Asked::Stated => {
+            let record = stated(&part, today).map_err(refused)?;
+            let (record, name, said) = made(shared, &library, &part, record, today).await?;
+            checks = said;
+            (Some(record), Some(name))
+        }
+        Asked::Given { record } => {
             if !matches!(record.how.as_str(), "typed" | "measured") {
                 return Err(refused(
                     "figures that are given were `typed` or `measured`: ones read from a model \
@@ -711,44 +922,8 @@ pub(crate) async fn change(
                     device_of(&part.kind).unwrap_or("none")
                 )));
             }
-            let name: String = format!("{}_LIVE", part.id)
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() {
-                        c.to_ascii_uppercase()
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            record.of.clone_from(&name);
-            today.clone_into(&mut record.day);
-            let problems = record.problems();
-            if !problems.is_empty() {
-                return Err(PartError::Refused(problems));
-            }
-            let import = Import {
-                text: format!("{}\n", record.card(&name)),
-                names: Vec::new(),
-                kind: Some(part.kind.clone()),
-                pins: None,
-                trust: if record.how == "measured" {
-                    Trust::Measured
-                } else {
-                    Trust::Generic
-                },
-                what: format!(
-                    "{} as its live figures have it: {}",
-                    part.id,
-                    record.figures()
-                ),
-                like: vec![part.id.clone()],
-                source: record.source.clone(),
-                license: record.license.clone(),
-                note: record.note.clone(),
-                replace: true,
-            };
-            checks = imported(shared, &library, &import, today).await?;
+            let (record, name, said) = made(shared, &library, &part, record, today).await?;
+            checks = said;
             (Some(record), Some(name))
         }
     };
@@ -763,6 +938,57 @@ pub(crate) async fn change(
         changed,
         checks,
     })
+}
+
+/// Makes a record's figures a model of the library under the part's
+/// name, run in its kind's test circuit first: the record as it is
+/// kept, the model's name and what the model did there.
+async fn made(
+    shared: &crate::Shared,
+    library: &Library,
+    part: &Part,
+    mut record: Reduced,
+    today: &str,
+) -> Result<(Reduced, String, Vec<String>), PartError> {
+    let name: String = format!("{}_LIVE", part.id)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    record.of.clone_from(&name);
+    today.clone_into(&mut record.day);
+    let problems = record.problems();
+    if !problems.is_empty() {
+        return Err(PartError::Refused(problems));
+    }
+    let import = Import {
+        text: format!("{}\n", record.card(&name)),
+        names: Vec::new(),
+        kind: Some(part.kind.clone()),
+        pins: None,
+        trust: if record.how == "measured" {
+            Trust::Measured
+        } else {
+            Trust::Generic
+        },
+        what: format!(
+            "{} as its live figures have it: {}",
+            part.id,
+            record.figures()
+        ),
+        like: vec![part.id.clone()],
+        source: record.source.clone(),
+        license: record.license.clone(),
+        note: record.note.clone(),
+        replace: true,
+    };
+    let checks = imported(shared, library, &import, today).await?;
+    Ok((record, name, checks))
 }
 
 /// Brings a card in as a model of the library, as any import is: run in

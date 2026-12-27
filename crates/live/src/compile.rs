@@ -108,6 +108,12 @@ enum Stamp {
         minus: Option<usize>,
         out: Option<usize>,
     },
+    /// A fixed current, out of `a` and into `b`.
+    Current {
+        a: Option<usize>,
+        b: Option<usize>,
+        amps: f64,
+    },
     /// One voltage a device is asked at, from `a` to `b`, and one
     /// current it gives, out of `from` and into `to`, both counted as
     /// its polarity has them.
@@ -407,6 +413,32 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
                     out: place(out),
                 });
             }
+            Element::Current { a, b, amps, .. } => stamps.push(Stamp::Current {
+                a: place(a),
+                b: place(b),
+                amps: *amps,
+            }),
+            Element::Behaved {
+                a,
+                b,
+                reads,
+                written,
+                ..
+            } => {
+                // Each voltage it reads; its current goes with the
+                // first, and nothing with the rest.
+                for (at, (from, to)) in reads.iter().enumerate() {
+                    stamps.push(Stamp::Port {
+                        a: place(from),
+                        b: place(to),
+                        from: if at == 0 { place(a) } else { None },
+                        to: if at == 0 { place(b) } else { None },
+                        sign: 1.0,
+                    });
+                }
+                ports += reads.len();
+                devices.push(crate::device::Device::Behaved(*written));
+            }
             Element::Diode { name, model, .. }
             | Element::Bipolar { name, model, .. }
             | Element::Jfet { name, model, .. } => {
@@ -452,6 +484,7 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
                         (q.sign, [(1, 2), (1, 0)], [(0, 2), (1, 2)])
                     }
                     crate::device::Device::Jfet(j) => (j.sign, [(1, 2), (1, 0)], [(0, 2), (1, 2)]),
+                    crate::device::Device::Behaved(_) => continue,
                 };
                 for n in 0..size {
                     stamps.push(Stamp::Port {
@@ -617,6 +650,14 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
                     system[branch * m + minus] -= 1.0;
                 }
                 branch += 1;
+            }
+            Stamp::Current { a, b, amps } => {
+                if let Some(a) = a {
+                    from[a * columns + states + 1] -= amps;
+                }
+                if let Some(b) = b {
+                    from[b * columns + states + 1] += amps;
+                }
             }
             Stamp::Port {
                 a,

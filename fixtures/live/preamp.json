@@ -1,0 +1,403 @@
+{
+  "format": 1,
+  "name": "Preamp",
+  "description": "Three triodes and a tone stack: two stages of gain with a gain control between them, a cathode follower joined straight to the second's plate, and the bass, middle and treble it drives, with a master volume after them.",
+  "stages": [
+    {
+      "id": "pre",
+      "name": "Preamp"
+    }
+  ],
+  "components": [
+    {
+      "ref": "R1",
+      "kind": "resistor",
+      "value": "68k",
+      "pins": {
+        "1": "in",
+        "2": "g1"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "R2",
+      "kind": "resistor",
+      "value": "1M",
+      "pins": {
+        "1": "in",
+        "2": "gnd"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "V1a",
+      "kind": "triode",
+      "model": "TRIODE_12AX7",
+      "part": "12AX7",
+      "pins": {
+        "p": "p1",
+        "g": "g1",
+        "k": "k1"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "R3",
+      "kind": "resistor",
+      "value": "100k",
+      "pins": {
+        "1": "b1",
+        "2": "p1"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "R4",
+      "kind": "resistor",
+      "value": "1.5k",
+      "pins": {
+        "1": "k1",
+        "2": "gnd"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "C1",
+      "kind": "capacitor",
+      "value": "22u",
+      "pins": {
+        "1": "k1",
+        "2": "gnd"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "C2",
+      "kind": "capacitor",
+      "value": "22n",
+      "pins": {
+        "1": "p1",
+        "2": "v1"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "RV1",
+      "kind": "potentiometer",
+      "value": "1M log",
+      "pins": {
+        "1": "gnd",
+        "2": "w1",
+        "3": "v1"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "R5",
+      "kind": "resistor",
+      "value": "470k",
+      "pins": {
+        "1": "w1",
+        "2": "g2"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "V1b",
+      "kind": "triode",
+      "model": "TRIODE_12AX7",
+      "part": "12AX7",
+      "pins": {
+        "p": "p2",
+        "g": "g2",
+        "k": "k2"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "R6",
+      "kind": "resistor",
+      "value": "100k",
+      "pins": {
+        "1": "b1",
+        "2": "p2"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "R7",
+      "kind": "resistor",
+      "value": "820",
+      "pins": {
+        "1": "k2",
+        "2": "gnd"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "V2a",
+      "kind": "triode",
+      "model": "TRIODE_12AX7",
+      "part": "12AX7",
+      "pins": {
+        "p": "b1",
+        "g": "p2",
+        "k": "k3"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "R8",
+      "kind": "resistor",
+      "value": "100k",
+      "pins": {
+        "1": "k3",
+        "2": "gnd"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "C3",
+      "kind": "capacitor",
+      "value": "470p",
+      "pins": {
+        "1": "k3",
+        "2": "t3"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "R9",
+      "kind": "resistor",
+      "value": "33k",
+      "pins": {
+        "1": "k3",
+        "2": "s"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "C4",
+      "kind": "capacitor",
+      "value": "22n",
+      "pins": {
+        "1": "s",
+        "2": "t1"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "C5",
+      "kind": "capacitor",
+      "value": "22n",
+      "pins": {
+        "1": "s",
+        "2": "m3"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "RV2",
+      "kind": "potentiometer",
+      "value": "250k",
+      "pins": {
+        "1": "t1",
+        "2": "tw",
+        "3": "t3"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "RV3",
+      "kind": "potentiometer",
+      "value": "1M log",
+      "pins": {
+        "1": "m3",
+        "2": "m3",
+        "3": "t1"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "RV4",
+      "kind": "potentiometer",
+      "value": "25k",
+      "pins": {
+        "1": "gnd",
+        "2": "gnd",
+        "3": "m3"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "RV5",
+      "kind": "potentiometer",
+      "value": "1M log",
+      "pins": {
+        "1": "gnd",
+        "2": "out",
+        "3": "tw"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "R10",
+      "kind": "resistor",
+      "value": "10k",
+      "pins": {
+        "1": "raw",
+        "2": "b1"
+      },
+      "stage": "pre"
+    },
+    {
+      "ref": "C6",
+      "kind": "capacitor",
+      "value": "22u",
+      "pins": {
+        "1": "b1",
+        "2": "gnd"
+      },
+      "stage": "pre"
+    }
+  ],
+  "nets": [
+    {
+      "name": "b1",
+      "class": "supply"
+    },
+    {
+      "name": "g1",
+      "class": "signal"
+    },
+    {
+      "name": "g2",
+      "class": "signal"
+    },
+    {
+      "name": "gnd",
+      "class": "ground"
+    },
+    {
+      "name": "in",
+      "class": "signal"
+    },
+    {
+      "name": "k1",
+      "class": "signal"
+    },
+    {
+      "name": "k2",
+      "class": "signal"
+    },
+    {
+      "name": "k3",
+      "class": "signal"
+    },
+    {
+      "name": "m3",
+      "class": "signal"
+    },
+    {
+      "name": "out",
+      "class": "signal"
+    },
+    {
+      "name": "p1",
+      "class": "signal"
+    },
+    {
+      "name": "p2",
+      "class": "signal"
+    },
+    {
+      "name": "raw",
+      "class": "supply"
+    },
+    {
+      "name": "s",
+      "class": "signal"
+    },
+    {
+      "name": "t1",
+      "class": "signal"
+    },
+    {
+      "name": "t3",
+      "class": "signal"
+    },
+    {
+      "name": "tw",
+      "class": "signal"
+    },
+    {
+      "name": "v1",
+      "class": "signal"
+    },
+    {
+      "name": "w1",
+      "class": "signal"
+    }
+  ],
+  "controls": [
+    {
+      "ref": "RV1",
+      "name": "Gain",
+      "setting": 0.5
+    },
+    {
+      "ref": "RV2",
+      "name": "Treble",
+      "setting": 0.5
+    },
+    {
+      "ref": "RV3",
+      "name": "Bass",
+      "setting": 0.5
+    },
+    {
+      "ref": "RV4",
+      "name": "Middle",
+      "setting": 0.5
+    },
+    {
+      "ref": "RV5",
+      "name": "Master",
+      "setting": 0.5
+    }
+  ],
+  "ports": [
+    {
+      "name": "in",
+      "kind": "input",
+      "net": "in",
+      "source": {
+        "kind": "pickup",
+        "resistance": "6k",
+        "inductance": "2.5",
+        "capacitance": "500p"
+      }
+    },
+    {
+      "name": "out",
+      "kind": "output",
+      "net": "out",
+      "load": {
+        "kind": "resistive",
+        "resistance": "1M"
+      }
+    },
+    {
+      "name": "B+",
+      "kind": "supply",
+      "net": "raw",
+      "voltage": "320"
+    }
+  ],
+  "probes": [
+    {
+      "name": "out",
+      "net": "out"
+    }
+  ]
+}

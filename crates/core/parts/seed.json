@@ -667,6 +667,22 @@
    "alternates": []
   },
   {
+   "id": "OP07",
+   "manufacturer": "Texas Instruments",
+   "number": "OP07",
+   "kind": "opamp",
+   "params": {
+    "channels": "1",
+    "supply_max": "36",
+    "gbw": "600k",
+    "slew": "0.3"
+   },
+   "datasheet": "https://www.ti.com/lit/gpn/OP07",
+   "notes": "A slow, precise single op-amp, and the usual stand-in for the LM308 of a well-known distortion, which is no longer made: where the slew rate and the bandwidth are heard. Its figures are those of the maker's product page, read on 2026-12-27; it has no model of ours, so `daudio parts live OP07 --stated` writes one from them.",
+   "alternates": [],
+   "source": "https://www.ti.com/product/OP07"
+  },
+  {
    "id": "NE5532",
    "manufacturer": "Texas Instruments",
    "number": "NE5532P",

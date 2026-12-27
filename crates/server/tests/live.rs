@@ -138,14 +138,11 @@ fn the_reference_circuits_compile_with_their_knobs() {
         None,
     )
     .unwrap_err();
-    assert!(
-        said.iter()
-            .any(|one| one == "T1 is coupled windings: the live engine does not play one yet")
-            && said.iter().any(|one| one.starts_with(
-                "V1a is a subcircuit: x_v1a.be1 of its model triode_12ax7 is a source set by an \
-                 expression that is not a sum of voltages"
-            )),
-        "{said:?}"
+    // Its tubes are played now; its output transformer is all that is
+    // refused.
+    assert_eq!(
+        said,
+        ["T1 is coupled windings: the live engine does not play one yet"]
     );
 }
 
@@ -157,7 +154,15 @@ fn the_reference_circuits_compile_with_their_knobs() {
 /// 0.028 and 0.029 at 96 kHz; the equaliser 0.204 and 0.654 dB at
 /// 48 kHz, 0.050 and 0.160 at 96 kHz; the clipper nothing to three
 /// places; the booster 0.034 and 0.049 dB; the overdrive 0.113 and
-/// 0.622 dB; the fuzz 0.000 and 0.006 dB.
+/// 0.622 dB; the fuzz 0.000 and 0.006 dB; the preamp, whose three
+/// triodes step four times a sample, 0.064 and 0.464 dB; the
+/// distortion, whose op-amp steps twice, 0.257 and 1.386 dB.
+///
+/// The distortion's is the largest because its response is already
+/// falling at the top: at the gain it has, the op-amp's one pole and
+/// the capacitor across its feedback roll it off from a few kilohertz,
+/// and the trapezoidal rule squeezes that slope. With its gain down it
+/// differs by a thousandth of a decibel.
 ///
 /// A circuit with nothing that bends steps once a sample, and its
 /// difference is the trapezoidal rule's, which squeezes the top of the
@@ -167,7 +172,9 @@ fn the_reference_circuits_compile_with_their_knobs() {
 /// the top; the equaliser, whose op-amp is now its model part by part
 /// and so steps twice, shows it only with its treble at either end,
 /// where the response is steepest at the top.
-const STATED: [(&str, f64, f64, f64); 8] = [
+const STATED: [(&str, f64, f64, f64); 10] = [
+    ("preamp", 48_000.0, 0.1, 0.5),
+    ("distortion", 48_000.0, 0.3, 1.5),
     ("tone-stack", 48_000.0, 0.15, 0.15),
     ("tone-stack", 96_000.0, 0.05, 0.05),
     ("equaliser", 48_000.0, 0.25, 0.7),
@@ -267,13 +274,17 @@ async fn bent(runner: &Runner, directory: &TempDir, circuit: &Circuit) -> Vec<li
 /// 100 mV and 1 V and, at 100 mV, with each control at each end. Found
 /// on 27 December 2026 and rounded up: the clipper nothing to three
 /// places; the booster 0.007 and 0.150 dB; the overdrive 0.002 and
-/// 0.021 dB; the fuzz 0.014 and 0.139 dB.
+/// 0.021 dB; the fuzz 0.014 and 0.139 dB; the preamp 0.001 and
+/// 0.010 dB, with 46.468 % of distortion at 1 V where ngspice has
+/// 46.482 %; the distortion 0.002 and 0.062 dB.
 ///
 /// What is left is the two programs' arithmetic: ngspice chooses its
 /// own steps and stops at its usual tolerances, and the two waveforms
 /// are 35 to 75 dB apart. A harmonic more than 40 dB below the
 /// fundamental is given and not judged (`live::FLOOR`).
-const BENT: [(&str, f64, f64); 4] = [
+const BENT: [(&str, f64, f64); 6] = [
+    ("preamp", 0.01, 0.02),
+    ("distortion", 0.01, 0.1),
     ("clipper", 0.01, 0.01),
     ("booster", 0.02, 0.2),
     ("overdrive", 0.01, 0.05),
@@ -400,4 +411,196 @@ async fn two_real_diodes_in_the_same_clipper_differ_in_the_live_model_as_in_ngsp
     assert!(one[1].thd_ngspice < 0.001 && other[1].thd_ngspice > 0.01);
     assert!(one[1].thd_live < 0.001 && other[1].thd_live > 0.01);
     assert!(decibels(other[2].out_live, one[2].out_live) < -3.0);
+}
+
+/// A part of the seed, as a catalogue that was just made has it.
+fn seeded(id: &str) -> daudio_core::parts::Part {
+    daudio_core::parts::seed()
+        .into_iter()
+        .find(|part| part.id == id)
+        .unwrap()
+}
+
+/// Two real op-amps in the same distortion: the TL071 and the OP07,
+/// each written as a model from the figures its record states (3 MHz
+/// and 13 V/us; 600 kHz and 0.3 V/us), which is the model ngspice runs
+/// and the one the live engine plays part by part. The stage has a gain
+/// of some hundreds and clips at its supplies, so what comes out is the
+/// op-amp's: a 3 kHz sine of 10 mV is clipped by the fast one and comes
+/// out of the slow one clean and smaller, there being no gain left at
+/// 3 kHz; driven harder, the slow one's edges are its slew rate's and
+/// its fifth harmonic is some 3.5 dB lower. The live model changes with
+/// the part as ngspice does.
+///
+/// Both step four times a sample here. The fast op-amp's edges are
+/// steep enough that at twice, which is what is advised for it from a
+/// 1 kHz sine, its harmonics of 3 kHz are 0.6 to 1.0 dB from ngspice's
+/// for what folds back; at four times 0.42 dB and at eight 0.03 dB,
+/// found on 27 December 2026.
+#[tokio::test]
+async fn two_real_op_amps_in_the_same_distortion_differ_in_the_live_model_as_in_ngspice() {
+    let mut models = String::new();
+    let mut said = Vec::new();
+    for id in ["TL071", "OP07"] {
+        let record = daudio_server::reduce::stated(&seeded(id), "2026-12-27").unwrap();
+        assert_eq!(record.problems(), Vec::<String>::new());
+        models.push_str(&format!(
+            "*> for: opamp; what: {id} as its record states it\n{}\n",
+            record.card(&format!("{id}_LIVE"))
+        ));
+        said.push((record.figures(), record.note.clone()));
+    }
+    // Each says its own figures, and which were ours for want of the
+    // record's.
+    assert!(
+        said[0]
+            .0
+            .starts_with("GBW 3.00 MHz, SLEW 13.0 V/µs, AOL 100 dB"),
+        "{}",
+        said[0].0
+    );
+    assert!(
+        said[1].0.starts_with("GBW 600 kHz, SLEW 300 mV/µs"),
+        "{}",
+        said[1].0
+    );
+    assert!(
+        said[1]
+            .1
+            .contains("The record does not state, and ours are used for: AOL 100 dB, SWING"),
+        "{}",
+        said[1].1
+    );
+    let ours = Library::parse(&models).unwrap();
+    let library = Library::default()
+        .with(
+            Library::generic()
+                .models()
+                .cloned()
+                .chain(ours.models().cloned()),
+        )
+        .unwrap();
+    let with = |id: &str| {
+        Circuit::from_json(
+            &text("distortion")
+                .replace("OPAMP_JFET", &format!("{id}_LIVE"))
+                .replace("\"TL071\"", &format!("\"{id}\"")),
+        )
+        .unwrap()
+    };
+    let (fast, slow) = (with("TL071"), with("OP07"));
+    for (circuit, model) in [(&fast, "TL071_LIVE"), (&slow, "OP07_LIVE")] {
+        let live = live::compile(circuit, &library, 48_000.0, None, None).unwrap();
+        let taken = live
+            .taken
+            .iter()
+            .find(|taken| taken.reference == "U1")
+            .unwrap();
+        assert!(
+            taken.is.starts_with(model) && taken.is.ends_with("part by part"),
+            "{}",
+            taken.is
+        );
+    }
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let mut found = Vec::new();
+    for circuit in [&fast, &slow] {
+        found.push(
+            live::bent_at(
+                &runner,
+                &library,
+                &daudio_server::sounds::Library::starter_only(),
+                circuit,
+                Path::new(directory.path()),
+                &ProjectPath::root(),
+                48_000.0,
+                Some(4),
+                3000.0,
+            )
+            .await
+            .unwrap_or_else(|said| panic!("{said:?}")),
+        );
+    }
+    let decibels = |a: f64, b: f64| 20.0 * (a / b).log10();
+    for (a, b) in found[0].iter().zip(&found[1]).take(3) {
+        assert!(a.meets && b.meets, "{a:?} {b:?}");
+        let theirs = decibels(b.out_ngspice, a.out_ngspice);
+        let ours = decibels(b.out_live, a.out_live);
+        eprintln!(
+            "{} V: the OP07's fundamental is {theirs:.3} dB from the TL071's in ngspice and \
+             {ours:.3} dB in the live model; distortion {:.3} % and {:.3} % in ngspice, {:.3} % \
+             and {:.3} % live; the fifth harmonic {:.2} and {:.2} dB in ngspice, {:.2} and \
+             {:.2} dB live",
+            a.level,
+            100.0 * a.thd_ngspice,
+            100.0 * b.thd_ngspice,
+            100.0 * a.thd_live,
+            100.0 * b.thd_live,
+            a.ngspice[3],
+            b.ngspice[3],
+            a.live[3],
+            b.live[3]
+        );
+        // The change from one part to the other is the same in both to
+        // a twentieth of a decibel, and the distortion of each to one
+        // part in a hundred of the signal.
+        assert!((theirs - ours).abs() < 0.05, "{theirs} {ours}");
+        assert!(
+            (a.thd_live - a.thd_ngspice).abs() < 0.01 && (b.thd_live - b.thd_ngspice).abs() < 0.01
+        );
+    }
+    // At 10 mV the fast one clips and the slow one has not the gain to:
+    // it comes out clean, and more than 3 dB lower.
+    let (a, b) = (&found[0][0], &found[1][0]);
+    assert!(a.thd_ngspice > 0.15 && a.thd_live > 0.15, "{a:?}");
+    assert!(b.thd_ngspice < 0.01 && b.thd_live < 0.01, "{b:?}");
+    assert!(decibels(b.out_ngspice, a.out_ngspice) < -3.0);
+    assert!(decibels(b.out_live, a.out_live) < -3.0);
+    // At 100 mV and at 1 V both clip, and the slow one's fifth harmonic
+    // is lower by its slew rate: by the same in both to half a decibel.
+    for at in [1, 2] {
+        let (a, b) = (&found[0][at], &found[1][at]);
+        let theirs = b.ngspice[3] - a.ngspice[3];
+        let ours = b.live[3] - a.live[3];
+        assert!(theirs < -0.8 && ours < -0.8, "{theirs} {ours}");
+        assert!((theirs - ours).abs() < 0.5, "{theirs} {ours}");
+    }
+    assert!(found[1][1].ngspice[3] - found[0][1].ngspice[3] < -3.0);
+}
+
+/// The ideal op-amp is a model like another, chosen where what a
+/// circuit owes its op-amp is to be heard, and said when it is what
+/// plays: the distortion with it has the gain its resistors set, at any
+/// frequency, and nothing to stop at.
+#[test]
+fn an_ideal_op_amp_is_a_model_that_is_chosen_and_said() {
+    let circuit =
+        Circuit::from_json(&text("distortion").replace("OPAMP_JFET", "OPAMP_IDEAL")).unwrap();
+    let live = live::compile(&circuit, Library::generic(), 48_000.0, None, None).unwrap();
+    let said = live
+        .taken
+        .iter()
+        .find(|taken| taken.reference == "U1")
+        .unwrap();
+    assert_eq!(
+        said.is,
+        "OPAMP_IDEAL, ideal: the model is only a gain, with no pole, no slew limit and no \
+         supplies to stop at"
+    );
+    // Nothing in it bends: it steps once a sample.
+    assert_eq!(live.model.devices.len(), 0);
+    // The one that comes with the fixture is played part by part, and
+    // is not said to be ideal.
+    let real = compiled("distortion");
+    let said = real
+        .taken
+        .iter()
+        .find(|taken| taken.reference == "U1")
+        .unwrap();
+    assert_eq!(said.is, "OPAMP_JFET, part by part");
+    assert_eq!(real.model.devices.len(), 3);
 }

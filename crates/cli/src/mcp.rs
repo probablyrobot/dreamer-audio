@@ -1570,7 +1570,12 @@ fn catalogue_tools() -> Value {
         {
             "name": "parts_live",
             "description": "A part's live figures: what the live engine plays for a diode, a \
-                transistor or a JFET, and where that came from. With `id` alone, get them from \
+                transistor, a JFET, a tube or an op-amp, and where that came from. A tube's are \
+                read from its model: the numbers Koren's equations are written with there. An \
+                op-amp's are the ones its own record states: `stated` writes a model from its \
+                `gbw`, its `slew` and what else of it the record has (`aol`, `swing`, `ib`, \
+                `rin`, `cin`, `rout`), says which were ours for want of the record's, and makes \
+                that the part's model, for ngspice and live alike. With `id` alone, get them from \
                 the part's model and keep them beside it: read from a `.model` card figure for \
                 figure, or fitted to a diode's subcircuit by running it in ngspice, with how far \
                 the fit is from the model. `take` makes the figures a source that comes with the \
@@ -1590,6 +1595,7 @@ fn catalogue_tools() -> Value {
                         "Figures: {\"device\": \"d\", \"how\": \"measured\", \"params\": \
                          {\"is\": \"2e-9\", \"n\": \"1.8\"}, \"source\": \"...\", \"license\": \
                          \"none stated\"}." },
+                    "stated": { "type": "boolean" },
                     "forget": { "type": "boolean" },
                     "offered": { "type": "boolean" },
                     "all": { "type": "boolean" },
@@ -3096,6 +3102,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                             .filter(|given| given.is_object())
                             .map(ToString::to_string),
                         forget: arguments["forget"].as_bool().unwrap_or(false),
+                        stated: arguments["stated"].as_bool().unwrap_or(false),
                         offered: arguments["offered"].as_bool().unwrap_or(false),
                         all: arguments["all"].as_bool().unwrap_or(false),
                     },

@@ -1,0 +1,243 @@
+{
+  "format": 1,
+  "name": "Distortion",
+  "description": "One op-amp at a gain of up to two thousand on a single 9 V supply, and nothing after it but a volume control: a distortion whose sound is its op-amp's, which runs out of bandwidth, of slew rate and of supply.",
+  "stages": [
+    {
+      "id": "dist",
+      "name": "Distortion"
+    }
+  ],
+  "components": [
+    {
+      "ref": "C1",
+      "kind": "capacitor",
+      "value": "22n",
+      "pins": {
+        "1": "in",
+        "2": "p"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "R1",
+      "kind": "resistor",
+      "value": "1M",
+      "pins": {
+        "1": "p",
+        "2": "vref"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "U1",
+      "kind": "opamp",
+      "model": "OPAMP_JFET",
+      "part": "TL071",
+      "pins": {
+        "+": "p",
+        "-": "m",
+        "out": "o",
+        "v+": "vcc",
+        "v-": "gnd"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "RV1",
+      "kind": "potentiometer",
+      "value": "100k log",
+      "pins": {
+        "1": "m",
+        "2": "o",
+        "3": "o"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "C2",
+      "kind": "capacitor",
+      "value": "100p",
+      "pins": {
+        "1": "m",
+        "2": "o"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "R2",
+      "kind": "resistor",
+      "value": "47",
+      "pins": {
+        "1": "m",
+        "2": "a"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "C3",
+      "kind": "capacitor",
+      "value": "2.2u",
+      "pins": {
+        "1": "a",
+        "2": "gnd"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "R3",
+      "kind": "resistor",
+      "value": "560",
+      "pins": {
+        "1": "m",
+        "2": "b"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "C4",
+      "kind": "capacitor",
+      "value": "4.7u",
+      "pins": {
+        "1": "b",
+        "2": "gnd"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "C5",
+      "kind": "capacitor",
+      "value": "4.7u",
+      "pins": {
+        "1": "o",
+        "2": "d"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "RV2",
+      "kind": "potentiometer",
+      "value": "100k log",
+      "pins": {
+        "1": "gnd",
+        "2": "out",
+        "3": "d"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "R5",
+      "kind": "resistor",
+      "value": "100k",
+      "pins": {
+        "1": "vcc",
+        "2": "vref"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "R6",
+      "kind": "resistor",
+      "value": "100k",
+      "pins": {
+        "1": "vref",
+        "2": "gnd"
+      },
+      "stage": "dist"
+    },
+    {
+      "ref": "C6",
+      "kind": "capacitor",
+      "value": "1u",
+      "pins": {
+        "1": "vref",
+        "2": "gnd"
+      },
+      "stage": "dist"
+    }
+  ],
+  "nets": [
+    {
+      "name": "a",
+      "class": "signal"
+    },
+    {
+      "name": "b",
+      "class": "signal"
+    },
+    {
+      "name": "d",
+      "class": "signal"
+    },
+    {
+      "name": "gnd",
+      "class": "ground"
+    },
+    {
+      "name": "in",
+      "class": "signal"
+    },
+    {
+      "name": "m",
+      "class": "signal"
+    },
+    {
+      "name": "o",
+      "class": "signal"
+    },
+    {
+      "name": "out",
+      "class": "signal"
+    },
+    {
+      "name": "p",
+      "class": "signal"
+    },
+    {
+      "name": "vcc",
+      "class": "supply"
+    },
+    {
+      "name": "vref",
+      "class": "signal"
+    }
+  ],
+  "controls": [
+    {
+      "ref": "RV1",
+      "name": "Distortion",
+      "setting": 0.7
+    },
+    {
+      "ref": "RV2",
+      "name": "Volume",
+      "setting": 0.7
+    }
+  ],
+  "ports": [
+    {
+      "name": "in",
+      "kind": "input",
+      "net": "in",
+      "source": {
+        "kind": "line",
+        "resistance": "600"
+      }
+    },
+    {
+      "name": "out",
+      "kind": "output",
+      "net": "out",
+      "load": {
+        "kind": "resistive",
+        "resistance": "1M"
+      }
+    },
+    {
+      "name": "9V",
+      "kind": "supply",
+      "net": "vcc",
+      "voltage": "9"
+    }
+  ]
+}

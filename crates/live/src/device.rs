@@ -11,6 +11,7 @@
 //! circuit, put there by the compiler ([`Part`]).
 
 use crate::deck::Card;
+use crate::written::Written;
 
 /// The thermal voltage at 27 degrees Celsius, in volts.
 pub const VT: f64 = 1.380_649e-23 * 300.15 / 1.602_176_634e-19;
@@ -92,7 +93,12 @@ pub enum Device {
     Diode(Diode),
     Bipolar(Bipolar),
     Jfet(Jfet),
+    /// A current that an expression of voltages sets.
+    Behaved(Written),
 }
+
+/// The most voltages a device is asked at.
+pub const WIDEST: usize = crate::written::READS;
 
 /// `exp`, going on as a straight line past where it would be too large
 /// to work with: its value and its slope.
@@ -268,6 +274,7 @@ impl Device {
         match self {
             Self::Diode(_) => 1,
             Self::Bipolar(_) | Self::Jfet(_) => 2,
+            Self::Behaved(written) => written.reads(),
         }
     }
 
@@ -278,7 +285,9 @@ impl Device {
     /// way. A bipolar transistor: base to emitter and base to collector
     /// (as an NPN counts them), then the current into its collector and
     /// into its base. A JFET: gate to source and gate to drain, then the
-    /// current into its drain and into its gate.
+    /// current into its drain and into its gate. A current that an
+    /// expression sets: the voltages it reads, then that current first
+    /// and nothing for the rest.
     pub fn currents(&self, v: &[f64], i: &mut [f64], slopes: &mut [f64]) {
         self.both(v, i, slopes, None);
     }
@@ -289,7 +298,7 @@ impl Device {
     /// their order. `memo` is [`MEMO`] numbers for each of them, kept
     /// from one asking to the next, or nothing.
     pub fn charges(&self, v: &[f64], q: &mut [f64], holds: &mut [f64], memo: &mut [f64]) {
-        let (mut i, mut slopes) = ([0.0; 2], [0.0; 4]);
+        let (mut i, mut slopes) = ([0.0; WIDEST], [0.0; WIDEST * WIDEST]);
         self.both(v, &mut i, &mut slopes, Some((q, holds, memo)));
     }
 
@@ -406,12 +415,23 @@ impl Device {
                     holds[3] = cap_d;
                 }
             }
+            Self::Behaved(written) => {
+                let reads = written.reads();
+                i[..reads].fill(0.0);
+                slopes[..reads * reads].fill(0.0);
+                i[0] = written.at(v, slopes);
+                if let Some((held, holds, _)) = held {
+                    held[..reads].fill(0.0);
+                    holds[..reads * reads].fill(0.0);
+                }
+            }
         }
     }
 
     /// Whether any of its junctions holds charge.
     pub fn charged(&self) -> bool {
         match self {
+            Self::Behaved(_) => false,
             Self::Diode(d) => d.cjo > 0.0 || d.tt > 0.0,
             Self::Bipolar(t) => t.cje > 0.0 || t.cjc > 0.0 || t.tf > 0.0 || t.tr > 0.0,
             Self::Jfet(j) => j.cgs > 0.0 || j.cgd > 0.0,
@@ -419,7 +439,12 @@ impl Device {
     }
 
     /// Holds a step of the solver to what its junctions allow: `new` is
-    /// where the solver would go from `old`, and is changed.
+    /// where the solver would go from `old`, and is changed. A current
+    /// set by an expression that levels off either side of one voltage
+    /// (`tanh`, `atan`) is not let across that voltage in one step: it
+    /// is put at it, from where the solver finds its way on either
+    /// side. Without that a stage that runs out of current inside a
+    /// loop is stepped over from one side to the other for ever.
     pub fn limit(&self, old: &[f64], new: &mut [f64]) {
         match self {
             Self::Diode(diode) => {
@@ -443,6 +468,13 @@ impl Device {
                 new[0] = limited(new[0], old[0], VT, j.is);
                 new[1] = limited(new[1], old[1], VT, j.is);
             }
+            Self::Behaved(written) => {
+                if let Some(turn) = written.turn()
+                    && (old[0] - turn) * (new[0] - turn) < 0.0
+                {
+                    new[0] = turn;
+                }
+            }
         }
     }
 
@@ -461,6 +493,7 @@ impl Device {
                 2,
                 vec![j.sign, j.vto, j.beta, j.lambda, j.is, j.cgs, j.cgd, j.pb],
             ),
+            Self::Behaved(written) => (3, written.numbers()),
         }
     }
 
@@ -470,6 +503,7 @@ impl Device {
             0 => Some(7),
             1 => Some(22),
             2 => Some(8),
+            3 => Some(Written::COUNT),
             _ => None,
         }
     }
@@ -551,6 +585,7 @@ impl Device {
                     pb,
                 }))
             }
+            (3, n) => Written::of_numbers(n).map(Self::Behaved),
             _ => None,
         }
     }

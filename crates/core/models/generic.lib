@@ -206,6 +206,13 @@ E1 xo 0 x 0 1
 Ro xo out 30
 .ends OPAMP_LOWNOISE
 
+* An op-amp that is only its gain: for hearing what a circuit owes to its
+* op-amp, by putting this in its place. No real part does this.
+*> for: opamp; what: an ideal op-amp: a gain of a million at every frequency, no input current, no slew limit and no supplies to stop at; note: of no part. Its supply pins are joined to nothing, and its output goes as far as the circuit asks
+.subckt OPAMP_IDEAL inp inn vp vn out
+E1 out 0 inp inn 1e6
+.ends OPAMP_IDEAL
+
 * --- More tubes -------------------------------------------------------------
 * Koren's equations, as above, with parameters in the range published for
 * each type, checked here against the type's usual operating point.

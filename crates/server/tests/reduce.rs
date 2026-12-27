@@ -74,9 +74,9 @@ fn every_chosen_device_of_the_reference_circuits_has_live_figures_from_its_own_m
         "fuzz",
     ] {
         for component in &fixture(name).components {
-            if daudio_core::reduced::device_of(&component.kind).is_none() {
+            let Some(device) = daudio_core::reduced::device_of(&component.kind) else {
                 continue;
-            }
+            };
             let Some(id) = &component.part else {
                 continue;
             };
@@ -92,6 +92,19 @@ fn every_chosen_device_of_the_reference_circuits_has_live_figures_from_its_own_m
                 .iter()
                 .find(|part| part.id.eq_ignore_ascii_case(id))
                 .unwrap_or(&added);
+            // An op-amp's are not read from a model: they are what its
+            // own record states, and it says how to have them.
+            if device == "opamp" {
+                let why = reduce::read(library, part, TODAY).unwrap_err();
+                assert!(
+                    why.ends_with(&format!(
+                        "`daudio parts live {} --stated` does that",
+                        part.id
+                    )),
+                    "{why}"
+                );
+                continue;
+            }
             let (record, _) = reduce::read(library, part, TODAY)
                 .unwrap_or_else(|why| panic!("{name} {}: {why}", component.reference));
             assert_eq!(record.problems(), Vec::<String>::new(), "{id}");
@@ -107,6 +120,30 @@ fn every_chosen_device_of_the_reference_circuits_has_live_figures_from_its_own_m
         }
     }
     assert!(found >= 8, "{found}");
+    // What the tube amplifier's first valve is: the figures Koren's
+    // equations are written with in its model, the capacitances between
+    // its electrodes, and whose they are.
+    let part = catalogue.iter().find(|part| part.id == "12AX7").unwrap();
+    let (record, besides) = reduce::read(library, part, TODAY).unwrap();
+    assert_eq!(
+        (record.device.as_str(), record.of.as_str()),
+        ("triode", "TRIODE_12AX7")
+    );
+    assert_eq!(
+        record.figures(),
+        "MU 100, EX 1.4, KG1 1060, KP 600, KVB 300, CGK 1.60 pF, CGP 1.70 pF, CPK 460 fF, RGI \
+         2.00 kΩ"
+    );
+    assert_eq!(besides, Vec::<String>::new());
+    // Written out again, it is the model it was read from, line for
+    // line but for how a number is written.
+    let again = record.card("TRIODE_12AX7");
+    assert!(
+        again.contains("Bg1 p k I=2*uramp(V(e1))**ex/kg1")
+            && again.contains(".param mu=1e2 ex=1.4e0 kg1=1.06e3 kp=6e2 kvb=3e2")
+            && again.contains("Dgi gi k D_GRID"),
+        "{again}"
+    );
     // What the overdrive's transistor is, figure for figure.
     let part = catalogue.iter().find(|part| part.id == "2N5088").unwrap();
     let (record, besides) = reduce::read(library, part, TODAY).unwrap();
@@ -333,7 +370,15 @@ async fn live_figures_are_kept_taken_and_forgotten_through_the_backend() {
         ),
         (
             json!({ "id": "TL072", "op": "model" }),
-            "no device's equations for an opamp",
+            "`daudio parts live TL072 --stated` does that",
+        ),
+        (
+            json!({ "id": "POT-16MM-A", "op": "model" }),
+            "no device's equations for a potentiometer",
+        ),
+        (
+            json!({ "id": "1N914", "op": "stated" }),
+            "figures a record states are made a model for an op-amp, and 1N914 is a diode",
         ),
         (
             json!({ "id": "1N914", "op": "given", "record": {
@@ -382,6 +427,70 @@ async fn live_figures_are_kept_taken_and_forgotten_through_the_backend() {
     assert_eq!(given["part"]["model"], "1N5817_LIVE");
     assert_eq!(given["part"]["live"]["day"].as_str().unwrap().len(), 10);
     assert_ne!(given["part"]["live"]["day"], "2000-01-01");
+    // A tube's figures are read from its model and kept.
+    let tube = ask(json!({ "id": "12AX7", "op": "model" })).await.unwrap();
+    assert_eq!(tube["part"]["live"]["device"], "triode");
+    assert_eq!(tube["part"]["live"]["params"]["kg1"], "1.06e3");
+    assert_eq!(tube["part"]["model"], "TRIODE_12AX7");
+    // An op-amp's model is written from what its record states, run in
+    // an op-amp's test circuit, and made the part's.
+    let stated = ask(json!({ "id": "OP07", "op": "stated" })).await.unwrap();
+    assert_eq!(stated["part"]["model"], "OP07_LIVE");
+    assert_eq!(stated["part"]["live"]["how"], "stated");
+    assert_eq!(stated["part"]["live"]["params"]["slew"], "3e-1");
+    assert_eq!(stated["part"]["live"]["params"]["gbw"], "6e5");
+    assert!(
+        stated["part"]["live"]["source"]
+            .as_str()
+            .unwrap()
+            .contains("whose datasheet is https://www.ti.com/lit/gpn/OP07"),
+        "{stated}"
+    );
+    assert!(
+        stated["checks"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("OP07_LIVE as opamp: "),
+        "{stated}"
+    );
+    let said = stated["said"].to_string();
+    assert!(
+        said.contains("GBW 600 kHz, SLEW 300 mV/µs")
+            && said
+                .contains("as the part's record states them, and written as the model OP07_LIVE")
+            && said.contains("ours are used for: AOL 100 dB"),
+        "{said}"
+    );
+    let again = ask(json!({ "id": "OP07", "op": "stated" })).await.unwrap();
+    assert_eq!(again["changed"], false);
+    // A tube somebody has a fit for: Koren's figures given with their
+    // source become its model, for both.
+    let fitted = ask(json!({ "id": "12AU7", "op": "given", "record": {
+        "device": "triode", "how": "typed",
+        "params": { "mu": "20", "ex": "1.3", "kg1": "1200", "kp": "90", "kvb": "300",
+                    "cgk": "1.6e-12", "rgi": "2000" },
+        "source": "a fit of our own to a curve tracer's plot", "license": "none stated",
+        "day": TODAY } }))
+    .await
+    .unwrap();
+    assert_eq!(fitted["part"]["model"], "12AU7_LIVE");
+    assert!(
+        fitted["checks"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("12AU7_LIVE as triode: "),
+        "{fitted}"
+    );
+    let refused = ask(json!({ "id": "12AU7", "op": "given", "record": {
+        "device": "triode", "how": "typed", "params": { "mu": "20" },
+        "source": "x", "license": "none stated", "day": TODAY } }))
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refused.contains("a tube cannot be written as a model without ex, kg1, kp, kvb"),
+        "{refused}"
+    );
     drop(server);
 }
 
@@ -451,9 +560,39 @@ async fn a_subcircuit_diode_is_fitted_and_the_fit_is_held_to_the_model() {
             component["model"] = json!("D_MACRO_CLASS");
         }
     });
-    // Without the record the engine refuses the diodes by name.
-    let refused = live::compile(&circuit, &library, 48_000.0, None, None).unwrap_err();
-    assert!(refused.join("\n").contains("D1"), "{refused:?}");
+    // Without the record the engine plays the model as it is written,
+    // its source's expression and all, and says so; that too is held
+    // to ngspice.
+    let written = live::compile(&circuit, &library, 48_000.0, None, None).unwrap();
+    let said = written
+        .taken
+        .iter()
+        .find(|taken| taken.reference == "D1")
+        .unwrap();
+    assert!(
+        said.is == "D_MACRO_CLASS, part by part" && said.from.contains("parts of the model"),
+        "{said:?}"
+    );
+    let bent = live::bent(
+        &runner,
+        &library,
+        &daudio_server::sounds::Library::starter_only(),
+        &circuit,
+        Path::new(""),
+        &ProjectPath::root(),
+        48_000.0,
+        None,
+    )
+    .await
+    .unwrap();
+    for one in &bent {
+        eprintln!(
+            "the clipper as its diodes' model is written, at {} V: fundamental {:.3} dB, \
+             harmonics {:.3} dB",
+            one.level, one.fundamental, one.harmonics
+        );
+        assert!(one.meets, "{one:?}");
+    }
     part.live = Some(record);
     let catalogue = vec![part];
     let ready = live::ready(&circuit, &library, &catalogue);

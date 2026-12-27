@@ -93,7 +93,7 @@ const fn param(name: &'static str, measure: Measure, what: &'static str) -> Para
 }
 
 /// The parameters with a meaning. A part may have others; they are words.
-pub const PARAMS: [Param; 40] = [
+pub const PARAMS: [Param; 46] = [
     param(
         "voltage",
         Measure::Of(Unit::Volt),
@@ -206,6 +206,36 @@ pub const PARAMS: [Param; 40] = [
         "slew",
         Measure::Number,
         "the slew rate, in volts a microsecond",
+    ),
+    param(
+        "aol",
+        Measure::Number,
+        "an op-amp's gain with no feedback, at rest, in decibels",
+    ),
+    param(
+        "swing",
+        Measure::Of(Unit::Volt),
+        "how far short of each supply an op-amp's output stops",
+    ),
+    param(
+        "ib",
+        Measure::Of(Unit::Ampere),
+        "the current each input of an op-amp takes",
+    ),
+    param(
+        "rin",
+        Measure::Of(Unit::Ohm),
+        "the resistance between an op-amp's inputs",
+    ),
+    param(
+        "cin",
+        Measure::Of(Unit::Farad),
+        "the capacitance between an op-amp's inputs",
+    ),
+    param(
+        "rout",
+        Measure::Of(Unit::Ohm),
+        "the resistance of an op-amp's output, with no feedback",
     ),
     param(
         "tj_max",

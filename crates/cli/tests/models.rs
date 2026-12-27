@@ -198,7 +198,10 @@ fn the_models_are_listed_and_shown_without_a_backend() {
         .lines()
         .map(|line| line.split(' ').next().unwrap())
         .collect();
-    assert_eq!(names, ["OPAMP_AUDIO", "OPAMP_JFET", "OPAMP_LOWNOISE"]);
+    assert_eq!(
+        names,
+        ["OPAMP_AUDIO", "OPAMP_IDEAL", "OPAMP_JFET", "OPAMP_LOWNOISE"]
+    );
     assert_eq!(home.run(&["models", "list", "--imported"]).unwrap(), "none");
     assert_eq!(
         home.run(&["models", "list", "--for", "valve"]).unwrap_err(),
