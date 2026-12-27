@@ -4792,6 +4792,24 @@ async fn the_analysis_pane_holds_still_while_a_press_starts_a_run() {
         })()"#,
     )
     .await;
+    // A key is as wide when it cannot be pressed as when it can: a row
+    // that wraps would else be laid out anew by a press that disables
+    // one, at whatever width of pane and of letters puts it at the edge.
+    let widths = page
+        .eval(
+            "[...document.querySelectorAll('[data-source] button, [data-controls] button')]\
+             .filter((key) => !key.hidden).map((key) => { const was = key.disabled; \
+             key.disabled = false; const can = key.getBoundingClientRect().width; \
+             key.disabled = true; const cannot = key.getBoundingClientRect().width; \
+             key.disabled = was; return can === cannot ? null : `${key.textContent}: ${can} and ${cannot}`; })\
+             .filter(Boolean)",
+        )
+        .await;
+    assert_eq!(
+        widths,
+        json!([]),
+        "keys whose width follows whether they can be pressed"
+    );
     let pause = "new Promise((done) => setTimeout(() => done(true), 600))";
     let ended = format!(
         "['stored', 'tried'].includes({doing}) && {source} !== 'rendering' \

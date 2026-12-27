@@ -953,10 +953,11 @@ body.pane {
   font-weight: 600;
 }
 
+/* As wide when it cannot be pressed as when it can: its weight stays,
+   so that a press that disables it lays the row out no differently. */
 .analysis-pane .source button.main:disabled {
   border-color: var(--line);
   color: var(--faint);
-  font-weight: 400;
 }
 
 .analysis-pane .source .sides {
