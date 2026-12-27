@@ -6,7 +6,7 @@
 // each control (its position, the resistance each side of the wiper,
 // its taper) and works none of it out; what it sends is the same
 // operation `daudio circuit control REF POSITION --try` sends.
-import { request } from "./bench.js";
+import { again, request } from "./bench.js";
 
 const NS = "http://www.w3.org/2000/svg";
 // A knob's travel on its face: from seven o'clock round to five.
@@ -256,11 +256,14 @@ export function knobs(root, { project, onState = () => {} }) {
   }
 
   async function refresh() {
-    if (project() === null) return take({ controls: [], tried: false });
+    const of = project();
+    if (of === null) return take({ controls: [], tried: false });
     try {
-      take(await request(`/api/controls?project=${encodeURIComponent(project())}`));
+      take(await request(`/api/controls?project=${encodeURIComponent(of)}`));
     } catch (error) {
       take({ controls: [], tried: false, error: error.message });
+      // Knobs that could not be asked for are asked for again.
+      again(error, () => project() === of && answer?.error !== undefined, refresh);
     }
   }
 

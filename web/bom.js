@@ -3,7 +3,8 @@
 // number it shows is text the backend gave. A line picked here is picked
 // out on the canvas, and a component picked there picks its line here.
 
-import { RequestError, events, hasToken, request } from "./lib/bench.js";
+import { able } from "./lib/able.js";
+import { RequestError, again, events, hasToken, request, run as runAtBench } from "./lib/bench.js";
 
 const root = document.getElementById("page");
 const part = (name) => root.querySelector(`[data-${name}]`);
@@ -479,6 +480,7 @@ async function load() {
   } catch (error) {
     if (mine !== asked) return;
     clear(error instanceof RequestError ? error.message : "The backend did not answer.");
+    again(error, () => mine === asked, load);
     return;
   }
   rows = rowsOf(answer.bom);
@@ -563,20 +565,38 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+// The run's button, from what the pane is doing: the one place it is
+// made usable or not, with the reason.
+let running = false;
+const RUN_SAYS = run.title;
+function drawRun() {
+  able(
+    run,
+    project === null ? "No project is selected." : running ? "The circuit is being run at rest." : "",
+    RUN_SAYS,
+  );
+}
+drawRun();
+
 run.addEventListener("click", async () => {
-  if (project === null) return;
-  run.disabled = true;
+  if (project === null || running) return;
+  const of = project;
+  running = true;
+  drawRun();
   state.textContent = "Running the circuit at rest…";
   state.dataset.lamp = "run";
   try {
     // The answer comes as `results.changed`, which loads the list again.
-    await request("/api/sim/run", { project, name: "op" });
-    state.textContent = "";
+    await runAtBench({ project: of, name: "op" });
+    if (project === of) state.textContent = "";
   } catch (error) {
-    state.textContent = error instanceof RequestError ? error.message : "The run failed.";
-    state.dataset.lamp = "bad";
+    if (project === of) {
+      state.textContent = error instanceof RequestError ? error.message : "The run failed.";
+      state.dataset.lamp = "bad";
+    }
   } finally {
-    run.disabled = false;
+    running = false;
+    drawRun();
   }
 });
 
@@ -632,6 +652,7 @@ if (!hasToken()) {
         if (next !== project || event.type === "hello") {
           project = next;
           picked = null;
+          drawRun();
           load();
         }
       } else if (

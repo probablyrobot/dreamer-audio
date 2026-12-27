@@ -3,6 +3,7 @@
 // top; otherwise they are in a row. Turning one is a trial position,
 // the same one the analysis pane's strip and `daudio circuit control
 // --try` set: the backend holds it and every pane follows.
+import { able } from "./lib/able.js";
 import { events, hasToken, request } from "./lib/bench.js";
 import { knobs } from "./lib/knobs.js";
 
@@ -73,7 +74,9 @@ function place() {
 
 function show(answer) {
   place();
-  keep.disabled = back.disabled = !answer.tried;
+  const stored = answer.tried ? "" : "The controls are where they are stored: there is nothing tried.";
+  able(keep, stored, "Store these positions in the circuit: one step, which can be undone");
+  able(back, stored, "Put every control back where it is stored");
   lamp.dataset.lamp = answer.tried ? "warn" : "ok";
   lamp.textContent = answer.tried ? "trial positions: not stored" : "as stored";
   root.dataset.doing = answer.tried ? "tried" : "stored";

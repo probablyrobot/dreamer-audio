@@ -104,6 +104,18 @@ export async function patiently(ask) {
   }
 }
 
+// What a pane shows is asked for again by itself, a little later, when
+// the asking failed because the backend did not answer or failed: a
+// pane is not left empty until something else changes. A refusal is an
+// answer, and stands. `still()` says whether what was asked is still
+// what is wanted.
+export function again(error, still, load) {
+  if (error instanceof RequestError && error.status >= 400 && error.status < 500) return;
+  setTimeout(() => {
+    if (still()) load();
+  }, 1500);
+}
+
 // Runs go out one at a time from a page. The backend makes them one
 // after another anyway, and a request that waits there holds one of the
 // few connections a browser gives a page: half a dozen runs asked for

@@ -4,7 +4,7 @@
 // plan's words and pictures and works none out; when the project
 // changes the plan is asked for again, so what is shown is never of an
 // earlier state.
-import { events, hasToken, request } from "./lib/bench.js";
+import { again, events, hasToken, request } from "./lib/bench.js";
 
 const root = document.getElementById("page");
 const find = (name) => root.querySelector(`[data-${name}]`);
@@ -197,6 +197,7 @@ async function load() {
   } catch (error) {
     if (mine !== asked) return;
     state.textContent = `The plan cannot be made: ${error.message}`;
+    again(error, () => mine === asked, load);
   }
 }
 

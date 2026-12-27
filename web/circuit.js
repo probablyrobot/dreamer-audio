@@ -11,7 +11,8 @@
 // it too. An overlay is an entry of `OVERLAYS`: the backend makes its
 // pieces and its style for the view that asks, and the pane only says
 // whether it is shown.
-import { events, hasToken, request } from "./lib/bench.js";
+import { able } from "./lib/able.js";
+import { again, events, hasToken, request } from "./lib/bench.js";
 import { DEFAULT_LOOK, available as shadedAvailable, mount as mountSolid } from "./lib/solid.js";
 import { fit, pan, pointAt, zoom } from "./lib/view.js";
 
@@ -35,6 +36,13 @@ const apartButton = root.querySelector("[data-apart]");
 const ghostButton = root.querySelector("[data-ghost]");
 const cutButton = root.querySelector("[data-cut]");
 const resetLook = root.querySelector("[data-reset-look]");
+// What each control of the box says when it can be used: its title as
+// the page has it, kept for when a reason takes its place.
+const SAYS = new Map(
+  [solidButton, lookName, apartButton, ghostButton, cutButton, resetLook, ...boxTools.querySelectorAll("[data-turn]")].map(
+    (control) => [control, control.title],
+  ),
+);
 const resultsStyle = document.querySelector("[data-results-style]");
 const projectName = root.querySelector("[data-project]");
 const problems = root.querySelector("[data-problems]");
@@ -601,8 +609,16 @@ function showControls() {
   boxTools.hidden = viewName !== "enclosure";
   solidButton.setAttribute("aria-pressed", String(solid));
   const three = inThree();
-  solidButton.disabled = three;
-  for (const button of boxTools.querySelectorAll("[data-turn]")) button.disabled = !solid || three;
+  // Each control of the box from what is shown: usable or not in this
+  // one place, with the reason.
+  able(solidButton, three ? "The shaded solid is the box itself already: turn Shaded off for the drawing." : "", SAYS.get(solidButton));
+  for (const button of boxTools.querySelectorAll("[data-turn]")) {
+    able(
+      button,
+      three ? "The shaded solid is turned by dragging it." : solid ? "" : "The panels lie side by side: choose Solid to turn the box.",
+      SAYS.get(button),
+    );
+  }
   shadedTools.hidden = viewName !== "enclosure" || !canShade;
   shadedButton.setAttribute("aria-pressed", String(shaded));
   solidCanvas.hidden = !three;
@@ -612,7 +628,7 @@ function showControls() {
   ghostButton.setAttribute("aria-pressed", String(look.ghost === true));
   cutButton.setAttribute("aria-pressed", String(Boolean(look.section)));
   for (const control of [lookName, apartButton, ghostButton, cutButton, resetLook]) {
-    control.disabled = !three;
+    able(control, three ? "" : "This is for the shaded solid: choose Shaded.", SAYS.get(control));
   }
   flip.setAttribute("aria-pressed", String(flipped));
   for (const button of layerButtons.children) {
@@ -876,7 +892,10 @@ async function loadBoard(announce) {
     const side = flipped ? "&side=back" : "";
     answer = await request(`/api/board?project=${encodeURIComponent(project)}${side}`);
   } catch (error) {
-    if (mine === asked) clear(error.message);
+    if (mine === asked) {
+      clear(error.message);
+      again(error, () => mine === asked, () => load(false));
+    }
     return;
   }
   if (mine !== asked || viewName !== "board") return;
@@ -936,7 +955,10 @@ async function loadEnclosure(announce) {
     const look = solid ? `&look=solid&turn=${turn}` : "";
     answer = await request(`/api/enclosure?project=${encodeURIComponent(project)}${look}`);
   } catch (error) {
-    if (mine === asked) clear(error.message);
+    if (mine === asked) {
+      clear(error.message);
+      again(error, () => mine === asked, () => load(false));
+    }
     return;
   }
   if (mine !== asked || viewName !== "enclosure") return;
@@ -995,7 +1017,10 @@ async function loadSchematic(announce) {
     const sheet = single ? "&sheet=single" : "";
     answer = await request(`/api/circuit?project=${encodeURIComponent(project)}${sheet}`);
   } catch (error) {
-    if (mine === asked) clear(error.message);
+    if (mine === asked) {
+      clear(error.message);
+      again(error, () => mine === asked, () => load(false));
+    }
     return;
   }
   if (mine !== asked || viewName !== "schematic") return;
