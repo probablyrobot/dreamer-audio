@@ -146,6 +146,27 @@ pub fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
+/// Where a project stands in the projects repository: the commit it is
+/// at, and whether anything of the project is other than that commit's.
+pub fn revision(
+    git: &crate::git::Git,
+    repository: &crate::projects::Repository,
+    project: &daudio_core::ProjectPath,
+) -> (String, bool) {
+    let (head, _) = crate::measure::revision(git, repository, project);
+    if head.is_empty() {
+        return (head, false);
+    }
+    let folder = format!("projects/{project}");
+    let changed = git
+        .run(
+            repository.root(),
+            &["status", "--porcelain", "--", folder.as_str()],
+        )
+        .is_ok_and(|said| !said.trim().is_empty());
+    (head, changed)
+}
+
 /// The name of what a plan is made from: the project's files and what is
 /// bought where, as one hash. Twelve digits are enough to tell two
 /// states of one project apart.
@@ -157,6 +178,20 @@ fn of(directory: &Path, buying: &str) -> String {
         if let Ok(bytes) = fs::read(directory.join(name)) {
             hash.update(&bytes);
         }
+        hash.update([0]);
+    }
+    // The pictures the artwork places are of the design too.
+    let art = directory.join(crate::enclosure::ART);
+    let mut pictures: Vec<String> = fs::read_dir(&art)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| daudio_core::enclosure::art::is_picture_name(name))
+        .collect();
+    pictures.sort();
+    for name in pictures {
+        hash.update(name.as_bytes());
         hash.update([0]);
     }
     hash.update(buying.as_bytes());

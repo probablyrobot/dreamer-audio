@@ -217,7 +217,174 @@ pub fn pdf(picture: &Picture) -> Result<Vec<u8>, String> {
         svg2pdf::ConversionOptions::default(),
         svg2pdf::PageOptions::default(),
     )
+    .map(|bytes| settled(&bytes))
     .map_err(|error| format!("the picture cannot be written as PDF: {error}"))
+}
+
+/// A PDF with its objects numbered and written in the order they are
+/// come to from its root, and the entries of each list of resources in
+/// the order of their names, so that the same picture is the same
+/// bytes. What writes it keeps its fonts and its resources in maps of
+/// no fixed order, and numbers and writes them as they come: the same
+/// objects, with other numbers in another order from one run to the
+/// next. Nothing of an object is changed but its number, the numbers it
+/// names others by, and where it is; a file that is not laid out as
+/// that writer lays one out is given back as it was.
+pub fn settled(pdf: &[u8]) -> Vec<u8> {
+    fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+        hay.get(from..)?
+            .windows(needle.len())
+            .position(|window| window == needle)
+            .map(|at| at + from)
+    }
+    /// A text with each `N 0 R` in it given to `seen`, and written as
+    /// `seen` says.
+    fn renamed(text: &str, seen: &mut dyn FnMut(usize) -> Option<usize>) -> Option<String> {
+        let mut out = String::with_capacity(text.len());
+        let bytes = text.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() {
+            let digits = bytes[at..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            let begins =
+                at == 0 || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'.');
+            if digits > 0 && begins && bytes[at + digits..].starts_with(b" 0 R") {
+                let after = bytes.get(at + digits + 4);
+                if after.is_none_or(|b| !b.is_ascii_alphanumeric()) {
+                    let number: usize = text[at..at + digits].parse().ok()?;
+                    out.push_str(&format!("{} 0 R", seen(number)?));
+                    at += digits + 4;
+                    continue;
+                }
+            }
+            let step = digits.max(1);
+            out.push_str(&text[at..at + step]);
+            at += step;
+        }
+        Some(out)
+    }
+    let made = || -> Option<Vec<u8>> {
+        // The table at the end says where each object begins.
+        let marked = pdf.windows(9).rposition(|window| window == b"startxref")?;
+        let table: usize = std::str::from_utf8(pdf.get(marked + 9..)?)
+            .ok()?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()?;
+        if !pdf.get(table..)?.starts_with(b"xref\n0 ") {
+            return None;
+        }
+        let trailer_at = find(pdf, b"trailer", table)?;
+        let head = std::str::from_utf8(pdf.get(table..trailer_at)?).ok()?;
+        let mut lines = head.lines().skip(1);
+        let count: usize = lines.next()?.strip_prefix("0 ")?.trim().parse().ok()?;
+        // Each object's number and where it begins; the first entry is
+        // the head of the free list.
+        let mut begins: Vec<(usize, usize)> = Vec::new();
+        for (number, line) in lines.enumerate() {
+            let mut fields = line.split_whitespace();
+            let (at, _, kind) = (fields.next()?, fields.next()?, fields.next()?);
+            if kind == "n" {
+                begins.push((number, at.parse().ok()?));
+            }
+        }
+        if begins.len() + 1 != count {
+            return None;
+        }
+        let mut order: Vec<usize> = begins.iter().map(|(_, at)| *at).collect();
+        order.sort_unstable();
+        let first = *order.first()?;
+        // Each object as the text before its stream, its lists of
+        // resources put in the order of their names, and the rest.
+        let mut objects: Vec<Option<(String, &[u8])>> = vec![None; count];
+        for (number, at) in &begins {
+            let end = order
+                .iter()
+                .find(|other| *other > at)
+                .copied()
+                .unwrap_or(table);
+            let object = pdf.get(*at..end)?;
+            let opening = format!("{number} 0 obj");
+            if !object.starts_with(opening.as_bytes()) {
+                return None;
+            }
+            let text_end = find(object, b"stream\n", 0).unwrap_or(object.len());
+            let text = std::str::from_utf8(&object[opening.len()..text_end]).ok()?;
+            let named = |line: &str| {
+                let mut words = line.split_whitespace();
+                matches!(
+                    (words.next(), words.next(), words.next(), words.next(), words.next()),
+                    (Some(name), Some(number), Some("0"), Some("R"), None)
+                        if name.starts_with('/') && number.bytes().all(|b| b.is_ascii_digit())
+                ) && line.ends_with('\n')
+            };
+            let mut sorted = String::with_capacity(text.len());
+            let mut run: Vec<&str> = Vec::new();
+            for line in text.split_inclusive('\n').chain([""]) {
+                if named(line) {
+                    run.push(line);
+                } else {
+                    run.sort_unstable();
+                    run.drain(..).for_each(|line| sorted.push_str(line));
+                    sorted.push_str(line);
+                }
+            }
+            objects[*number] = Some((sorted, &object[text_end..]));
+        }
+        // New numbers in the order objects are come to: from what the
+        // trailer names, each object's own names in the order written.
+        let trailer = std::str::from_utf8(pdf.get(trailer_at..marked)?).ok()?;
+        let mut numbers = vec![0_usize; count];
+        let mut found: Vec<usize> = Vec::new();
+        let mut waiting: Vec<usize> = Vec::new();
+        renamed(trailer, &mut |old| {
+            waiting.push(old);
+            Some(old)
+        })?;
+        waiting.reverse();
+        while let Some(old) = waiting.pop() {
+            if old == 0 || old >= count || numbers[old] != 0 {
+                continue;
+            }
+            found.push(old);
+            numbers[old] = found.len();
+            let mut named = Vec::new();
+            renamed(&objects[old].as_ref()?.0, &mut |other| {
+                named.push(other);
+                Some(other)
+            })?;
+            waiting.extend(named.into_iter().rev());
+        }
+        // One that nothing names keeps its place after the rest.
+        for (old, number) in numbers.iter_mut().enumerate().take(count).skip(1) {
+            if *number == 0 {
+                found.push(old);
+                *number = found.len();
+            }
+        }
+        let mut renumber = |old: usize| numbers.get(old).copied().filter(|new| *new != 0);
+        let mut out = pdf.get(..first)?.to_vec();
+        let mut places = Vec::with_capacity(count);
+        for (new, old) in found.iter().enumerate() {
+            let (text, rest) = objects[*old].as_ref()?;
+            places.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj", new + 1).as_bytes());
+            out.extend_from_slice(renamed(text, &mut renumber)?.as_bytes());
+            out.extend_from_slice(rest);
+        }
+        let table_at = out.len();
+        out.extend_from_slice(format!("xref\n0 {count}\n0000000000 65535 f\r\n").as_bytes());
+        for place in places {
+            out.extend_from_slice(format!("{place:010} 00000 n\r\n").as_bytes());
+        }
+        out.extend_from_slice(renamed(trailer, &mut renumber)?.as_bytes());
+        out.extend_from_slice(format!("startxref\n{table_at}\n%%EOF").as_bytes());
+        Some(out)
+    };
+    made().unwrap_or_else(|| pdf.to_vec())
 }
 
 /// A sheet drawn in millimetres as a one-page PDF at full size: a
@@ -230,6 +397,7 @@ pub fn pdf_full_size(sheet: &Picture) -> Result<Vec<u8>, String> {
         svg2pdf::ConversionOptions::default(),
         svg2pdf::PageOptions { dpi: 96.0 },
     )
+    .map(|bytes| settled(&bytes))
     .map_err(|error| format!("the sheet cannot be written as PDF: {error}"))
 }
 

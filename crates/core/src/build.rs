@@ -2319,6 +2319,27 @@ impl Plan {
     }
 }
 
+/// A document of a title and sections, laid out as a plan's pages are:
+/// a line that begins `- ` is an item of a list, another is prose.
+pub fn document(
+    title: &str,
+    sections: &[(&'static str, Vec<String>)],
+    palette: &Palette,
+) -> Vec<Page> {
+    let mut layout = Layout::new(palette);
+    layout.title(title);
+    for (heading, lines) in sections {
+        layout.heading(heading);
+        for line in lines {
+            match line.strip_prefix("- ") {
+                Some(rest) => layout.item(rest, false),
+                None => layout.prose(line),
+            }
+        }
+    }
+    layout.finish()
+}
+
 /// One page of a plan's document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {

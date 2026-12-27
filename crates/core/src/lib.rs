@@ -16,6 +16,7 @@ pub mod live;
 pub mod measure;
 pub mod models;
 pub mod netlist;
+pub mod package;
 pub mod parts;
 pub mod playback;
 mod project;

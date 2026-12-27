@@ -530,3 +530,313 @@ fn a_built_unit_is_logged_through_the_backend_and_listed() {
     serve.wait().unwrap();
     result.unwrap();
 }
+
+/// An archive's files, read from its blocks alone: a name (with what
+/// stands before it), a size in octal, the bytes.
+fn untarred(archive: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut read = Vec::new();
+    let mut at = 0;
+    while archive[at..at + 512].iter().any(|byte| *byte != 0) {
+        let head = &archive[at..at + 512];
+        let text = |from: usize, most: usize| {
+            let field = &head[from..from + most];
+            let end = field.iter().position(|byte| *byte == 0).unwrap_or(most);
+            String::from_utf8(field[..end].to_vec()).unwrap()
+        };
+        let (short, prefix) = (text(0, 100), text(345, 155));
+        let size = usize::from_str_radix(text(124, 12).trim(), 8).unwrap();
+        let name = if prefix.is_empty() {
+            short
+        } else {
+            format!("{prefix}/{short}")
+        };
+        read.push((name, archive[at + 512..at + 512 + size].to_vec()));
+        at += 512 + size.div_ceil(512) * 512;
+    }
+    read
+}
+
+/// Every file under a directory, by its path from there.
+fn files_under(root: &std::path::Path) -> Vec<String> {
+    fn walk(root: &std::path::Path, at: &std::path::Path, found: &mut Vec<String>) {
+        for entry in fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, found);
+            } else {
+                found.push(
+                    path.strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, root, &mut found);
+    found.sort();
+    found
+}
+
+/// `daudio build package`: the overdrive, painted, as one folder and
+/// one archive. The manifest is held to the files, the archive to the
+/// folder, and a second package of the same project to the first.
+#[test]
+fn a_design_is_packaged_whole_with_a_manifest_and_is_the_same_bytes_twice() {
+    use sha2::{Digest as _, Sha256};
+    let home = overdrive();
+    // The box gets a painting and a brief, so that the package has them
+    // to carry.
+    let drawing = format!(
+        "{}/../../fixtures/enclosures/painted/red-mane.svg",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    home.on(&[
+        "enclosure",
+        "art",
+        "brief",
+        "--said",
+        "a red box with a head on it",
+        "--dominant",
+        "red",
+    ])
+    .unwrap();
+    home.on(&["enclosure", "art", "wrap", "head", &drawing])
+        .unwrap();
+
+    let first = home.dir.path().join("out/first");
+    let said = home
+        .on(&[
+            "build",
+            "package",
+            "--no-run",
+            "--to",
+            first.to_str().unwrap(),
+        ])
+        .unwrap();
+    assert!(
+        said.starts_with(&format!("overdrive: packaged into {}: ", first.display())),
+        "{said}"
+    );
+    assert!(
+        said.contains(" files, the manifest, and overdrive.tar of them all\n"),
+        "{said}"
+    );
+
+    // The manifest lists every file that is there but itself and the
+    // archive, each with the hash and the size of its bytes, what it is
+    // and what it was made from.
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(first.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["format"], 1);
+    assert_eq!(manifest["name"], "overdrive");
+    let version = manifest["version"].as_str().unwrap();
+    assert_eq!(version.len(), 12);
+    let commit = manifest["commit"].as_str().unwrap();
+    assert_eq!(commit.len(), 40, "{commit}");
+    // The board, the box and the painting were put there after the
+    // commit.
+    assert_eq!(manifest["changed"], true);
+    let listed: Vec<String> = manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["file"].as_str().unwrap().to_owned())
+        .collect();
+    let mut there = files_under(&first);
+    there.retain(|file| file != "manifest.json" && file != "overdrive.tar");
+    assert_eq!(listed, there);
+    for entry in manifest["files"].as_array().unwrap() {
+        let file = entry["file"].as_str().unwrap();
+        let bytes = fs::read(first.join(file)).unwrap();
+        let hash: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(entry["sha256"], hash, "{file}");
+        assert_eq!(entry["bytes"], bytes.len(), "{file}");
+        assert!(!bytes.is_empty(), "{file} is empty");
+        assert!(entry["of"].as_str().unwrap().len() > 5, "{file}");
+        assert!(entry["about"].as_str().unwrap().len() > 5, "{file}");
+    }
+    // Everything a finished design is, each from the writer there is.
+    for file in [
+        "cover.md",
+        "cover.pdf",
+        "schematic/overdrive.svg",
+        "schematic/overdrive.pdf",
+        "schematic/overdrive-single.svg",
+        "schematic/overdrive-single.pdf",
+        "bom/overdrive-bom.csv",
+        "bom/overdrive-bom.md",
+        "board/overdrive-F_Cu.gbr",
+        "board/overdrive.kicad_pcb",
+        "enclosure/overdrive-panel-top.pdf",
+        "enclosure/overdrive-art-top-uv.svg",
+        "enclosure/overdrive-art-top-uv.pdf",
+        "enclosure/overdrive-art-left-uv.pdf",
+        "enclosure/overdrive-artwork.txt",
+        "enclosure/overdrive-body.stl",
+        "enclosure/overdrive.step",
+        "pictures/overdrive-three-quarter.png",
+        "pictures/overdrive-top.png",
+        "pictures/overdrive-art-top.png",
+        "plan/plan.md",
+        "plan/plan.pdf",
+        "plan/checklist.md",
+        "plan/plan.json",
+    ] {
+        assert!(
+            listed.iter().any(|known| known == file),
+            "no {file} in {listed:?}"
+        );
+    }
+    // Nothing is made twice: the plan's files are the ones `build plan`
+    // writes.
+    let plan = home.dir.path().join("out/plan");
+    home.on(&["build", "plan", "--no-run", "--to", plan.to_str().unwrap()])
+        .unwrap();
+    for file in ["plan.md", "plan.json", "plan.pdf", "checklist.md"] {
+        assert!(
+            fs::read(plan.join(file)).unwrap() == fs::read(first.join("plan").join(file)).unwrap(),
+            "{file} is another than `build plan` writes"
+        );
+    }
+    let written: Value =
+        serde_json::from_str(&fs::read_to_string(plan.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(written["of"], version);
+
+    // The cover names the design, its version and the commit, states
+    // the gates, and says that it is not ready and why.
+    let cover = fs::read_to_string(first.join("cover.md")).unwrap();
+    assert!(
+        cover.starts_with(&format!(
+            "# overdrive\n\n## The design\n\nVersion {version}\n\nAt commit {commit} of the \
+             projects repository, with changes that are not committed\n\nNOT READY: "
+        )),
+        "{cover}"
+    );
+    let gates = manifest["gates"].as_array().unwrap();
+    assert!(gates.len() >= 8);
+    assert_eq!(manifest["ready"], false);
+    for gate in gates {
+        let line = format!(
+            "- {}: {} (",
+            gate["name"].as_str().unwrap(),
+            gate["state"].as_str().unwrap()
+        );
+        assert!(cover.contains(&line), "{line}");
+    }
+    assert!(gates.iter().any(|gate| gate["state"] != "pass"));
+    assert!(
+        cover.contains("\n## Not here\n\n- where to buy: no offer is kept"),
+        "{cover}"
+    );
+    // And the painting: what was asked for and what was measured.
+    assert!(
+        cover.contains("\n## The artwork\n\n- Asked for: \"a red box with a head on it\"\n- To dominate: red\n- Measured: of what is seen of the artwork: red "),
+        "{cover}"
+    );
+    let (pages, _) = pdf(&fs::read(first.join("cover.pdf")).unwrap());
+    assert!(pages >= 1);
+    let art = fs::read_to_string(first.join("enclosure/overdrive-art-top-uv.svg")).unwrap();
+    assert!(
+        art.contains("fill=\"#ff8a1c\""),
+        "the print file has no painting"
+    );
+
+    // The archive is the folder: the manifest first, then each file it
+    // lists, in its order, under the design's name.
+    let archive = untarred(&fs::read(first.join("overdrive.tar")).unwrap());
+    assert_eq!(archive[0].0, "overdrive/manifest.json");
+    assert!(archive[0].1 == fs::read(first.join("manifest.json")).unwrap());
+    assert_eq!(archive.len(), listed.len() + 1);
+    for ((name, bytes), file) in archive[1..].iter().zip(&listed) {
+        assert_eq!(name, &format!("overdrive/{file}"));
+        assert!(bytes == &fs::read(first.join(file)).unwrap(), "{file}");
+    }
+
+    // The same project gives the same bytes.
+    let second = home.dir.path().join("out/second");
+    home.on(&[
+        "build",
+        "package",
+        "--no-run",
+        "--to",
+        second.to_str().unwrap(),
+    ])
+    .unwrap();
+    let again = files_under(&second);
+    assert_eq!(again, files_under(&first));
+    for file in &again {
+        assert!(
+            fs::read(first.join(file)).unwrap() == fs::read(second.join(file)).unwrap(),
+            "{file} is another the second time"
+        );
+    }
+
+    // A tool writes the same.
+    let third = home.dir.path().join("out/third");
+    let told = home.tools(&[(
+        "build_package",
+        json!({ "project": "overdrive", "to": third, "no_run": true }),
+    )]);
+    assert!(
+        both(&told[0])
+            .unwrap()
+            .contains("overdrive.tar of them all"),
+        "{told:?}"
+    );
+    assert!(
+        fs::read(third.join("overdrive.tar")).unwrap()
+            == fs::read(first.join("overdrive.tar")).unwrap()
+    );
+
+    // It is written only where somebody names: into nothing that has
+    // something in it, and never into a projects repository.
+    assert_eq!(
+        home.on(&[
+            "build",
+            "package",
+            "--no-run",
+            "--to",
+            first.to_str().unwrap()
+        ])
+        .unwrap_err(),
+        format!(
+            "daudio: {} is not empty: a package is written into a directory of its own",
+            first.display()
+        )
+    );
+    let inside = home.project("overdrive").join("package");
+    assert_eq!(
+        home.on(&[
+            "build",
+            "package",
+            "--no-run",
+            "--to",
+            inside.to_str().unwrap()
+        ])
+        .unwrap_err(),
+        format!(
+            "daudio: {} is inside the projects repository: a package is written somewhere else",
+            inside.display()
+        )
+    );
+    assert!(!inside.exists());
+    let fourth = home.dir.path().join("out/fourth");
+    let refused = home
+        .on(&[
+            "build",
+            "package",
+            "--no-run",
+            "--to",
+            fourth.to_str().unwrap(),
+            "--art",
+            "paint",
+        ])
+        .unwrap_err();
+    assert!(refused.starts_with("daudio: "), "{refused}");
+    assert!(!fourth.exists());
+}
