@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Every pane's controls are enabled in one place and say why when they are off, and a pane whose backend failed once asks again by itself and is not left empty: the bill of materials, the circuit pane and the controls page were found empty after one failed request by a test that presses at random, which now runs over every pane.
 - Live play takes transformers as coupled windings, so the tube amplifier compiles; it is held to ngspice and takes three to five times too long to play. `daudio live check --split` looks for cuts that let a circuit's devices be solved in smaller groups and plays the circuit split only if the split model meets the limits against ngspice. What was measured, and that it made no circuit playable that was not, is in `docs/live.md`.
 - Live play takes valves and op-amps that slew: a source of a model that is set by an expression is played as the expression is written, so a triode, a pentode and an op-amp's input stage are the same text in ngspice and live. Three triodes and a tone stack play at four steps a sample, natively and in the pane.
 - `daudio parts live ID --stated` writes an op-amp's model from the gain-bandwidth, the slew rate and what else its record states, and makes it the part's; a tube's figures are read from its model. The OP07 is in the seed with its maker's figures, and `OPAMP_IDEAL` is in the library: only a gain, and said to be ideal where it plays.

@@ -5665,6 +5665,306 @@ const FUZZ: &str = r#"window.fuzz = (() => {
   return { step, check, busy, backend: (next) => (how = next) };
 })(); true"#;
 
+/// What goes into any other page for its fuzz: as [`FUZZ`], without
+/// what is the analysis pane's own. A press is of a button, a choice, a
+/// field, a knob, or a row or a piece that can be picked; a link is
+/// never followed. `SEED` is put in its place.
+const FUZZ_ANY: &str = r#"window.fuzz = (() => {
+  const faults = [];
+  addEventListener('error', (event) => faults.push(`an uncaught error: ${event.message}`));
+  addEventListener('unhandledrejection', (event) =>
+    faults.push(`a rejected promise nobody caught: ${event.reason?.message ?? event.reason} ${String(event.reason?.stack ?? '').split('\n').slice(1, 5).join(' ')}`));
+  const was = console.error;
+  console.error = (...said) => {
+    faults.push(`console.error: ${said.map((one) => one?.message ?? String(one)).join(' ')}`);
+    was(...said);
+  };
+  let seed = SEED;
+  const random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (list) => list[Math.floor(random() * list.length)];
+  const WORDS = ['', 'r1', 'abc', '10k', '0', '-3', 'over', 'EU', '"', '<b>', '2'];
+  const KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
+  const root = () => document.querySelector('#page');
+  const said = (one) =>
+    `${one.tagName.toLowerCase()}[${Object.keys(one.dataset ?? {}).join(',')}] "${(one.textContent ?? '').trim().slice(0, 24)}"`;
+  const changed = (one) => {
+    one.dispatchEvent(new Event('input', { bubbles: true }));
+    one.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  function step() {
+    const all = [
+      ...root().querySelectorAll(
+        'button, select, input, summary, [aria-valuenow], [role=treeitem], [role=option], tbody tr, svg [data-key]',
+      ),
+    ].filter((one) => (one.offsetParent !== null || one.ownerSVGElement) && !one.disabled && one.type !== 'file' && !one.closest('a'));
+    if (all.length === 0) return 'nothing to press';
+    const one = pick(all);
+    let did = said(one);
+    if (one.matches('select')) {
+      const option = pick([...one.options]);
+      if (option) one.value = option.value;
+      changed(one);
+      did += ` = ${one.value}`;
+    } else if (one.matches('input[type=checkbox], input[type=radio]')) {
+      one.click();
+    } else if (one.matches('input')) {
+      one.value = pick(WORDS);
+      changed(one);
+      did += ` = ${one.value}`;
+    } else if (one.matches('[aria-valuenow]')) {
+      const key = pick(KEYS);
+      one.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      did += ` ${key}`;
+    } else if (one.ownerSVGElement) {
+      one.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+    } else {
+      one.click();
+    }
+    return did;
+  }
+  function check() {
+    const found = faults.splice(0);
+    const text = root().innerText;
+    const raw = /\{"|\[\{|Failed to fetch|TypeError|undefined|\bNaN\b|\[object/.exec(text);
+    if (raw) found.push(`the pane shows what nobody should read: …${text.slice(Math.max(0, raw.index - 80), raw.index + 80)}…`);
+    for (const one of root().querySelectorAll('button:disabled, select:disabled, input:disabled')) {
+      if (!one.title) found.push(`${said(one)} is disabled and does not say why`);
+    }
+    return found;
+  }
+  const fetched = window.fetch.bind(window);
+  let count = 0;
+  let how = { slow: 0, every: 0 };
+  window.fetch = async (...asked) => {
+    count += 1;
+    if (how.slow) await new Promise((done) => setTimeout(done, how.slow));
+    if (how.every && count % how.every === 0) {
+      if (count % (2 * how.every) === 0) throw new TypeError('made to fail');
+      return new Response(JSON.stringify({ error: { code: 'failed', message: 'The backend was made to fail this once.' } }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return fetched(...asked);
+  };
+  return { step, check, random, backend: (next) => (how = next) };
+})(); true"#;
+
+/// The other panes under random presses, as the analysis pane is held:
+/// the bill of materials, the circuit pane in each of its views with
+/// drags and its keys besides, the controls page, the plan and the
+/// project tree, each with the backend as it is, slow, failing every
+/// few requests, and stopped and started again. After every press
+/// nothing is thrown or rejected unseen, nothing is shown that nobody
+/// should read, and nothing is disabled without saying why; after each
+/// pane's presses it
+/// still does what it is for. `DAUDIO_FUZZ_SEEDS` and
+/// `DAUDIO_FUZZ_PRESSES` are as for the analysis pane's (40 presses a
+/// part here).
+#[tokio::test]
+async fn the_other_panes_stay_usable_under_random_presses() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let seeds: Vec<u32> = std::env::var("DAUDIO_FUZZ_SEEDS")
+        .unwrap_or_else(|_| "1".to_owned())
+        .split(',')
+        .map(|seed| seed.trim().parse().expect("a seed is a whole number"))
+        .collect();
+    let presses: usize = std::env::var("DAUDIO_FUZZ_PRESSES")
+        .ok()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(40);
+    // Each pane: what says it is drawn, and what puts it back to where
+    // it shows what it is for, whatever was typed into it.
+    let panes = [
+        (
+            "bom",
+            "document.querySelectorAll('#page tbody tr').length > 0",
+            "(() => { const filter = document.querySelector('[data-filter]'); filter.value = ''; \
+             filter.dispatchEvent(new Event('input', { bubbles: true })); \
+             const marked = document.querySelector('[data-marked]'); \
+             if (marked.getAttribute('aria-pressed') === 'true') marked.click(); return true; })()",
+        ),
+        (
+            "circuit",
+            "document.querySelectorAll('#page svg [data-key]').length > 0",
+            "(() => { document.querySelector('[data-view=\"schematic\"]').click(); return true; })()",
+        ),
+        (
+            "controls",
+            "document.querySelectorAll('#page .knob').length > 0",
+            "true",
+        ),
+        (
+            "plan",
+            "document.querySelectorAll('[data-gates] tr').length === 9",
+            "true",
+        ),
+        (
+            "projects",
+            "document.querySelector('#page').innerText.includes('overdrive')",
+            "(() => { const search = document.querySelector('[data-search]'); search.value = ''; \
+             search.dispatchEvent(new Event('input', { bubbles: true })); return true; })()",
+        ),
+    ];
+    for seed in seeds {
+        let bench = Bench::empty();
+        let store = bench.store();
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
+        let made = store
+            .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+            .unwrap();
+        let directory = store.directory(&made);
+        fs::write(directory.join("circuit.json"), fixture("overdrive.json")).unwrap();
+        for (file, from) in [
+            ("board.json", "boards/placed/overdrive-125B-routed.json"),
+            ("enclosure.json", "enclosures/overdrive-125B.json"),
+        ] {
+            fs::copy(format!("{fixtures}/{from}"), directory.join(file)).unwrap();
+        }
+        let other = store
+            .create(&ProjectPath::root(), "booster", &Start::Empty)
+            .unwrap();
+        fs::write(
+            store.directory(&other).join("circuit.json"),
+            fixture("booster.json"),
+        )
+        .unwrap();
+        let mut server = Some(bench.start_with_pages().await);
+        let mut info = server.as_ref().unwrap().info().clone();
+        for (pane, drawn, back) in panes {
+            client::post(
+                &info,
+                "/api/project/select",
+                &json!({ "project": "overdrive" }),
+            )
+            .await
+            .unwrap();
+            let url = format!("http://127.0.0.1:{}/{pane}#token={}", info.port, info.token);
+            let mut page = browser.open(&url, 1000, 900).await;
+            page.wait_for(drawn).await;
+            page.eval(&FUZZ_ANY.replace("SEED", &seed.to_string()))
+                .await;
+            let mut done: Vec<String> = Vec::new();
+            for (part, backend) in [
+                ("the backend as it is", "{ slow: 0, every: 0 }"),
+                ("a slow backend", "{ slow: 120, every: 0 }"),
+                ("a backend that fails", "{ slow: 0, every: 5 }"),
+                (
+                    "a backend stopped and started again",
+                    "{ slow: 0, every: 0 }",
+                ),
+            ] {
+                page.eval(&format!("window.fuzz.backend({backend}); true"))
+                    .await;
+                let restarted = part == "a backend stopped and started again";
+                for press in 0..presses {
+                    if restarted && press == presses / 3 {
+                        server.take().unwrap().shutdown().await.unwrap();
+                    }
+                    if restarted && press == 2 * presses / 3 {
+                        // As `daudio up` does after the backend is started
+                        // again: the pane is opened with the new token.
+                        server = Some(bench.start_with_pages_on(info.port).await);
+                        info = server.as_ref().unwrap().info().clone();
+                        client::post(
+                            &info,
+                            "/api/project/select",
+                            &json!({ "project": "overdrive" }),
+                        )
+                        .await
+                        .unwrap();
+                        page.eval(&format!(
+                            "location.hash = '#token={}'; location.reload(); true",
+                            info.token
+                        ))
+                        .await;
+                        page.wait_for(&format!("window.fuzz === undefined && {drawn}"))
+                            .await;
+                        page.eval(&FUZZ_ANY.replace("SEED", &(seed + 1).to_string()))
+                            .await;
+                    }
+                    // The canvas is moved and keyed as well as pressed.
+                    let did = if pane == "circuit" && press % 3 == 1 {
+                        let at = page
+                            .eval("[0, 1, 2, 3].map(() => window.fuzz.random())")
+                            .await;
+                        let at: Vec<f64> = at
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|x| x.as_f64().unwrap())
+                            .collect();
+                        let (from, to) = (
+                            [150.0 + 700.0 * at[0], 150.0 + 600.0 * at[1]],
+                            [150.0 + 700.0 * at[2], 150.0 + 600.0 * at[3]],
+                        );
+                        page.drag(from, to).await;
+                        format!("a drag from {from:?} to {to:?}")
+                    } else if pane == "circuit" && press % 3 == 2 {
+                        let keys = [
+                            "f", "1", "x", "o", "[", "]", "3", "l", "g", "k", "r", "b", "s", "e",
+                            "h", "v", "c", "Escape",
+                        ];
+                        let which = page
+                            .eval(&format!(
+                                "Math.floor(window.fuzz.random() * {})",
+                                keys.len()
+                            ))
+                            .await
+                            .as_u64()
+                            .unwrap();
+                        #[allow(clippy::cast_possible_truncation)]
+                        let key = keys[which as usize];
+                        page.press(key).await;
+                        format!("the key {key}")
+                    } else {
+                        page.eval("window.fuzz.step()")
+                            .await
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned()
+                    };
+                    done.push(format!("{part}: {did}"));
+                    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                    let found = page.eval("window.fuzz.check()").await;
+                    assert_eq!(
+                        found,
+                        json!([]),
+                        "seed {seed}, the {pane} pane, after {} presses, the last ones:\n  {}",
+                        done.len(),
+                        done[done.len().saturating_sub(12)..].join("\n  ")
+                    );
+                }
+            }
+            // And it still does what it is for.
+            page.eval("window.fuzz.backend({ slow: 0, every: 0 }); true")
+                .await;
+            client::post(
+                &info,
+                "/api/project/select",
+                &json!({ "project": "overdrive" }),
+            )
+            .await
+            .unwrap();
+            page.eval(back).await;
+            page.wait_for(drawn).await;
+            assert_eq!(
+                page.eval("window.fuzz.check()").await,
+                json!([]),
+                "seed {seed}, the {pane} pane, at the end"
+            );
+        }
+        server.take().unwrap().shutdown().await.unwrap();
+    }
+}
+
 /// Some hundreds of random presses over every control of the analysis
 /// pane, with runs really made: with the backend as it is, slow,
 /// failing every few requests, and stopped and started again. After
@@ -6028,41 +6328,63 @@ async fn every_waveform_and_every_preset_runs_from_one_press() {
     server.shutdown().await.unwrap();
 }
 
-/// No script of the analysis pane enables or disables a control by
-/// hand: that is `able`'s, called from the function that draws a panel.
+/// No script of any page enables or disables a control by hand: that
+/// is `able`'s, called from the function that draws a panel. And none
+/// asks the backend by itself: that is `lib/bench.js`'s.
 #[test]
-fn the_analysis_panes_scripts_enable_a_control_only_through_able() {
+fn the_pages_scripts_enable_a_control_only_through_able() {
     let web = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web"));
-    for file in [
-        "analysis.js",
-        "generator.js",
-        "sounds.js",
-        "source.js",
-        "player.js",
-        "strip.js",
-        "lib/knobs.js",
-        "lib/plot.js",
-        "lib/player.js",
-    ] {
-        let text = fs::read_to_string(web.join(file)).unwrap();
+    let mut scripts = Vec::new();
+    let mut pages = Vec::new();
+    for directory in [web.to_path_buf(), web.join("lib")] {
+        for entry in fs::read_dir(&directory).unwrap() {
+            let file = entry.unwrap().path();
+            match file.extension().and_then(|extension| extension.to_str()) {
+                Some("js") => scripts.push(file),
+                Some("html") => pages.push(file),
+                _ => {}
+            }
+        }
+    }
+    scripts.sort();
+    pages.sort();
+    assert!(
+        scripts.len() >= 24 && pages.len() >= 8,
+        "{scripts:?} {pages:?}"
+    );
+    for file in scripts {
+        let name = file
+            .strip_prefix(web)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let text = fs::read_to_string(&file).unwrap();
         for (number, line) in text.lines().enumerate() {
             assert!(
-                !line.contains(".disabled =") && !line.contains("\"disabled\""),
-                "web/{file}:{}: `{}` sets a control off by hand; say why through `able`",
+                name == "lib/able.js"
+                    || !line.contains(".disabled =") && !line.contains("\"disabled\""),
+                "web/{name}:{}: `{}` sets a control off by hand; say why through `able`",
                 number + 1,
                 line.trim()
             );
         }
         // And no request goes round the one helper.
         assert!(
-            !text.contains("fetch("),
-            "web/{file} fetches by itself; ask through lib/bench.js"
+            name == "lib/bench.js" || !text.contains("fetch("),
+            "web/{name} fetches by itself; ask through lib/bench.js"
         );
     }
     // Every control that starts off says why until its panel is drawn.
-    let page = fs::read_to_string(web.join("analysis.html")).unwrap();
-    for line in page.lines().filter(|line| line.contains(" disabled")) {
-        assert!(line.contains("title=\""), "{}", line.trim());
+    for file in pages {
+        let page = fs::read_to_string(&file).unwrap();
+        for line in page.lines().filter(|line| line.contains(" disabled")) {
+            assert!(
+                line.contains("title=\""),
+                "{}: {}",
+                file.display(),
+                line.trim()
+            );
+        }
     }
 }
 
