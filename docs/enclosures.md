@@ -153,12 +153,35 @@ How the box and the things on it look is said with `finish`, for the shaded pict
 
 A gloss is `matte`, `satin` or `gloss`: how much of the light a surface gives back as a sheen (none, 0.15 and 0.4 of it, falling off as the sixteenth power of how nearly the face lies half way between the light and the eye). These figures are ours, chosen for the picture; no maker's finish is measured by them. `made_of` changes what the piece is drawn as and nothing else: what the box is made of is its `material`. A thing of which nothing stands out of its panel (a vent, a cut-out) has nothing to finish, and saying one for it is refused. `none` puts back the usual. A thing keeps its finish when it is moved.
 
+## Knobs and what else stands on a panel
+
+A control has a plain knob until one is chosen: `daudio enclosure knob RV1 davies-1900` (the operation `knob`). `daudio enclosure hardware` (`enclosure_hardware`) lists the knobs and the shafts with where each figure came from.
+
+| Knob | What it is | Across | Tall | Hole | Whose |
+| --- | --- | --- | --- | --- | --- |
+| `plain` | a plain round knob | 15 mm | 15 mm | 6 mm | ours |
+| `davies-1900` | Davies 1900, a small round instrument knob | 1/2 in | 5/8 in | 1/4 in | Davies Molding, catalog 56, page 26 |
+| `davies-1510` | Davies 1510, a short pointer bar | 3/4 in | 9/16 in | 1/4 in | the same, page 27 |
+| `davies-1400` | Davies 1400, a small round knob with a pointer | 27/32 in | 13/32 in | 1/4 in | the same, page 27 |
+| `davies-1470` | Davies 1470, a large round knob with a pointer | 1 1/8 in | 1/2 in | 1/4 in | the same, page 27 |
+| `davies-1910` | Davies 1910, a small skirted knob | 3/4 in | 1/2 in | 1/4 in | the same, page 29 |
+| `chicken-head` | a tall bar that ends in a point | 23 mm | 14 mm | 6 mm | ours |
+| `aluminium` | a turned aluminium knob | 14 mm | 14 mm | 6 mm | ours |
+
+The catalogue was read on 2026-12-27 in the copy a distributor keeps (`https://media.onlinecomponents.com/productfiles/mf-dav/daviesmoldinglrcatalog.pdf`): the maker's own site refuses to be read by a program. Of a maker's knob the catalogue's are its A (the widest it is, its pointer with it), its B (its height), its C and the 1/4 in plain moulded hole. C is the width at the top of a round one and the body of a skirted one, as the drawings show; of a knob with a pointer it is taken to be from its back to the middle of its shaft, which is read off a drawing that has no words. The catalogue does not state the depth of the hole, and lists each with and without a set screw. **Every shape is ours**: a few rings stacked, made from those figures, for the look; no maker's drawing or model is in the repository. A pointer points straight up its panel: where a control stands is not an enclosure's to say.
+
+A control's shaft is one of Taiwan Alpha's sheet for the RV16AF (its page of metal shaft types, read 2026-12-27): `round-6` (R), `flat-6` (F, 4.5 mm across the flat), `knurled-6` (K, knurled and slotted) and `round-6.35` (R1). The sheet names none as the usual: `round-6` while none is said is ours. Whether a knob goes on is a rule of ours: a set screw holds it on a round or a flatted shaft that its hole is no narrower than and at most 0.4 mm wider than, and on no knurled one, for which there is no knob here. A knob that does not go on is refused, by the operation and in a file. A quarter-inch hole on a 6 mm shaft goes on, with the 0.35 mm said in the answer and among what is to know.
+
+A knob chosen is what lies outside the panel round its control: the circle it sweeps as it is turned, which for one with a pointer is twice the longer of its two ends. It is checked against its neighbours and the panel's edge like any other, and the artwork's scale is drawn round it; choosing one is never refused for where it is. It is a line of the bill by its name (`knob-davies-1900`), and it is in the shaded picture and the STL and STEP files.
+
+What else stands on a panel is drawn as what it is, from its kind's own sizes (`daudio enclosure kinds`) and ours where they say nothing: a control's washer, nut, bush and shaft; a switch's bush and a bat that leans; a jack's nut and its bush with the hole a plug goes into; a footswitch's washer, nut and domed button; a lamp's bezel and domed lens; a tube's glass; a foot. A control's tab hole has no screw's head in it. These are for the look and are checked as before, by their kind's record.
+
 ## The chassis pane
 
 `daudio up` opens a **Chassis** pane under the circuit, and `daudio url chassis` prints its address for a pane or a browser of its own. It shows the box as a shaded solid that turns with the mouse, its panels side by side as the circuit pane's enclosure view draws them, a list of what is on them, and what the check finds. Everything in it is changed by the operations below, the same a command and the agent's `enclosure_edit` give:
 
 - the box, its material, its finish, its colour and its gloss, in the row at the top;
-- a thing is picked on a panel, on the solid or in the list; its kind, its panel, its place in millimetres from the panel's left and top, its colour, what it is made of and its gloss are changed beside the list, and **Take it off** removes it;
+- a thing is picked on a panel, on the solid or in the list; its kind, its panel, its place in millimetres from the panel's left and top, its colour, what it is made of and its gloss are changed beside the list, a control's knob and shaft are chosen there among the ones there are, and **Take it off** removes it;
 - a thing is moved by dragging it on its panel: where it is let go is its place, to the half millimetre;
 - **Something more** puts a thing of a kind in the middle of a panel, to be dragged from there; **Place all** places what of the circuit is not placed.
 
@@ -211,7 +234,8 @@ A circuit with a supply over 60 V is taken to be fed from the mains; `daudio enc
 | `NAME-art-PANEL-PROCESS.svg` | a panel's artwork at full size, the page being the panel, in layers a printer's program shows by name. With `--art uv` (unless said): `white`, every mark in one ink for the white a UV printer lays first, `colour` over it, and `drill`, the panel's edge and each hole with a cross at its middle, to lay the print by and not to print. With `waterslide`: `colour` with the box's colour carried 2 mm past the edge, `cut` and `drill`; `waterslide-mirrored` is the same the other way round, for a decal laid face down. With `etch`: `etch` in one colour, and `drill` |
 | `NAME-art-PANEL-proof.pdf` | the same as it will look with the holes drawn, to print on paper at 100 % and hold to the box |
 | `NAME-body.stl`, `NAME-lid.stl` | the box as solids in millimetres, every hole through its wall: closed meshes, each edge shared by two triangles. A cast box is a body and a lid; a tray, an extrusion or a cabinet is a body |
-| `NAME.step` | the same solids as STEP (AP214), as flat faces (`FACETED_BREP`) |
+| `NAME-hardware.stl` | what is on the box as it is drawn, each piece a closed mesh: the knobs chosen, the washers and nuts, the bushes, the levers, the lenses. Shapes of ours, for the look: no maker's model |
+| `NAME.step` | the box's solids as STEP (AP214), as flat faces (`FACETED_BREP`), and each piece of what is on it by its name (`RV1 knob 5`) |
 | `NAME-flat.svg`, `NAME-flat.dxf` | what is cut flat, seen from outside, in millimetres. In the DXF the cuts are on the layer `CUT` and the bends on `BEND` |
 
 Print a template at 100 %, with no fitting to the page, and measure its line before drilling through it.
@@ -228,7 +252,7 @@ With `--shaded` the picture is of the solids, lit, with what is on the box and i
 
 ## In the bill
 
-While there is a box, the bill of materials ([bom](bom.md)) has a line for it and for what is on its panels: `enclosure` (a standard box with its maker's number for the natural finish), `lid-screw` (the screws a standard box comes with, noted as such), `knob`, `transformer-bolt` (four for each transformer bolted on), `jack-socket`, `supply-socket`, `footswitch`, `lamp-bezel`, `tube-socket-noval`, `tube-socket-octal`, `mains-inlet`, `fuse-holder`, `earth-stud`, `socket-screw` (two M3 screws for each tube's socket and for the inlet), `foot`. A line names the maker's part its kind is checked as (`6.35 mm jack socket for a panel: checked as Lumberg KLB 3`) where every item of that kind is that part: it is the part the holes and the fit were checked for, and no order for it; the knob is ours and names none. They are derived each time and not kept. To price one, keep a line of the same name (`daudio bom extra enclosure --description ... --price ...`): it goes before the derived one.
+While there is a box, the bill of materials ([bom](bom.md)) has a line for it and for what is on its panels: `enclosure` (a standard box with its maker's number for the natural finish), `lid-screw` (the screws a standard box comes with, noted as such), `knob`, `transformer-bolt` (four for each transformer bolted on), `jack-socket`, `supply-socket`, `footswitch`, `lamp-bezel`, `tube-socket-noval`, `tube-socket-octal`, `mains-inlet`, `fuse-holder`, `earth-stud`, `socket-screw` (two M3 screws for each tube's socket and for the inlet), `foot`. A line names the maker's part its kind is checked as (`6.35 mm jack socket for a panel: checked as Lumberg KLB 3`) where every item of that kind is that part: it is the part the holes and the fit were checked for, and no order for it; the plain knob is ours and names none, and a knob that was chosen is a line of its own, by its maker's number where it has one (`knob-davies-1900`: `Davies Molding 1900 knob, 12.7 mm across and 15.875 mm tall, for a shaft of 6.35 mm`). They are derived each time and not kept. To price one, keep a line of the same name (`daudio bom extra enclosure --description ... --price ...`): it goes before the derived one.
 
 ## The file
 
@@ -254,7 +278,7 @@ While there is a box, the bill of materials ([bom](bom.md)) has a line for it an
 }
 ```
 
-It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains`, `gloss` and a thing's `finish` are there only where they were said; the box's colour is the artwork's `colour`. A file that does not read says why (`fixtures/enclosures/broken/`).
+It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains`, `gloss` and a thing's `finish`, `knob` and `shaft` are there only where they were said; the box's colour is the artwork's `colour`. A file that does not read says why (`fixtures/enclosures/broken/`).
 
 ## The changes
 
@@ -272,6 +296,7 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `refit` | puts the board and everything place all places back where place all puts them for the box as it is now, and leaves the rest |
 | `remove` | takes a thing off its panel |
 | `finish` | how a thing looks where it stands out of its panel (`what`, with `colour`, `made_of`, `gloss`), or without `what` the box's `colour` and `gloss`; one not given is as it was, and `none` is the usual again |
+| `knob` | the knob on a control's shaft and the shaft (`what`, with `knob`, `shaft`), each one of `daudio enclosure hardware`; one not given is as it was, and `none` is the usual again |
 | `legend`, `unlegend` | words on a panel |
 | `art` | a mark of the artwork on a panel, new or in place of the one of that `id` |
 | `unart` | takes marks off, by their names |
@@ -279,6 +304,6 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `art_colours` | the colour of the box under the artwork, and the ink; `none` is the usual one again |
 | `art_first` | a first design: a scale round each control with its name over it, and a title where there is room |
 
-An operation refuses only what cannot be: a box there is none of, a panel the box has not, a material the catalogue has not, a finish for a thing of which nothing stands out.
+An operation refuses only what cannot be: a box there is none of, a panel the box has not, a material the catalogue has not, a finish for a thing of which nothing stands out, a knob for what is no control or one that does not go on its shaft.
 
 `fixtures/enclosures/` holds what these give for the overdrive in a 125B and the tube amplifier in a folded steel chassis, with their drawings in `drawn/`. After a change to placing or drawing, store them again with `DAUDIO_UPDATE_ENCLOSURES=1 cargo test -p daudio-core --test enclosures` and look at the drawings.

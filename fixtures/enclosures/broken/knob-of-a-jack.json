@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "items": [
+    {
+      "what": "in",
+      "kind": "jack",
+      "panel": "back",
+      "at": [20000, 19000],
+      "knob": "plain"
+    }
+  ]
+}

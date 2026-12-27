@@ -257,7 +257,9 @@ fn the_overdrives_box_reads_back_to_its_size_and_its_holes() {
         let (_, _, volume, _) = measure(&read_stl(&other.stl(&other.name)));
         assert!(volume > 0.0, "{}: {volume}", other.name);
     }
-    for (name, count) in [("RV1", 3), ("board", 1), ("boss 4", 1), ("screw 4", 1)] {
+    // A control is its body, its washer, its nut, its bush with its shaft,
+    // and its knob.
+    for (name, count) in [("RV1", 5), ("board", 1), ("boss 4", 1), ("screw 4", 1)] {
         assert_eq!(
             model
                 .solids
@@ -300,4 +302,45 @@ fn the_tube_amplifiers_chassis_reads_back_too() {
     assert!(volume < sheet && volume > sheet * 0.95, "{volume}");
     assert!(model.solids.iter().any(|solid| solid.role == "glass"));
     assert!(model.solids.iter().any(|solid| solid.role == "iron"));
+}
+
+/// What is on the box goes into the files as it is drawn: read back by
+/// the readers above, each piece is one closed surface, and a knob is
+/// the size its maker's catalogue gives it.
+#[test]
+fn what_is_on_the_box_reads_back_closed_and_a_knob_at_its_sheets_size() {
+    use daudio_core::enclosure::solid::{Solid, fitted, together};
+    let mut found = enclosure("overdrive-125B.json");
+    for item in &mut found.items {
+        if item.what == "RV1" {
+            item.knob = Some("davies-1470".to_owned());
+            item.shaft = Some("round-6.35".to_owned());
+        }
+    }
+    assert_eq!(found.problems(), Vec::<String>::new());
+    let model = found.model(None, 0).unwrap();
+    let pieces = fitted(&model);
+    let all: Vec<&Solid> = pieces.iter().collect();
+    assert!(pieces.len() > 20, "{}", pieces.len());
+
+    // As STL, all of them in one file: so many closed surfaces, none
+    // with a handle or a seam.
+    let read = read_stl(&together("hardware", &all).stl("overdrive hardware"));
+    let (_, _, volume, euler) = measure(&read);
+    assert!(volume > 0.0);
+    assert_eq!(euler, 2 * pieces.len() as i64);
+
+    // As STEP, each by its name.
+    let read = read_step(&step("overdrive", &all));
+    assert_eq!(read.len(), pieces.len());
+    for (name, solid) in &read {
+        let (_, _, volume, euler) = measure(solid);
+        assert!(volume > 0.0 && euler == 2, "{name}: {volume}, {euler}");
+    }
+    // Davies 1470, catalog 56, page 27: A 1 1/8 in long with its
+    // pointer, B 1/2 in tall. It stands 3 mm off the top, which is ours.
+    let (low, high, _, _) = measure(&read["RV1 knob 5"]);
+    assert!(near(high[1] - low[1], 1.125 * 25.4), "{low:?} {high:?}");
+    assert!(near(high[2] - low[2], 0.5 * 25.4), "{low:?} {high:?}");
+    assert!(near(high[2], -3.0), "{high:?}");
 }

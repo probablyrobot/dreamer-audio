@@ -1060,7 +1060,9 @@ impl Enclosure {
                 })
                 .min()
                 .unwrap_or(i32::MAX);
-            let radius = (KNOB / 2 + 1_000).min((nearest / 2 - TICK - 200).max(KNOB / 2));
+            // Round the knob it has.
+            let knob = item.cover();
+            let radius = (knob / 2 + 1_000).min((nearest / 2 - TICK - 200).max(knob / 2));
             made.push(Mark {
                 id: format!("scale-{}", item.what),
                 panel: item.panel.clone(),

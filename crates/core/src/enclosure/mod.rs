@@ -20,6 +20,7 @@
 pub mod art;
 pub mod chassis;
 mod draw;
+pub mod hardware;
 pub mod scene;
 pub mod shade;
 pub mod solid;
@@ -726,6 +727,14 @@ pub struct Item {
     /// its kind's usual.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<Finish>,
+    /// The knob on a control's shaft, one of [`hardware::KNOBS`]; the
+    /// plain one while none is said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knob: Option<String>,
+    /// A control's shaft, one of [`hardware::SHAFTS`];
+    /// [`hardware::USUAL_SHAFT`] while none is said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shaft: Option<String>,
 }
 
 /// Where a thing's name is written beside it on its panel.
@@ -837,7 +846,71 @@ impl Item {
     /// What lies round its hole on the outside of the panel, where its
     /// kind says: another part's is not known.
     pub fn outside(&self) -> Option<Outside> {
+        // A knob is what it is whatever the control under it.
+        if let Some(knob) = self.fitted() {
+            return round_outside(2 * knob.reach(), "knob");
+        }
         self.as_its_kind().then(|| self.of_kind().outside).flatten()
+    }
+
+    /// The knob it is said to have, where it is a control and the knob
+    /// is one there is.
+    pub fn fitted(&self) -> Option<&'static hardware::Knob> {
+        (self.kind == "control")
+            .then(|| self.knob.as_deref().and_then(hardware::knob))
+            .flatten()
+    }
+
+    /// How its outside piece is to look: its finish, and what its knob
+    /// is made of where the finish does not say.
+    pub fn look(&self) -> Option<Finish> {
+        let metal = self.fitted().is_some_and(|knob| knob.made_of == "metal");
+        match (&self.finish, metal) {
+            (Some(finish), true) if finish.made_of.is_none() => Some(Finish {
+                made_of: Some("metal".to_owned()),
+                ..finish.clone()
+            }),
+            (None, true) => Some(Finish {
+                made_of: Some("metal".to_owned()),
+                ..Finish::default()
+            }),
+            (finish, _) => finish.clone(),
+        }
+    }
+
+    /// The shaft it has: the one said, or the usual one.
+    pub fn shaft_of(&self) -> Option<&'static hardware::Shaft> {
+        hardware::shaft(self.shaft.as_deref().unwrap_or(hardware::USUAL_SHAFT))
+    }
+
+    /// What is wrong with the knob and the shaft it is said to have.
+    fn knob_problem(&self) -> Option<String> {
+        if self.kind != "control" {
+            return (self.knob.is_some() || self.shaft.is_some()).then(|| {
+                format!(
+                    "{} is a {}: a knob and a shaft are a control's",
+                    self.what, self.kind
+                )
+            });
+        }
+        let names = |all: Vec<&str>| all.join(", ");
+        let Some(shaft) = self.shaft_of() else {
+            return Some(format!(
+                "`{}` is not a shaft; there are: {}",
+                self.shaft.as_deref().unwrap_or_default(),
+                names(hardware::SHAFTS.iter().map(|shaft| shaft.name).collect())
+            ));
+        };
+        let said = self.knob.as_deref()?;
+        let Some(knob) = hardware::knob(said) else {
+            return Some(format!(
+                "`{said}` is not a knob; there are: {}",
+                names(hardware::KNOBS.iter().map(|knob| knob.name).collect())
+            ));
+        };
+        knob.fits(shaft)
+            .err()
+            .map(|why| format!("{}: {why}", self.what))
     }
 
     /// Where its two screws are, with their hole.
@@ -1073,6 +1146,17 @@ pub enum EnclosureOp {
         #[serde(default)]
         gloss: Option<String>,
     },
+    /// The knob on a control's shaft, and the shaft: each one of
+    /// `daudio enclosure hardware`. One not given is as it was, and
+    /// `none` is the usual again. A knob that does not go on the shaft
+    /// is refused.
+    Knob {
+        what: String,
+        #[serde(default)]
+        knob: Option<String>,
+        #[serde(default)]
+        shaft: Option<String>,
+    },
     /// Words on a panel, new or in place of the same words there.
     Legend {
         panel: String,
@@ -1118,7 +1202,7 @@ pub enum EnclosureOp {
 }
 
 /// The names of the operations, as they are written.
-pub const OP_NAMES: [&str; 18] = [
+pub const OP_NAMES: [&str; 19] = [
     "box",
     "shape",
     "material",
@@ -1129,6 +1213,7 @@ pub const OP_NAMES: [&str; 18] = [
     "refit",
     "remove",
     "finish",
+    "knob",
     "legend",
     "unlegend",
     "art",
@@ -1417,6 +1502,7 @@ impl Enclosure {
                 }
                 found.extend(finish.problems(&item.what));
             }
+            found.extend(item.knob_problem());
             if item_kind_named(&item.kind).is_none() {
                 found.push(format!(
                     "`{}` is not a kind of thing to place; there are: {}",
@@ -1839,6 +1925,8 @@ impl Enclosure {
                     body: keep(body, |item| item.body),
                     behind: keep(behind, |item| item.behind),
                     finish: before.as_ref().and_then(|item| item.finish.clone()),
+                    knob: before.as_ref().and_then(|item| item.knob.clone()),
+                    shaft: before.as_ref().and_then(|item| item.shaft.clone()),
                 };
                 let did = format!(
                     "{what} is on the {panel}, {} from its left and {} from its top",
@@ -1965,6 +2053,47 @@ impl Enclosure {
                         item.finish = (!finish.is_empty()).then_some(finish);
                         did
                     }
+                }
+            }
+            EnclosureOp::Knob { what, knob, shaft } => {
+                if knob.is_none() && shaft.is_none() {
+                    return Err(
+                        "say a `knob`, a `shaft`, or both; `none` is the usual again".to_owned(),
+                    );
+                }
+                let item = next
+                    .items
+                    .iter_mut()
+                    .find(|item| &item.what == what)
+                    .ok_or_else(|| format!("{what} is not placed"))?;
+                if item.kind != "control" {
+                    return Err(format!(
+                        "{what} is a {}: a knob goes on a control's shaft",
+                        item.kind
+                    ));
+                }
+                let taken =
+                    |given: &Option<String>, kept: &mut Option<String>| match given.as_deref() {
+                        None => {}
+                        Some("none") => *kept = None,
+                        Some(given) => *kept = Some(given.to_ascii_lowercase()),
+                    };
+                taken(knob, &mut item.knob);
+                taken(shaft, &mut item.shaft);
+                if let Some(problem) = item.knob_problem() {
+                    return Err(problem);
+                }
+                let on = item.shaft_of().map_or("", |shaft| shaft.name);
+                match item.fitted() {
+                    Some(knob) => format!(
+                        "{what} has the `{}` knob on its {on} shaft{}",
+                        knob.name,
+                        knob.fits(item.shaft_of().unwrap_or(&hardware::SHAFTS[0]))
+                            .ok()
+                            .flatten()
+                            .map_or_else(String::new, |note| format!(": {note}"))
+                    ),
+                    None => format!("{what} has a plain knob on its {on} shaft"),
                 }
             }
             EnclosureOp::Legend {
@@ -2372,6 +2501,8 @@ impl Enclosure {
                 body: None,
                 behind: None,
                 finish: None,
+                knob: None,
+                shaft: None,
             });
             placed.push(what);
         }
@@ -2647,6 +2778,20 @@ impl Enclosure {
                 ));
             }
         }
+        // What is to be known of each knob's fit, once for each kind of
+        // fit.
+        let mut fits: Vec<String> = Vec::new();
+        for item in &self.items {
+            if let (Some(knob), Some(shaft)) = (item.fitted(), item.shaft_of())
+                && let Ok(Some(note)) = knob.fits(shaft)
+            {
+                let note = format!("the `{}` knob: {note}", knob.name);
+                if !fits.contains(&note) {
+                    fits.push(note);
+                }
+            }
+        }
+        check.notes.extend(fits);
         // A name that has no clear place beside its thing, and a word
         // that would be printed over a hole.
         for label in self.labels(false) {
@@ -3048,7 +3193,24 @@ impl Enclosure {
             ),
             ("foot", "foot", "foot that sticks on"),
         ] {
-            let of: Vec<&Item> = self.items.iter().filter(|item| item.kind == kind).collect();
+            let of: Vec<&Item> = self
+                .items
+                .iter()
+                .filter(|item| item.kind == kind && item.fitted().is_none())
+                .collect();
+            if kind == "control" {
+                // A knob that is chosen is a line of its own.
+                for knob in &hardware::KNOBS {
+                    let count = self
+                        .items
+                        .iter()
+                        .filter(|item| item.fitted() == Some(knob))
+                        .count();
+                    if count > 0 {
+                        lines.push(line(&format!("knob-{}", knob.name), knob.line(), count));
+                    }
+                }
+            }
             if of.is_empty() {
                 continue;
             }
@@ -3187,9 +3349,14 @@ impl Enclosure {
                     item.kind,
                     said(item.at[0]),
                     said(item.at[1]),
-                    item.finish
-                        .as_ref()
-                        .map_or_else(String::new, |finish| format!("; {}", finish.said()))
+                    [
+                        item.knob.as_ref().map(|knob| format!("the `{knob}` knob")),
+                        item.shaft.as_ref().map(|shaft| format!("a {shaft} shaft")),
+                        item.finish.as_ref().map(Finish::said),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .fold(String::new(), |all, one| all + "; " + &one)
                 );
             }
         }

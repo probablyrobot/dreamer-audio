@@ -5,6 +5,7 @@
 
 use serde::Serialize;
 
+use super::hardware::{KNOBS, SHAFTS};
 use super::shade::{colour_of, surface_of, usual_gloss};
 use super::solid::face_of;
 use super::{Enclosure, FINISHES, GLOSSES, ITEM_KINDS, Item, MADE_OF, PANELS, Shape};
@@ -59,6 +60,12 @@ pub struct Thing {
     pub gloss_said: bool,
     /// Its finish in words, where it has one.
     pub finish: Option<String>,
+    /// A control's knob and its shaft, and whether each is said or the
+    /// usual one; none of a thing that is not a control.
+    pub knob: Option<&'static str>,
+    pub knob_said: bool,
+    pub shaft: Option<&'static str>,
+    pub shaft_said: bool,
 }
 
 /// A panel there is, with its size in micrometres and in words.
@@ -88,6 +95,9 @@ pub struct Choices {
     pub panels: Vec<&'static str>,
     /// Each kind of thing with what it is, in a line.
     pub kinds: Vec<[&'static str; 2]>,
+    /// Each knob and each shaft with what it is, in a line.
+    pub knobs: Vec<[&'static str; 2]>,
+    pub shafts: Vec<[&'static str; 2]>,
 }
 
 /// The names there are to choose among.
@@ -104,6 +114,11 @@ pub fn choices() -> Choices {
         kinds: ITEM_KINDS
             .iter()
             .map(|kind| [kind.name, kind.about])
+            .collect(),
+        knobs: KNOBS.iter().map(|knob| [knob.name, knob.about]).collect(),
+        shafts: SHAFTS
+            .iter()
+            .map(|shaft| [shaft.name, shaft.about])
             .collect(),
     }
 }
@@ -197,6 +212,8 @@ impl Enclosure {
             .collect();
         let piece = face_of(item, wall).and_then(|index| pieces.get(index).copied());
         let own = item.finish.clone().unwrap_or_default();
+        let looks = item.look().unwrap_or_default();
+        let control = item.kind == "control";
         let surface = piece.map(|solid| {
             surface_of(
                 solid,
@@ -216,7 +233,7 @@ impl Enclosure {
             piece: role,
             colour: surface.map(|surface| written(surface.colour)),
             colour_said: own.colour.is_some(),
-            made_of: own
+            made_of: looks
                 .made_of
                 .as_deref()
                 .and_then(|name| MADE_OF.iter().copied().find(|known| *known == name))
@@ -225,7 +242,7 @@ impl Enclosure {
             gloss: role.map(|role| {
                 gloss_named(own.gloss.as_deref().unwrap_or_else(|| {
                     usual_gloss(
-                        match own.made_of.as_deref() {
+                        match looks.made_of.as_deref() {
                             Some("metal") => "metal",
                             Some("plastic") => "knob",
                             _ => role,
@@ -236,6 +253,12 @@ impl Enclosure {
             }),
             gloss_said: own.gloss.is_some(),
             finish: item.finish.as_ref().map(super::Finish::said),
+            knob: control.then(|| item.fitted().map_or(KNOBS[0].name, |knob| knob.name)),
+            knob_said: item.knob.is_some(),
+            shaft: control
+                .then(|| item.shaft_of().map(|shaft| shaft.name))
+                .flatten(),
+            shaft_said: item.shaft.is_some(),
         }
     }
 }

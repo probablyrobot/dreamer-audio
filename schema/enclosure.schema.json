@@ -303,6 +303,28 @@
     },
     "finish": {
      "$ref": "#/$defs/finish"
+    },
+    "knob": {
+     "enum": [
+      "plain",
+      "davies-1900",
+      "davies-1510",
+      "davies-1400",
+      "davies-1470",
+      "davies-1910",
+      "chicken-head",
+      "aluminium"
+     ],
+     "description": "The knob on a control's shaft; the plain one while none is said."
+    },
+    "shaft": {
+     "enum": [
+      "round-6",
+      "flat-6",
+      "knurled-6",
+      "round-6.35"
+     ],
+     "description": "A control's shaft; `round-6` while none is said."
     }
    }
   },

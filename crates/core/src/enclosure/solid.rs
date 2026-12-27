@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 
 use crate::board::Board;
 
+use super::hardware::{LIFT, Rings, circle};
 use super::{BOARD_THICK, Enclosure, Item, Shape, enclosure_named};
 
 pub type Point = [i32; 3];
@@ -498,6 +499,54 @@ fn prism(panel: &str, size: [i32; 3], outline: &[[i32; 2]], from: i32, to: i32) 
     mesh
 }
 
+/// Rings stacked on a panel into one closed solid: each an outline on
+/// the panel and how far out it is, corner for corner with the next. It
+/// is closed flat across its first ring and its last. A ring may be
+/// nearer the panel than the one before it, as where a thing has a
+/// hollow in its top.
+fn stack(panel: &str, size: [i32; 3], rings: &[(Vec<[i32; 2]>, i32)]) -> Mesh {
+    let mut mesh = Mesh::new();
+    let placed: Vec<Vec<Point>> = rings
+        .iter()
+        .map(|(outline, out)| {
+            outline
+                .iter()
+                .map(|[u, v]| on_panel(panel, size, *u, *v, *out))
+                .collect()
+        })
+        .collect();
+    let flats = |outline: &[[i32; 2]]| -> Vec<Flat> {
+        outline
+            .iter()
+            .map(|[u, v]| [i64::from(*u), i64::from(*v)])
+            .collect()
+    };
+    let (Some((first, _)), Some((last, _))) = (rings.first(), rings.last()) else {
+        return mesh;
+    };
+    // Which way round is put right as a whole by its volume when it is
+    // done: here it only has to be the same all over.
+    for (outline, points, under) in [
+        (first, &placed[0], true),
+        (last, &placed[placed.len() - 1], false),
+    ] {
+        let corners: Vec<usize> = (0..outline.len()).collect();
+        for [p, q, r] in triangulate(&flats(outline), &corners, &[]) {
+            mesh.triangle(points[p], points[q], points[r], under);
+        }
+    }
+    let clockwise = area2(&flats(first)) < 0;
+    for pair in placed.windows(2) {
+        let (near, far) = (&pair[0], &pair[1]);
+        for i in 0..near.len().min(far.len()) {
+            let j = (i + 1) % near.len();
+            mesh.triangle(near[i], near[j], far[j], clockwise);
+            mesh.triangle(near[i], far[j], far[i], clockwise);
+        }
+    }
+    mesh
+}
+
 /// The inside of the box at a depth: left, right, back, front.
 struct Inside {
     /// Where the cavity begins and ends, down from the face.
@@ -784,12 +833,17 @@ impl Enclosure {
                 size
             };
             let face = face_of(item, wall);
-            for (index, (role, outline, from, to)) in looks(item, wall).into_iter().enumerate() {
-                let made = prism(&item.panel, lifted, &outline, from, to);
-                let mut made =
-                    made.done(&item.what, role, Some(&item.what), Some(&item.panel), true);
+            for (index, piece) in looks(item, wall).into_iter().enumerate() {
+                let made = stack(&item.panel, lifted, &piece.rings);
+                let mut made = made.done(
+                    &item.what,
+                    piece.role,
+                    Some(&item.what),
+                    Some(&item.panel),
+                    true,
+                );
                 if face == Some(index) {
-                    made.finish.clone_from(&item.finish);
+                    made.finish = item.look();
                 }
                 solids.push(made);
             }
@@ -836,29 +890,78 @@ impl Enclosure {
 /// none for a thing of which nothing stands out. The screws beside a
 /// thing are not it.
 pub fn face_of(item: &Item, wall: i32) -> Option<usize> {
-    let screws = item.ears().map_or(0, |(places, _)| places.len());
+    let screws = heads(item).len();
     looks(item, wall)
         .iter()
         .enumerate()
         .skip(screws)
-        .filter(|(_, (_, _, _, to))| *to > 0)
-        .max_by_key(|(index, (_, _, _, to))| (*to, *index))
+        .filter(|(_, piece)| piece.top() > 0)
+        .max_by_key(|(index, piece)| (piece.top(), *index))
         .map(|(index, _)| index)
 }
 
-/// How a thing on a panel is drawn: a few prisms, each of a kind, an
-/// outline on the panel, and from how far out to how far out (behind the
-/// panel is less than nothing). What is behind is the kind's own size;
-/// what stands out in front is for the look only.
-fn looks(item: &Item, wall: i32) -> Vec<(&'static str, Vec<[i32; 2]>, i32, i32)> {
+/// Where the heads of the screws beside a thing are. A control has
+/// none: the hole beside it takes a tab of its own, not a screw.
+fn heads(item: &Item) -> Vec<[i32; 2]> {
+    match item.ears() {
+        Some((places, _)) if item.kind != "control" => places.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// One piece of a thing on a panel: what kind of thing it is, for
+/// whoever colours it, and its rings from the panel outwards (behind
+/// the panel is less than nothing).
+struct Piece {
+    role: &'static str,
+    rings: Rings,
+}
+
+impl Piece {
+    /// How far out it stands.
+    fn top(&self) -> i32 {
+        self.rings.iter().map(|(_, out)| *out).max().unwrap_or(0)
+    }
+}
+
+/// An outline carried straight from one distance out to another.
+fn slab(role: &'static str, outline: Vec<[i32; 2]>, from: i32, to: i32) -> Piece {
+    Piece {
+        role,
+        rings: vec![(outline.clone(), from), (outline, to)],
+    }
+}
+
+/// A thing turned on a lathe: how wide it is at each distance out.
+fn turned(role: &'static str, at: [i32; 2], sides: usize, profile: &[[i32; 2]]) -> Piece {
+    Piece {
+        role,
+        rings: profile
+            .iter()
+            .map(|[across, out]| (circle(at, (*across).max(200), sides), *out))
+            .collect(),
+    }
+}
+
+/// How a thing on a panel is drawn: a few pieces, each rings stacked.
+/// What is behind is the kind's own size; what stands out in front is
+/// for the look only, and ours where the kind's record or a knob's
+/// (`hardware.rs`) does not say it.
+fn looks(item: &Item, wall: i32) -> Vec<Piece> {
     let at = item.at;
     let drill = item.drill();
     let [w, h] = item.footprint();
     let behind = item.reach(wall);
     let body = |role: &'static str, outline: Vec<[i32; 2]>| {
-        (behind > wall + 500).then_some((role, outline, -behind, -wall - 100))
+        (behind > wall + 500).then(|| slab(role, outline, -behind, -wall - 100))
     };
-    let nut = |across: i32| ("nut", round(at, across, 6), 100, 2_300);
+    // A washer under a hexagonal nut.
+    let nut = |across: i32| {
+        [
+            slab("nut", round(at, across + 1_000, 24), 100, 500),
+            slab("nut", round(at, across, 6), 500, 2_300),
+        ]
+    };
     // What lies round the hole outside is its kind's record's, where it
     // has one.
     let outside = item.outside();
@@ -867,39 +970,124 @@ fn looks(item: &Item, wall: i32) -> Vec<(&'static str, Vec<[i32; 2]>, i32, i32)>
         Some(outside) => square(at, outside.size),
         None => round(at, otherwise, 24),
     };
-    let mut parts: Vec<(&'static str, Vec<[i32; 2]>, i32, i32)> = Vec::new();
+    let mut parts: Vec<Piece> = Vec::new();
     // The heads of the screws beside it.
-    if let Some((places, hole)) = item.ears() {
-        for place in places {
-            parts.push(("metal", round(place, hole + 2_500, 12), 100, 2_100));
+    if let Some((_, hole)) = item.ears() {
+        for place in heads(item) {
+            let head = hole + 2_500;
+            parts.push(turned(
+                "metal",
+                place,
+                12,
+                &[[head, 100], [head, 1_400], [head * 6 / 10, 2_100]],
+            ));
         }
     }
     match item.kind.as_str() {
         "control" => {
             parts.extend(body("metal", round(at, w, 24)));
-            parts.push(nut(12_000));
-            parts.push(("knob", round(at, super::art::KNOB, 32), 3_000, 18_000));
+            parts.extend(nut(11_000));
+            // Its bush, as wide as its hole lets through, and its shaft
+            // up into the knob.
+            let shaft = item.shaft_of().map_or(6_000, |shaft| shaft.across);
+            parts.push(turned(
+                "metal",
+                at,
+                24,
+                &[
+                    [drill - 500, 100],
+                    [drill - 500, LIFT - 500],
+                    [shaft, LIFT - 500],
+                    [shaft, LIFT + 1_000],
+                ],
+            ));
+            let knob = item
+                .fitted()
+                .unwrap_or(&super::hardware::KNOBS[0])
+                .rings(at);
+            parts.push(Piece {
+                role: "knob",
+                rings: knob,
+            });
         }
         "switch" => {
             parts.extend(body("metal", square(at, [w, h])));
-            parts.push(nut(9_000));
-            parts.push(("metal", round(at, 3_000, 12), 2_300, 13_000));
+            parts.extend(nut(9_000));
+            parts.push(turned(
+                "metal",
+                at,
+                16,
+                &[[drill - 400, 100], [drill - 400, 4_300], [3_400, 4_800]],
+            ));
+            // A bat that leans up its panel, wider at its end.
+            let lean = |up: i32| [at[0], at[1] - up];
+            parts.push(Piece {
+                role: "metal",
+                rings: vec![
+                    (circle(lean(0), 2_400, 16), 4_000),
+                    (circle(lean(2_400), 3_300, 16), 12_600),
+                    (circle(lean(2_600), 2_000, 16), 13_400),
+                ],
+            });
         }
         "jack" | "socket" => {
             parts.extend(body("plastic", square(at, [w, h])));
-            parts.push(nut(drill + 5_000));
-            parts.push(("metal", round(at, drill - 400, 24), 100, 3_300));
+            parts.extend(nut(drill + 4_000));
+            // Its bush, with the hole a plug goes into.
+            let bush = drill - 400;
+            parts.push(turned(
+                "metal",
+                at,
+                24,
+                &[
+                    [bush, 100],
+                    [bush, 3_300],
+                    [bush * 7 / 10, 3_300],
+                    [bush * 7 / 10, 800],
+                ],
+            ));
         }
         "footswitch" => {
             parts.extend(body("plastic", square(at, [w, h])));
-            parts.push(("nut", lies(drill + 4_000), 100, 600));
-            parts.push(("nut", round(at, drill + 3_600, 6), 600, 2_900));
-            parts.push(("metal", round(at, drill - 400, 24), 2_300, 8_000));
-            parts.push(("metal", round(at, 9_000, 24), 8_000, 14_000));
+            parts.push(slab("nut", lies(drill + 4_000), 100, 600));
+            parts.push(slab("nut", round(at, drill + 3_600, 6), 600, 2_900));
+            parts.push(turned(
+                "metal",
+                at,
+                24,
+                &[[drill - 400, 2_300], [drill - 400, 8_000]],
+            ));
+            parts.push(turned(
+                "metal",
+                at,
+                24,
+                &[
+                    [9_000, 8_000],
+                    [9_000, 12_600],
+                    [7_800, 13_600],
+                    [4_800, 14_000],
+                ],
+            ));
         }
         "lamp" => {
-            parts.push(("metal", lies(drill + 2_500), 100, 2_000));
-            parts.push(("lamp", round(at, 5_000, 16), 2_000, 5_500));
+            parts.push(slab("metal", lies(drill + 2_500), 100, 700));
+            parts.push(turned(
+                "metal",
+                at,
+                16,
+                &[[drill + 1_500, 700], [drill + 300, 2_000]],
+            ));
+            parts.push(turned(
+                "lamp",
+                at,
+                16,
+                &[
+                    [5_000, 2_000],
+                    [5_000, 4_000],
+                    [4_000, 5_000],
+                    [2_200, 5_500],
+                ],
+            ));
         }
         "tube_noval" | "tube_octal" => {
             parts.extend(body("plastic", round(at, w, 24)));
@@ -908,19 +1096,34 @@ fn looks(item: &Item, wall: i32) -> Vec<(&'static str, Vec<[i32; 2]>, i32, i32)>
             } else {
                 (32_000, 85_000)
             };
-            parts.push(("glass", round(at, across, 24), 100, tall));
+            parts.push(turned(
+                "glass",
+                at,
+                24,
+                &[
+                    [across, 100],
+                    [across, tall - across / 2],
+                    [across * 8 / 10, tall - across / 6],
+                    [across * 35 / 100, tall],
+                ],
+            ));
         }
         "transformer" => {
             if let Some([cw, ch]) = item.size {
                 let across = cw + 16_000;
-                parts.push(("iron", square(at, [across, ch + 30_000]), 100, 2_000));
-                parts.push(("iron", square(at, [across, ch - 12_000]), 2_000, across));
+                parts.push(slab("iron", square(at, [across, ch + 30_000]), 100, 2_000));
+                parts.push(slab(
+                    "iron",
+                    square(at, [across, ch - 12_000]),
+                    2_000,
+                    across,
+                ));
             }
         }
         "mains" | "fuse" => {
             parts.extend(body("plastic", square(at, [w, h])));
             let front = item.cut().unwrap_or([drill + 4_000; 2]);
-            parts.push((
+            parts.push(slab(
                 "plastic",
                 match outside {
                     Some(_) => lies(0),
@@ -931,15 +1134,64 @@ fn looks(item: &Item, wall: i32) -> Vec<(&'static str, Vec<[i32; 2]>, i32, i32)>
             ));
         }
         "bond" | "mount" => {
-            parts.push(("metal", lies(drill + 3_500), 100, 900));
-            parts.push(("metal", round(at, drill + 3_500, 6), 900, 3_300));
+            parts.push(slab("metal", lies(drill + 3_500), 100, 900));
+            parts.push(slab("metal", round(at, drill + 3_500, 6), 900, 3_300));
         }
         "foot" => {
-            parts.push(("plastic", lies(13_000), 100, 4_000));
+            let across = outside.map_or(13_000, |outside| outside.size[0]);
+            parts.push(turned(
+                "plastic",
+                at,
+                24,
+                &[[across, 100], [across * 85 / 100, 4_000]],
+            ));
         }
         _ => {}
     }
     parts
+}
+
+/// What is on the panels as the model has it, each solid named by its
+/// thing, what it is and which of the thing's pieces: `RV1 knob 5`.
+pub fn fitted(model: &Model) -> Vec<Solid> {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    model
+        .solids
+        .iter()
+        .filter_map(|solid| {
+            let what = solid.what.as_deref()?;
+            let nth = count.entry(what).or_default();
+            *nth += 1;
+            Some(Solid {
+                name: format!("{what} {} {nth}", solid.role),
+                ..solid.clone()
+            })
+        })
+        .collect()
+}
+
+/// Several solids as one, each still closed by itself.
+pub fn together(name: &str, solids: &[&Solid]) -> Solid {
+    let mut all = Solid {
+        name: name.to_owned(),
+        role: "metal",
+        what: None,
+        panel: None,
+        finish: None,
+        points: Vec::new(),
+        triangles: Vec::new(),
+    };
+    for solid in solids {
+        let from = u32::try_from(all.points.len()).unwrap_or(u32::MAX);
+        all.points.extend_from_slice(&solid.points);
+        all.triangles.extend(
+            solid
+                .triangles
+                .iter()
+                .map(|triangle| triangle.map(|index| index + from)),
+        );
+    }
+    all
 }
 
 fn mm(length: i32) -> String {

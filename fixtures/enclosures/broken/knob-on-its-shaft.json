@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "items": [
+    {
+      "what": "RV1",
+      "kind": "control",
+      "panel": "top",
+      "at": [33000, 30000],
+      "knob": "chicken-head",
+      "shaft": "round-6.35"
+    }
+  ]
+}

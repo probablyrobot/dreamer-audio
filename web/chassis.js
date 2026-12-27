@@ -34,6 +34,8 @@ const colour = part("colour");
 const usual = part("usual");
 const madeOf = part("made-of");
 const gloss = part("gloss");
+const knob = part("knob");
+const shaft = part("shaft");
 const remove = part("remove");
 const newName = part("new-name");
 const newKind = part("new-kind");
@@ -59,6 +61,8 @@ const SAYS = new Map([
   [usual, "The colour its kind usually has"],
   [madeOf, "What stands out of the panel is made of, for the look of it"],
   [gloss, "How much it shines"],
+  [knob, "The knob on its shaft; one that does not go on the shaft is refused"],
+  [shaft, "The shaft the control has, as its maker's sheet names them"],
   [remove, "Take it off its panel"],
   [newName, "A name of its own: footswitch, vent, or a control or a port of the circuit"],
   [newKind, "What kind of thing it is"],
@@ -307,6 +311,20 @@ function draw() {
     one?.gloss ?? "",
   );
   able(gloss, noPiece, SAYS.get(gloss));
+  // A knob and a shaft are a control's.
+  const noShaft = noPick || (one.knob ? "" : `A ${one.kind} has no shaft for a knob.`);
+  options(
+    knob,
+    (choices?.knobs ?? []).map(([name, about]) => [name, `${usualOf(name, one?.knob_said, one?.knob)}: ${about}`]),
+    one?.knob ?? "",
+  );
+  able(knob, noShaft, SAYS.get(knob));
+  options(
+    shaft,
+    (choices?.shafts ?? []).map(([name, about]) => [name, `${usualOf(name, one?.shaft_said, one?.shaft)}: ${about}`]),
+    one?.shaft ?? "",
+  );
+  able(shaft, noShaft, SAYS.get(shaft));
   able(remove, noPick, SAYS.get(remove));
 
   // Something more.
@@ -489,6 +507,8 @@ colour.addEventListener("change", () => thing() && finishOf(picked)({ colour: co
 usual.addEventListener("click", () => thing() && finishOf(picked)({ colour: "none" }));
 madeOf.addEventListener("change", () => thing() && finishOf(picked)({ made_of: madeOf.value || "none" }));
 gloss.addEventListener("change", () => thing() && finishOf(picked)({ gloss: gloss.value }));
+knob.addEventListener("change", () => thing() && change([{ op: "knob", what: picked, knob: knob.value }]));
+shaft.addEventListener("change", () => thing() && change([{ op: "knob", what: picked, shaft: shaft.value }]));
 remove.addEventListener("click", () => thing() && change([{ op: "remove", what: picked }]));
 
 newName.addEventListener("input", draw);
