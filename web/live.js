@@ -192,6 +192,12 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
         row.textContent = `left out of every ${one.kind}: ${one.what}`;
         return row;
       }),
+      ...(made?.split ? [made.split, ...(made.cut ?? []).map((one) => `cut ${one}`)] : []).map((text) => {
+        const row = document.createElement("li");
+        row.className = "left-out";
+        row.textContent = text;
+        return row;
+      }),
     );
     able(
       check,

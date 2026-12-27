@@ -84,6 +84,18 @@ enum Stamp {
         value: f64,
         capacitor: bool,
     },
+    /// A winding that shares a core with others: its current is what
+    /// the voltage across each winding of the core, its own among them,
+    /// makes of it, by the inverse of their inductances, each `by` in
+    /// one over henries.
+    Wound {
+        a: Option<usize>,
+        b: Option<usize>,
+        with: Vec<(Option<usize>, Option<usize>, f64)>,
+    },
+    /// A cut a step late: `b` at what `a` was, and what that takes
+    /// out of `a` the step after.
+    Late { a: Option<usize>, b: Option<usize> },
     Source {
         a: Option<usize>,
         b: Option<usize>,
@@ -124,6 +136,118 @@ enum Stamp {
         to: Option<usize>,
         sign: f64,
     },
+}
+
+/// The windings on one core: their names, what each lies between, and
+/// the inverse of their inductances, own and mutual, in one over
+/// henries.
+struct Core {
+    names: Vec<String>,
+    ends: Vec<(String, String)>,
+    inverse: Vec<f64>,
+}
+
+/// The cores of a netlist: the inductors its couplings join, each
+/// group with the inverse of its inductances. The mutual inductance of
+/// two windings is their coupling times the root of the product of
+/// their own; two that no coupling names share nothing. A group whose
+/// couplings no real core could have (more flux shared than there is)
+/// is refused.
+fn cores(deck: &Deck) -> Result<Vec<Core>, Vec<String>> {
+    let mut problems = Vec::new();
+    let inductor = |name: &str| {
+        deck.elements.iter().find_map(|element| match element {
+            Element::Inductor {
+                name: has,
+                a,
+                b,
+                henries,
+            } if has == name => Some((a.clone(), b.clone(), *henries)),
+            _ => None,
+        })
+    };
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    for (name, one, other, _) in &deck.couplings {
+        for wound in [one, other] {
+            if inductor(wound).is_none() {
+                problems.push(format!(
+                    "{name} couples {wound}, and there is no such inductor"
+                ));
+            }
+        }
+        let at = |groups: &Vec<Vec<String>>, wound: &String| {
+            groups.iter().position(|group| group.contains(wound))
+        };
+        match (at(&groups, one), at(&groups, other)) {
+            (Some(a), Some(b)) if a != b => {
+                let moved = groups.remove(a.max(b));
+                groups[a.min(b)].extend(moved);
+            }
+            (Some(_), Some(_)) => {}
+            (Some(a), None) => groups[a].push(other.clone()),
+            (None, Some(b)) => groups[b].push(one.clone()),
+            (None, None) => groups.push(vec![one.clone(), other.clone()]),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    let mut cores = Vec::new();
+    for names in groups {
+        let count = names.len();
+        let wound: Vec<(String, String, f64)> =
+            names.iter().filter_map(|name| inductor(name)).collect();
+        let mut henries = vec![0.0; count * count];
+        for (i, (_, _, own)) in wound.iter().enumerate() {
+            henries[i * count + i] = *own;
+        }
+        for (_, one, other, share) in &deck.couplings {
+            let (Some(i), Some(j)) = (
+                names.iter().position(|name| name == one),
+                names.iter().position(|name| name == other),
+            ) else {
+                continue;
+            };
+            let mutual = share * (wound[i].2 * wound[j].2).sqrt();
+            henries[i * count + j] = mutual;
+            henries[j * count + i] = mutual;
+        }
+        // A core that can be stores energy whatever the currents: its
+        // inductances have a root, Cholesky's.
+        let mut root = henries.clone();
+        let mut real = true;
+        for i in 0..count {
+            for j in 0..=i {
+                let mut sum = root[i * count + j];
+                for k in 0..j {
+                    sum -= root[i * count + k] * root[j * count + k];
+                }
+                if i == j {
+                    real = real && sum > 0.0;
+                    root[i * count + i] = sum.max(0.0).sqrt();
+                } else {
+                    root[i * count + j] = sum / root[j * count + j];
+                }
+            }
+        }
+        match inverse(&henries, count) {
+            Ok(inverse) if real && inverse.iter().all(|x| x.is_finite()) => cores.push(Core {
+                ends: wound.into_iter().map(|(a, b, _)| (a, b)).collect(),
+                names,
+                inverse,
+            }),
+            _ => problems.push(format!(
+                "the windings {} share more flux than a core can give them: their couplings \
+                 cannot all be so",
+                names.join(", ")
+            )),
+        }
+    }
+    if problems.is_empty() {
+        Ok(cores)
+    } else {
+        Err(problems)
+    }
 }
 
 /// Two pairs of nodes: what a transistor's two junctions lie between.
@@ -322,6 +446,7 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
             nodes.len() - 1
         }))
     };
+    let cores = cores(deck)?;
     let mut stamps: Vec<Stamp> = Vec::new();
     let mut branches: Vec<&str> = Vec::new();
     let mut devices = Vec::new();
@@ -350,12 +475,42 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
                 value: *farads,
                 capacitor: true,
             }),
-            Element::Inductor { a, b, henries, .. } => stamps.push(Stamp::Storage {
-                a: place(a),
-                b: place(b),
-                value: *henries,
-                capacitor: false,
-            }),
+            Element::Inductor {
+                name,
+                a,
+                b,
+                henries,
+            } => match cores.iter().find(|core| core.names.contains(name)) {
+                None => stamps.push(Stamp::Storage {
+                    a: place(a),
+                    b: place(b),
+                    value: *henries,
+                    capacitor: false,
+                }),
+                Some(core) => {
+                    let at = core.names.iter().position(|one| one == name).unwrap_or(0);
+                    let count = core.names.len();
+                    stamps.push(Stamp::Wound {
+                        a: place(a),
+                        b: place(b),
+                        with: core
+                            .ends
+                            .iter()
+                            .enumerate()
+                            .map(|(other, (a, b))| {
+                                (place(a), place(b), core.inverse[at * count + other])
+                            })
+                            .collect(),
+                    });
+                }
+            },
+            Element::Late { name, a, b } => {
+                branches.push(name);
+                stamps.push(Stamp::Late {
+                    a: place(a),
+                    b: place(b),
+                });
+            }
             Element::Source {
                 name,
                 a,
@@ -513,8 +668,12 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
     }
     let states = stamps
         .iter()
-        .filter(|stamp| matches!(stamp, Stamp::Storage { .. }))
-        .count();
+        .map(|stamp| match stamp {
+            Stamp::Storage { .. } | Stamp::Wound { .. } => 1,
+            Stamp::Late { .. } => 2,
+            _ => 0,
+        })
+        .sum::<usize>();
     let m = nodes.len() + branches.len();
     let variables = nominal.len();
     #[allow(clippy::cast_precision_loss)]
@@ -595,6 +754,53 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
                 }
                 keeps[state] = -sign;
                 state += 1;
+            }
+            Stamp::Wound { a, b, with } => {
+                // As an inductor, with the voltage across every winding
+                // of the core where an inductor has its own: the
+                // current from a to b is half a step times `by` times
+                // each voltage, plus the state, and the next state is
+                // twice that of the voltages, plus the state.
+                for (plus, minus, by) in with {
+                    let g = step / 2.0 * by;
+                    for (row, sign) in [(a, 1.0), (b, -1.0)] {
+                        let Some(row) = row else { continue };
+                        if let Some(plus) = plus {
+                            system[row * m + plus] += sign * g;
+                        }
+                        if let Some(minus) = minus {
+                            system[row * m + minus] -= sign * g;
+                        }
+                    }
+                    if let Some(plus) = plus {
+                        pick[state * m + plus] += 2.0 * g;
+                    }
+                    if let Some(minus) = minus {
+                        pick[state * m + minus] -= 2.0 * g;
+                    }
+                }
+                if let Some(a) = a {
+                    from[a * columns + state] -= 1.0;
+                }
+                if let Some(b) = b {
+                    from[b * columns + state] += 1.0;
+                }
+                keeps[state] = 1.0;
+                state += 1;
+            }
+            Stamp::Late { a, b } => {
+                // Two things kept from a step to the next: the voltage
+                // of `a`, which `b` is held at, and the current that
+                // holding takes, which leaves `a`.
+                branch_of(&mut system, *b, None, branch);
+                from[branch * columns + state] = 1.0;
+                if let Some(a) = a {
+                    pick[state * m + a] = 1.0;
+                    from[a * columns + state + 1] += 1.0;
+                }
+                pick[(state + 1) * m + branch] = 1.0;
+                state += 2;
+                branch += 1;
             }
             Stamp::Source {
                 a,
@@ -691,8 +897,9 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
             let what = if at < nodes.len() {
                 format!(
                     "the node {} is held by nothing the live engine can solve for: an op-amp \
-                     with no feedback, a node with no way to ground, or two sources across \
-                     one another",
+                     with no feedback, a node with no way to ground, two sources across one \
+                     another, or a node that only devices hold, as between a transistor and \
+                     one stacked on it",
                     nodes[at]
                 )
             } else {

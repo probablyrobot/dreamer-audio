@@ -49,6 +49,15 @@ pub async fn post(info: &ServerInfo, path: &str, body: &Value) -> io::Result<Val
     finish(info, request).await
 }
 
+/// A question whose answer may take as long as `within`: one that
+/// runs simulations before it has it.
+pub async fn get_within(info: &ServerInfo, path: &str, within: Duration) -> io::Result<Value> {
+    let request = client()?
+        .get(format!("{}{path}", info.base_url()))
+        .timeout(within);
+    finish(info, request).await
+}
+
 /// A request whose answer may take as long as `within`: a simulation.
 pub async fn post_within(
     info: &ServerInfo,

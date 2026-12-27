@@ -11,7 +11,7 @@ use daudio_core::circuit::{Circuit, ControlKind, Setting, Taper, kind_named, par
 use daudio_core::models::Library;
 use daudio_core::netlist::{self, LOG_BASE, Options, Origin, POT_END, SWITCH_OFF, SWITCH_ON};
 use daudio_core::parts::{Part, key};
-use daudio_live::{Compiled, Deck, Hints, Knob, Wanted};
+use daudio_live::{Compiled, Cut, Deck, Hints, Knob, Split, Wanted};
 use serde::Serialize;
 
 /// The rates a model is compiled for: what a sound card runs at.
@@ -19,7 +19,7 @@ pub const RATES: [f64; 4] = [44_100.0, 48_000.0, 88_200.0, 96_000.0];
 
 /// What the live model leaves out of each kind of part at this stage,
 /// said wherever a model is shown.
-pub const LEFT_OUT: [(&str, &str); 17] = [
+pub const LEFT_OUT: [(&str, &str); 18] = [
     (
         "resistor",
         "temperature and noise. The tolerance of the part that is fitted is not in what plays: \
@@ -34,6 +34,12 @@ pub const LEFT_OUT: [(&str, &str); 17] = [
         "inductor",
         "winding resistance (no part's record states one yet), saturation of its core, the \
          capacitance between its turns",
+    ),
+    (
+        "transformer",
+        "nothing of what ngspice is given for it, which is its windings' inductances, their \
+         resistances and how much of each one's flux goes through the others; neither has \
+         the saturation of its core, the core's losses or the capacitance of its windings",
     ),
     ("diode", DIODE),
     ("led", DIODE),
@@ -168,6 +174,9 @@ pub const STEPPED_WITHIN: f64 = 0.3;
 pub struct Both<'a> {
     pub whole: &'a Library,
     pub playing: &'a Library,
+    /// The cuts the live model is made with: none, for the circuit as
+    /// it is. ngspice runs the circuit uncut whatever these are.
+    pub cuts: &'a [Cut],
 }
 
 impl<'a> From<&'a Library> for Both<'a> {
@@ -175,6 +184,7 @@ impl<'a> From<&'a Library> for Both<'a> {
         Self {
             whole: library,
             playing: library,
+            cuts: &[],
         }
     }
 }
@@ -354,6 +364,9 @@ pub struct Live {
     pub taken: Vec<Taken>,
     /// Kinds in the circuit, each with what the model leaves out of it.
     pub left_out: Vec<(String, String)>,
+    /// The cuts it was made with, each in words: none for the circuit
+    /// as it is.
+    pub cut: Vec<String>,
 }
 
 /// The position of a control as the live model counts it.
@@ -389,7 +402,16 @@ pub fn compile(
     input: Option<&str>,
     output: Option<&str>,
 ) -> Result<Live, Vec<String>> {
-    compiled(circuit, library, rate, None, input, Heard::Port(output))
+    compiled(
+        circuit,
+        library,
+        rate,
+        None,
+        input,
+        Heard::Port(output),
+        Cuts::These(&[]),
+    )
+    .map(|(live, _)| live)
 }
 
 /// The same, stepping a said number of times a sample and not the
@@ -400,7 +422,69 @@ pub fn compile_stepping(
     rate: f64,
     over: Option<usize>,
 ) -> Result<Live, Vec<String>> {
-    compiled(circuit, library, rate, over, None, Heard::Port(None))
+    compile_cut(circuit, library, rate, over, &[])
+}
+
+/// The same, with cuts (`daudio_live::split`): a model of the circuit
+/// split, which is the circuit only as far as it has been held to it.
+pub fn compile_cut(
+    circuit: &Circuit,
+    library: &Library,
+    rate: f64,
+    over: Option<usize>,
+    cuts: &[Cut],
+) -> Result<Live, Vec<String>> {
+    compiled(
+        circuit,
+        library,
+        rate,
+        over,
+        None,
+        Heard::Port(None),
+        Cuts::These(cuts),
+    )
+    .map(|(live, _)| live)
+}
+
+/// Cuts that were held to ngspice and met its limits: the shape of the
+/// whole model they were made for, and how often it stepped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Accepted {
+    pub shape: String,
+    pub over: usize,
+    pub cuts: Vec<Cut>,
+}
+
+/// What is said wherever a split model is: it is not the circuit.
+pub const SPLIT_SAID: &str = "this is the circuit split, each cut letting one side see the \
+    other a step of the model late: not the circuit as it is, and held to ngspice as split by \
+    `daudio live check --split`; `daudio live check --whole` goes back to the whole";
+
+/// How near the uncut model's a split model's gain for a small signal
+/// is to be for its cuts to be proposed, in decibels. Ours: a fifth of
+/// [`LIMIT`], so that most of that is left for what else differs.
+pub const SPLIT_WITHIN: f64 = 0.1;
+
+/// Looks for cuts that make the circuit cheaper to solve, stepping a
+/// said number of times a sample and as its controls stand: the model
+/// with them, and what was found. A proposal only: [`check`] and
+/// [`bent`] with the cuts say whether it is the circuit.
+pub fn proposed(
+    circuit: &Circuit,
+    library: &Library,
+    rate: f64,
+    over: usize,
+) -> Result<(Live, Split), Vec<String>> {
+    let (live, split) = compiled(
+        circuit,
+        library,
+        rate,
+        Some(over),
+        None,
+        Heard::Port(None),
+        Cuts::Proposed,
+    )?;
+    Ok((live, split.expect("a proposal was asked for")))
 }
 
 /// The same, heard at a net of the circuit and not at an output: what
@@ -413,12 +497,38 @@ pub fn compile_at(
     input: Option<&str>,
     net: &str,
 ) -> Result<Live, Vec<String>> {
-    compiled(circuit, library, rate, Some(over), input, Heard::Net(net))
+    compile_at_cut(circuit, library, rate, over, input, net, &[])
+}
+
+fn compile_at_cut(
+    circuit: &Circuit,
+    library: &Library,
+    rate: f64,
+    over: usize,
+    input: Option<&str>,
+    net: &str,
+    cuts: &[Cut],
+) -> Result<Live, Vec<String>> {
+    compiled(
+        circuit,
+        library,
+        rate,
+        Some(over),
+        input,
+        Heard::Net(net),
+        Cuts::These(cuts),
+    )
+    .map(|(live, _)| live)
 }
 
 enum Heard<'a> {
     Port(Option<&'a str>),
     Net(&'a str),
+}
+
+enum Cuts<'a> {
+    These(&'a [Cut]),
+    Proposed,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -429,7 +539,8 @@ fn compiled(
     over: Option<usize>,
     input: Option<&str>,
     heard: Heard<'_>,
-) -> Result<Live, Vec<String>> {
+    cuts: Cuts<'_>,
+) -> Result<(Live, Option<Split>), Vec<String>> {
     let made = netlist::netlist(
         circuit,
         library,
@@ -636,6 +747,20 @@ fn compiled(
                     usual: false,
                 });
             }
+            "transformer" => {
+                kinds.insert(kind.name);
+                taken.push(Taken {
+                    reference: reference.to_owned(),
+                    kind: kind.name.to_owned(),
+                    is: format!("{value}, as coupled windings"),
+                    part: component.part.clone(),
+                    from: chosen(
+                        "its ratio, with the inductances, the resistances and the couplings \
+                         the netlist works out of it,",
+                    ),
+                    usual: false,
+                });
+            }
             _ => {}
         }
     }
@@ -817,6 +942,31 @@ fn compiled(
         output: node.clone(),
         knobs: knobs.clone(),
     };
+    // The cuts, given or looked for; an element of one is said as the
+    // component it is of.
+    let mut deck = deck;
+    let (cuts, split) = match cuts {
+        Cuts::These(cuts) => (cuts.to_vec(), None),
+        Cuts::Proposed => {
+            let split =
+                daudio_live::propose(&deck, &wanted(over.unwrap_or(1)), SPLIT_WITHIN, &LEVELS)?;
+            (split.cuts.clone(), Some(split))
+        }
+    };
+    let mut cut = Vec::new();
+    for (number, one) in cuts.iter().enumerate() {
+        deck.cut(one, number).map_err(|why| vec![why])?;
+        let moved: Vec<String> = one
+            .moved
+            .iter()
+            .map(|element| origin(element).unwrap_or_else(|| element.clone()))
+            .collect();
+        cut.push(format!(
+            "at the node {}, {} a step late",
+            one.node,
+            moved.join(" and ")
+        ));
+    }
     // How often to step. A circuit with nothing that bends a signal
     // may step once a sample; one with devices steps at least twice.
     // Either steps as often as it takes for what it does to a small
@@ -880,22 +1030,26 @@ fn compiled(
         still.to_bytes().hash(&mut hasher);
         format!("{:016x}", hasher.finish())
     };
-    Ok(Live {
-        model,
-        advised,
-        advice,
-        shape,
-        netlist: made.hash(),
-        input: input.clone(),
-        output,
-        controls,
-        taken,
-        left_out: LEFT_OUT
-            .iter()
-            .filter(|(kind, _)| kinds.contains(kind))
-            .map(|(kind, what)| ((*kind).to_owned(), (*what).to_owned()))
-            .collect(),
-    })
+    Ok((
+        Live {
+            cut,
+            model,
+            advised,
+            advice,
+            shape,
+            netlist: made.hash(),
+            input: input.clone(),
+            output,
+            controls,
+            taken,
+            left_out: LEFT_OUT
+                .iter()
+                .filter(|(kind, _)| kinds.contains(kind))
+                .map(|(kind, what)| ((*kind).to_owned(), (*what).to_owned()))
+                .collect(),
+        },
+        split,
+    ))
 }
 
 /// What a live model does to a sine of each of some frequencies, as its
@@ -951,21 +1105,23 @@ pub async fn check<'a>(
     let Both {
         whole: library,
         playing,
+        cuts,
     } = library.into();
-    let out = compile_stepping(circuit, playing, rate, over)?;
+    let out = compile_cut(circuit, playing, rate, over, cuts)?;
     // The report's gain is against the input's own net.
     let port = circuit
         .ports
         .iter()
         .find(|port| port.name == out.input)
         .ok_or_else(|| vec!["the circuit has no input".to_owned()])?;
-    let into = compile_at(
+    let into = compile_at_cut(
         circuit,
         playing,
         rate,
         out.model.over,
         Some(&out.input),
         &port.net,
+        cuts,
     )?;
     let analysis: daudio_core::analysis::Analysis = serde_json::from_value(serde_json::json!({
         "name": "live-check", "kind": "ac", "start": "20Hz", "stop": "20kHz", "points": 20,
@@ -1134,8 +1290,9 @@ pub async fn bent_at<'a>(
     let Both {
         whole: library,
         playing,
+        cuts,
     } = library.into();
-    let out = compile_stepping(circuit, playing, rate, over)?;
+    let out = compile_cut(circuit, playing, rate, over, cuts)?;
     let mut places: Vec<(f64, usize, String, f64)> = LEVELS
         .iter()
         .map(|level| (*level, usize::MAX, String::new(), 0.0))
@@ -1599,6 +1756,25 @@ pub(crate) fn made(
     };
     let ready = ready(&circuit, &library, &parts);
     let mut live = compile_stepping(&ready.circuit, &ready.playing, source.rate, asked.over)?;
+    // Split, where cuts were held to ngspice for this very model.
+    let accepted = shared
+        .splits
+        .lock()
+        .expect("splits lock")
+        .get(project)
+        .cloned();
+    if let Some(accepted) = accepted
+        && accepted.shape == live.shape
+        && accepted.over == live.model.over
+    {
+        live = compile_cut(
+            &ready.circuit,
+            &ready.playing,
+            source.rate,
+            Some(accepted.over),
+            &accepted.cuts,
+        )?;
+    }
     told(&mut live, &ready, &parts);
     Ok((live, source))
 }

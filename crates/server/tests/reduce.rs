@@ -616,6 +616,7 @@ async fn a_subcircuit_diode_is_fitted_and_the_fit_is_held_to_the_model() {
         live::Both {
             whole: &library,
             playing: &ready.playing,
+            cuts: &[],
         },
         &daudio_server::sounds::Library::starter_only(),
         &ready.circuit,

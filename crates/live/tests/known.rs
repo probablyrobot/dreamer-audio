@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
-use daudio_live::{CAP, Compiled, Deck, Hints, Knob, Runtime, Taper, Wanted, compile, device::VT};
+use daudio_live::{
+    CAP, Compiled, Cut, Deck, Hints, Knob, Runtime, Taper, Wanted, compile, device::VT, propose,
+};
 
 const RATE: f64 = 48_000.0;
 
@@ -957,4 +959,271 @@ fn a_valve_written_with_other_equations_is_played_as_they_are_written() {
     );
     assert!(got < 100.0, "{got}");
     assert_eq!(runtime.solved().held, 0);
+}
+
+/// A transformer of two windings on one core, ten turns to one, with
+/// what of the flux of one does not go through the other: a source
+/// behind 1k into 10 H, and 0.1 H into 8 ohms. What comes out is the two
+/// windings' equations solved here by hand, at the frequency the
+/// trapezoidal rule takes 1 kHz for, and it is the other way up when
+/// the secondary is.
+#[test]
+fn two_windings_on_a_core_are_a_transformer_with_its_leakage() {
+    let text = "V_in in 0 DC 0 AC 1\nR1 in p 1e3\nL_p p 0 10\nL_s out 0 0.1\nR2 out 0 8\n\
+                K1 L_p L_s 0.999\n";
+    let read = deck(text, &[]);
+    assert!(read.refused.is_empty(), "{:?}", read.refused);
+    let runtime = Runtime::new(compile(&read, &wanted(vec![])).unwrap());
+    // (R1 + sL1) i1 + sM i2 = 1 and sM i1 + (R2 + sL2) i2 = 0, with s
+    // the rule's: out = -R2 i2 = R2 sM / ((R1 + sL1)(R2 + sL2) - s²M²).
+    let exact = |hertz: f64| {
+        let w = 2.0 * RATE * (std::f64::consts::PI * hertz / RATE).tan();
+        let (l1, l2, r1, r2) = (10.0_f64, 0.1, 1e3, 8.0);
+        let m = 0.999 * (l1 * l2).sqrt();
+        // The bottom: its real and its imaginary part.
+        let real = r1 * r2 - w * w * (l1 * l2 - m * m);
+        let imaginary = w * (r1 * l2 + r2 * l1);
+        r2 * w * m / real.hypot(imaginary)
+    };
+    for hertz in [50.0, 1000.0, 10_000.0] {
+        let (gain, _) = runtime.response(hertz);
+        assert!(
+            (gain - exact(hertz)).abs() < 1e-9,
+            "{hertz}: {gain} and {}",
+            exact(hertz)
+        );
+    }
+    // Near enough a tenth less what the 1k and the 8 ohms seen through
+    // it (800) take, in the middle; less at the bottom, where 10 H is
+    // not much against the two side by side (7 Hz), and at the top,
+    // where the leakage is.
+    let middle = runtime.response(1000.0).0;
+    assert!((middle - 0.1 * 800.0 / 1800.0).abs() < 1e-3, "{middle}");
+    assert!(runtime.response(3.0).0 < 0.9 * middle);
+    assert!(runtime.response(20_000.0).0 < 0.9 * middle);
+    // Wound the other way, it comes out the other way up.
+    let other = deck(&text.replace("L_s out 0", "L_s 0 out"), &[]);
+    let other = Runtime::new(compile(&other, &wanted(vec![])).unwrap());
+    let (a, b) = (runtime.response(1000.0), other.response(1000.0));
+    assert!((a.0 - b.0).abs() < 1e-12);
+    assert!(
+        ((a.1 - b.1).abs() - std::f64::consts::PI).abs() < 1e-9,
+        "{a:?} {b:?}"
+    );
+}
+
+/// Couplings that cannot be are said: an inductor that is not there,
+/// and three windings of which two are each wholly coupled to the
+/// third and hardly to each other.
+#[test]
+fn couplings_no_core_could_have_are_refused() {
+    let text = "V_in in 0 DC 0 AC 1\nR1 in p 1e3\nL_p p 0 10\nL_s out 0 0.1\nR2 out 0 8\n";
+    let missing = deck(&format!("{text}K1 L_p L_x 0.9\n"), &[]);
+    assert_eq!(
+        compile(&missing, &wanted(vec![])).unwrap_err(),
+        ["k1 couples l_x, and there is no such inductor"]
+    );
+    let much = deck(
+        &format!("{text}L_t t 0 1\nR3 t 0 8\nK1 L_p L_s 1\nK2 L_p L_t 1\nK3 L_s L_t 0.1\n"),
+        &[],
+    );
+    assert_eq!(
+        compile(&much, &wanted(vec![])).unwrap_err(),
+        [
+            "the windings l_p, l_s, l_t share more flux than a core can give them: their couplings \
+          cannot all be so"
+        ]
+    );
+    let unread = deck(&format!("{text}K1 L_p L_s 1.5\n"), &[]);
+    assert_eq!(unread.refused.len(), 1, "{:?}", unread.refused);
+}
+
+/// A cut lets one side of a node see the other a step late. A source
+/// behind 1k, and 9k to ground that is moved to the far side of the
+/// node between them: what comes out is the input less a ninth of what
+/// came out two steps before, which a step of one volt shows; at rest
+/// it is the divider's nine tenths, for nothing is lost; and it
+/// settles. With 500 ohms moved, which take more than the 1k gives way
+/// to, it does not, and that is found without playing it.
+#[test]
+fn a_cut_lets_one_side_of_a_node_see_the_other_a_step_late() {
+    let text = "V_in in 0 DC 0 AC 1\nR1 in out 1e3\nR2 out 0 9e3\n";
+    let mut cut = deck(text, &[]);
+    cut.cut(
+        &Cut {
+            node: "out".to_owned(),
+            moved: vec!["R2".to_owned()],
+        },
+        0,
+    )
+    .unwrap();
+    let model = compile(&cut, &wanted(vec![])).unwrap();
+    assert_eq!(model.states, 2);
+    let mut runtime = Runtime::new(model);
+    assert!(runtime.rested());
+    let mut out = vec![0.0; 40];
+    runtime.process(&[1.0; 40], &mut out);
+    let mut exact = vec![0.0_f64; 40];
+    for n in 0..40 {
+        exact[n] = 1.0 - if n >= 2 { exact[n - 2] / 9.0 } else { 0.0 };
+    }
+    for (n, (out, exact)) in out.iter().zip(&exact).enumerate() {
+        assert!((out - exact).abs() < 1e-12, "{n}: {out} and {exact}");
+    }
+    assert!((out[39] - 0.9).abs() < 1e-9, "{}", out[39]);
+    // What is left of a disturbance after a step: the root of a ninth,
+    // for it comes round every two.
+    assert!(
+        (runtime.grows() - 1.0 / 3.0).abs() < 1e-6,
+        "{}",
+        runtime.grows()
+    );
+    let mut heavy = deck(&text.replace("9e3", "5e2"), &[]);
+    heavy
+        .cut(
+            &Cut {
+                node: "out".to_owned(),
+                moved: vec!["r2".to_owned()],
+            },
+            0,
+        )
+        .unwrap();
+    let heavy = Runtime::new(compile(&heavy, &wanted(vec![])).unwrap());
+    assert!(
+        (heavy.grows() - 2.0_f64.sqrt()).abs() < 1e-6,
+        "{}",
+        heavy.grows()
+    );
+    // What cannot be cut is said.
+    let mut whole = deck(text, &[]);
+    let at = |node: &str, moved: &str| Cut {
+        node: node.to_owned(),
+        moved: vec![moved.to_owned()],
+    };
+    assert_eq!(
+        whole.cut(&at("0", "R2"), 0).unwrap_err(),
+        "ground is not cut"
+    );
+    assert_eq!(
+        whole.cut(&at("in", "R2"), 0).unwrap_err(),
+        "nothing of R2 is joined to in"
+    );
+}
+
+/// Two pairs of diodes with a megohm between them are one group of
+/// devices, for each moves the other a little within a step. Cuts are
+/// looked for and found at the far pair, each diode of which sees its
+/// node a step late: the capacitor there holds the node against what a
+/// diode takes. After them the far diodes are solved one at a time,
+/// and what the cut model does to a small signal and to a loud sine is
+/// the uncut model's nearly. A circuit with one device has nothing to
+/// part.
+#[test]
+fn a_cut_is_proposed_where_it_parts_the_devices_and_changes_little() {
+    let text = "V_in in 0 DC 0 AC 1\nR1 in a 4.7e3\nD1 a 0 D_X\nD2 0 a D_X\nR2 a out 1e6\n\
+                C1 out 0 1e-9\nD3 out 0 D_X\nD4 0 out D_X\n.model D_X D(IS=2.5n N=1.75)\n";
+    let read = deck(text, &[]);
+    let asked = stepping(2);
+    assert_eq!(compile(&read, &asked).unwrap().blocks.len(), 1);
+    let found = propose(&read, &asked, 0.1, &[0.1, 1.0]).unwrap();
+    assert_eq!(found.before, [4]);
+    assert_eq!(found.after, [2, 1, 1], "{found:?}");
+    let cut = |moved: &str| Cut {
+        node: "out".to_owned(),
+        moved: vec![moved.to_owned()],
+    };
+    assert_eq!(found.cuts, [cut("d3"), cut("d4")], "{found:?}");
+    assert!(found.differs < 0.05 && found.off < 0.01, "{found:?}");
+    assert!((found.share() - 10.0 / 64.0).abs() < 1e-12);
+    assert!(found.tried == 20 && found.kept < found.tried, "{found:?}");
+    // The proposal is a model that compiles, with two states a cut.
+    let mut split = read.clone();
+    for (number, cut) in found.cuts.iter().enumerate() {
+        split.cut(cut, number).unwrap();
+    }
+    let (whole, split) = (
+        compile(&read, &asked).unwrap(),
+        compile(&split, &asked).unwrap(),
+    );
+    assert_eq!(split.states, whole.states + 4);
+    assert_eq!(split.blocks.len(), 3);
+    let one = deck(
+        "V_in in 0 DC 0 AC 1\nR1 in out 4.7e3\nD1 out 0 D_X\n.model D_X D(IS=2.5n N=1.75)\n",
+        &[],
+    );
+    let found = propose(&one, &asked, 0.1, &[0.1]).unwrap();
+    assert!(
+        found.cuts.is_empty() && found.after == found.before,
+        "{found:?}"
+    );
+}
+
+/// A transformer whose core saturates, written with what the engine
+/// plays already: the flux is what a capacitor makes of the primary's
+/// volts, and the current that magnetizes the core a source set by an
+/// expression of the flux, a tenth of an ampere a volt-second and
+/// 4 kA for its cube, beside windings that are coupled. No circuit
+/// file writes a core so yet. ngspice 47 was asked for what comes out
+/// of 50 Hz behind 10 ohms into 8 ohms on a tenth of the turns, every
+/// 240 samples from the 2400th: at 10 V, where the core is hardly
+/// bent, and at 40 V, where the output's crest is 3.16 V and not the
+/// 3.9 V of the ratio. The engine stepping once a sample is within a
+/// hundredth of the crest of each.
+#[test]
+fn a_core_that_saturates_is_played_as_it_is_written() {
+    let text = "V_in in 0 DC 0 AC 1\nR1 in p 10\nG1 0 lam p 0 1\nC1 lam 0 1\nR2 lam 0 1e6\n\
+                Bm p 0 I=V(lam)/10+4e3*V(lam)*V(lam)*V(lam)\nL_p p 0 100\nL_s out 0 1\n\
+                K1 L_p L_s 0.999\nR3 out 0 8\n";
+    let read = deck(text, &[]);
+    assert!(read.refused.is_empty(), "{:?}", read.refused);
+    let asked: [(f64, [f64; 10]); 2] = [
+        (
+            10.0,
+            [
+                -0.061_740_931_6,
+                -0.981_018_722,
+                0.038_335_380_9,
+                0.980_752_95,
+                -0.050_928_278_9,
+                -0.980_901_583,
+                0.043_835_443,
+                0.980_820_371,
+                -0.047_731_522_4,
+                -0.980_865_611,
+            ],
+        ),
+        (
+            40.0,
+            [
+                -1.273_725_15,
+                -3.164_648_07,
+                1.273_725_15,
+                3.164_648_07,
+                -1.273_725_15,
+                -3.164_648_07,
+                1.273_725_15,
+                3.164_648_07,
+                -1.273_725_15,
+                -3.164_648_07,
+            ],
+        ),
+    ];
+    for (volts, theirs) in asked {
+        let mut runtime = Runtime::new(compile(&read, &wanted(vec![])).unwrap());
+        let input: Vec<f64> = (0..4800)
+            .map(|n| volts * (TAU * 50.0 * f64::from(n) / RATE).sin())
+            .collect();
+        let mut out = vec![0.0; 4800];
+        runtime.process(&input, &mut out);
+        assert_eq!(runtime.solved().held, 0);
+        let crest = theirs.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+        for (at, theirs) in theirs.iter().enumerate() {
+            let ours = out[2400 + 240 * at];
+            assert!(
+                (ours - theirs).abs() < 0.01 * crest,
+                "{volts} V, sample {}: {ours} and ngspice's {theirs}",
+                2400 + 240 * at
+            );
+        }
+    }
 }

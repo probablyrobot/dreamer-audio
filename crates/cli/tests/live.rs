@@ -22,6 +22,7 @@ impl Home {
             ("tone", "live/tone-stack.json"),
             ("booster", "circuits/booster.json"),
             ("tube", "circuits/tube-amp.json"),
+            ("power", "circuits/power-amp.json"),
             ("preamp", "live/preamp.json"),
         ] {
             home.run(&["projects", "new", project]).unwrap();
@@ -191,16 +192,28 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         );
         home.run(&["live", "stop", "--project", "tone"]).unwrap();
 
-        // A circuit with a transformer is refused by its name, and by
-        // nothing else: its valves are played.
-        let valve = home
-            .run(&["live", "start", "--native", "--project", "tube"])
+        // What cannot be played is refused with its reason: the power
+        // amplifier, by a node that only transistors hold.
+        let refused = home
+            .run(&["live", "start", "--native", "--project", "power"])
             .unwrap_err();
-        assert!(!valve.contains("V1a"), "{valve}");
         assert!(
-            valve.contains("T1 is coupled windings: the live engine does not play one yet"),
-            "{valve}"
+            refused.contains("the node q5#2 is held by nothing the live engine can solve for"),
+            "{refused}"
         );
+
+        // The tube amplifier is played, its transformer as coupled
+        // windings, and says how long a block takes: several times too
+        // long on any computer there is, which is said by its overruns
+        // and held to nothing here.
+        home.run(&["live", "start", "--native", "--project", "tube"])
+            .unwrap();
+        let said = home.status_with("tube", "the devices' equations take");
+        eprintln!("the native engine on this computer, the tube amplifier:\n{said}");
+        assert!(said.contains("the model steps 4 times a sample"), "{said}");
+        assert!(said.contains("  T1, 3.4k:8, as coupled windings: "), "{said}");
+        assert!(said.contains("left out of every transformer: "), "{said}");
+        home.run(&["live", "stop", "--project", "tube"]).unwrap();
 
         // One with a transistor is played: the solver of its equations
         // says what it takes, its figures are its model's, and it steps
@@ -481,6 +494,71 @@ fn the_native_engine_plays_an_input_times_its_round_trip_and_records_it() {
         let kept = home.run(&["live", "keep", "--project", "tone"]).unwrap();
         assert!(kept.contains("audio/live-1-in.wav"), "{kept}");
         home.run(&["live", "stop", "--project", "tone"]).unwrap();
+    });
+}
+
+/// A circuit is split when that is asked with a check and the split
+/// model meets the limits against ngspice; it is then played split, and
+/// said to be wherever what the model is made of is said, until a check
+/// of the whole is asked.
+#[test]
+fn a_split_that_meets_the_limits_is_played_and_said_and_forgotten_when_asked() {
+    if !ngspice() {
+        return;
+    }
+    let home = Home::new();
+    home.with_backend(|| {
+        let held = home
+            .run(&["live", "check", "--split", "--over", "4", "--project", "preamp"])
+            .unwrap();
+        eprintln!("{held}");
+        assert!(
+            held.starts_with("preamp: Split by 2 cuts (at the node ")
+                && held.contains("its devices are solved in groups of 6, 3 voltages where the whole model has 9, which is 33 % of the solving")
+                && held.contains("The split model against ngspice, which runs the circuit whole: Stepping 4 times a sample.")
+                && held.contains("So it is played split from now on"),
+            "{held}"
+        );
+        home.run(&[
+            "live", "start", "--native", "--over", "4", "--project", "preamp",
+        ])
+        .unwrap();
+        let said = home.status_with("preamp", "the devices' equations take");
+        assert!(
+            said.contains("  this is the circuit split, each cut letting one side see the other a step of the model late: not the circuit as it is")
+                && said.lines().filter(|line| line.starts_with("  cut at the node ")).count() == 2,
+            "{said}"
+        );
+        assert!(said.contains("none of them without an answer"), "{said}");
+        home.run(&["live", "stop", "--project", "preamp"]).unwrap();
+        // Stepping another number of times it is the whole circuit:
+        // the cuts were held for four.
+        home.run(&[
+            "live", "start", "--native", "--over", "2", "--project", "preamp",
+        ])
+        .unwrap();
+        let whole = home.status_with("preamp", "the devices' equations take");
+        assert!(!whole.contains("the circuit split"), "{whole}");
+        home.run(&["live", "stop", "--project", "preamp"]).unwrap();
+        // A plain check is of what is played: the split model.
+        let held = home
+            .run(&["live", "check", "--over", "4", "--project", "preamp"])
+            .unwrap();
+        assert!(
+            held.starts_with("preamp: The split model that is played, against ngspice, which runs the circuit whole: Stepping 4 times a sample.")
+                && held.contains("within 0.25 dB of ngspice from 20 Hz to 10 kHz"),
+            "{held}"
+        );
+        // A check of the whole forgets the split.
+        let held = home
+            .run(&["live", "check", "--whole", "--over", "4", "--project", "preamp"])
+            .unwrap();
+        assert!(
+            held.lines().next().is_some_and(|said| {
+                said.ends_with("The split it was played with is forgotten: it is played whole.")
+            }),
+            "{held}"
+        );
     });
 }
 

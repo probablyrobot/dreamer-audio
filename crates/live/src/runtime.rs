@@ -25,6 +25,9 @@ pub const BLOCK: usize = 64;
 /// The most steps the solver takes for one group of devices in one
 /// sample.
 pub const CAP: u32 = 16;
+/// How many steps a small disturbance is followed for, after as many
+/// to let what dies away do so, to say how much it grows in a step.
+pub const GROWN_OVER: usize = 1500;
 /// The devices' voltages are solved to within this, in volts: the
 /// microvolt ngspice asks of a voltage at the least, without the
 /// thousandth of the voltage itself that ngspice allows besides.
@@ -859,13 +862,54 @@ impl Runtime {
         }
     }
 
-    /// What the model does to a small sine of a frequency, as the
-    /// controls stand and about where its devices are now: how many
-    /// times larger it comes out, and how much later in its cycle, in
-    /// radians, the filters of oversampling counted in the first and
-    /// not in the second. It is the model's own arithmetic, with nothing
-    /// played.
-    pub fn response(&self, frequency: f64) -> (f64, f64) {
+    /// How much a small disturbance of the model grows in a step, as
+    /// the controls stand and about where its devices are now: at most
+    /// one for a model that settles, and more for one that does not,
+    /// which no circuit that is at rest is. It is the model's own
+    /// arithmetic taken many steps on, with nothing played.
+    pub fn grows(&self) -> f64 {
+        let Some((step, size, width)) = self.about() else {
+            return f64::INFINITY;
+        };
+        // A start that is no multiple of anything in particular.
+        let mut at: Vec<f64> = (0..size)
+            .map(|i| {
+                #[allow(clippy::cast_precision_loss)]
+                let i = i as f64;
+                (0.7 + 1.3 * i).sin() + 0.1
+            })
+            .collect();
+        let mut next = vec![0.0; size];
+        let mut grown = 0.0;
+        for round in 0..2 * GROWN_OVER {
+            for (row, to) in next.iter_mut().enumerate() {
+                *to = dot(&step[row * width..row * width + size], &at);
+            }
+            let norm = next.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if !norm.is_finite() {
+                return f64::INFINITY;
+            }
+            if norm == 0.0 {
+                return 0.0;
+            }
+            for (to, from) in at.iter_mut().zip(&next) {
+                *to = from / norm;
+            }
+            // The first half is for what dies away to do so.
+            if round >= GROWN_OVER {
+                grown += norm.ln();
+            }
+        }
+        #[allow(clippy::cast_precision_loss)]
+        (grown / GROWN_OVER as f64).exp()
+    }
+
+    /// The model for a small change about where its devices are: each
+    /// row what the state and the input give of the next state, and in
+    /// the last of the output; how many states that is, and how wide a
+    /// row.
+    #[allow(clippy::too_many_lines)]
+    fn about(&self) -> Option<(Vec<f64>, usize, usize)> {
         let (n, p, columns) = (self.model.states, self.ports, self.columns);
         // For a small change a junction's charge is a capacitor's, and
         // what was at each a step ago is one more state: `w`, twice
@@ -943,7 +987,7 @@ impl Runtime {
                 }
             }
             if !solve_in_place(&mut system, &mut by, p, width) {
-                return (f64::NAN, f64::NAN);
+                return None;
             }
             // The currents, from the state and the input.
             let mut currents = vec![0.0; p * width];
@@ -985,6 +1029,19 @@ impl Runtime {
                 }
             }
         }
+        Some((step, size, width))
+    }
+
+    /// What the model does to a small sine of a frequency, as the
+    /// controls stand and about where its devices are now: how many
+    /// times larger it comes out, and how much later in its cycle, in
+    /// radians, the filters of oversampling counted in the first and
+    /// not in the second. It is the model's own arithmetic, with nothing
+    /// played.
+    pub fn response(&self, frequency: f64) -> (f64, f64) {
+        let Some((step, size, width)) = self.about() else {
+            return (f64::NAN, f64::NAN);
+        };
         let angle = core::f64::consts::TAU * frequency / self.model.stepped();
         let (zr, zi) = (angle.cos(), angle.sin());
         // (z - A) s = b in real numbers: twice the size.

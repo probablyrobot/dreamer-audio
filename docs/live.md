@@ -12,6 +12,8 @@ daudio live set RV1 0.7                        # turn a knob: a trial position
 daudio live status                             # how it is doing, and what the model is made of
 daudio live check                              # hold the model to ngspice
 daudio live check --over 2                     # the same, stepping twice a sample
+daudio live check --split                      # look for cuts, and hold the split model
+daudio live check --whole                      # forget a split
 daudio live stop
 ```
 
@@ -96,7 +98,8 @@ Values come from the netlist, and so from the part chosen for a component where 
 | op-amp | its model part by part where the engine plays every part of it, its input stage's expression as written; one written from a part's own figures has that part's gain-bandwidth, slew rate, swing and input current. `OPAMP_IDEAL`, or a model with parts the engine does not play, is ideal, and said to be | what the model itself leaves out of the part (the ones that come with the app have one pole, no noise, and take nothing from their supplies; each says in the library whether it has a slew limit) |
 | triode, pentode | the expressions of its model's sources as they are written, its capacitances, and the diode its grid conducts through | what the model leaves out of the tube: its heater and its warming up, microphonics, noise, ageing and the spread from one tube to the next, and any grid current but what the model's one diode gives |
 | rectifier tube | its model's diodes, as diodes | its warming up; the sag of a supply is only what its diodes' resistance gives |
-| MOSFET, transformer | refused, by the part's name: the circuit is not played | |
+| transformer | its windings as inductors that share a core: the inductances, the resistances and the couplings the netlist gives ngspice, the currents of all the windings from the voltages across all of them | nothing of what ngspice is given; neither has the saturation of its core, the core's losses or the capacitance of its windings |
+| MOSFET | refused, by the part's name: the circuit is not played | |
 
 Series resistance of a capacitor and an inductor is on the list because no part's record states one yet and the netlist has no place for it; when it has (M9-03), ngspice and the live model get it from the same line.
 
@@ -155,6 +158,68 @@ The preamp's distortion of a 1 V sine is 46.468 % where ngspice has 46.482 %. Th
 **Two real op-amps differ as they do in ngspice.** The distortion with the TL071 and with the OP07, each written from the figures its record states (3 MHz and 13 V/µs; 600 kHz and 0.3 V/µs, the latter from its maker's page), a 3 kHz sine, both stepping four times a sample. At 10 mV the fast one clips at its supplies (18.45 % in ngspice, 18.43 % live) and the slow one has not the gain left at 3 kHz to: it comes out clean (0.04 % and 0.02 %) and 3.42 dB lower in both. At 100 mV both clip, and the slow one's edges are its slew rate's: its fifth harmonic is 3.60 dB below the fast one's in ngspice and 3.28 dB live, its distortion 30.09 % against 36.27 % in ngspice and 29.97 % against 35.45 % live. The fast op-amp's edges are steep enough that what they make above half the rate folds back: at 3 kHz its harmonics are 0.6 to 1.0 dB from ngspice's at two steps a sample (which is what is advised for it, from a 1 kHz sine), 0.42 dB at four and 0.03 dB at eight. A test holds the change from one part to the other.
 
 **Two real parts differ as they do in ngspice.** The clipper with the 1N914's model and with the 1N5817's, a Schottky diode: at 10 mV, 100 mV and 1 V the Schottky's fundamental is 0.590, 1.326 and 7.692 dB below the silicon diode's in ngspice, and the same to a thousandth of a decibel in the live model; the distortion at 100 mV is 0.022 % with the one and 2.981 % with the other in both. A test holds that.
+
+## Splitting a circuit, and power stages: what was tried, and what it showed
+
+Issue 162 asked two things that nobody has published an answer to: whether a circuit can be split into stages that are solved apart, and whether a power stage with its output transformer, or a circuit of the power amplifier's size, can be played in real time. Both were tried and measured on 27 December 2026, on an Apple M-series laptop, at 48 kHz. The short of it: **no circuit became playable that was not, the tube amplifier compiles and is ngspice's for a small and a moderate signal but takes three to five times too long, the power amplifier stays offline, and splitting works as a mechanism but buys almost no time, because the time is not where splitting saves it.**
+
+### Coupled windings
+
+A `K` line of the netlist joins two inductors on one core, and the engine plays them (`cores` in `compile.rs`): the windings of a core are one inductance matrix, own inductances on its diagonal and `k` times the root of the product of two elsewhere, and the current of each winding follows from the voltages across all of them by that matrix's inverse, a trapezoidal companion as an inductor has. Leakage and winding resistance are whatever the netlist says, as for ngspice. A coupling of an inductor that is not there, a coupling over one or not over nothing, and couplings no core could have (two windings each wholly coupled to a third and hardly to each other) are refused, the last by the inductances having no Cholesky root. The known answer is two windings of 10 H and 0.1 H at 0.999 between 1 kΩ and 8 Ω, held to the two windings' equations solved by hand to nine places at 50 Hz, 1 kHz and 10 kHz.
+
+So the tube amplifier (`fixtures/circuits/tube-amp.json`: six triodes, two pentodes, a tone stack, an output transformer of three windings, feedback from the speaker) compiles for the first time: 54 states, 18 devices with 30 voltages between them, all one group.
+
+### A pentode's plate
+
+Driven, it at first had no answer for most steps: the solver went from one side of the pentodes' knee to the other for ever. The rule that keeps a step from crossing the voltage either side of which a `tanh` or an `atan` levels off was only for an expression of one voltage; it is now for one voltage among those an expression reads (`Written::turn`), which is the pentode's plate. With it the solver has an answer for every step at four steps a sample at every level tried, and for all but 10 of 4800 samples at one step a sample and 100 mV in.
+
+### What the two amplifiers measure whole
+
+| | Steps a sample | Of real time, offline, a 1 kHz sine of 1 mV to 100 mV | Steps of the solver for a step of the model |
+| --- | --- | --- | --- |
+| The tube amplifier | 1 | 93 % to 204 % | 2.0 to 7.1 |
+| | 2 | 162 % to 334 % | 2.0 to 5.7 |
+| | 4 (advised) | 308 % to 497 % | 1.9 to 4.1 |
+| The power amplifier, with 10 MΩ to ground from the pins of eleven transistors | 1 | 1192 % to 2139 %, 10 mV to 1 V | 2.0 to 3.6 |
+| | 2 | 2172 % to 3208 % | 1.8 to 2.6 |
+
+**The tube amplifier is not playable**: at the four steps a sample its valves need, a second of sound takes three to five. Played by the native engine into nothing with a 1 kHz sine of -10 dBV, a block of 128 samples took 14172 µs of the 2667 µs it lasts (531 %), with 4.5 steps of the solver for a step of the model and an answer for every one: it says so by its overruns, and a test prints the figure and holds nothing to it. Against ngspice, whole and at four steps: a small signal within 0.107 dB up to 10 kHz and 1.734 dB from there to 20 kHz over five positions of each of its six knobs, which meets the limit; a 1 kHz sine at 10 mV and at 100 mV with the knobs as they stand within 0.000 and 0.015 dB at the fundamental and 0.013 and 0.098 dB at the harmonics, which meets it too. At 1 V, with the output stage driven far past what it gives, the fundamental is 0.266 dB and a harmonic 4.924 dB off, and at 100 mV with a knob at an end as much as 0.532 and 2.968 dB (the presence full up): **it does not meet the limit there, and why was not found.** A test holds these figures as they are.
+
+**The power amplifier is refused**, by the node between a transistor and the one stacked on it (`q5#2`): the engine solves the linear part of a circuit by itself, and a node that only devices hold has nothing linear to hold it. To measure it all the same, each such transistor's pins were given 10 MΩ to ground, eleven transistors in all, which is not the circuit: so changed, its 61 devices are one group of 116 voltages, and a second of sound takes twelve to thirty-two. It stays offline, and by far.
+
+### A cut
+
+A cut (`Deck::cut`) moves some of what is joined to a node to a copy of the node. The copy has the voltage the node had a step of the model ago, and what the moved things take from the copy is taken from the node a step later: two more states. Nothing is lost at rest, so the circuit comes to the same rest; and the two sides no longer move each other within a step, so their devices may be solved apart. It is the unit delay between stages of the literature, placed by trying. A cut settles only where the far side takes less than the node's own side gives way to: the known answer is 9 kΩ moved from a node that 1 kΩ feeds, which gives the input less a ninth of what came out two steps before and settles to the divider's nine tenths, and 500 Ω moved from the same node, which grows by the root of two a step. `Runtime::grows` says which from the model's own arithmetic, with nothing played.
+
+`daudio_live::propose` (`crates/live/src/split.rs`) looks for cuts by trying: at every node that no source holds, one or two of the things joined to it moved. A cut is kept if the model still settles, if what it does to a small signal at nine frequencies is within 0.1 dB of the whole model's (`SPLIT_WITHIN`, ours: a fifth of the limit), and, put together with the others, if a 1 kHz sine of 10 mV, 100 mV and 1 V comes out of the split model within a tenth of how it comes out of the whole, sample by sample (`OFF`, ours and wide: it is there to find a cut that goes wrong when the circuit is driven). Cuts are put together nearest first, and each that the others do as well without is taken out again. What it costs is counted as the cube of each group's voltages.
+
+That is a proposal. **A split is played only when ngspice says so**: `daudio live check --split` (and `live_check` with `split`) proposes, then holds the split model exactly as a whole one is held, at five positions of each knob and with a sine at three levels and each knob's ends, against ngspice running the circuit whole. If it meets the limits the backend keeps the cuts in memory, for that model and that number of steps, and the circuit is played split from then on; wherever what the model is made of is said, it is said to be split, cut by cut, and not the circuit as it is. A later check is of the split model, and `--whole` forgets it. Nothing of a split is stored.
+
+### What splitting showed
+
+| Circuit, steps a sample | Groups whole | Groups split | Small signal, split against whole | Against ngspice, whole | Against ngspice, split | |
+| --- | --- | --- | --- | --- | --- | --- |
+| The preamp, 4 | 9 | 6, 3 (two cuts at its second valve) | 0.003 dB | 0.064 dB; a sine 0.001 and 0.010 dB | 0.245 dB; a sine 0.138 and 0.401 dB | meets, and is played split when asked |
+| The overdrive, 4 | 10 | 2, 4, 2, 2 (four cuts) | 0.001 dB | 0.113 dB | 0.599 dB with the knobs turned | does not meet: not played split |
+| The distortion, 2 | 3 | none found | | | | |
+| The tube amplifier, 4, cuts judged at rest only | 30 | 9, 3, 14, 2, 2 (eight cuts) | 0.015 dB | a sine at 100 mV 0.015 and 0.098 dB | a sine at 100 mV 9.654 and 14.901 dB, no answer at all with the bass down | fails when driven |
+| The tube amplifier, 4, as `propose` is now | 30 | 26, 2, 2 (each output valve's screen) | 0.003 dB | | a sine at 100 mV 0.004 and 0.368 dB | no stage is parted |
+
+Three things came of it.
+
+**A cut that is right at rest is not right when the circuit is driven.** Of 362 cuts of the tube amplifier tried one at a time, 105 keep a small signal within 0.1 dB, and eight of them part it at the places a designer would name: the follower's cathode before the tone stack, the supply of each stage, the output valves' screens and cathodes. Driven with 100 mV that split is 9.7 dB from ngspice: when a valve is cut off its node gives way to almost nothing, and when it conducts hard it takes more than its neighbours give way to, and a cut that waits a step no longer settles. Asked that a loud sine come out as it does out of the whole, the proposer keeps no cut between stages. The literature calls approximate stage splitting an open problem; this is one measured way of being that.
+
+**A proposal made where the knobs stand does not hold with them turned.** The overdrive's four cuts are a thousandth of a decibel from the whole model as its knobs stand and 0.6 dB from ngspice at an end of one. Without ngspice and the knobs to judge by, that split would have been accepted.
+
+**And splitting buys almost no time.** The preamp split solves 33 % of what the whole does by the count of cubes, and takes 37.9 % of real time for 38.4 % at 10 mV, 42.7 % for 47.7 % at 100 mV and 56.0 % for 59.1 % at 1 V. The overdrive split, which is not accepted, takes 20.9 % for 25.0 % and 31.0 % for 41.4 %. The tube amplifier in five groups took 201 % for 308 %. The time of a step is mostly not the solving of a group: it is the valves' expressions, each worked out with its slopes at every step of the solver, and the step of the model itself, a dense matrix of some 85 by 86 for the tube amplifier, four times a sample. A split leaves both as they are. What would make the tube amplifier playable is a cheaper step (the model's matrices are mostly nothing, and are multiplied out in full) and cheaper valves (the tables that issue 161 did not build), not cuts.
+
+### A core that saturates
+
+The netlist gives a transformer no saturation, so ngspice has none and neither has the live model: by the rule that the two never differ, saturation has to come into the netlist first. It can be written with what the engine plays already. The known answer is a core whose flux is what a capacitor makes of the primary's volts and whose magnetizing current is a source set by an expression of the flux, a tenth of an ampere a volt-second and 4 kA for its cube, beside coupled windings: ngspice 47 was asked for 50 Hz at 10 V, where the core is hardly bent, and at 40 V, where the output's crest is 3.16 V and not the 3.9 V of the turns, and the engine stepping once a sample is within a hundredth of the crest of each, with an answer for every step. **No circuit file can say that a core saturates yet**: a transformer in `circuit.json` has a ratio and nothing of its core, and what a real output transformer's core does is in no record. That is the next step, with a part's record to say it, and is not done here.
+
+### A stand-in for a circuit that cannot play
+
+Not built. The issue asked for a "freeze": something rendered or trained offline that plays in the circuit's place and is marked as not the circuit. What there is already is the render: `Play through the circuit` runs ngspice on the source and plays the result, which is the circuit and is not live. A stand-in that answers a knob at once would be either the split models above, which is what the check refuses, or a model fitted to ngspice's output, which was not tried. Nothing in the measurements here says it would be cheap to get one that the check would pass.
 
 ## Playing an instrument
 
