@@ -115,19 +115,24 @@ fn the_reference_circuits_compile_with_their_knobs() {
 
 /// What is stated of each circuit at each rate: the largest difference
 /// from ngspice up to 10 kHz and from there to 20 kHz, in decibels,
-/// over five positions of each knob. The figures are what was found on
-/// 27 December 2026, each rounded up; the reason for the larger ones is
-/// the trapezoidal rule, which squeezes the top of the band towards
-/// half the rate: at 48 kHz a corner at 15 kHz is played at 13.6 kHz.
-/// The tone stack's treble and the equaliser's treble at its ends, where
-/// the response is steepest near 20 kHz, show it most; at 96 kHz it is
-/// a tenth of that. The op-amp taken as ideal costs under a hundredth
-/// of a decibel here: the equaliser's bass knob shows that alone.
+/// over five positions of each knob. Found on 27 December 2026 and
+/// rounded up: the tone stack 0.108 and 0.110 dB at 48 kHz, 0.028 and
+/// 0.029 at 96 kHz; the equaliser 0.834 and 2.401 dB at 48 kHz, 0.195
+/// and 0.608 at 96 kHz.
+///
+/// The difference is the trapezoidal rule's, which squeezes the top of
+/// the band towards half the rate: it is a quarter at twice the rate,
+/// as these are. The equaliser shows it only with its treble at either
+/// end, where the response is steepest at the top (0.02 dB at a quarter
+/// and three quarters, 0.001 dB with the treble at half); there it is
+/// over the limit at 48 kHz, and is said not to meet it. The op-amp
+/// taken as ideal costs two thousandths of a decibel: the equaliser's
+/// bass knob shows that alone.
 const STATED: [(&str, f64, f64, f64); 4] = [
     ("tone-stack", 48_000.0, 0.15, 0.15),
     ("tone-stack", 96_000.0, 0.05, 0.05),
-    ("equaliser", 48_000.0, 2.5, 2.5),
-    ("equaliser", 96_000.0, 0.4, 0.4),
+    ("equaliser", 48_000.0, 1.0, 2.5),
+    ("equaliser", 96_000.0, 0.25, 0.7),
 ];
 
 #[tokio::test]
@@ -173,6 +178,18 @@ async fn the_live_models_are_within_their_stated_error_of_ngspice_at_five_positi
         }
         // And not far under what is stated: a figure that could be a
         // tenth of itself says nothing.
+        if name == "equaliser" && rate == 48_000.0 {
+            // The treble at its ends does not meet the limit there, and
+            // every other position does.
+            let over: Vec<(&str, f64)> = held
+                .iter()
+                .filter(|one| !one.meets)
+                .map(|one| (one.control.as_str(), one.position))
+                .collect();
+            assert_eq!(over, [("RV2", 0.0), ("RV2", 1.0)]);
+        } else {
+            assert!(held.iter().all(|one| one.meets), "{name} at {rate}");
+        }
         assert!(
             high > to_20k / 10.0,
             "{name} at {rate}: {high} against {to_20k}"
