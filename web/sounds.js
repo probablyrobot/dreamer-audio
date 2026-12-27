@@ -6,7 +6,8 @@
 // another way for a run; the record is not changed by that. A file
 // dropped on the panel is added to the library, once what it is and its
 // licence have been said.
-import { request, send } from "./lib/bench.js";
+import { able } from "./lib/able.js";
+import { cancel, request, run as runIt, send } from "./lib/bench.js";
 import { Plot, traceColour } from "./lib/plot.js";
 
 const REMEMBERED = "/api/ui/sounds";
@@ -79,7 +80,17 @@ export async function sounds(root, project, hooks = {}) {
   async function refresh() {
     const query = new URLSearchParams({ text: search.value.trim() });
     if (instrument.value !== "") query.set("instrument", instrument.value);
-    listing = await request(`/api/sounds?${query}`);
+    try {
+      listing = await request(`/api/sounds?${query}`);
+    } catch (error) {
+      // The list there was stays; one that was never had is asked for
+      // again.
+      says.textContent = `The sounds were not listed: ${error.message}`;
+      says.classList.add("bad");
+      state("bad", "not listed");
+      if (instrument.options.length === 0) setTimeout(refresh, 2000);
+      return;
+    }
     if (instrument.options.length === 0) {
       instrument.append(option("", "every instrument"), ...listing.instruments.map((entry) => option(entry.name)));
       dropInstrument.append(...listing.instruments.map((entry) => option(entry.name)));
@@ -111,7 +122,6 @@ export async function sounds(root, project, hooks = {}) {
       plot.set([]);
       says.textContent = listing.sounds.length === 0 ? "No sound answers that." : "";
       licence.textContent = "";
-      scope.disabled = render.disabled = true;
       managed();
       hooks.onChange?.();
       return state("ok", count());
@@ -127,7 +137,6 @@ export async function sounds(root, project, hooks = {}) {
       request(REMEMBERED, { name: sound.name }).catch(() => {});
     }
     licence.textContent = `${sound.licence}${sound.by ? `, by ${sound.by}` : ""} · from ${sound.from}`;
-    scope.disabled = render.disabled = project() === null || !sound.present;
     managed();
     hooks.onChange?.();
     try {
@@ -175,20 +184,31 @@ export async function sounds(root, project, hooks = {}) {
     return made;
   }
 
+  // Whether a run asked for here is going.
+  let running = false;
   async function run(runKind) {
-    scope.disabled = render.disabled = true;
+    if (running) return;
+    running = true;
+    managed();
     state("run", runKind === "render" ? "rendering" : "running");
     try {
-      await request("/api/sim/run", { project: project(), settings: settings(runKind) });
+      await runIt({ project: project(), settings: settings(runKind) });
       says.classList.remove("bad");
       state("ok", runKind === "render" ? "rendered" : "ran");
     } catch (error) {
-      says.textContent = error.message;
-      says.classList.add("bad");
-      state("bad", "did not run");
+      if (error.code === "cancelled") {
+        state("ok", "cancelled");
+      } else {
+        says.textContent = error.message;
+        says.classList.add("bad");
+        state("bad", "did not run");
+      }
+    } finally {
+      running = false;
+      managed();
     }
-    scope.disabled = render.disabled = project() === null || !record()?.present;
   }
+  find("sound-cancel").addEventListener("click", () => cancel(project()));
   scope.addEventListener("click", () => run("tran"));
   render.addEventListener("click", () => run("render"));
 
@@ -257,14 +277,26 @@ export async function sounds(root, project, hooks = {}) {
 
   // What can be done with the chosen sound. One that comes with the app
   // has no file of its own: it keeps its name and stays.
+  // The one place that says what can be pressed, from what is chosen
+  // and what is going.
   function managed() {
     const sound = record();
-    preview.disabled = !sound?.present;
-    copy.disabled = !sound?.present || project() === null;
+    const none = !sound
+      ? "No sound is chosen: pick one in the list."
+      : !sound.present
+        ? `The file of ${sound.name} is not here.`
+        : "";
+    const unselected = project() === null ? "No project is selected: choose one in the projects pane." : "";
+    const going = running ? "This run is going: wait for it, or press Cancel." : "";
+    able(scope, going || unselected || none);
+    able(render, going || unselected || none);
+    find("sound-cancel").hidden = !running;
+    able(preview, none);
+    able(copy, none || unselected);
     const kept = (sound?.file ?? "") !== "";
-    rename.disabled = remove.disabled = !kept;
-    const fixed = sound && !kept ? "it comes with the app" : "";
-    rename.title = remove.title = fixed;
+    const fixed = !sound ? "No sound is chosen: pick one in the list." : !kept ? "It comes with the app, and keeps its name and stays." : "";
+    able(rename, fixed);
+    able(remove, fixed);
   }
 
   // One question at a time, under the buttons: what is asked, a text
@@ -379,9 +411,7 @@ export async function sounds(root, project, hooks = {}) {
     offer,
     settings,
     chosen: () => record(),
-    projectChanged: () => {
-      scope.disabled = render.disabled = project() === null || !record()?.present;
-      managed();
-    },
+    projectChanged: managed,
+    busy: () => running,
   };
 }

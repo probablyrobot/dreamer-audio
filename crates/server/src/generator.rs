@@ -204,6 +204,7 @@ pub fn listing() -> serde_json::Value {
         .map(|wave| {
             serde_json::json!({
                 "wave": wave.name, "about": wave.about, "settings": wave.settings,
+                "starts": serde_json::from_str::<serde_json::Value>(wave.starts).unwrap_or_default(),
             })
         })
         .collect();

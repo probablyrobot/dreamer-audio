@@ -82,6 +82,19 @@ impl Bench {
         Server::start(config).await.unwrap()
     }
 
+    /// The same, on a port that is asked for: a backend started again
+    /// where the last one was.
+    #[allow(dead_code)]
+    pub async fn start_with_pages_on(&self, port: u16) -> Server {
+        let web = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web");
+        let config = Config {
+            web: WebSource::Directory(web.into()),
+            port: Some(port),
+            ..self.config()
+        };
+        Server::start(config).await.unwrap()
+    }
+
     pub async fn start(&self) -> Server {
         Server::start(self.config()).await.unwrap()
     }
