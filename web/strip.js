@@ -7,7 +7,8 @@
 // or a render when the knob has come to rest. A run is made again by
 // its number, as it was made, so nothing here knows an analysis's
 // settings. Until the new one arrives the old is shown, marked stale.
-import { request } from "./lib/bench.js";
+import { able } from "./lib/able.js";
+import { cancel as cancelRuns, request, run as runIt } from "./lib/bench.js";
 import { knobs } from "./lib/knobs.js";
 
 const QUICK = ["op", "ac"];
@@ -44,8 +45,12 @@ export function strip(root, { project, sound, held }) {
 
   function show(answer = made.state()) {
     root.hidden = answer.controls.length === 0;
-    keep.disabled = back.disabled = !answer.tried;
-    cancel.hidden = going !== "slow";
+    const stored = answer.tried ? "" : "The knobs are where they are stored: turn one to try another position.";
+    able(keep, stored);
+    able(back, stored);
+    // Whatever is being made here can be stopped: a quick run may be
+    // waiting behind a long one.
+    cancel.hidden = going === null;
     if (answer.error) failed = answer.error;
     if (going) {
       lamp.dataset.lamp = "run";
@@ -78,7 +83,7 @@ export function strip(root, { project, sound, held }) {
       const wasHeard = playing?.playing && playing.a.id.split(/[.:]/)[0] === String(newest.id);
       asking += 1;
       try {
-        await request("/api/sim/run", { project: project(), again: newest.id });
+        await runIt({ project: project(), again: newest.id });
         remade = [...remade.slice(-11), { name: newest.name, kind: newest.kind, after: newest.id }];
       } finally {
         asking -= 1;
@@ -89,7 +94,10 @@ export function strip(root, { project, sound, held }) {
         const now = (await request(`/api/play?project=${encodeURIComponent(project())}`)).sounds;
         const out = now.find((one) => one.id.endsWith(":out"));
         if (out) {
-          await sound().change({
+          // Asked for and not waited for: the sound is loaded in the
+          // browser's own time (it may be waiting for a click before it
+          // lets any sound out), and the strip is done when the run is.
+          sound().change({
             op: "start",
             a: out.id,
             b: `${out.id.split(":")[0]}:in`,
@@ -113,7 +121,7 @@ export function strip(root, { project, sound, held }) {
     try {
       await again(kinds);
     } catch (error) {
-      if (error.code !== "cancelled") failed = `not run again: ${error.message}`;
+      if (error.code !== "cancelled") failed = `Not run again: ${error.message}`;
     }
     going = null;
     show();
@@ -131,7 +139,7 @@ export function strip(root, { project, sound, held }) {
     if (going === "slow") {
       // What is being made is of a position that is no longer: stop it.
       moved = true;
-      request("/api/sim/cancel", { project: project() }).catch(() => {});
+      cancelRuns(project());
       return;
     }
     run("quick", QUICK);
@@ -140,11 +148,17 @@ export function strip(root, { project, sound, held }) {
 
   keep.addEventListener("click", () => made.keep());
   back.addEventListener("click", () => made.back());
-  cancel.addEventListener("click", () => request("/api/sim/cancel", { project: project() }).catch(() => {}));
+  cancel.addEventListener("click", () => cancelRuns(project()));
   hold.addEventListener("click", async () => {
     // The newest run of each kind, as the knobs stand now, is A: what
     // is run after is laid over it.
-    const runs = (await request(`/api/sim/runs?project=${encodeURIComponent(project())}`)).runs;
+    let runs;
+    try {
+      runs = (await request(`/api/sim/runs?project=${encodeURIComponent(project())}`)).runs;
+    } catch (error) {
+      failed = `Nothing is held: ${error.message}`;
+      return show();
+    }
     const ids = [...new Set([...QUICK, ...SLOW].map((kind) => runs.find((run) => run.kind === kind)?.id))].filter(
       (id) => id !== undefined,
     );
@@ -166,19 +180,31 @@ export function strip(root, { project, sound, held }) {
     release.hidden = true;
   });
   find("knobs").addEventListener("sweep", async (event) => {
+    // One thing at a time is made here: a sweep asked for while another
+    // run of the strip is going waits for nothing and is not started,
+    // and says so.
+    if (going) {
+      failed = "A run is going: press the sweep again when it has ended.";
+      return show();
+    }
     going = "slow";
     failed = "";
     show();
     try {
-      await request("/api/sim/run", {
+      await runIt({
         project: project(),
         settings: { name: `sweep-${event.detail.ref}`, kind: "ac", sweep: { control: event.detail.ref, steps: 5 } },
       });
     } catch (error) {
-      if (error.code !== "cancelled") failed = `the sweep did not run: ${error.message}`;
+      if (error.code !== "cancelled") failed = `The sweep did not run: ${error.message}`;
     }
     going = null;
     show();
+    // A knob that moved meanwhile is followed now.
+    if (moved) {
+      moved = false;
+      changed();
+    }
   });
 
   // Whether a run of a list is one that only follows a knob: the pane

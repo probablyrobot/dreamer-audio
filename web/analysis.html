@@ -27,18 +27,18 @@
           </label>
         </div>
         <div class="source-line">
-          <button type="button" class="main" data-play-through disabled>Play through the circuit</button>
-          <button type="button" data-play-alone disabled>Play the source alone</button>
-          <button type="button" data-source-stop disabled>Stop</button>
+          <button type="button" class="main" data-play-through disabled title="The pane is starting.">Play through the circuit</button>
+          <button type="button" data-play-alone disabled title="The pane is starting.">Play the source alone</button>
+          <button type="button" data-source-stop disabled title="The pane is starting.">Stop</button>
           <button type="button" data-source-cancel hidden>Cancel</button>
           <span class="sides" role="group" aria-label="Which is heard">
             hear
-            <button type="button" data-source-hear="b" aria-pressed="false" disabled>in</button>
-            <button type="button" data-source-hear="a" aria-pressed="true" disabled>out</button>
+            <button type="button" data-source-hear="b" aria-pressed="false" disabled title="The pane is starting.">in</button>
+            <button type="button" data-source-hear="a" aria-pressed="true" disabled title="The pane is starting.">out</button>
           </span>
           <label><input type="checkbox" data-source-matched /> match levels</label>
-          <button type="button" data-source-loop-shown disabled>Loop what the scope shows</button>
-          <button type="button" data-source-loop-all disabled>Loop all</button>
+          <button type="button" data-source-loop-shown disabled title="The pane is starting.">Loop what the scope shows</button>
+          <button type="button" data-source-loop-all disabled title="The pane is starting.">Loop all</button>
           <span class="from lamp" data-source-state></span>
           <span class="meter" data-meter role="meter" aria-label="Level of what is heard" aria-valuemin="-60" aria-valuemax="0">
             <span class="rms" data-meter-rms></span>
@@ -52,8 +52,8 @@
         <div class="view-top">
           <h2>Controls</h2>
           <span class="from lamp" data-controls-state></span>
-          <button type="button" data-controls-keep disabled>Keep these positions</button>
-          <button type="button" data-controls-back disabled>Back to stored</button>
+          <button type="button" data-controls-keep disabled title="The pane is starting.">Keep these positions</button>
+          <button type="button" data-controls-back disabled title="The pane is starting.">Back to stored</button>
           <button type="button" data-controls-hold title="What has run at these positions is A: what runs after is laid over it">Hold as A</button>
           <button type="button" data-controls-release hidden>Let A go</button>
           <label title="When a knob moves, make again what is shown: the response and the figures at rest at once, a transient or a render when the knob rests">
@@ -81,7 +81,8 @@
           </label>
           <span class="fields" data-fields></span>
           <label>for <input data-time size="6" spellcheck="false" /></label>
-          <button type="button" data-run-signal disabled>Run a transient</button>
+          <button type="button" data-run-signal disabled title="The pane is starting.">Run a transient</button>
+          <button type="button" data-run-cancel hidden>Cancel</button>
         </div>
         <canvas data-picture aria-label="The generator's signal"></canvas>
         <p class="readout" data-signal-says></p>
@@ -101,21 +102,22 @@
           <label>R <input data-source-resistance size="5" spellcheck="false" /></label>
           <label>L <input data-source-inductance size="5" spellcheck="false" /></label>
           <label>C <input data-source-capacitance size="5" spellcheck="false" /></label>
-          <button type="button" data-sound-scope disabled>Run a transient</button>
-          <button type="button" data-sound-render disabled>Render without playing</button>
+          <button type="button" data-sound-scope disabled title="The pane is starting.">Run a transient</button>
+          <button type="button" data-sound-render disabled title="The pane is starting.">Render without playing</button>
+          <button type="button" data-sound-cancel hidden>Cancel</button>
         </div>
         <canvas data-sound-picture aria-label="The sound"></canvas>
         <p class="readout" data-sound-says></p>
         <p class="readout licence" data-sound-licence></p>
         <div class="settings manage" data-manage>
-          <button type="button" data-sound-preview disabled>Preview</button>
+          <button type="button" data-sound-preview disabled title="The pane is starting.">Preview</button>
           <button type="button" data-sound-add>Add a file…</button>
           <input type="file" data-sound-file accept=".wav,.flac,audio/wav,audio/flac" hidden />
           <button type="button" data-sound-make>Keep the generator's signal…</button>
           <button type="button" data-sound-fetch>Fetch from an address…</button>
-          <button type="button" data-sound-rename disabled>Rename…</button>
-          <button type="button" data-sound-copy disabled>Copy to the project's clips</button>
-          <button type="button" data-sound-remove disabled>Remove…</button>
+          <button type="button" data-sound-rename disabled title="The pane is starting.">Rename…</button>
+          <button type="button" data-sound-copy disabled title="The pane is starting.">Copy to the project's clips</button>
+          <button type="button" data-sound-remove disabled title="The pane is starting.">Remove…</button>
         </div>
         <div class="settings asking" data-ask hidden>
           <span data-ask-says></span>
@@ -142,7 +144,7 @@
         </div>
         <div class="settings">
           <label>clip <select data-clip-list></select></label>
-          <button type="button" data-clip-preview disabled>Preview</button>
+          <button type="button" data-clip-preview disabled title="The pane is starting.">Preview</button>
         </div>
         <p class="readout" data-clip-says></p>
       </section>
@@ -155,15 +157,15 @@
           <label>A <select data-sound-a></select></label>
           <label>B <select data-sound-b></select></label>
           <button type="button" data-play>Play</button>
-          <button type="button" data-stop disabled>Stop</button>
+          <button type="button" data-stop disabled title="The pane is starting.">Stop</button>
           <span class="sides" role="group" aria-label="Which is heard">
             hear
             <button type="button" data-hear="a" aria-pressed="true">A</button>
             <button type="button" data-hear="b" aria-pressed="false">B</button>
           </span>
           <label><input type="checkbox" data-matched /> match levels</label>
-          <button type="button" data-loop-shown disabled>Loop what the scope shows</button>
-          <button type="button" data-loop-all disabled>Loop all</button>
+          <button type="button" data-loop-shown disabled title="The pane is starting.">Loop what the scope shows</button>
+          <button type="button" data-loop-all disabled title="The pane is starting.">Loop all</button>
         </div>
         <p class="readout" data-play-says></p>
       </section>
