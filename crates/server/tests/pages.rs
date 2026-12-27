@@ -6617,12 +6617,19 @@ async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_wit
     };
     assert!(said(1.0) - said(0.5) > 3.0 && said(0.5) - said(0.0) > 3.0);
 
-    // The level is read when it has stood still for a moment: a knob is
-    // followed over some milliseconds.
+    // The level is read when it has stood still: a knob is followed
+    // over some milliseconds, and the picture the level is read from is
+    // of the last 8192 samples. Each reading is of a picture drawn anew
+    // since the one before, a quarter of a second or more later: a
+    // browser that is kept busy draws seldom, and two readings of one
+    // picture agree whatever the sound is doing.
     async fn settled(page: &mut common::browser::Page<'_>, level: &str) -> f64 {
+        let drawn = "window.daudioAnalysis.live.drawn()";
         let mut last = f64::NAN;
         for _ in 0..80 {
+            let before = page.eval(drawn).await.as_f64().unwrap_or(0.0);
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            page.wait_for(&format!("{drawn} > {before} + 1")).await;
             let now = page.eval(level).await.as_f64().unwrap_or(f64::NAN);
             if (now - last).abs() < 0.02 {
                 return now;
@@ -6748,7 +6755,9 @@ async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_wit
 /// and came out is kept as two clips.
 #[tokio::test]
 async fn the_analysis_pane_plays_the_sound_input_times_its_round_trip_and_records_it() {
-    if !dsp_for_pages() || !live_built() {
+    // With the tests of what a run shows: the job that has ngspice is
+    // the one that builds the pages' WebAssembly.
+    if !ngspice() || !dsp_for_pages() || !live_built() {
         return;
     }
     let Some(mut browser) = Browser::start().await else {

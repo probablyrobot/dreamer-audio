@@ -63,6 +63,8 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
   let held = null;
   let heldOf = null;
   let last = null;
+  // How many times the picture of what is going out was drawn.
+  let drawn = 0;
   // The two ends of what plays, in the backend's words; the round trip
   // this pane last timed, which asking to time and to keep it has
   // done, and whether it is at either now.
@@ -559,6 +561,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     plots.spectrum.set([{ name: "out, live", unit: "dBV", x, y, colour: traceColour(1) }]);
     last?.spectrum.free();
     last = { spectrum, x, y };
+    drawn += 1;
     figures.textContent = `out: ${dsp.eng(found[4], "V")} rms, ${dsp.eng(found[5], "V")} peak`;
   }
   requestAnimationFrame(draw);
@@ -577,5 +580,8 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     // The level of what is going out at a frequency, in dBV: for looking
     // in from outside.
     levelAt: (frequency) => (last ? dsp.at(last.x, last.y, frequency) : null),
+    // How many times that was measured anew: a level read twice from
+    // one picture says nothing of whether it stands still.
+    drawn: () => drawn,
   };
 }
