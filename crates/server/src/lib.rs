@@ -120,12 +120,36 @@ impl From<io::Error> for ServeError {
     }
 }
 
+/// A lock that a panic under it does not break. A request that panics
+/// while it holds the database would otherwise leave the lock poisoned,
+/// and every request after it would panic on taking it: one fault would
+/// end the backend for all its panes. What the lock holds is a connection
+/// to SQLite, whose transactions are undone when they are dropped, so
+/// what the next request finds is the database as it was before the one
+/// that failed.
+pub(crate) struct Kept<T>(Mutex<T>);
+
+impl<T> Kept<T> {
+    pub fn new(value: T) -> Self {
+        Self(Mutex::new(value))
+    }
+
+    /// The lock, whatever happened under it before. It cannot fail: the
+    /// answer is a `Result` so that it is taken as a `Mutex`'s is.
+    pub fn lock(&self) -> Result<std::sync::MutexGuard<'_, T>, std::convert::Infallible> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+}
+
 /// What every request handler shares.
 pub(crate) struct Shared {
     pub info: ServerInfo,
     pub store: Store,
     /// `bench.sqlite`. The backend is its only writer.
-    pub database: Mutex<db::Database>,
+    pub database: Kept<db::Database>,
     pub versions: projects::Versions,
     pub web: WebSource,
     pub events: broadcast::Sender<Event>,
@@ -350,7 +374,7 @@ impl Server {
             Err(error) => return Err(ServeError::Projects(error)),
         };
         let files = RuntimeFiles::new(&config.runtime_dir, &projects);
-        let Some(lock) = files.try_lock()? else {
+        let Some(lock) = files.lock_to_serve()? else {
             return Err(ServeError::AlreadyRunning {
                 projects,
                 first: files.read_info(),
@@ -361,6 +385,10 @@ impl Server {
         // backend that was killed. Its port is the first one to try: an open
         // window's pages still point at it.
         let previous = files.read_info().map(|info| info.port);
+        // And it goes now, before anything that takes time: whoever asks
+        // while this one starts must not be told of a process that is
+        // gone, whose number may be another's by now.
+        files.remove_info();
         let listener = bind(config.port, previous).await?;
         let port = listener.local_addr()?.port();
 
@@ -392,7 +420,7 @@ impl Server {
             info: info.clone(),
             versions: projects::Versions::new(repository.clone(), config.git),
             store,
-            database: Mutex::new(database),
+            database: Kept::new(database),
             web: config.web,
             events,
             selected: Mutex::new(remembered),
@@ -420,9 +448,17 @@ impl Server {
         let watcher = tree_watch::start(shared.clone())?;
         files.write_info(&info)?;
         let app = api::router(shared.clone());
+        let leaving = files.clone();
         let task = tokio::spawn(async move {
             axum::serve(listener, app)
-                .with_graceful_shutdown(wait_for_stop(stopped))
+                .with_graceful_shutdown(async move {
+                    wait_for_stop(stopped).await;
+                    // The file goes before the port does: from here on
+                    // this backend takes no request, and whoever reads
+                    // the file and finds the port silent would call it
+                    // a process that does not answer.
+                    leaving.remove_info();
+                })
                 .await
         });
 
@@ -511,5 +547,28 @@ pub(crate) async fn wait_for_stop(mut stopped: watch::Receiver<bool>) {
         if stopped.changed().await.is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Kept;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_panic_under_the_lock_leaves_it_to_be_taken() {
+        let kept = Arc::new(Kept::new(vec![1]));
+        let other = Arc::clone(&kept);
+        let panicked = std::thread::spawn(move || {
+            let mut held = other.lock().expect("the lock");
+            held.push(2);
+            panic!("under the lock");
+        })
+        .join();
+        assert!(panicked.is_err());
+        // An ordinary lock would be poisoned from here on.
+        let mut held = kept.lock().expect("the lock");
+        held.push(3);
+        assert_eq!(*held, [1, 2, 3]);
     }
 }

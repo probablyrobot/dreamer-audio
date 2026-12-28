@@ -1,13 +1,14 @@
 //! The backend, started on temporary directories: nothing here touches the
 //! user's projects repository or runtime directory.
 
+use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
 mod common;
 
-use common::{Bench, next_event, path};
+use common::{Bench, events_of, next_event, path};
 use daudio_core::Event;
 use daudio_server::client::{self, Status};
 use daudio_server::runtime::RuntimeFiles;
@@ -28,7 +29,7 @@ async fn a_request_is_seen_as_an_event_on_the_websocket() {
     let server = bench.start().await;
     let info = server.info().clone();
 
-    let url = format!("ws://localhost:{}/ws?token={}", info.port, info.token);
+    let url = events_of(&info);
     let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     assert_eq!(
         next_event(&mut socket).await,
@@ -54,7 +55,7 @@ async fn a_request_is_seen_as_an_event_on_the_websocket() {
     assert_eq!(state["project"], "pedals/fuzz");
 
     // A connection made later starts from what is true now.
-    let url = format!("ws://localhost:{}/ws?token={}", info.port, info.token);
+    let url = events_of(&info);
     let (mut late, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     assert!(matches!(
         next_event(&mut late).await,
@@ -134,6 +135,159 @@ async fn a_second_serve_for_the_same_projects_names_the_first() {
 
     second.shutdown().await.unwrap();
     first.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backend_starts_while_others_ask_whether_one_runs() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    let bench = Bench::new();
+    let projects = bench.projects.path().canonicalize().unwrap();
+    let files = RuntimeFiles::new(bench.runtime.path(), &projects);
+    // Asking makes nothing.
+    assert!(!files.is_locked().unwrap());
+    assert_eq!(fs::read_dir(bench.runtime.path()).unwrap().count(), 0);
+
+    // With no backend the answer is no, however many ask at once: a
+    // question does not look like a backend to another question.
+    let first = bench.start().await;
+    let before = first.info().clone();
+    first.shutdown().await.unwrap();
+    let saw = Arc::new(AtomicU64::new(0));
+    let asking: Vec<_> = (0..8)
+        .map(|_| {
+            let (files, saw) = (files.clone(), Arc::clone(&saw));
+            std::thread::spawn(move || {
+                for _ in 0..5_000 {
+                    if files.is_locked().unwrap() {
+                        saw.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            })
+        })
+        .collect();
+    for thread in asking {
+        thread.join().unwrap();
+    }
+    assert_eq!(
+        saw.load(Ordering::Relaxed),
+        0,
+        "a question was taken for a backend"
+    );
+
+    // A backend starts while its status is asked for without pause, as
+    // `daudio up` and any `daudio status` beside it ask: every time, also
+    // over the file of one that was killed.
+    let stop = Arc::new(AtomicBool::new(false));
+    let running = Arc::new(AtomicU64::new(0));
+    let asking: Vec<_> = (0..8)
+        .map(|_| {
+            let (stop, running) = (Arc::clone(&stop), Arc::clone(&running));
+            let (runtime, projects) = (bench.runtime.path().to_owned(), projects.clone());
+            tokio::spawn(async move {
+                while !stop.load(Ordering::Relaxed) {
+                    match client::status(&runtime, &projects).await.unwrap() {
+                        Status::Running(_) => {
+                            running.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Status::NotRunning | Status::NotAnswering(_) => {}
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+        })
+        .collect();
+    for round in 0..30 {
+        if round % 3 == 0 {
+            files.write_info(&before).unwrap();
+        }
+        let server = match Server::start(bench.config()).await {
+            Ok(server) => server,
+            Err(error) => panic!("round {round}: {error}"),
+        };
+        assert!(files.is_locked().unwrap());
+        // And is seen to run by those that ask.
+        let seen = running.load(Ordering::Relaxed);
+        let waited = std::time::Instant::now();
+        while running.load(Ordering::Relaxed) == seen {
+            assert!(waited.elapsed() < Duration::from_secs(10), "round {round}");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        server.shutdown().await.unwrap();
+    }
+    stop.store(true, Ordering::Relaxed);
+    for task in asking {
+        task.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_dead_backends_file_goes_as_soon_as_its_lock_is_held() {
+    let bench = Bench::new();
+    let first = bench.start().await;
+    let before = first.info().clone();
+    let projects = bench.projects.path().canonicalize().unwrap();
+    let files = RuntimeFiles::new(bench.runtime.path(), &projects);
+    first.shutdown().await.unwrap();
+    // As a kill leaves it: the file of a process that is gone.
+    files.write_info(&before).unwrap();
+    assert_eq!(
+        client::status(bench.runtime.path(), bench.projects.path())
+            .await
+            .unwrap(),
+        Status::NotRunning
+    );
+
+    // A start that gets the lock and then fails, here on a port that is
+    // taken: the file is gone all the same, so nobody is told to end a
+    // process by a number that may be another's by now.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = bench.config();
+    config.port = Some(taken.local_addr().unwrap().port());
+    assert!(Server::start(config).await.is_err());
+    assert_eq!(files.read_info(), None);
+
+    // While one is starting, with the lock and no file yet, none runs.
+    let starting = files.try_lock().unwrap().unwrap();
+    assert!(files.is_locked().unwrap());
+    assert_eq!(
+        client::status(bench.runtime.path(), bench.projects.path())
+            .await
+            .unwrap(),
+        Status::NotRunning
+    );
+    drop(starting);
+}
+
+#[tokio::test]
+async fn a_backend_that_is_stopping_is_never_one_that_does_not_answer() {
+    let bench = Bench::new();
+    let projects = bench.projects.path().canonicalize().unwrap();
+    let files = RuntimeFiles::new(bench.runtime.path(), &projects);
+    for _ in 0..10 {
+        let server = bench.start().await;
+        let info = server.info().clone();
+        // A connection that is open keeps the backend ending for a
+        // moment after its port has gone.
+        let (_socket, _) = tokio_tungstenite::connect_async(events_of(&info))
+            .await
+            .unwrap();
+        server.stop();
+        // From the moment the port is silent the file is gone: the lock
+        // is still held, by a backend that has only not finished ending.
+        while client::get(&info, "/api/health").await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(files.read_info(), None);
+        assert_eq!(
+            client::status(bench.runtime.path(), bench.projects.path())
+                .await
+                .unwrap(),
+            Status::NotRunning
+        );
+        server.wait().await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -335,13 +489,44 @@ async fn requests_without_the_token_or_from_elsewhere_are_refused() {
     // The WebSocket is guarded the same way.
     let no_token = format!("ws://localhost:{}/ws", info.port);
     assert!(tokio_tungstenite::connect_async(no_token).await.is_err());
-    let mut foreign = format!("ws://localhost:{}/ws?token={}", info.port, info.token)
-        .into_client_request()
-        .unwrap();
+    let mut foreign = events_of(&info);
     foreign
         .headers_mut()
         .insert("Origin", "https://example.com".parse().unwrap());
     assert!(tokio_tungstenite::connect_async(foreign).await.is_err());
+
+    // The token is taken from a header only. In the address, where it
+    // would be written into logs, it is not one.
+    let in_address = format!("ws://localhost:{}/ws?token={}", info.port, info.token);
+    assert!(tokio_tungstenite::connect_async(in_address).await.is_err());
+    let asked = http
+        .get(format!("{base}/api/state?token={}", info.token))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(asked.status(), 401);
+    // A page's WebSocket can set one header, the subprotocols it offers:
+    // the token is one of them, and the answer names the other.
+    let offering = |token: &str| {
+        let mut request = format!("ws://localhost:{}/ws", info.port)
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            format!("daudio, token.{token}").parse().unwrap(),
+        );
+        request
+    };
+    let (mut socket, answer) = tokio_tungstenite::connect_async(offering(&info.token))
+        .await
+        .unwrap();
+    assert_eq!(answer.headers()["Sec-WebSocket-Protocol"], "daudio");
+    assert!(matches!(next_event(&mut socket).await, Event::Hello { .. }));
+    assert!(
+        tokio_tungstenite::connect_async(offering("0000"))
+            .await
+            .is_err()
+    );
 
     server.shutdown().await.unwrap();
 }
@@ -405,7 +590,7 @@ async fn a_shutdown_request_stops_the_backend_and_closes_connections() {
     let bench = Bench::new();
     let server = bench.start().await;
     let info = server.info().clone();
-    let url = format!("ws://localhost:{}/ws?token={}", info.port, info.token);
+    let url = events_of(&info);
     let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     next_event(&mut socket).await;
 

@@ -5,6 +5,7 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use daudio_core::{ServerInfo, path_key};
 
@@ -39,6 +40,11 @@ fn non_empty_env(name: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(name).filter(|value| !value.is_empty())
 }
 
+/// How long a backend goes on trying for its lock before it takes the
+/// holder for another backend. A question holds the lock for as long as
+/// one system call takes.
+pub const ASKING: Duration = Duration::from_millis(500);
+
 /// The runtime files of the backend for one projects repository.
 #[derive(Debug, Clone)]
 pub struct RuntimeFiles {
@@ -68,7 +74,30 @@ impl RuntimeFiles {
         &self.info
     }
 
-    /// Takes the lock, or returns `None` when another backend holds it.
+    /// Takes the lock to serve with, or returns `None` when another
+    /// backend holds it.
+    ///
+    /// Whoever asks whether a backend runs (`is_locked`) holds the lock
+    /// shared for the moment of asking, and a backend that tried once at
+    /// that moment would take a question for another backend and give
+    /// up. One that serves holds the lock for as long as it runs, so the
+    /// lock is tried for [`ASKING`]: longer than any question lasts, and
+    /// short for a start that has to be refused.
+    pub fn lock_to_serve(&self) -> io::Result<Option<ServeLock>> {
+        let until = Instant::now() + ASKING;
+        loop {
+            if let Some(lock) = self.try_lock()? {
+                return Ok(Some(lock));
+            }
+            if Instant::now() >= until {
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Takes the lock if nothing holds it this instant, a question
+    /// included: see [`Self::lock_to_serve`].
     pub fn try_lock(&self) -> io::Result<Option<ServeLock>> {
         if let Some(dir) = self.lock.parent() {
             fs::DirBuilder::new()
@@ -89,12 +118,21 @@ impl RuntimeFiles {
         }
     }
 
-    /// Whether a backend holds the lock right now.
+    /// Whether a backend holds the lock right now. Asked with a shared
+    /// lock, which a backend's own lock refuses and another question's
+    /// does not: two that ask at once do not see each other as a
+    /// backend. Nothing is made by asking.
     pub fn is_locked(&self) -> io::Result<bool> {
-        if !self.lock.exists() {
-            return Ok(false);
+        let file = match File::options().read(true).open(&self.lock) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match file.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(TryLockError::WouldBlock) => Ok(true),
+            Err(TryLockError::Error(error)) => Err(error),
         }
-        Ok(self.try_lock()?.is_none())
     }
 
     /// What the information file says, if there is one and it parses. It may

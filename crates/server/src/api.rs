@@ -3497,7 +3497,11 @@ async fn set_ui_state(
         let directory = file.parent().expect("in a directory");
         std::fs::create_dir_all(directory)?;
         // Whole or not at all: written beside it, then moved over it.
-        let partial = file.with_extension("json.partial");
+        // Each write under a name of its own, so that two at once to one
+        // key do not write the same file: the later move is the value.
+        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let write = WRITES.fetch_add(1, Ordering::Relaxed);
+        let partial = file.with_extension(format!("json.{write}.partial"));
         std::fs::write(&partial, &text)?;
         std::fs::rename(&partial, &file)
     };
@@ -3529,6 +3533,9 @@ async fn shutdown(State(shared): State<Arc<Shared>>) -> Json<Value> {
 }
 
 async fn events(State(shared): State<Arc<Shared>>, upgrade: WebSocketUpgrade) -> Response {
+    // A page offers this subprotocol beside the one that is its token; a
+    // browser closes a connection that is answered with none of them.
+    let upgrade = upgrade.protocols([crate::guard::PROTOCOL]);
     upgrade.on_upgrade(move |socket| async move {
         shared.connections.fetch_add(1, Ordering::Relaxed);
         event_stream(socket, &shared).await;

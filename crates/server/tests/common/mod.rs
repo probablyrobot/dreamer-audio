@@ -108,10 +108,27 @@ pub async fn connect(server: &Server) -> Socket {
 
 /// A connection whose first event, the hello, is still to be read.
 pub async fn connect_raw(server: &Server) -> Socket {
-    let info = server.info();
-    let url = format!("ws://localhost:{}/ws?token={}", info.port, info.token);
-    let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    let (socket, _) = tokio_tungstenite::connect_async(events_of(server.info()))
+        .await
+        .unwrap();
     socket
+}
+
+/// A request for the backend's events, with its token where a token
+/// goes: in a header, never in the address.
+#[allow(dead_code)]
+pub fn events_of(
+    info: &daudio_core::ServerInfo,
+) -> tokio_tungstenite::tungstenite::handshake::client::Request {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = format!("ws://localhost:{}/ws", info.port)
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "Authorization",
+        format!("Bearer {}", info.token).parse().unwrap(),
+    );
+    request
 }
 
 pub async fn next_event(socket: &mut Socket) -> Event {

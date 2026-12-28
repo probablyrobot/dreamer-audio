@@ -161,9 +161,9 @@ export function cancel(project) {
 export function events(handler, status = () => {}) {
   let delay = 250;
   const connect = () => {
-    const socket = new WebSocket(
-      `ws://${location.host}/ws?token=${encodeURIComponent(token)}`,
-    );
+    // The token goes as a subprotocol, the one header a browser lets a
+    // WebSocket set: an address is written into logs, so it has none.
+    const socket = new WebSocket(`ws://${location.host}/ws`, ["daudio", `token.${token}`]);
     socket.onopen = () => {
       delay = 250;
       status(true);

@@ -58,8 +58,17 @@ pub(crate) async fn same_origin(
     next.run(request).await
 }
 
-/// For the API and the WebSocket: the token, as `Authorization: Bearer` or,
-/// where a browser cannot set a header, as the `token` query parameter.
+/// The subprotocol the pages' WebSocket speaks, and what its token comes
+/// after in the one beside it.
+pub(crate) const PROTOCOL: &str = "daudio";
+const TOKEN_PROTOCOL: &str = "token.";
+
+/// For the API and the WebSocket: the token, as `Authorization: Bearer`
+/// or, where a browser cannot set that header (its `WebSocket`), as a
+/// subprotocol it offers, `token.` and the token, in
+/// `Sec-WebSocket-Protocol`. Always in a header: an address is written
+/// into logs and shown in lists of what is running, so no token is taken
+/// from one.
 pub(crate) async fn token(
     State(shared): State<Arc<Shared>>,
     request: Request,
@@ -67,12 +76,13 @@ pub(crate) async fn token(
 ) -> Response {
     let from_header = header_text(request.headers(), header::AUTHORIZATION.as_str())
         .and_then(|value| value.strip_prefix("Bearer "));
-    let from_query = request.uri().query().and_then(|query| {
-        query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("token="))
-    });
-    let given = from_header.or(from_query);
+    let offered =
+        header_text(request.headers(), header::SEC_WEBSOCKET_PROTOCOL.as_str()).and_then(|value| {
+            value
+                .split(',')
+                .find_map(|protocol| protocol.trim().strip_prefix(TOKEN_PROTOCOL))
+        });
+    let given = from_header.or(offered);
     if !given.is_some_and(|given| same_bytes(given.as_bytes(), shared.info.token.as_bytes())) {
         return refuse(
             StatusCode::UNAUTHORIZED,
