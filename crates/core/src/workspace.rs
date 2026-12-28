@@ -84,7 +84,8 @@ pub struct WorkspaceSpec<'a> {
 
 impl WorkspaceSpec<'_> {
     /// The address of a page. The token is in the fragment, which a browser
-    /// never sends: not in a request line, a log or a `Referer`.
+    /// never sends: not in a request line, a log or a `Referer`. The page
+    /// sends it in a header of each request, its WebSocket's included.
     pub fn page_url(&self, page: Page) -> String {
         format!("{}/{}#token={}", self.base_url, page.path(), self.token)
     }

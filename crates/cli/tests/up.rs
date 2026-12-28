@@ -32,7 +32,8 @@ FAKE='{fake}'
 printf '%s\n' "$*" >> "$FAKE/calls"
 case "$1" in
   version) echo "dream $(cat "$FAKE/version")" ;;
-  config-dir) echo "$FAKE/config" ;;
+  config-dir)
+    if [ -e "$FAKE/config-dir" ]; then cat "$FAKE/config-dir"; else echo "$FAKE/config"; fi ;;
   ls) cat "$FAKE/topology" ;;
   workspace)
     cp "$FAKE/after-up" "$FAKE/topology"
@@ -70,8 +71,16 @@ esac
     }
 
     fn daudio(&self, arguments: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_daudio"))
+        self.command(arguments).output().unwrap()
+    }
+
+    /// A `daudio` with this bench's directories, run in a directory of
+    /// the bench's own.
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_daudio"));
+        command
             .args(arguments)
+            .current_dir(self.dir.path())
             .env("DAUDIO_PROJECTS", self.path("projects"))
             .env("DAUDIO_RUNTIME_DIR", self.path("run"))
             .env("DAUDIO_STATE_DIR", self.path("state"))
@@ -80,9 +89,8 @@ esac
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("DAUDIO_HARNESS")
-            .env_remove("DAUDIO_WEB_DIR")
-            .output()
-            .unwrap()
+            .env_remove("DAUDIO_WEB_DIR");
+        command
     }
 
     fn up(&self) -> Output {
@@ -210,12 +218,35 @@ fn up_opens_the_window_then_selects_it_then_follows_a_restart() {
     );
     let renewed = addresses(&bench.workspace());
     assert_ne!(renewed, pages);
-    let mut expected: Vec<String> = (21..)
-        .zip(&renewed)
-        .map(|(pane, url)| format!("browser {url} --pane %{pane}"))
+    // Each address goes to the daemon on `dream rpc`'s input, never as an
+    // argument: what a program was started with, anybody here can read.
+    let calls = bench.calls();
+    let loaded: Vec<(u64, String)> = calls
+        .iter()
+        .filter_map(|call| call.strip_prefix("rpc "))
+        .map(|request| {
+            let request: Value = serde_json::from_str(request).unwrap();
+            assert_eq!(request["method"], "web.navigate");
+            (
+                request["params"]["pane"].as_u64().unwrap(),
+                request["params"]["url"].as_str().unwrap().to_owned(),
+            )
+        })
         .collect();
-    expected.push("act select @4".into());
-    assert_eq!(bench.calls(), expected);
+    let expected: Vec<(u64, String)> = (21..).zip(renewed.clone()).collect();
+    assert_eq!(loaded, expected);
+    assert_eq!(calls.last().unwrap(), "act select @4");
+    let arguments: Vec<&String> = calls
+        .iter()
+        .filter(|call| !call.starts_with("rpc {"))
+        .collect();
+    assert_eq!(arguments.len(), 6, "{arguments:?}");
+    for token in [token, renewed[0].split_once("#token=").unwrap().1] {
+        assert_eq!(token.len(), 64);
+        for call in &arguments {
+            assert!(!call.contains(token), "the token is an argument: {call}");
+        }
+    }
 
     // A window opened before the chassis pane was there has none: `up`
     // says so, and how to get one.
@@ -286,6 +317,103 @@ fn up_places_the_pages_itself_when_dream_fails_after_making_the_session() {
     assert_eq!(opened, expected);
     assert_eq!(calls.first().unwrap(), "workspace up audio");
     assert_eq!(calls.last().unwrap(), "act select @4");
+}
+
+#[test]
+fn up_starts_its_backend_while_others_ask_for_its_status() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    let bench = Arc::new(Bench::new());
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = Arc::new(AtomicU64::new(0));
+    // `daudio status`, without pause, from four at once: each asks the
+    // lock the backend that `up` starts is taking.
+    let asking: Vec<_> = (0..4)
+        .map(|_| {
+            let (bench, stop, asked) = (Arc::clone(&bench), Arc::clone(&stop), Arc::clone(&asked));
+            std::thread::spawn(move || {
+                let mut answers = Vec::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let output = bench.daudio(&["status"]);
+                    answers.push(text(&output.stdout) + &text(&output.stderr));
+                    asked.fetch_add(1, Ordering::Relaxed);
+                }
+                answers
+            })
+        })
+        .collect();
+
+    for round in 0..8 {
+        let before = asked.load(Ordering::Relaxed);
+        let output = bench.up();
+        assert!(
+            output.status.success(),
+            "round {round}: {}",
+            text(&output.stderr)
+        );
+        let status = bench.status();
+        assert_eq!(status["answering"], true, "round {round}: {status}");
+        // It was asked while it started.
+        assert!(asked.load(Ordering::Relaxed) > before, "round {round}");
+        if round % 2 == 0 {
+            assert!(bench.daudio(&["stop"]).status.success());
+        } else {
+            // Killed: its file stays behind for the next one to find.
+            let pid = status["pid"].as_u64().unwrap().to_string();
+            assert!(
+                Command::new("kill")
+                    .args(["-9", &pid])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            while bench.status()["running"] == true {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let mut running = 0;
+    for thread in asking {
+        for answer in thread.join().unwrap() {
+            // Nobody is ever told of a process that holds the lock and
+            // is silent: a starting backend has no file yet, and a dead
+            // one's is not a starting one's.
+            assert!(
+                answer.starts_with("running: ") || answer.starts_with("not running for "),
+                "{answer}"
+            );
+            running += usize::from(answer.starts_with("running: "));
+        }
+    }
+    assert!(running > 0);
+}
+
+#[test]
+fn up_writes_no_workspace_where_dream_names_no_directory() {
+    // The workspace file holds the token. With no answer, or one that is
+    // not a whole path, it would be written under wherever `up` was run.
+    for answer in ["", "\n", "config\n", "./config\n"] {
+        let bench = Bench::new();
+        bench.write("config-dir", answer);
+        let output = bench.up();
+        assert!(!output.status.success(), "{answer:?}");
+        let said = text(&output.stderr);
+        assert!(
+            said.contains("config-dir") && said.contains("not a directory's whole path"),
+            "{answer:?}: {said}"
+        );
+        for place in ["workspaces", "config/workspaces"] {
+            assert!(!bench.path(place).exists(), "{answer:?}: {place} was made");
+        }
+        assert!(
+            !bench
+                .calls()
+                .iter()
+                .any(|call| call.starts_with("workspace"))
+        );
+    }
 }
 
 #[test]

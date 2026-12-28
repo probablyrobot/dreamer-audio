@@ -103,9 +103,22 @@ impl Dream {
         Ok(dream)
     }
 
-    /// Dreamer's configuration directory.
+    /// Dreamer's configuration directory. One that is not said, or not
+    /// from the root, is an error: the workspace file holds the token
+    /// and is written nowhere that was not named.
     pub fn config_dir(&self) -> Result<PathBuf, DreamError> {
-        Ok(PathBuf::from(self.run(&["config-dir"])?.trim()))
+        let said = self.run(&["config-dir"])?;
+        let directory = PathBuf::from(said.trim());
+        if !directory.is_absolute() {
+            return Err(DreamError::Failed {
+                what: "config-dir".into(),
+                why: format!(
+                    "it answered {:?}, which is not a directory's whole path",
+                    said.trim()
+                ),
+            });
+        }
+        Ok(directory)
     }
 
     /// The session with this name, if it is open. A daemon that is not
@@ -124,16 +137,42 @@ impl Dream {
             .map(drop)
     }
 
-    /// Loads another address in a web pane that is already open.
+    /// Loads another address in a web pane that is already open, through
+    /// the daemon's JSON-RPC (`web.navigate`). The address holds the
+    /// token, so it is never an argument of a command: what a program
+    /// was started with can be read by everybody on the computer.
     pub fn load(&self, pane: u64, url: &str) -> Result<(), DreamError> {
-        self.run(&["browser", url, "--pane", &format!("%{pane}")])
-            .map(drop)
+        let reply = self.rpc("web.navigate", json!({ "pane": pane, "url": url }))?;
+        match reply["error"]["message"].as_str() {
+            None => Ok(()),
+            Some(message) => Err(DreamError::Failed {
+                what: "rpc".into(),
+                why: message.to_owned(),
+            }),
+        }
     }
 
     /// Turns a pane into a web pane showing `url`, through the daemon's
     /// JSON-RPC (`web.open` with `into`), which `dream` has no command for.
     /// `Ok(false)` when the daemon does not know the pane yet.
     pub fn open_into(&self, pane: u64, url: &str) -> Result<bool, DreamError> {
+        let reply = self.rpc(
+            "web.open",
+            json!({ "url": url, "into": pane, "wait_ms": 0 }),
+        )?;
+        match reply["error"]["message"].as_str() {
+            None => Ok(true),
+            Some(message) if message.starts_with("no pane") => Ok(false),
+            Some(message) => Err(DreamError::Failed {
+                what: "rpc".into(),
+                why: message.to_owned(),
+            }),
+        }
+    }
+
+    /// One request to the daemon, written to `dream rpc`'s input, and its
+    /// answer. Nothing of the request is on a command line.
+    fn rpc(&self, method: &str, params: Value) -> Result<Value, DreamError> {
         let failed = |why: String| DreamError::Failed {
             what: "rpc".into(),
             why,
@@ -141,8 +180,8 @@ impl Dream {
         let request = json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "web.open",
-            "params": { "url": url, "into": pane, "wait_ms": 0 },
+            "method": method,
+            "params": params,
         });
         let mut child = Command::new(&self.program)
             .arg("rpc")
@@ -164,13 +203,8 @@ impl Dream {
         let _ = child.wait();
         exchange.map_err(|error| failed(error.to_string()))?;
 
-        let reply: Value = serde_json::from_str(&reply)
-            .map_err(|_| failed(format!("no answer to web.open, got {reply:?}")))?;
-        match reply["error"]["message"].as_str() {
-            None => Ok(true),
-            Some(message) if message.starts_with("no pane") => Ok(false),
-            Some(message) => Err(failed(message.to_owned())),
-        }
+        serde_json::from_str(&reply)
+            .map_err(|_| failed(format!("no answer to {method}, got {reply:?}")))
     }
 
     fn run(&self, arguments: &[&str]) -> Result<String, DreamError> {

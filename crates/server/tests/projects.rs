@@ -795,7 +795,7 @@ async fn the_versions_status_is_served_and_a_refresh_is_announced() {
     server.shutdown().await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_pane_remembers_a_small_value_in_the_cache() {
     let bench = Bench::new();
     let server = bench.start().await;
@@ -831,5 +831,33 @@ async fn a_pane_remembers_a_small_value_in_the_cache() {
     assert!(bench.projects.path().join("daudio.toml").is_file());
     let big = json!({ "closed": "x".repeat(70_000) });
     assert!(client::post(&info, "/api/ui/big", &big).await.is_err());
+
+    // Many at once to one key: each is written whole under a name of its
+    // own, so none fails, what is kept is one of them, and nothing is
+    // left beside it.
+    let posts: Vec<_> = (0..48)
+        .map(|n| {
+            let info = info.clone();
+            tokio::spawn(async move {
+                let value = json!({ "n": n, "pad": "x".repeat(8 * 1024) });
+                client::post(&info, "/api/ui/busy", &value).await.map(drop)
+            })
+        })
+        .collect();
+    for post in posts {
+        post.await.unwrap().unwrap();
+    }
+    let kept = client::get(&info, "/api/ui/busy").await.unwrap();
+    assert!(
+        kept["value"]["n"].as_u64().is_some_and(|n| n < 48),
+        "{kept}"
+    );
+    assert_eq!(kept["value"]["pad"].as_str().map(str::len), Some(8 * 1024));
+    let mut left: Vec<String> = fs::read_dir(bench.projects.path().join(".cache/ui"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["busy.json", "projects-pane.json"]);
     server.shutdown().await.unwrap();
 }

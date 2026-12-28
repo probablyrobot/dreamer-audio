@@ -25,15 +25,26 @@ pub async fn status(runtime_dir: &Path, projects: &Path) -> io::Result<Status> {
         return Ok(Status::NotRunning);
     };
     let files = RuntimeFiles::new(runtime_dir, &projects);
-    if !files.is_locked()? {
-        return Ok(Status::NotRunning);
-    }
+    // The file first. A backend takes a dead one's file away as soon as
+    // it has the lock and writes its own when it answers, so while one
+    // starts there is no file, and the lock it is taking is not asked
+    // about at all: a question never stands in a starting backend's way.
     let Some(info) = files.read_info() else {
         return Ok(Status::NotRunning);
     };
+    if !files.is_locked()? {
+        return Ok(Status::NotRunning);
+    }
     Ok(match get(&info, "/api/health").await {
         Ok(_) => Status::Running(info),
-        Err(_) => Status::NotAnswering(info),
+        // It may have been a file left by a backend that was killed, read
+        // in the instant before the one now starting took it away: only
+        // a file that is still there, under a lock still held, is of a
+        // process that does not answer.
+        Err(_) if files.is_locked()? && files.read_info().as_ref() == Some(&info) => {
+            Status::NotAnswering(info)
+        }
+        Err(_) => Status::NotRunning,
     })
 }
 
