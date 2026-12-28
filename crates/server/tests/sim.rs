@@ -293,6 +293,37 @@ async fn ngspice_s_complaints_name_our_parts() {
 /// its environment, and gives `canned` as its results when the deck has
 /// `cure` in it; otherwise it fails as ngspice does when it finds no
 /// operating point.
+/// A program that is open for writing cannot be started ("text file
+/// busy"), and a test's stand-in is in that state for a moment whenever
+/// another thread starts a program just then: its child holds every file
+/// this process has open until it becomes that program. Such a program is
+/// there, and is waited for, where it used to be called missing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_that_is_busy_for_a_moment_is_waited_for() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let directory = TempDir::new().unwrap();
+    let script = directory.path().join("ngspice");
+    fs::write(&script, "#!/bin/sh\necho '** ngspice-45 : a stand-in'\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    for _ in 0..20 {
+        // Open for writing, as the forked child of another thread has it.
+        let held = fs::File::options().append(true).open(&script).unwrap();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(held);
+        });
+        let found = Ngspice::at(script.clone());
+        letting_go.join().unwrap();
+        assert!(found.is_ok(), "{found:?}");
+    }
+    // One that is not there is still missing, and said at once.
+    let started = std::time::Instant::now();
+    let absent = Ngspice::at(directory.path().join("nothing"));
+    assert!(matches!(absent, Err(SimError::Missing(_))), "{absent:?}");
+    assert!(started.elapsed() < Duration::from_millis(400));
+}
+
 #[cfg(unix)]
 fn stand_in(directory: &Path, cure: &str) -> (Ngspice, PathBuf) {
     use std::os::unix::fs::PermissionsExt as _;
