@@ -167,6 +167,61 @@ fn the_overdrive_comes_in_whole_and_drawn() {
     assert_eq!(reference("overdrive"), read);
 }
 
+/// A transformer that is nothing like the tube amplifier's: a line
+/// transformer of one to one, with windings of other resistances and a
+/// looser coupling. What its file says of it is in its value, and the
+/// netlist made of the circuit has the file's own figures.
+#[test]
+fn a_transformer_keeps_the_resistances_and_the_coupling_its_file_gives_it() {
+    let text = "* a line transformer\n\
+                VIN in 0 AC 1\n\
+                RSRC in a 600\n\
+                LP a pr 4\n\
+                RP pr 0 50\n\
+                LS out sr 4\n\
+                RS sr 0 60\n\
+                K1 LP LS 0.99\n\
+                RL out 0 10k\n\
+                .end\n";
+    let read = spice::read(text, Library::generic(), &Asked::default()).unwrap();
+    assert!(read.left.is_empty(), "{:?}", read.left);
+    let circuit = made(&read);
+    let transformer = circuit
+        .components
+        .iter()
+        .find(|part| part.kind == "transformer")
+        .unwrap_or_else(|| panic!("no transformer: {:?}", read.notes));
+    let value = transformer.value.as_deref().unwrap();
+    for stated in ["4H", "rp=50", "rs=60", "k=0.99"] {
+        assert!(
+            value.split_whitespace().any(|word| word == stated),
+            "no {stated} in {value}"
+        );
+    }
+    // Nothing is said to differ from the file: nothing does.
+    assert!(
+        !read.notes.iter().any(|note| note.contains("in the file")),
+        "{:?}",
+        read.notes
+    );
+    let netlist = daudio_core::netlist::netlist(
+        &circuit,
+        Library::generic(),
+        daudio_core::netlist::Options::default(),
+    )
+    .unwrap()
+    .text;
+    for line in [" 4e0\n", " 5e1\n", " 6e1\n", " 9.9e-1\n"] {
+        assert!(
+            netlist
+                .lines()
+                .any(|one| format!("{one}\n").ends_with(line)
+                    && one.contains(&transformer.reference)),
+            "no line of the transformer ending in {line:?}:\n{netlist}"
+        );
+    }
+}
+
 #[test]
 fn the_tube_amplifier_comes_in_with_its_transformer_and_its_rails() {
     let read = reference("tube-amp");

@@ -78,7 +78,7 @@ The operations are `origin` (`daudio circuit origin SOURCE [--transcribed]`) and
 | `capacitor` | `1` `2` | capacitance, 0.1 pF to 10 F |
 | `capacitor_polarized` | `+` `-` | capacitance |
 | `inductor` | `1` `2` | inductance, 1 nH to 10 kH |
-| `transformer` | `p1` `p2` `s1` `s2`, and optionally the centre taps `pct` `sct` | primary and secondary impedance, then the primary's inductance where it is known: `3.4k:8`, `3.4k:8 40H` |
+| `transformer` | `p1` `p2` `s1` `s2`, and optionally the centre taps `pct` `sct` | primary and secondary impedance, then what is known of the part itself, in any order and each once: the primary's inductance, the resistance of the whole primary's winding and of the secondary's, how much of the flux the two sides share and the halves of one side: `3.4k:8`, `3.4k:8 40H`, `3.4k:8 32H rp=90 rs=0.4 k=0.9995 kh=0.9997`. What is not written is taken to be the usual (below) |
 | `diode`, `led`, `zener` | `a` `k` | |
 | `npn`, `pnp` | `c` `b` `e` | |
 | `jfet_n`, `jfet_p`, `mosfet_n`, `mosfet_p` | `d` `g` `s` | |
@@ -90,6 +90,8 @@ The operations are `origin` (`daudio circuit origin SOURCE [--transcribed]`) and
 | `switch_spdt` | `c` `1` `2` | |
 | `voltage_source` | `+` `-` | voltage, -10 kV to 10 kV |
 | `current_source` | `+` `-` | current, -100 A to 100 A |
+
+A transformer's value that states only its impedances is given the rest: a primary inductance that puts its low corner at 16.9 Hz into the primary's impedance, windings whose resistance is 2.65 % of the primary's impedance and 5 % of the secondary's, a coupling of 0.9995 between the sides and of 0.9997 between the halves of one. Those are ours and they are one transformer's, an output transformer for a pair of valves into a loudspeaker: for any other (a line or interstage transformer, a small one, a toroid) write what its sheet or a measurement says, since a winding's resistance and the leakage are what such a transformer sounds like. `rp=0` or `rs=0` is a winding with no resistance, and `k` and `kh` are over 0 and at most 1.
 
 A switch with several poles is one `switch_spdt` (or `switch_spst`) per pole, as sections of one device.
 
@@ -121,7 +123,9 @@ The setting belongs to the device: `RV1` sets `RV1a` and `RV1b` together.
 Where the circuit meets the world. Each is on a net, and measured from the ground.
 
 - `input`, with a `source`: `pickup` (resistance and inductance in series, both needed, its cable's capacitance across), `line` (a resistance), or `ideal`.
-- `output`, with a `load`: `resistive` (a resistance, and any capacitance beside it) or `speaker` (its nominal impedance as `resistance`).
+- `output`, with a `load`: `resistive` (a resistance, and any capacitance beside it) or `speaker` (its nominal impedance as `resistance`, and where they are known its voice coil's `inductance`, the `resonance` of its cone and that resonance's `q`).
+
+A speaker is simulated as its voice coil's resistance and inductance, then the cone's resonance as a resistor, an inductor and a capacitor side by side. What a load does not say is the usual, scaled from 8 Ω to its impedance: a coil of 6.4 Ω and 0.6 mH, and a resonance of 40 Ω more at 63.4 Hz with a Q of 5.6. Those are ours and they are one loudspeaker's, a twelve-inch one for a guitar: a woofer, a small full-range driver or a horn resonates elsewhere, and says so with `"resonance": "32Hz", "q": "3.1", "inductance": "1.2m"`. The Q is the one the amplifier sees: the resonance's resistance times the square root of its capacitance over its inductance.
 - `supply`, with a `voltage` and, when it matters, its internal `resistance`.
 
 The `net` is a net's name, as a pin's is. A source's or a load's `resistance` is 1 mΩ to 100 GΩ, as a resistor's: a source of no resistance is `ideal`, and a load of none is a short. Its `inductance` is at most 10 kH and its `capacitance` at most 10 F, and neither is negative. A supply's `voltage` is within 10 kV either way; its `resistance` is 0, which is none, to 100 GΩ.

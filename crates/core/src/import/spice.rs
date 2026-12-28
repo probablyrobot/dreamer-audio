@@ -1571,14 +1571,10 @@ pub(crate) fn drafted(
             let scale = 10_f64.powi(figures - 1 - value.abs().log10().floor() as i32);
             (value * scale).round() / scale
         };
-        let impedance = round(
-            if primary.ohms > 0.0 {
-                primary.ohms / PRIMARY_LOSS
-            } else {
-                primary.henries * TAU * TRANSFORMER_CORNER
-            },
-            3,
-        );
+        // A file of coils says no impedance: the one written is what a
+        // primary of this inductance is taken to be made for, and only
+        // its ratio to the secondary's is the circuit's.
+        let impedance = round(primary.henries * TAU * TRANSFORMER_CORNER, 3);
         let reflected = round(impedance * secondary.henries / primary.henries, 3);
         transformers += 1;
         let reference = format!("T{transformers}");
@@ -1594,39 +1590,23 @@ pub(crate) fn drafted(
         if let Some(tap) = &secondary.tap {
             on.push(("sct", tap));
         }
-        let part = Part {
-            reference: reference.clone(),
-            kind: "transformer".to_owned(),
-            value: Some(format!(
-                "{}:{} {}H",
-                written(impedance),
-                written(reflected),
-                written(round(primary.henries, 4))
-            )),
-            model: None,
-            pins: pins(&on),
-            ..Part::default()
-        };
-        // What a transformer here is given that the file has otherwise.
-        let mut differs = Vec::new();
-        for (what, has, given) in [
-            ("primary", primary.ohms, impedance * PRIMARY_LOSS),
-            ("secondary", secondary.ohms, reflected * SECONDARY_LOSS),
+        // What the file says of the part itself is written into its
+        // value, so that it is here what it is there: a winding's
+        // resistance and a coupling that are not what a value that says
+        // nothing is given.
+        let mut stated = Vec::new();
+        for (key, has, given) in [
+            ("rp", primary.ohms, impedance * PRIMARY_LOSS),
+            ("rs", secondary.ohms, reflected * SECONDARY_LOSS),
         ] {
-            if (has - given).abs() > given * 0.02 {
-                differs.push(format!(
-                    "its {what} has {} Ω of winding here, and {} in the file",
-                    written(round(given, 3)),
-                    if has > 0.0 {
-                        written(has)
-                    } else {
-                        "none".to_owned()
-                    }
-                ));
+            if (has - given).abs() > given * 0.005 {
+                stated.push(format!("{key}={}", written(has)));
             }
         }
         let own_of = |winding: usize| windings[winding].of[0];
-        let mut loosest = [1.0_f64, 1.0];
+        // The halves of a side, and its sides: the loosest and the
+        // tightest of each, where the file couples them.
+        let mut coupling = [[1.0_f64, 0.0], [1.0, 0.0]];
         for (place, first) in coils.iter().enumerate() {
             for second in &coils[place + 1..] {
                 let same = halves.iter().any(|(a, b)| {
@@ -1635,20 +1615,48 @@ pub(crate) fn drafted(
                 });
                 let k = coupled[&(*first, *second)];
                 let slot = usize::from(!same);
-                loosest[slot] = loosest[slot].min(k);
+                coupling[slot] = [coupling[slot][0].min(k), coupling[slot][1].max(k)];
             }
         }
-        for (slot, given, what) in [
-            (0, HALVES_COUPLING, "the halves of a side are"),
-            (1, COUPLING, "its sides are"),
+        let mut differs = Vec::new();
+        for (slot, key, given, what) in [
+            (1, "k", COUPLING, "its sides are"),
+            (0, "kh", HALVES_COUPLING, "the halves of a side are"),
         ] {
-            if (loosest[slot] - given).abs() > 0.001 && loosest[slot] < 1.0 {
+            let [loosest, tightest] = coupling[slot];
+            if tightest == 0.0 {
+                continue;
+            }
+            if (loosest - given).abs() > 1e-9 {
+                stated.push(format!("{key}={loosest}"));
+            }
+            // One figure for all of a kind is all a value holds.
+            if tightest - loosest > 1e-9 {
                 differs.push(format!(
-                    "{what} coupled by {given} here, and by {} in the file",
-                    loosest[slot]
+                    "{what} coupled by {loosest} here, the loosest of the file's, which has up \
+                     to {tightest}"
                 ));
             }
         }
+        let part = Part {
+            reference: reference.clone(),
+            kind: "transformer".to_owned(),
+            value: Some(
+                [format!(
+                    "{}:{} {}H",
+                    written(impedance),
+                    written(reflected),
+                    written(round(primary.henries, 4))
+                )]
+                .into_iter()
+                .chain(stated)
+                .collect::<Vec<_>>()
+                .join(" "),
+            ),
+            model: None,
+            pins: pins(&on),
+            ..Part::default()
+        };
         let mut made_of: Vec<usize> = windings.iter().flat_map(|w| w.of.clone()).collect();
         made_of.extend(&lines);
         made_of.sort_unstable();

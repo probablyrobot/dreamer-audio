@@ -177,6 +177,7 @@ impl Starter {
                     resistance: Some(resistance.to_owned()),
                     inductance: inductance.map(str::to_owned),
                     capacitance: capacitance.map(str::to_owned),
+                    ..Termination::default()
                 }),
             seconds: self.seconds,
             rate: RATE as u32,

@@ -300,8 +300,14 @@ mod tests {
             (whole.henries, whole.primary_ohms, whole.secondary_ohms),
             (Some(12.0), Some(820.0), Some(45.0))
         );
-        assert_eq!((whole.coupling, whole.halves_coupling), (Some(0.998), Some(1.0)));
-        assert_eq!(parse_transformer("3.4k:8 rp=0").unwrap().primary_ohms, Some(0.0));
+        assert_eq!(
+            (whole.coupling, whole.halves_coupling),
+            (Some(0.998), Some(1.0))
+        );
+        assert_eq!(
+            parse_transformer("3.4k:8 rp=0").unwrap().primary_ohms,
+            Some(0.0)
+        );
         for refused in [
             "3.4k:8 40H 32H",
             "3.4k:8 rp=90 rp=80",

@@ -1359,6 +1359,129 @@ fn a_transformer_with_its_inductance_written_is_given_it() {
     );
 }
 
+/// A loudspeaker says what it is itself: a woofer of 4 Ω that resonates
+/// at 32 Hz is not the guitar loudspeaker a load is taken to be where
+/// it says nothing. Its resonance is where it says, as sharp as it
+/// says, and its impedance there is the same resistance more.
+#[test]
+fn a_speaker_that_states_its_resonance_is_made_with_it() {
+    use std::f64::consts::TAU;
+    let (text, usual) = read("tube-amp.json");
+    let stated = text.replace(
+        "{\"kind\": \"speaker\", \"resistance\": \"8\"}",
+        "{\"kind\": \"speaker\", \"resistance\": \"4\", \"inductance\": \"1.2m\", \
+         \"resonance\": \"32Hz\", \"q\": \"3.1\"}",
+    );
+    assert_ne!(stated, text);
+    let circuit = Circuit::from_json(&stated).unwrap();
+    assert!(circuit.problems().is_empty(), "{:?}", circuit.problems());
+    // Written back as it was read.
+    assert!(
+        circuit
+            .to_json()
+            .contains("\"resonance\": \"32Hz\", \"q\": \"3.1\"")
+    );
+    let made = netlist_of(&circuit).unwrap().text;
+    let value = |name: &str| -> f64 {
+        made.lines()
+            .find(|line| line.split(' ').next() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} in\n{made}"))
+            .rsplit(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let (ohms, henries, farads) = (
+        value("R_spk_cone"),
+        value("L_spk_cone"),
+        value("C_spk_cone"),
+    );
+    assert_eq!(value("L_spk_coil"), 1.2e-3);
+    // Scaled from 8 Ω: half the coil's resistance and the resonance's.
+    assert_eq!((value("R_spk_coil"), ohms), (3.2, 20.0));
+    let hertz = 1.0 / (TAU * (henries * farads).sqrt());
+    let q = ohms * (farads / henries).sqrt();
+    assert!((hertz - 32.0).abs() < 1e-6, "{hertz}");
+    assert!((q - 3.1).abs() < 1e-6, "{q}");
+    // One that says nothing is the usual, to the digit, as before.
+    let made = netlist_of(&usual).unwrap().text;
+    assert!(made.contains("L_spk_cone spk_cone 0 1.8e-2\n"), "{made}");
+    assert!(made.contains("C_spk_cone spk_cone 0 3.5e-4\n"), "{made}");
+    // Only a speaker resonates, and at a frequency.
+    for (wrong, says) in [
+        (
+            "{\"kind\": \"resistive\", \"resistance\": \"8\", \"resonance\": \"32Hz\"}",
+            "only a speaker has one",
+        ),
+        (
+            "{\"kind\": \"speaker\", \"resistance\": \"8\", \"q\": \"sharp\"}",
+            "is not a resonance's Q",
+        ),
+        (
+            "{\"kind\": \"speaker\", \"resistance\": \"8\", \"resonance\": \"0.2Hz\"}",
+            "out of range for a speaker's resonance",
+        ),
+    ] {
+        let circuit = Circuit::from_json(
+            &text.replace("{\"kind\": \"speaker\", \"resistance\": \"8\"}", wrong),
+        )
+        .unwrap();
+        let problems: Vec<String> = circuit.problems().iter().map(ToString::to_string).collect();
+        assert!(
+            problems.iter().any(|problem| problem.contains(says)),
+            "{wrong}: {problems:?}"
+        );
+    }
+}
+
+/// A transformer says what it is itself: one that is not the kind the
+/// usual figures are of (an interstage transformer, with windings of
+/// kilohms and a loose coupling) is made with its own resistances and
+/// couplings, and one that states none of them with the usual.
+#[test]
+fn a_transformer_that_states_its_windings_and_couplings_is_made_with_them() {
+    let (text, _) = read("tube-amp.json");
+    let own = "10k:600 12H rp=820 rs=45 k=0.998 kh=0.99";
+    let circuit = Circuit::from_json(&text.replace("\"3.4k:8\"", &format!("\"{own}\""))).unwrap();
+    assert!(circuit.problems().is_empty(), "{:?}", circuit.problems());
+    let made = netlist_of(&circuit).unwrap().text;
+    let line = |name: &str| {
+        made.lines()
+            .find(|line| line.split(' ').next() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} in\n{made}"))
+            .rsplit(' ')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    // Half of each in a half of the primary; the secondary in one piece.
+    assert_eq!(line("L_T1_p1"), "3e0");
+    assert_eq!(line("R_T1_p1"), "4.1e2");
+    assert_eq!(line("R_T1_p2"), "4.1e2");
+    assert_eq!(line("R_T1_s"), "4.5e1");
+    assert_eq!(line("K_T1_1"), "9.9e-1", "the halves of the primary");
+    assert_eq!(line("K_T1_2"), "9.98e-1");
+    assert_eq!(line("K_T1_3"), "9.98e-1");
+    // A winding said to have no resistance has none, and no node for it.
+    let bare = Circuit::from_json(&text.replace("\"3.4k:8\"", "\"3.4k:8 rs=0\"")).unwrap();
+    let made_bare = netlist_of(&bare).unwrap().text;
+    assert!(!made_bare.contains("R_T1_s "), "{made_bare}");
+    assert!(made_bare.contains("R_T1_p1 "), "{made_bare}");
+    // What is written twice, or is no share of the flux, is no value.
+    for wrong in ["3.4k:8 rp=90 rp=90", "3.4k:8 k=1.5", "3.4k:8 turns=20"] {
+        let circuit =
+            Circuit::from_json(&text.replace("\"3.4k:8\"", &format!("\"{wrong}\""))).unwrap();
+        assert!(
+            circuit.problems()[0]
+                .to_string()
+                .contains("is not a transformer's value"),
+            "{wrong}: {:?}",
+            circuit.problems()
+        );
+    }
+}
+
 #[test]
 fn what_a_run_found_lies_over_the_drawing_where_nothing_else_is() {
     use daudio_core::results::{OperatingPoint, Warning};
