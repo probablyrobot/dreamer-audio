@@ -221,7 +221,16 @@ if (!hasToken()) {
   events(
     (event) => {
       if (event.type === "hello" || event.type === "project.selected") {
-        project = event.data.project ?? null;
+        const next = event.data.project ?? null;
+        if (next !== project) {
+          // Another project: nothing of the last one's plan stays while
+          // this one's is made, or if it cannot be.
+          for (const section of root.querySelectorAll("[data-part]")) section.hidden = true;
+          parts.replaceChildren();
+          ready.textContent = "";
+          of.textContent = "";
+        }
+        project = next;
         load();
       } else if (CHANGES.includes(event.type) && (event.data?.project ?? project) === project) {
         load();

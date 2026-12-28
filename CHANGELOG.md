@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: the circuit pane's Enclosure view showed the last project's box as a shaded solid when the selected project had no enclosure. Nothing a pane holds of one project's box, board or plan is kept when another is selected: the solid's triangles, the board's layer buttons, a lamp's words and the plan's sections go with it.
 - Fixed, each found through a page test that failed now and then on a busy computer:
   - In the chassis pane, a figure typed into one of a place's two fields could be undone by the other typed straight after it: the second change took the first field's text, which a draw of the box as it was had written back. Each field now moves the thing along its own way only, worked out when the change's turn comes.
   - In the chassis pane, a thing just put on a panel was sometimes not picked: the pane reads the box again after its own change and again at the backend's word of it, and whichever was asked first ended without the box read. Whoever waits for a reading now waits for the newest.
