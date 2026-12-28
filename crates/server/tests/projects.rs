@@ -209,6 +209,206 @@ fn create_from_another_project_and_duplicate_copy_everything() {
     assert!(matches!(missing, Err(ProjectError::NotFound(_))));
 }
 
+/// Every name in a directory, hidden ones too, in order.
+fn listed(directory: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_is_never_followed_out_of_the_repository() {
+    use std::os::unix::fs::symlink;
+
+    let bench = Bench::new();
+    let store = bench.store();
+    let outside = tempfile::TempDir::new().unwrap();
+    let private = outside.path().join("private.md");
+    fs::write(&private, "the words of a private file\n").unwrap();
+    let elsewhere = outside.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+
+    // A project's notes linked to a file outside, as a clone may have it.
+    let fuzz = store.directory(&path("pedals/fuzz"));
+    fs::rename(fuzz.join("notes.md"), outside.path().join("kept.md")).unwrap();
+    symlink(&private, fuzz.join("notes.md")).unwrap();
+    // Not read for the search index, which is versioned.
+    let sources = store.search_sources().unwrap();
+    let of_fuzz = sources
+        .iter()
+        .find(|source| source.path == path("pedals/fuzz"))
+        .unwrap();
+    assert_eq!(of_fuzz.notes, "");
+    assert!(
+        sources
+            .iter()
+            .all(|source| !source.notes.contains("private"))
+    );
+    // Not copied into a file of the repository's own, by either way.
+    let link = std::path::PathBuf::from("projects/pedals/fuzz/notes.md");
+    for refused in [
+        store.duplicate(&path("pedals/fuzz"), None, None),
+        store.create(
+            &ProjectPath::root(),
+            "from fuzz",
+            &Start::Project(path("pedals/fuzz")),
+        ),
+    ] {
+        match refused {
+            Err(ProjectError::Linked(found)) => assert_eq!(found, link),
+            other => panic!("{other:?}"),
+        }
+    }
+    let error = store.must_be_project(&path("pedals/fuzz")).unwrap_err();
+    assert_eq!(error.code(), "linked");
+    assert!(
+        error
+            .to_string()
+            .contains("`projects/pedals/fuzz/notes.md` is a symbolic link"),
+        "{error}"
+    );
+    assert_eq!(
+        outline(&store.tree().unwrap()),
+        ["pedals/", "  fuzz", "amp"]
+    );
+    assert_eq!(listed(&store.directory(&path("pedals"))), ["fuzz"]);
+    assert_eq!(store.links().unwrap(), [link]);
+    // The project beside it is as it was.
+    store.must_be_project(&path("amp")).unwrap();
+
+    // A folder that is a link is no folder of the repository's: nothing
+    // is made in it or moved into it.
+    symlink(&elsewhere, store.directory(&path("out"))).unwrap();
+    assert_eq!(store.kind(&path("out")), None);
+    assert_eq!(
+        outline(&store.tree().unwrap()),
+        ["pedals/", "  fuzz", "amp"]
+    );
+    assert!(matches!(
+        store.create(&path("out"), "leak", &Start::Empty),
+        Err(ProjectError::Exists(_))
+    ));
+    assert!(matches!(
+        store.create_folder(&path("out/deeper")),
+        Err(ProjectError::Exists(_))
+    ));
+    assert!(matches!(
+        store.move_to(&path("amp"), &path("out")),
+        Err(ProjectError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.duplicate(&path("amp"), Some(&path("out")), None),
+        Err(ProjectError::NotFound(_))
+    ));
+    assert_eq!(listed(&elsewhere), Vec::<String>::new());
+    store.must_be_project(&path("amp")).unwrap();
+
+    // A project whose circuit is a link is not one.
+    let other = outside.path().join("circuit.json");
+    fs::write(
+        &other,
+        fs::read(store.directory(&path("amp")).join("circuit.json")).unwrap(),
+    )
+    .unwrap();
+    fs::create_dir(store.directory(&path("borrowed"))).unwrap();
+    symlink(
+        &other,
+        store.directory(&path("borrowed")).join("circuit.json"),
+    )
+    .unwrap();
+    assert_eq!(store.kind(&path("borrowed")), Some(NodeKind::Folder));
+    assert!(matches!(
+        store.must_be_project(&path("borrowed")),
+        Err(ProjectError::NotAProject(_))
+    ));
+    assert_eq!(store.links().unwrap().len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_that_fails_leaves_no_half_of_a_project() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bench = Bench::new();
+    let store = bench.store();
+    let fuzz = store.directory(&path("pedals/fuzz"));
+    fs::create_dir(fuzz.join("audio")).unwrap();
+    fs::write(fuzz.join("audio/riff.wav"), [1u8, 2, 3]).unwrap();
+    // A file that cannot be read stops the copy part of the way.
+    let locked = fuzz.join("audio/zz-locked.wav");
+    fs::write(&locked, [4u8]).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&locked).is_ok() {
+        // Whoever runs this reads everything: nothing here can fail.
+        return;
+    }
+
+    let failed = store.duplicate(&path("pedals/fuzz"), None, None);
+    assert!(matches!(failed, Err(ProjectError::Io(_))), "{failed:?}");
+    let failed = store.create(
+        &path("amps"),
+        "fuzz v2",
+        &Start::Project(path("pedals/fuzz")),
+    );
+    assert!(matches!(failed, Err(ProjectError::Io(_))), "{failed:?}");
+    // Nothing where the copies were to be, shown or hidden.
+    assert_eq!(listed(&store.directory(&path("pedals"))), ["fuzz"]);
+    assert_eq!(
+        listed(&store.directory(&path("amps"))),
+        Vec::<String>::new()
+    );
+    assert_eq!(store.kind(&path("pedals/fuzz copy")), None);
+    // What was made of them is in the trash, not unlinked.
+    let trash = listed(&store.repository().trash_dir());
+    assert_eq!(trash.len(), 2, "{trash:?}");
+    assert!(
+        trash[0].ends_with("fuzz copy (a copy that failed)"),
+        "{trash:?}"
+    );
+    assert!(
+        trash
+            .iter()
+            .any(|name| name.contains("fuzz v2 (a copy that failed)")),
+        "{trash:?}"
+    );
+    // And the name is free again once the file can be read.
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        store.duplicate(&path("pedals/fuzz"), None, None).unwrap(),
+        path("pedals/fuzz copy")
+    );
+}
+
+#[test]
+fn a_change_of_case_alone_never_replaces_another_entry() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let folder = store.directory(&path("pedals"));
+    // Whether this file system tells `Fuzz` from `fuzz`.
+    let apart = fs::create_dir(folder.join("FUZZ")).is_ok();
+    if apart {
+        // An empty folder of the other spelling is another entry: a
+        // rename onto it would replace it.
+        let taken = store.rename(&path("pedals/fuzz"), "FUZZ");
+        assert!(matches!(taken, Err(ProjectError::Exists(_))), "{taken:?}");
+        assert_eq!(listed(&folder), ["FUZZ", "fuzz"]);
+        assert_eq!(store.kind(&path("pedals/fuzz")), Some(NodeKind::Project));
+        assert_eq!(store.kind(&path("pedals/FUZZ")), Some(NodeKind::Folder));
+    }
+    // With nothing of that spelling there, it is the same entry renamed.
+    assert_eq!(
+        store.rename(&path("pedals/fuzz"), "Fuzz").unwrap(),
+        path("pedals/Fuzz")
+    );
+    assert!(listed(&folder).contains(&"Fuzz".to_owned()));
+    assert!(!listed(&folder).contains(&"fuzz".to_owned()));
+    assert_eq!(store.kind(&path("pedals/Fuzz")), Some(NodeKind::Project));
+}
+
 #[test]
 fn rename_and_move_keep_the_contents_and_refuse_what_is_taken() {
     let bench = Bench::new();

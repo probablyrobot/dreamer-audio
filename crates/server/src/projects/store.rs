@@ -109,6 +109,9 @@ pub enum ProjectError {
     NoTemplate(String),
     /// A new project starts from a template or from a project, not both.
     TwoStarts,
+    /// A symbolic link in a project: its place from the repository's
+    /// root. Nothing in a projects repository is one.
+    Linked(PathBuf),
     Io(io::Error),
 }
 
@@ -125,6 +128,7 @@ impl ProjectError {
             Self::Root => "root",
             Self::NoTemplate(_) => "no_template",
             Self::TwoStarts => "two_starts",
+            Self::Linked(_) => "linked",
             Self::Io(_) => "io",
         }
     }
@@ -150,6 +154,13 @@ impl fmt::Display for ProjectError {
             Self::TwoStarts => write!(
                 f,
                 "a new project starts from a template or from another project, not both"
+            ),
+            Self::Linked(link) => write!(
+                f,
+                "`{}` is a symbolic link, and nothing in a projects repository is one: what \
+                 it points at is not read, copied or committed. Put the file itself there, \
+                 or take the link away.",
+                link.display()
             ),
             Self::Io(error) => write!(f, "{error}"),
         }
@@ -188,6 +199,49 @@ pub struct Store {
     repository: Repository,
 }
 
+/// Whether this is a directory itself, and not a link to one. Nothing in
+/// a projects repository is followed out of it.
+fn real_dir(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|found| found.is_dir())
+}
+
+/// Whether this is a file itself, and not a link to one.
+fn real_file(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|found| found.is_file())
+}
+
+/// The symbolic links in a directory and below it, in order.
+fn links_in(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
+    let mut entries: Vec<fs::DirEntry> = fs::read_dir(directory)?.collect::<io::Result<_>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            found.push(entry.path());
+        } else if kind.is_dir() {
+            links_in(&entry.path(), found)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every symbolic link under the `projects/` of the repository at `root`,
+/// that directory itself among them, as paths from `root`.
+pub fn links_under(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let directory = root.join("projects");
+    if directory.is_symlink() {
+        return Ok(vec![PathBuf::from("projects")]);
+    }
+    let mut found = Vec::new();
+    if directory.is_dir() {
+        links_in(&directory, &mut found)?;
+    }
+    Ok(found
+        .into_iter()
+        .map(|link| link.strip_prefix(root).map(Path::to_owned).unwrap_or(link))
+        .collect())
+}
+
 impl Store {
     pub fn new(repository: Repository) -> Self {
         Self { repository }
@@ -207,17 +261,20 @@ impl Store {
     /// What is at `path`, if anything. The root is a folder.
     pub fn kind(&self, path: &ProjectPath) -> Option<NodeKind> {
         // A step that is a project hides whatever is inside it.
+        // And one that is a link is nothing: what is behind it is not
+        // in the repository.
         let mut step = ProjectPath::root();
         for name in path.steps() {
-            if self.directory(&step).join(CIRCUIT_FILE).is_file() {
+            let directory = self.directory(&step);
+            if !real_dir(&directory) || real_file(&directory.join(CIRCUIT_FILE)) {
                 return None;
             }
             step = step.child(name).ok()?;
         }
         let directory = self.directory(path);
-        if !directory.is_dir() {
+        if !real_dir(&directory) {
             None
-        } else if directory.join(CIRCUIT_FILE).is_file() {
+        } else if real_file(&directory.join(CIRCUIT_FILE)) {
             Some(NodeKind::Project)
         } else {
             Some(NodeKind::Folder)
@@ -226,7 +283,7 @@ impl Store {
 
     /// Everything, as a tree: folders first, then projects, each by name.
     pub fn tree(&self) -> io::Result<Vec<Node>> {
-        if !self.repository.projects_dir().is_dir() {
+        if !real_dir(&self.repository.projects_dir()) {
             return Ok(Vec::new());
         }
         self.children(&ProjectPath::root())
@@ -242,10 +299,11 @@ impl Store {
             let Ok(path) = folder.child(&name) else {
                 continue;
             };
-            if !entry.path().is_dir() {
+            // A link to a directory is not one of the repository's.
+            if !entry.file_type()?.is_dir() {
                 continue;
             }
-            let project = entry.path().join(CIRCUIT_FILE).is_file();
+            let project = real_file(&entry.path().join(CIRCUIT_FILE));
             nodes.push(Node {
                 name,
                 children: if project {
@@ -326,7 +384,7 @@ impl Store {
                 // Inside a project, or not there at all.
                 let mut above = folder.clone();
                 while let Some(parent) = above.parent() {
-                    if self.directory(&parent).join(CIRCUIT_FILE).is_file() {
+                    if real_file(&self.directory(&parent).join(CIRCUIT_FILE)) {
                         return Err(ProjectError::NotAFolder(parent));
                     }
                     above = parent;
@@ -343,6 +401,81 @@ impl Store {
         Ok(place)
     }
 
+    /// Makes the projects directory where there is none. One that is a
+    /// link is not written through.
+    fn projects_dir(&self) -> Result<(), ProjectError> {
+        let directory = self.repository.projects_dir();
+        if directory.is_symlink() {
+            return Err(ProjectError::Linked(PathBuf::from("projects")));
+        }
+        if !directory.is_dir() {
+            fs::create_dir_all(directory)?;
+        }
+        Ok(())
+    }
+
+    /// The first symbolic link in a project, as a path from the
+    /// repository's root.
+    pub fn link_in(&self, path: &ProjectPath) -> io::Result<Option<PathBuf>> {
+        let mut found = Vec::new();
+        links_in(&self.directory(path), &mut found)?;
+        Ok(found.into_iter().next().map(|link| {
+            link.strip_prefix(self.repository.root())
+                .map(Path::to_owned)
+                .unwrap_or(link)
+        }))
+    }
+
+    /// Every symbolic link under `projects/`, as paths from the
+    /// repository's root. A commit or a sync would publish what such a
+    /// link says, and a copy what it points at.
+    pub fn links(&self) -> io::Result<Vec<PathBuf>> {
+        links_under(self.repository.root())
+    }
+
+    /// Copies a project to a place that is free. It is made beside its
+    /// place under a name the tree does not show and moved there whole,
+    /// so a copy that fails leaves no half of a project: what was made
+    /// goes to the trash, since nothing here is unlinked.
+    fn copy(&self, source: &ProjectPath, place: &ProjectPath) -> Result<(), ProjectError> {
+        let to = self.directory(place);
+        let name = place.name().ok_or(ProjectError::Root)?;
+        let parent = to.parent().ok_or(ProjectError::Root)?;
+        let mut making = parent.join(format!(".copying {name}"));
+        let mut number = 2;
+        while making.symlink_metadata().is_ok() {
+            making = parent.join(format!(".copying {name} {number}"));
+            number += 1;
+        }
+        let copied = copy_directory(&self.directory(source), &making)
+            .and_then(|()| fs::rename(&making, &to));
+        if let Err(error) = copied {
+            if making.symlink_metadata().is_ok() {
+                let trash = self.repository.trash_dir();
+                fs::create_dir_all(&trash)?;
+                fs::rename(
+                    &making,
+                    self.free_in_trash(&format!("{name} (a copy that failed)")),
+                )?;
+            }
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    /// A place in the trash for something of this name, stamped with now.
+    fn free_in_trash(&self, name: &str) -> PathBuf {
+        let trash = self.repository.trash_dir();
+        let stamp = timestamp(SystemTime::now());
+        let mut place = trash.join(format!("{stamp} {name}"));
+        let mut number = 2;
+        while place.symlink_metadata().is_ok() {
+            place = trash.join(format!("{stamp} {name} {number}"));
+            number += 1;
+        }
+        place
+    }
+
     /// Makes a folder, and any folders above it that are missing.
     pub fn create_folder(&self, path: &ProjectPath) -> Result<(), ProjectError> {
         let (Some(parent), Some(name)) = (path.parent(), path.name()) else {
@@ -351,9 +484,7 @@ impl Store {
         if self.kind(&parent).is_none() && !parent.is_root() {
             self.create_folder(&parent)?;
         }
-        if !self.repository.projects_dir().is_dir() {
-            fs::create_dir_all(self.repository.projects_dir())?;
-        }
+        self.projects_dir()?;
         let place = self.free_place(&parent, name)?;
         fs::create_dir(self.directory(&place))?;
         Ok(())
@@ -369,14 +500,12 @@ impl Store {
         if !folder.is_root() && self.kind(folder).is_none() {
             self.create_folder(folder)?;
         }
-        if !self.repository.projects_dir().is_dir() {
-            fs::create_dir_all(self.repository.projects_dir())?;
-        }
+        self.projects_dir()?;
         let place = self.free_place(folder, name)?;
         match start {
             Start::Project(source) => {
                 self.must_be_project(source)?;
-                copy_directory(&self.directory(source), &self.directory(&place))?;
+                self.copy(source, &place)?;
             }
             Start::Empty => self.write_template("empty", &place, name)?,
             Start::Template(template) => self.write_template(template, &place, name)?,
@@ -433,8 +562,16 @@ impl Store {
             .flat_map(Node::projects)
             .map(|path| {
                 let directory = self.directory(path);
-                let notes = fs::read_to_string(directory.join("notes.md")).unwrap_or_default();
-                let parts = fs::read_to_string(directory.join(CIRCUIT_FILE))
+                // A file itself, never what a link points at: the index
+                // is in the versioned database.
+                let read = |name: &str| {
+                    let file = directory.join(name);
+                    real_file(&file)
+                        .then(|| fs::read_to_string(file).ok())
+                        .flatten()
+                };
+                let notes = read("notes.md").unwrap_or_default();
+                let parts = read(CIRCUIT_FILE)
                     .map(|text| part_words(&text))
                     .unwrap_or_default();
                 SearchSource {
@@ -448,7 +585,10 @@ impl Store {
 
     pub fn must_be_project(&self, path: &ProjectPath) -> Result<(), ProjectError> {
         match self.kind(path) {
-            Some(NodeKind::Project) => Ok(()),
+            Some(NodeKind::Project) => match self.link_in(path)? {
+                Some(link) => Err(ProjectError::Linked(link)),
+                None => Ok(()),
+            },
             Some(NodeKind::Folder) => Err(ProjectError::NotAProject(path.clone())),
             None => Err(ProjectError::NotFound(path.clone())),
         }
@@ -490,7 +630,18 @@ impl Store {
                 .name()
                 .is_some_and(|old| old != name && old.to_lowercase() == name.to_lowercase());
         let place = if same_entry {
-            folder.child(name)?
+            let place = folder.child(name)?;
+            // Where case tells names apart, the other spelling may be
+            // another entry, and a rename onto an empty folder would
+            // replace it. The folder's own list says: it has the new
+            // name only if something else is called that.
+            let taken = fs::read_dir(self.directory(folder))?
+                .filter_map(Result::ok)
+                .any(|entry| entry.file_name().to_str() == Some(name));
+            if taken {
+                return Err(ProjectError::Exists(place));
+            }
+            place
         } else {
             self.free_place(folder, name)?
         };
@@ -527,7 +678,7 @@ impl Store {
                 }
             }
         };
-        copy_directory(&self.directory(path), &self.directory(&place))?;
+        self.copy(path, &place)?;
         Ok(place)
     }
 
@@ -536,27 +687,27 @@ impl Store {
     pub fn delete(&self, path: &ProjectPath) -> Result<PathBuf, ProjectError> {
         self.must_exist(path)?;
         let name = path.name().ok_or(ProjectError::Root)?;
-        let trash = self.repository.trash_dir();
-        fs::create_dir_all(&trash)?;
-        let stamp = timestamp(SystemTime::now());
-        let mut place = trash.join(format!("{stamp} {name}"));
-        let mut number = 2;
-        while place.symlink_metadata().is_ok() {
-            place = trash.join(format!("{stamp} {name} {number}"));
-            number += 1;
-        }
+        fs::create_dir_all(self.repository.trash_dir())?;
+        let place = self.free_in_trash(name);
         fs::rename(self.directory(path), &place)?;
         Ok(place)
     }
 }
 
-/// Copies a directory and everything in it. `to` must not exist.
+/// Copies a directory and everything in it. `to` must not exist. A
+/// symbolic link is not followed: a copy with one in it fails.
 fn copy_directory(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(io::Error::other(format!(
+                "{} is a symbolic link, which is not copied",
+                entry.path().display()
+            )));
+        } else if kind.is_dir() {
             copy_directory(&entry.path(), &target)?;
         } else {
             fs::copy(entry.path(), &target)?;

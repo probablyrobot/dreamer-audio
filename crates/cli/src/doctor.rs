@@ -287,23 +287,43 @@ fn projects_repository(projects: &Path, have_git: bool) -> Check {
     if !projects.is_dir() {
         return Check::missing(name, format!("daudio projects init {shown}"));
     }
-    if !have_git {
-        // Without git this cannot be told; the git check already failed.
-        return Check::ok(name, format!("{shown} (not checked: no git)"));
-    }
-    let inside = Command::new("git")
-        .arg("-C")
-        .arg(projects)
-        .args(["rev-parse", "--git-dir"])
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if inside {
-        Check::ok(name, shown.to_string())
-    } else {
-        Check {
-            found: Some(format!("{shown} is not a git repository")),
+    // A repository of its own: inside another work tree with no `.git`
+    // here, git would act on the one that holds it.
+    if !daudio_server::git::Git::owns(projects) {
+        let found = if have_git {
+            format!(
+                "{shown} is not a git repository of its own; git would act on one that holds \
+                 it, if one does"
+            )
+        } else {
+            format!("{shown} is not a git repository")
+        };
+        return Check {
+            found: Some(found),
             ..Check::missing(name, format!("git -C {shown} init"))
+        };
+    }
+    // Nothing in it is a link: what one points at is outside it.
+    match daudio_server::projects::links_under(projects) {
+        Ok(links) if !links.is_empty() => {
+            let first = links[0].display();
+            let found = match links.len() {
+                1 => format!("{shown}, where {first} is a symbolic link"),
+                n => format!(
+                    "{shown}, where {first} and {} more are symbolic links",
+                    n - 1
+                ),
+            };
+            Check {
+                found: Some(found),
+                ..Check::missing(
+                    name,
+                    "put the file itself where each link is, or take the link away: nothing \
+                     in a projects repository is followed out of it",
+                )
+            }
         }
+        _ => Check::ok(name, shown.to_string()),
     }
 }
 
