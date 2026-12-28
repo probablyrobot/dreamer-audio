@@ -149,6 +149,14 @@ async fn the_projects_pane_draws_searches_and_selects_among_200_projects() {
     );
     page.press("Enter").await;
     event_where(&mut socket, |event| selected(event, special)).await;
+    // The page hears of a selection on its own connection, after or before
+    // this test does on its: it moves the keyboard's row there and scrolls
+    // to it, so what is pressed or clicked next waits for that.
+    page.wait_for(&format!(
+        "document.querySelector('[aria-current=true]')?.dataset.path === '{}'",
+        special
+    ))
+    .await;
 
     // Escape brings the tree back, with the closed folder opened onto the
     // selected project, which carries the mark and the keyboard.
@@ -256,6 +264,14 @@ async fn the_projects_pane_draws_searches_and_selects_among_200_projects() {
     event_where(&mut socket, |event| {
         selected(event, "synth/drafts/synth drafts 03")
     })
+    .await;
+    // The page hears of a selection on its own connection, after or before
+    // this test does on its: it moves the keyboard's row there and scrolls
+    // to it, so what is pressed or clicked next waits for that.
+    page.wait_for(&format!(
+        "document.querySelector('[aria-current=true]')?.dataset.path === '{}'",
+        "synth/drafts/synth drafts 03"
+    ))
     .await;
     page.press("Escape").await;
     page.wait_for(&format!("{ROWS} === 230")).await;
@@ -5882,6 +5898,42 @@ async fn the_chassis_pane_lists_the_box_and_changes_it_by_hand() {
     .await;
     let back = item(&kept(), "RV1").unwrap();
     assert_eq!(back["at"], json!(at));
+    // Both figures typed one after the other, with the pane drawn again
+    // between them from the box as it was: each moves the knob along its
+    // own way, and the second does not give the first one's back. (A draw
+    // came between them by chance on a busy computer; here it is made.)
+    page.eval(&format!(
+        "(() => {{ const type = (name, value) => {{ const one = document.querySelector(name); \
+           one.value = value; one.dispatchEvent(new Event('input', {{ bubbles: true }})); \
+           one.dispatchEvent(new Event('change', {{ bubbles: true }})); }}; \
+         type('[data-y]', '{}'); \
+         document.querySelector('[data-new-name]').dispatchEvent(new Event('input', {{ bubbles: true }})); \
+         type('[data-x]', '{}'); return true; }})()",
+        (at[1] + 2000) as f64 / 1000.0,
+        (at[0] - 3000) as f64 / 1000.0
+    ))
+    .await;
+    page.wait_for(&format!(
+        "{settled} && (() => {{ const one = window.daudioChassis.answer().chassis.things\
+         .find((one) => one.what === 'RV1'); return one.at[0] === {} && one.at[1] === {}; }})()",
+        at[0] - 3000,
+        at[1] + 2000
+    ))
+    .await;
+    assert_eq!(
+        item(&kept(), "RV1").unwrap()["at"],
+        json!([at[0] - 3000, at[1] + 2000])
+    );
+    page.eval(&set("[data-y]", &format!("{}", at[1] as f64 / 1000.0)))
+        .await;
+    page.eval(&set("[data-x]", &format!("{}", at[0] as f64 / 1000.0)))
+        .await;
+    page.wait_for(&format!(
+        "{settled} && (() => {{ const one = window.daudioChassis.answer().chassis.things\
+         .find((one) => one.what === 'RV1'); return one.at[0] === {} && one.at[1] === {}; }})()",
+        at[0], at[1]
+    ))
+    .await;
 
     // Something more: a kind that needs what the pane does not ask is
     // refused in the backend's words; another is put on, picked, and
@@ -7731,6 +7783,22 @@ async fn the_analysis_pane_plays_the_sound_input_times_its_round_trip_and_record
         "/in -?[0-9.]+ dBFS peak from .+, out (-?[0-9.]+ dBFS|silence) peak/.test({says})"
     ))
     .await;
+    // The stand-in's beeps are short and far apart, and the pane asks its
+    // meters twice a second: what it is told is the largest since it last
+    // asked, so a beep between two askings is not missed. Held here with
+    // readings given to the engine's own ear: loud, then quiet.
+    assert_eq!(
+        page.eval(
+            "(() => { const player = window.daudioAnalysis.sound.engine; player.livePeaks(); \
+               const hear = player.engine.node.port.onmessage; \
+               hear({ data: { inPeak: 0.9, outPeak: 0.25 } }); \
+               hear({ data: { inPeak: 0, outPeak: 0.125 } }); \
+               hear({ data: { inPeak: null, outPeak: 0 } }); \
+               return [player.livePeaks(), player.livePeaks()]; })()"
+        )
+        .await,
+        json!([{ "inPeak": 0.9, "outPeak": 0.25 }, {}])
+    );
     // (Its beep is at full scale, so it may be said to have clipped.)
     let word = page.eval(&format!("{}.textContent", of("state"))).await;
     assert!(
