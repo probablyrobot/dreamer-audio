@@ -18,6 +18,37 @@
 - A device that names no model plays its part's, or the usual one of its kind, and is said to.
 - `daudio live spread` plays a circuit with its values drawn within their parts' tolerances and says how far its gain, its response and its clipping move, offline through ngspice too.
 
+## 0.2.0 (2026-12-28)
+
+Live play and chassis design. Built from source, as before.
+
+### Live play
+
+- The live engine plays a circuit as its knobs are turned: natively as the main path, and in the pane as WebAssembly. It is held to ngspice for each circuit it plays.
+- Real parts: a part's SPICE model reduced to the figures the engine plays, kept with their source and licence (`daudio parts live`), with seed figures for 46 parts. `daudio live spread` draws every value within its tolerance.
+- Tubes play by their models' own expressions, and op-amps by their gain-bandwidth and slew rate, so two real op-amps differ live as they do in ngspice.
+- An instrument through the circuit: `daudio live start --input`, a limiter before the output that cannot be turned off, the round trip measured (`daudio live latency`), and recording.
+- Coupled windings and a proposer that splits a circuit into stages (`daudio live check --split`).
+
+### Chassis design
+
+- A chassis pane (`daudio url chassis`): the box as a solid that turns, its panels laid flat, everything on it listed and edited, moved by dragging, with a finish for the box and each thing on it (`daudio enclosure finish`).
+- Real shapes for the hardware, and a control's knob chosen among eight by kind and by real part, held to its shaft (`daudio enclosure knob`, `daudio enclosure hardware`).
+- Artwork from a description: palettes, patterns, gradients, an art-deco lettering, variants, a check of what can be made, and print files.
+- A full painting on the box: a drawn illustration over a panel or wrapped round the sides, worked on in parts, looked at after every change, and held to its brief by the measured share of each colour (`daudio enclosure art painting`, `look`, `brief`, `measure`).
+- The whole design as one package (`daudio build package`).
+
+### Robustness
+
+- No press in any pane ends in an error or a dead control: one place decides what is enabled and says why, a failed request is asked again, and random presses are part of the tests.
+- A press that starts a run no longer shifts the analysis pane.
+
+### Known limits
+
+- A whole tube amplifier and the large power amplifier do not play in real time; they are rendered offline.
+- Live play and instrument input have been tested against stand-in devices, not heard through real hardware. A Dreamer pane on macOS cannot open the microphone.
+- Nothing has been sent to a printer or a board maker.
+
 ## 0.1.0 (2026-12-27)
 
 The first version: an analog electronics workbench for Dreamer, for pedals, amplifiers and hi-fi circuits. It is built from source; no built programs are published.
