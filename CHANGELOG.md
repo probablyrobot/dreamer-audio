@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: a package was not the same bytes across a midnight, because the schematic's corner carried the day it was written. `daudio build package --day 2027-01-31` (and `day` in `build_package`) gives the day a package is of; without it it is today. The cover and the manifest state it, and the same project on the same day is the same bytes.
 - Fixed: the circuit pane's Enclosure view showed the last project's box as a shaded solid when the selected project had no enclosure. Nothing a pane holds of one project's box, board or plan is kept when another is selected: the solid's triangles, the board's layer buttons, a lamp's words and the plan's sections go with it.
 - Fixed, each found through a page test that failed now and then on a busy computer:
   - In the chassis pane, a figure typed into one of a place's two fields could be undone by the other typed straight after it: the second change took the first field's text, which a draw of the box as it was had written back. Each field now moves the thing along its own way only, worked out when the change's turn comes.

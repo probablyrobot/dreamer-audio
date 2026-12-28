@@ -533,6 +533,16 @@ fn a_built_unit_is_logged_through_the_backend_and_listed() {
 
 /// An archive's files, read from its blocks alone: a name (with what
 /// stands before it), a size in octal, the bytes.
+/// Today as the workbench writes a day, asked of `date` and not of the
+/// code under test.
+fn chrono_free_today() -> String {
+    let said = std::process::Command::new("date")
+        .arg("+%Y-%m-%d")
+        .output()
+        .unwrap();
+    String::from_utf8(said.stdout).unwrap().trim().to_owned()
+}
+
 fn untarred(archive: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut read = Vec::new();
     let mut at = 0;
@@ -611,6 +621,8 @@ fn a_design_is_packaged_whole_with_a_manifest_and_is_the_same_bytes_twice() {
             "build",
             "package",
             "--no-run",
+            "--day",
+            "2027-01-31",
             "--to",
             first.to_str().unwrap(),
         ])
@@ -713,7 +725,8 @@ fn a_design_is_packaged_whole_with_a_manifest_and_is_the_same_bytes_twice() {
     assert!(
         cover.starts_with(&format!(
             "# overdrive\n\n## The design\n\nVersion {version}\n\nAt commit {commit} of the \
-             projects repository, with changes that are not committed\n\nNOT READY: "
+             projects repository, with changes that are not committed\n\nPackaged as of \
+             2027-01-31: the day its drawings carry\n\nNOT READY: "
         )),
         "{cover}"
     );
@@ -757,12 +770,69 @@ fn a_design_is_packaged_whole_with_a_manifest_and_is_the_same_bytes_twice() {
         assert!(bytes == &fs::read(first.join(file)).unwrap(), "{file}");
     }
 
+    // The day is the one given, on the cover, in the manifest and in the
+    // schematic's corner; the day this test runs is in no file, so it
+    // passes across a midnight. Another day is another schematic, and
+    // what is no day is refused.
+    assert!(
+        cover.contains("\n\nPackaged as of 2027-01-31: the day its drawings carry\n"),
+        "{cover}"
+    );
+    assert_eq!(manifest["day"], "2027-01-31");
+    let sheet = fs::read_to_string(first.join("schematic/overdrive.svg")).unwrap();
+    assert!(sheet.contains("2027-01-31"));
+    let today = chrono_free_today();
+    for file in files_under(&first) {
+        if let Ok(text) = fs::read_to_string(first.join(&file)) {
+            assert!(
+                !text.contains(&today),
+                "{file} carries the day it was written"
+            );
+        }
+    }
+    let other = home.dir.path().join("out/other");
+    home.on(&[
+        "build",
+        "package",
+        "--no-run",
+        "--day",
+        "2027-02-01",
+        "--to",
+        other.to_str().unwrap(),
+    ])
+    .unwrap();
+    assert!(
+        fs::read(other.join("schematic/overdrive.svg")).unwrap()
+            != fs::read(first.join("schematic/overdrive.svg")).unwrap()
+    );
+    assert!(
+        fs::read(other.join("plan/plan.md")).unwrap()
+            == fs::read(first.join("plan/plan.md")).unwrap()
+    );
+    let never = home.dir.path().join("out/never");
+    assert_eq!(
+        home.on(&[
+            "build",
+            "package",
+            "--no-run",
+            "--day",
+            "tomorrow",
+            "--to",
+            never.to_str().unwrap(),
+        ])
+        .unwrap_err(),
+        "daudio: `tomorrow` is not a day: write it as 2027-01-31"
+    );
+    assert!(!never.exists());
+
     // The same project gives the same bytes.
     let second = home.dir.path().join("out/second");
     home.on(&[
         "build",
         "package",
         "--no-run",
+        "--day",
+        "2027-01-31",
         "--to",
         second.to_str().unwrap(),
     ])
@@ -780,7 +850,7 @@ fn a_design_is_packaged_whole_with_a_manifest_and_is_the_same_bytes_twice() {
     let third = home.dir.path().join("out/third");
     let told = home.tools(&[(
         "build_package",
-        json!({ "project": "overdrive", "to": third, "no_run": true }),
+        json!({ "project": "overdrive", "to": third, "no_run": true, "day": "2027-01-31" }),
     )]);
     assert!(
         both(&told[0])

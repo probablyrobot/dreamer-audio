@@ -134,13 +134,13 @@ The same project gives the same bytes: no date, path or version is in any of the
 | `manifest.json` | the same as the cover as data, and each file with its SHA-256, its size, what it is and what of the project it was made from | the package |
 | `NAME.tar` | all of it under `NAME/`, the manifest first and then each file in the manifest's order | the package |
 
-Every file comes from the writer its own command has: nothing is made a second way, so a file in a package is the file that command gives. `--art` says how the artwork is put on the box (`uv` unless said), and `--no-run` runs nothing, as for a plan.
+Every file comes from the writer its own command has: nothing is made a second way, so a file in a package is the file that command gives. `--art` says how the artwork is put on the box (`uv` unless said), `--no-run` runs nothing, as for a plan, and `--day` says the day the package is of.
 
 **The version** is the plan's `of`: a hash of the project's files, the pictures its artwork places among them, and of what is bought where. Another version is another design. **The commit** is the projects repository's, with whether the project's files were other than that commit's; a repository with no commit says so. The package commits nothing.
 
 **A design that is not ready is packaged all the same**, and its cover begins `NOT READY` with how many gates do not pass and how many parts of a finished design are not there (a project with no board has no board's files; one with no offers kept has no buying). A gate that is `unknown` is not a pass.
 
-**The same project gives the same bytes.** No date, path or program's version is in any file. The archive is a tar written here: every file nobody's, of no time, readable by all. A PDF's objects are numbered and written in the order they are come to from its root (`render::settled`), because the PDF writer numbers and orders them otherwise each time it runs; nothing of an object is changed but its number.
+**The same project on the same day gives the same bytes.** The day is the one thing in a package that is not the project's: `--day 2027-01-31` gives it, and without it it is today, asked of the clock once. The schematic's corner carries it, the age of what a page said of an offer is counted to it, and the cover and the manifest (`day`) state it. No other date, no path and no program's version is in any file. The archive is a tar written here: every file nobody's, of no time, readable by all. A PDF's objects are numbered and written in the order they are come to from its root (`render::settled`), because the PDF writer numbers and orders them otherwise each time it runs; nothing of an object is changed but its number.
 
 **It is written only where somebody names**: into a directory that is made if it is not there and must be empty, and never one inside a projects repository.
 

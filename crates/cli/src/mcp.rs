@@ -572,6 +572,10 @@ fn build_tools() -> Value {
                         "Run nothing: the plan then lacks its figures, and says so." },
                     "art": { "enum": ["uv", "waterslide", "waterslide-mirrored", "etch", "screen"],
                         "description": "How the artwork is put on the box; uv unless said." },
+                    "day": { "type": "string", "description":
+                        "The day the package is of, if not today: 2027-01-31. Its drawings carry \
+                         it and the age of what pages said is counted to it. The same project on \
+                         the same day is the same bytes." },
                 },
                 "required": ["to"],
                 "additionalProperties": false,
@@ -2759,6 +2763,7 @@ async fn picture(projects: &Path, arguments: &Value) -> Result<Value, Failure> {
         stage,
         dark: false,
         title: false,
+        day: None,
         overlays: overlays_of("schematic", arguments)?,
     };
     let (project, picture) = circuit::pictured(projects, project.as_ref(), wanted).await?;
@@ -3740,7 +3745,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let project = project_of(arguments)?;
                 let run = arguments["no_run"] != true;
                 let (project, circuit, catalogue, planned) =
-                    build::planned(projects, project.as_ref(), run).await?;
+                    build::planned(projects, project.as_ref(), run, None).await?;
                 let written = match arguments["to"].as_str() {
                     Some(to) => format!(
                         "written to {to}: {}\n",
@@ -3770,6 +3775,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     to,
                     arguments["no_run"] != true,
                     arguments["art"].as_str().unwrap_or("uv"),
+                    arguments["day"].as_str(),
                 )
                 .await?;
                 build::packaged_text(&project, to, &package, &archive)
@@ -3779,8 +3785,13 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let file = arguments["plan"].as_str().unwrap_or_default();
                 let text =
                     std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
-                let (project, _, _, planned) =
-                    build::planned(projects, project.as_ref(), arguments["no_run"] != true).await?;
+                let (project, _, _, planned) = build::planned(
+                    projects,
+                    project.as_ref(),
+                    arguments["no_run"] != true,
+                    None,
+                )
+                .await?;
                 if daudio_server::build::out_of_date(&text, &planned.plan)? {
                     format!(
                         "{project}: {file} is out of date: the project has changed since it \

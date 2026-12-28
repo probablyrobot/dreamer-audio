@@ -434,6 +434,20 @@ pub fn title_block(
     circuit: &Circuit,
     stage: Option<&str>,
 ) -> TitleBlock {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    title_block_on(git, store, project, circuit, stage, &today)
+}
+
+/// The same with the day given, as `2027-01-31`: for what has to be the
+/// same bytes whenever it is written, which asks no clock.
+pub fn title_block_on(
+    git: &Git,
+    store: &Store,
+    project: &ProjectPath,
+    circuit: &Circuit,
+    stage: Option<&str>,
+    day: &str,
+) -> TitleBlock {
     let mut lines = vec![("project".to_owned(), project.to_string())];
     if let Some(stage) = stage {
         lines.push(("stage".to_owned(), stage.to_owned()));
@@ -442,10 +456,7 @@ pub fn title_block(
         "revision".to_owned(),
         revision(git, store, project).unwrap_or_else(|| "not committed".to_owned()),
     ));
-    lines.push((
-        "date".to_owned(),
-        chrono::Local::now().format("%Y-%m-%d").to_string(),
-    ));
+    lines.push(("date".to_owned(), day.to_owned()));
     TitleBlock {
         title: if circuit.name.is_empty() {
             project.to_string()

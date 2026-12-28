@@ -1011,6 +1011,8 @@ pub(crate) struct Wanted<'a> {
     pub stage: Option<&'a str>,
     pub dark: bool,
     pub title: bool,
+    /// The day the title block says; today's when none is given.
+    pub day: Option<&'a str>,
     /// What is laid over it; voltages and heat run the circuit.
     pub overlays: Overlays,
 }
@@ -1098,12 +1100,14 @@ fn picture_of(
         ),
     };
     let block = wanted.title.then(|| {
-        render::title_block(
+        let day = wanted.day.map_or_else(crate::buying::today, str::to_owned);
+        render::title_block_on(
             &Git::new(),
             store,
             project,
             circuit,
             stage.map(|stage| stage.name.as_str()),
+            &day,
         )
     });
     let picture = scene::picture_with(
@@ -1269,6 +1273,7 @@ pub async fn run(
                 stage: stage.as_deref(),
                 dark,
                 title: !no_title,
+                day: None,
                 overlays: Overlays::named("schematic", &overlay)?,
             };
             let (project, picture) = pictured(&projects, chosen, wanted).await?;

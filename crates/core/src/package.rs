@@ -66,6 +66,12 @@ pub struct Package {
     pub commit: String,
     /// Whether the project's files were other than that commit's.
     pub changed: bool,
+    /// The day the package is of, as `2027-01-31`: the one its drawings
+    /// carry and the age of what pages said is counted to. It is given
+    /// to whoever makes a package, and is the one thing in it that is
+    /// not the project's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub day: String,
     /// Whether every gate passes.
     pub ready: bool,
     pub gates: Vec<Gate>,
@@ -87,6 +93,7 @@ impl Package {
             version: plan.of.clone(),
             commit: commit.to_owned(),
             changed,
+            day: String::new(),
             ready: plan.ready,
             gates: plan.gates.clone(),
             lacks: Vec::new(),
@@ -169,14 +176,18 @@ impl Package {
     /// The cover's sections: a heading and its lines, a line that
     /// begins `- ` being an item of a list.
     pub fn sections(&self) -> Vec<(&'static str, Vec<String>)> {
-        let mut sections = vec![(
-            "The design",
-            vec![
-                format!("Version {}", self.version),
-                format!("At {}", self.at()),
-                self.standing(),
-            ],
-        )];
+        let mut design = vec![
+            format!("Version {}", self.version),
+            format!("At {}", self.at()),
+        ];
+        if !self.day.is_empty() {
+            design.push(format!(
+                "Packaged as of {}: the day its drawings carry",
+                self.day
+            ));
+        }
+        design.push(self.standing());
+        let mut sections = vec![("The design", design)];
         sections.push((
             "Gates",
             self.gates
@@ -394,6 +405,7 @@ mod tests {
             version: "0123456789ab".to_owned(),
             commit: "c0ffee".to_owned(),
             changed: true,
+            day: "2027-01-31".to_owned(),
             ready: false,
             gates: vec![gate("circuit", "pass"), gate("targets", "unknown")],
             lacks: vec!["the board's files: the project has no board".to_owned()],
@@ -438,6 +450,16 @@ mod tests {
         assert!(cover.contains(
             "At commit c0ffee of the projects repository, with changes that are not committed"
         ));
+        // The day is said after the commit, and left out where none is given.
+        assert!(cover.contains(
+            "not committed\n\nPackaged as of 2027-01-31: the day its drawings carry\n\nNOT READY"
+        ));
+        let undated = Package {
+            day: String::new(),
+            ..package.clone()
+        };
+        assert!(!undated.cover().contains("Packaged as of"));
+        assert!(!undated.manifest().contains("\"day\""));
         assert!(cover.contains("- targets: unknown (so); `daudio` shows it\n"));
         assert!(cover.contains("\n## Not here\n\n- the board's files: the project has no board\n"));
         assert!(cover.contains("\n## The artwork\n\n- To dominate: red\n"));

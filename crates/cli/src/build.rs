@@ -90,6 +90,11 @@ pub enum BuildCommand {
         /// waterslide-mirrored, etch or screen.
         #[arg(long, value_name = "PROCESS", default_value = "uv")]
         art: String,
+        /// The day the package is of [default: today]: 2027-01-31. Its
+        /// drawings carry it, and the age of what pages said is counted
+        /// to it. The same project on the same day is the same bytes.
+        #[arg(long, value_name = "DAY")]
+        day: Option<String>,
     },
     /// Say whether a plan written before is still of the project: give
     /// its plan.json. Fails when it is out of date.
@@ -140,6 +145,7 @@ pub(crate) async fn planned(
     projects: &Path,
     chosen: Option<&ProjectPath>,
     run: bool,
+    day: Option<&str>,
 ) -> Result<(ProjectPath, Circuit, Vec<Part>, Planned), Failure> {
     let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
     let catalogue = daudio_server::parts::all_of(store.repository())?;
@@ -165,7 +171,7 @@ pub(crate) async fn planned(
     let refs = daudio_server::refs::library_of(store.repository())
         .map(|(_, problems)| problems)
         .unwrap_or_default();
-    let today = crate::buying::today();
+    let today = day.map_or_else(crate::buying::today, str::to_owned);
     let planned = build::planned(&Given {
         directory: &directory,
         name: project.name().unwrap_or("project"),
@@ -192,13 +198,25 @@ pub(crate) async fn package(
     to: &Path,
     run: bool,
     art: &str,
+    day: Option<&str>,
 ) -> Result<(ProjectPath, daudio_core::package::Package, String), Failure> {
     use daudio_core::circuit::Arrangement;
     use daudio_core::package::{Entry, MANIFEST, Package, tar};
     use daudio_core::view::Overlays;
     use daudio_server::render;
     daudio_core::enclosure::art::process_named(art)?;
-    let (project, circuit, catalogue, planned) = planned(projects, chosen, run).await?;
+    // The one thing of a package that is not the project's: the day its
+    // drawings carry and the age of an offer is counted to. It is asked
+    // of the clock once, here, or given.
+    let day = match day {
+        Some(day) => {
+            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+                .map_err(|_| format!("`{day}` is not a day: write it as 2027-01-31"))?;
+            day.to_owned()
+        }
+        None => crate::buying::today(),
+    };
+    let (project, circuit, catalogue, planned) = planned(projects, chosen, run, Some(&day)).await?;
     outside(projects, to, "a package")?;
     if std::fs::read_dir(to).is_ok_and(|mut entries| entries.next().is_some()) {
         return Err(format!(
@@ -215,6 +233,7 @@ pub(crate) async fn package(
         &project,
     );
     let mut package = Package::of(&planned.plan, &commit, changed);
+    package.day.clone_from(&day);
     package.name.clone_from(&name);
     // Each file as it is written: where, what it was made from, what it
     // is.
@@ -261,6 +280,7 @@ pub(crate) async fn package(
             stage: None,
             dark: false,
             title: true,
+            day: Some(&day),
             overlays: Overlays::default(),
         };
         let (_, picture) = circuit::pictured(projects, Some(&project), wanted).await?;
@@ -681,7 +701,7 @@ pub async fn run(
     }) {
         BuildCommand::Plan { to, no_run } => {
             let (project, circuit, catalogue, planned) =
-                planned(&projects, chosen, !no_run).await?;
+                planned(&projects, chosen, !no_run, None).await?;
             let written = match &to {
                 Some(to) => Some(write(&projects, to, &planned, &circuit, &catalogue)?),
                 None => None,
@@ -716,9 +736,14 @@ pub async fn run(
             }
             return Ok(ExitCode::SUCCESS);
         }
-        BuildCommand::Package { to, no_run, art } => {
+        BuildCommand::Package {
+            to,
+            no_run,
+            art,
+            day,
+        } => {
             let (project, package, archive) =
-                package(&projects, chosen, &to, !no_run, &art).await?;
+                package(&projects, chosen, &to, !no_run, &art, day.as_deref()).await?;
             if target.json {
                 println!(
                     "{:#}",
@@ -732,7 +757,7 @@ pub async fn run(
         BuildCommand::Check { plan, no_run } => {
             let text = std::fs::read_to_string(&plan)
                 .map_err(|error| format!("{}: {error}", plan.display()))?;
-            let (project, _, _, planned) = planned(&projects, chosen, !no_run).await?;
+            let (project, _, _, planned) = planned(&projects, chosen, !no_run, None).await?;
             let stale = build::out_of_date(&text, &planned.plan)?;
             if target.json {
                 println!(
