@@ -264,6 +264,105 @@ fn the_wiring_is_of_the_jacks_the_footswitch_the_supply_and_the_lamp() {
     }
 }
 
+/// The same build as another circuit would have it: its ground is
+/// called `0V`, its supply is under the ground, and the lamp on its box
+/// is one of its own parts. The plan follows the circuit: the ground is
+/// the net of that class whatever its name, a supply under the ground
+/// has its negative pole on its pad, and a part of the circuit is wired
+/// as the schematic says and not as the lamp of a bypass.
+#[test]
+fn the_wiring_follows_the_circuits_ground_its_supplys_sign_and_its_own_lamp() {
+    let renamed = |text: &str| text.replace("\"gnd\"", "\"0V\"");
+    let circuit = renamed(&fixture("circuits/overdrive.json")).replace(
+        "\"net\": \"vcc\", \"voltage\": \"9\"",
+        "\"net\": \"vcc\", \"voltage\": \"-9\"",
+    );
+    assert!(circuit.contains("\"voltage\": \"-9\"") && !circuit.contains("\"gnd\""));
+    let enclosure =
+        fixture("enclosures/overdrive-125B.json").replace("\"what\": \"lamp\"", "\"what\": \"D1\"");
+    let made = Overdrive {
+        circuit: Circuit::from_json(&circuit).unwrap(),
+        catalogue: parts::seed(),
+        board: Board::from_json(&renamed(&fixture(
+            "boards/placed/overdrive-125B-routed.json",
+        )))
+        .unwrap(),
+        enclosure: Enclosure::from_json(&enclosure).unwrap(),
+    };
+    let plan = plan_with(&made, &Choices::default(), None, &[]);
+    let ends: Vec<String> = plan
+        .wiring
+        .iter()
+        .map(|wire| format!("{} | {} | {}", wire.from, wire.to, wire.carries))
+        .collect();
+    let has = |line: &str| {
+        assert!(
+            ends.iter().any(|one| one == line),
+            "no `{line}` in:\n{}",
+            ends.join("\n")
+        );
+    };
+    has("the socket 9V, its negative pole | the board's pad 9V | 9V");
+    has("the socket 9V, its positive pole | the board's pad 0V | ground");
+    has("the jack in, its sleeve | the board's pad 0V | ground");
+    assert!(
+        !ends.iter().any(|one| one.contains("pad gnd")),
+        "{}",
+        ends.join("\n")
+    );
+    // Every wire to the ground has a length: the pad was found.
+    for wire in plan.wiring.iter().filter(|wire| wire.carries == "ground") {
+        assert!(wire.length.is_some(), "{wire:?}");
+    }
+    // D1 is the circuit's own: no wire of a bypass lamp, and no note
+    // that it is in no schematic.
+    assert!(
+        !ends
+            .iter()
+            .any(|one| one.contains("anode") || one.contains("pole 3")),
+        "{}",
+        ends.join("\n")
+    );
+    assert!(
+        !plan
+            .notes
+            .iter()
+            .any(|note| note.contains("is in no schematic")),
+        "{:?}",
+        plan.notes
+    );
+}
+
+/// Whether a build can kill is asked of the run at rest too: a circuit
+/// makes voltages its supply ports do not state. With a net at 320 V it
+/// is said to; with a run that found none, it is a low-voltage build;
+/// and with no run nobody says that it is one.
+#[test]
+fn a_build_is_low_voltage_only_where_a_run_at_rest_says_so() {
+    let made = overdrive();
+    let said = |point: Option<&OperatingPoint>| {
+        plan_with(&made, &Choices::default(), point, &[])
+            .safety
+            .join(" ")
+    };
+    let at = |volts: f64| OperatingPoint {
+        nets: [("vcc".to_owned(), 9.0), ("o1".to_owned(), volts)].into(),
+        components: BTreeMap::new(),
+    };
+    assert!(said(Some(&at(-320.0))).contains("voltages that can kill"));
+    let low = said(Some(&at(4.5)));
+    assert!(
+        low.contains("A low-voltage build") && !low.contains("can kill"),
+        "{low}"
+    );
+    let unknown = said(None);
+    assert!(
+        unknown.contains("no run at rest says the same of every net")
+            && !unknown.contains("A low-voltage build"),
+        "{unknown}"
+    );
+}
+
 #[test]
 fn the_test_sheet_is_the_run_at_rest_each_figure_with_what_it_may_be() {
     let made = overdrive();

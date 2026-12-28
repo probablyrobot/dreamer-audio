@@ -198,4 +198,6 @@ nets.oo: only C2.2 is on it; a net joins at least two pins
 R2.value: 0 is out of range for a resistor (1 mΩ to 100 GΩ)
 ```
 
+A net joins at least two pins, a port counting as one. The ground of a circuit that has a port is the exception: the other side of every source, load and supply is the ground, so one pin there is joined to them, and a circuit of one part (a resistor from the input to the ground) is whole.
+
 `fixtures/circuits/broken/` has one file for each, with the message beside it: unknown kinds and pins, open pins, duplicate and malformed references, nets with one pin or none, a missing or second ground, values that are missing, unreadable or out of range, missing models, unknown stages, bad rotations, places off the sheet, controls that are missing, out of range or for nothing, ports of the wrong shape, on a net whose name is none or with a quantity out of range, a pickup without its inductance, a text with a control character, a model whose name is not a name, sections of one device that are of different kinds, and probes of nets and components that are not there.
