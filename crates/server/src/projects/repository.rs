@@ -37,7 +37,7 @@ struct Marker {
 
 /// The directories of a repository that are searched all the way down
 /// for links: what is versioned beside the projects.
-const SHARED: [&str; 2] = ["refs", "sounds"];
+const SHARED: [&str; 3] = ["refs", "sounds", ".cache"];
 
 /// The symbolic links in a directory and below it, in order.
 pub(super) fn links_in(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -53,10 +53,6 @@ pub(super) fn links_in(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result
     }
     Ok(())
 }
-
-/// The directories no commit should hold, but a commit can: looked at
-/// as deep as the directories the app writes through are.
-const UNVERSIONED: [&str; 2] = [".trash", ".cache"];
 
 /// What the app itself reads or writes at a repository's root, besides
 /// its projects. A link of somebody's own beside these is never opened
@@ -97,25 +93,16 @@ fn shared_links(root: &Path) -> io::Result<Vec<PathBuf>> {
         };
         if about.file_type().is_symlink() {
             found.push(PathBuf::from(ours));
-        } else if about.is_dir() && UNVERSIONED.contains(&ours) {
-            // The directories the app writes through here: a kind's
-            // trash, and the cache's `ui`, `sim`, `runs` with what is in
-            // them. What was deleted lies deeper in the trash and may be
-            // anything, a link too: it is moved there and never opened.
-            let deep = ours == ".cache";
+        } else if about.is_dir() && ours == ".trash" {
+            // The directories the app writes into here are a kind's
+            // trash, one level down. What was deleted lies deeper and
+            // may be anything, a link too: it is moved there, never
+            // opened, and a name for something new is never a link's
+            // (`trash_file`, `free_in_trash`).
             for entry in fs::read_dir(&path)? {
                 let entry = entry?;
-                let kind = entry.file_type()?;
-                let name = PathBuf::from(ours).join(entry.file_name());
-                if kind.is_symlink() {
-                    found.push(name);
-                } else if kind.is_dir() && deep {
-                    for inner in fs::read_dir(entry.path())? {
-                        let inner = inner?;
-                        if inner.file_type()?.is_symlink() {
-                            found.push(name.join(inner.file_name()));
-                        }
-                    }
+                if entry.file_type()?.is_symlink() {
+                    found.push(PathBuf::from(ours).join(entry.file_name()));
                 }
             }
         } else if about.is_dir() && SHARED.contains(&ours) {

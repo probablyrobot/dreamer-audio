@@ -127,7 +127,7 @@ impl fmt::Display for VersionError {
                 let shown: Vec<String> = links
                     .iter()
                     .take(5)
-                    .map(|link| format!("`{}`", link.display()))
+                    .map(|link| format!("`{}`", shown_path(link)))
                     .collect();
                 let more = match links.len().saturating_sub(shown.len()) {
                     0 => String::new(),
@@ -146,7 +146,7 @@ impl fmt::Display for VersionError {
                 let shown: Vec<String> = links
                     .iter()
                     .take(5)
-                    .map(|link| format!("`{}`", link.display()))
+                    .map(|link| format!("`{}`", shown_path(link)))
                     .collect();
                 let more = match links.len().saturating_sub(shown.len()) {
                     0 => String::new(),
@@ -450,11 +450,17 @@ impl Versions {
                 behind: 0,
             } => {}
             Distance { ahead: 0, .. } => {
-                let theirs = format!("refs/remotes/{REMOTE}/{branch}");
                 // What is about to be put into the work tree, perhaps
                 // under a running backend, is looked at first: a link in
                 // it would be one in the repository the moment it is
-                // taken.
+                // taken. The commit is named once, by its hash, so what
+                // is looked at is what is taken, whatever the remote's
+                // name stands for a moment later.
+                let named = format!("refs/remotes/{REMOTE}/{branch}^{{commit}}");
+                let theirs = self
+                    .git(["rev-parse", "--verify", "--quiet", &named])?
+                    .trim()
+                    .to_owned();
                 let brought = self.links_at(&theirs)?;
                 if !brought.is_empty() {
                     return Err(VersionError::Brings(brought));
@@ -471,6 +477,22 @@ impl Versions {
             pushed: distance.ahead,
         })
     }
+}
+
+/// A path as it is said to somebody: a name from a remote's commit may
+/// hold anything, and what would move a terminal's cursor or colour its
+/// text is written out as what it is.
+fn shown_path(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .flat_map(|c| {
+            let plain = !c.is_control() && c != '`';
+            plain
+                .then_some(c)
+                .into_iter()
+                .chain((!plain).then(|| c.escape_unicode()).into_iter().flatten())
+        })
+        .collect()
 }
 
 /// The project a file belongs to: the longest of `projects` its path is in.

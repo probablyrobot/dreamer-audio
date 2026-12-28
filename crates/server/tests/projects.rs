@@ -343,7 +343,9 @@ fn a_repository_is_not_opened_through_a_link_among_what_its_projects_share() {
     // Each of these is read or written by the app for every project: a
     // sound of the library, a reference's file, the trash a deletion
     // moves into, the cache, the database, the instructions it writes.
-    let cases: [(&str, bool); 12] = [
+    let cases: [(&str, bool); 14] = [
+        (".cache/runs/amp/1.part", false),
+        (".cache/sim/run-1/out.raw", false),
         (".cache/ui", true),
         (".cache/ui/projects-pane.json", false),
         (".cache/sim/runs", true),

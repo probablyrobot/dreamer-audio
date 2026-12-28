@@ -309,13 +309,25 @@ fn a_sync_takes_no_symbolic_link_from_the_remote() {
     let outside = tempfile::TempDir::new().unwrap();
     fs::write(outside.path().join("private"), "private\n").unwrap();
     fs::create_dir_all(there.root().join("refs")).unwrap();
-    for place in ["refs/sheet.pdf", "projects/pedals/fuzz/notes.md"] {
+    let coloured = "refs/a\u{1b}[31m.pdf";
+    for place in ["refs/sheet.pdf", "projects/pedals/fuzz/notes.md", coloured] {
         let at = there.root().join(place);
         let _ = fs::remove_file(&at);
         std::os::unix::fs::symlink(outside.path().join("private"), at).unwrap();
         there.git(&["add", "--", place]);
     }
-    there.git(&["commit", "--quiet", "-m", "Add a sheet"]);
+    // The author is given here: the tests' git reads nobody's settings,
+    // and not every system makes one up from the account.
+    there.git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "--quiet",
+        "-m",
+        "Add a sheet",
+    ]);
     there.git(&["push", "--quiet", "origin", "HEAD"]);
 
     let before = here.git(&["rev-parse", "HEAD"]);
@@ -327,10 +339,16 @@ fn a_sync_takes_no_symbolic_link_from_the_remote() {
         links,
         &[
             std::path::PathBuf::from("projects/pedals/fuzz/notes.md"),
+            std::path::PathBuf::from(coloured),
             std::path::PathBuf::from("refs/sheet.pdf"),
         ]
     );
     let said = error.to_string();
+    // A name from somebody else's commit does nothing to a terminal.
+    assert!(
+        !said.contains('\u{1b}') && said.contains("`refs/a\\u{1b}[31m.pdf`"),
+        "{said}"
+    );
     assert!(
         said.contains("`refs/sheet.pdf`") && said.contains("Nothing was taken"),
         "{said}"
