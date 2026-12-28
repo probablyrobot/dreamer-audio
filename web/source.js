@@ -150,7 +150,10 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     }
     lamp.dataset.doing = busy ? "rendering" : failed ? "failed" : (player?.state().state ?? "");
     able(clipPreview, unbuilt || (clip()?.plays ? "" : (clip()?.line ?? "This project has no clip to play.")));
+    // Its room is kept (style.css): what does not fit there is whole
+    // in its title.
     readout.textContent = playing ? (playback.says ?? []).slice(1).join(" · ") : "";
+    readout.title = readout.textContent;
   }
 
   // Renders what is chosen, if that has not been rendered, and says the
