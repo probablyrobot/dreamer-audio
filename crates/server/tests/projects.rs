@@ -343,7 +343,11 @@ fn a_repository_is_not_opened_through_a_link_among_what_its_projects_share() {
     // Each of these is read or written by the app for every project: a
     // sound of the library, a reference's file, the trash a deletion
     // moves into, the cache, the database, the instructions it writes.
-    let cases: [(&str, bool); 8] = [
+    let cases: [(&str, bool); 12] = [
+        (".cache/ui", true),
+        (".cache/ui/projects-pane.json", false),
+        (".cache/sim/runs", true),
+        (".trash/refs", true),
         ("sounds", true),
         ("sounds/riff.wav", false),
         ("refs", true),
@@ -399,8 +403,15 @@ fn a_repository_is_not_opened_through_a_link_among_what_its_projects_share() {
     assert_eq!(listed(&elsewhere), Vec::<String>::new());
 
     // A link of somebody's own at the root is never opened by the app,
-    // and is left alone.
+    // and is left alone; so is one in a folder that was deleted, which
+    // is moved to the trash as it is.
     let bench = Bench::new();
+    fs::create_dir_all(bench.projects.path().join(".trash/old amp")).unwrap();
+    symlink(
+        &private,
+        bench.projects.path().join(".trash/old amp/notes.md"),
+    )
+    .unwrap();
     symlink(&elsewhere, bench.projects.path().join("my-notes")).unwrap();
     assert!(Repository::open(bench.projects.path()).unwrap().is_some());
     assert_eq!(

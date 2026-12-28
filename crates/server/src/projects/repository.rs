@@ -54,6 +54,10 @@ pub(super) fn links_in(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result
     Ok(())
 }
 
+/// The directories no commit should hold, but a commit can: looked at
+/// as deep as the directories the app writes through are.
+const UNVERSIONED: [&str; 2] = [".trash", ".cache"];
+
 /// What the app itself reads or writes at a repository's root, besides
 /// its projects. A link of somebody's own beside these is never opened
 /// by the app, and is left alone.
@@ -93,6 +97,27 @@ fn shared_links(root: &Path) -> io::Result<Vec<PathBuf>> {
         };
         if about.file_type().is_symlink() {
             found.push(PathBuf::from(ours));
+        } else if about.is_dir() && UNVERSIONED.contains(&ours) {
+            // The directories the app writes through here: a kind's
+            // trash, and the cache's `ui`, `sim`, `runs` with what is in
+            // them. What was deleted lies deeper in the trash and may be
+            // anything, a link too: it is moved there and never opened.
+            let deep = ours == ".cache";
+            for entry in fs::read_dir(&path)? {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                let name = PathBuf::from(ours).join(entry.file_name());
+                if kind.is_symlink() {
+                    found.push(name);
+                } else if kind.is_dir() && deep {
+                    for inner in fs::read_dir(entry.path())? {
+                        let inner = inner?;
+                        if inner.file_type()?.is_symlink() {
+                            found.push(name.join(inner.file_name()));
+                        }
+                    }
+                }
+            }
         } else if about.is_dir() && SHARED.contains(&ours) {
             let mut inside = Vec::new();
             links_in(&path, &mut inside)?;
@@ -103,6 +128,7 @@ fn shared_links(root: &Path) -> io::Result<Vec<PathBuf>> {
             );
         }
     }
+    found.sort();
     Ok(found)
 }
 
