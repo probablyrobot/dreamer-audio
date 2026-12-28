@@ -122,8 +122,19 @@ function choose(row) {
   else request("/api/project/select", { project: row.path }).catch(fail);
 }
 
+// An answer is shown only if nothing was asked after it: two that
+// overlap can come back in either order, and the older one would leave
+// a tree on screen that is no longer the repository's.
+let treeAsked = 0;
+let versionsAsked = 0;
+// The query the results on screen are of; none is the empty one.
+let sought = "";
+
 async function refresh() {
-  tree = (await request("/api/projects")).tree;
+  const mine = ++treeAsked;
+  const answer = await request("/api/projects");
+  if (mine !== treeAsked) return;
+  tree = answer.tree;
   draw();
   // A project that was renamed or deleted leaves the results as well.
   if (hits !== null) find(search.value);
@@ -132,7 +143,9 @@ async function refresh() {
 // The branch and, when it is on a remote, how far ahead and behind it is;
 // and which projects have changes that are not committed.
 async function refreshVersions() {
+  const mine = ++versionsAsked;
   const status = await request("/api/versions");
+  if (mine !== versionsAsked) return;
   changed = changedPaths(status.changes);
   const parts = [status.branch];
   if (status.distance) parts.push(`↑${status.distance.ahead} ↓${status.distance.behind}`);
@@ -150,6 +163,7 @@ async function find(query) {
   const mine = ++asked;
   if (query.trim() === "") {
     hits = null;
+    sought = query;
     draw();
     return;
   }
@@ -161,6 +175,7 @@ async function find(query) {
     // a longer query, leave the keyboard's row where it was moved to.
     const same = hits !== null && hits.length === found.hits.length && hits.every((hit, index) => hit.path === found.hits[index].path);
     hits = found.hits;
+    sought = query;
     if (!same) active = null;
     draw();
   } catch (error) {
@@ -210,6 +225,19 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (event.key === "Enter") {
+    // Enter before the list has caught up with what was typed is for
+    // what was typed: the search is made now, and its row is chosen.
+    if (typing && search.value !== sought) {
+      event.preventDefault();
+      clearTimeout(waiting);
+      const query = search.value;
+      find(query).then(() => {
+        if (search.value !== query || sought !== query) return;
+        const row = rows[activeIndex()];
+        if (row) choose(row);
+      });
+      return;
+    }
     const row = rows[activeIndex()];
     if (row) {
       event.preventDefault();

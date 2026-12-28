@@ -456,6 +456,31 @@ impl Page<'_> {
     pub async fn reload(&mut self) {
         self.call("Page.reload", json!({})).await;
     }
+
+    /// Runs a script in every document this page loads from now on,
+    /// before any script of the document's own.
+    #[allow(dead_code)]
+    pub async fn before_load(&mut self, script: &str) {
+        // The page's own part of the protocol has to be on for this.
+        self.call("Page.enable", json!({})).await;
+        self.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": script }),
+        )
+        .await;
+    }
+
+    /// One thing a mouse does: `mousePressed`, `mouseMoved` or
+    /// `mouseReleased` at a place, with the left button held or not.
+    #[allow(dead_code)]
+    pub async fn mouse(&mut self, kind: &str, at: [f64; 2], held: bool) {
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": kind, "x": at[0], "y": at[1], "button": "left",
+                    "buttons": u8::from(held), "clickCount": 1 }),
+        )
+        .await;
+    }
 }
 
 /// Decodes standard base64, which is how the browser sends a picture.

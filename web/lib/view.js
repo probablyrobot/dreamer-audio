@@ -7,7 +7,9 @@ export function fit(bounds, pane, margin = 0) {
   const [left, top, right, bottom] = bounds;
   let w = Math.max(right - left + 2 * margin, 1);
   let h = Math.max(bottom - top + 2 * margin, 1);
-  const shape = pane.width / Math.max(pane.height, 1);
+  // A pane of no size (hidden, or not laid out yet) is taken as one
+  // pixel each way, so that what comes out is always numbers.
+  const shape = Math.max(pane.width, 1) / Math.max(pane.height, 1);
   if (w / h < shape) w = h * shape;
   else h = w / shape;
   return { x: (left + right - w) / 2, y: (top + bottom - h) / 2, w, h };
