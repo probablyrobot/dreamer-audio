@@ -487,6 +487,8 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     const stats = engine()?.liveStats();
     const [, , doing] = word();
     if (!stats || (stats.mean === undefined && stats.before === undefined && !stats.failed)) return show();
+    // The two meters, over all the time since they were last told of.
+    const peaks = engine().livePeaks();
     try {
       const answer = await request("/api/live/heard", {
         serial: state.serial,
@@ -505,11 +507,11 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
         ...(stats.failed ? { said: stats.failed } : {}),
         // The two ends, as the engine's meters have them.
         ...(stats.delay > 0 ? { delay: stats.delay } : {}),
-        ...(Number.isFinite(stats.outPeak) ? { out_peak: stats.outPeak } : {}),
+        ...(Number.isFinite(peaks.outPeak) ? { out_peak: peaks.outPeak } : {}),
         ...(state.asked?.input && stats.input
           ? {
               input: stats.input,
-              ...(Number.isFinite(stats.inPeak) && stats.inPeak !== null ? { in_peak: stats.inPeak } : {}),
+              ...(Number.isFinite(peaks.inPeak) ? { in_peak: peaks.inPeak } : {}),
               in_clipped: stats.inClipped ?? 0,
               claimed: Object.fromEntries(Object.entries(stats.claimed ?? {}).filter(([, seconds]) => seconds !== null)),
             }

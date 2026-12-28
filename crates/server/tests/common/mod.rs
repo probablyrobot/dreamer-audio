@@ -124,10 +124,22 @@ pub async fn next_event(socket: &mut Socket) -> Event {
 
 /// Reads events until one matches, and returns it.
 pub async fn event_where(socket: &mut Socket, wanted: impl Fn(&Event) -> bool) -> Event {
+    // What came instead is said when the one waited for never does: an
+    // event of another thing than was meant is how a test's own mistake
+    // in time shows, and "no event in time" hides it.
+    let mut others = Vec::new();
     loop {
-        let event = next_event(socket).await;
+        let wait = tokio::time::timeout(Duration::from_secs(10), socket.next());
+        let event: Event = match wait.await {
+            Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str(&text).unwrap(),
+            Ok(other) => panic!("expected an event, got {other:?}"),
+            Err(_) => {
+                panic!("the event waited for did not come in 10 s; these came instead: {others:#?}")
+            }
+        };
         if wanted(&event) {
             return event;
         }
+        others.push(event);
     }
 }

@@ -381,8 +381,18 @@ async function loadSolid(mine) {
   viewer.show(solid.model);
 }
 
-async function load() {
+// The chassis is read again. Whoever waits for this waits for the newest
+// reading there is, not for the one they started: a change that is back
+// and the backend's word of it each ask, in either order, and the one
+// asked first is dropped. It ending must not look like the chassis read.
+let newest = Promise.resolve();
+function load() {
   const mine = ++asked;
+  newest = read(mine);
+  return newest;
+}
+
+async function read(mine) {
   if (project === null) {
     answer = null;
     failed = "";
@@ -391,11 +401,11 @@ async function load() {
   }
   try {
     const next = await request(`/api/chassis?project=${encodeURIComponent(project)}`);
-    if (mine !== asked) return;
+    if (mine !== asked) return newest;
     answer = next;
     failed = "";
   } catch (error) {
-    if (mine !== asked) return;
+    if (mine !== asked) return newest;
     failed = `The chassis cannot be read: ${error.message}`;
     again(error, () => mine === asked, load);
   }
@@ -420,13 +430,18 @@ function pick(what, tell) {
 }
 
 // Changes go to the backend one after another, each said when it is
-// back; nothing is off while one is on its way.
+// back; nothing is off while one is on its way. A change that depends on
+// how the box is (one figure of a place, of two) is given as a function:
+// it is asked for its operations when its turn comes, with the changes
+// before it made and read, and makes none by giving nothing.
 let last = Promise.resolve();
-function change(ops) {
+function change(wanted) {
   if (project === null) return last;
   const of = project;
   last = last.then(async () => {
     if (project !== of) return;
+    const ops = typeof wanted === "function" ? wanted() : wanted;
+    if (!ops) return;
     try {
       const made = await request("/api/enclosure/edit", { project: of, ops });
       if (project !== of) return;
@@ -489,19 +504,29 @@ panel.addEventListener("change", () => {
   const at = middle(panel.value);
   if (one && at) change([{ op: "place", what: one.what, panel: panel.value, at }]);
 });
-function moved() {
-  const one = thing();
-  if (!one) return;
-  const at = [length(fromLeft.value), length(fromTop.value)];
-  if (at[0] === null || at[1] === null) {
+// A figure typed into one of the two fields of a place moves the thing
+// along that one way. The other figure is the thing's own when the
+// change's turn comes, not the other field's text: that text is the
+// pane's, written again at every draw, and a draw of the box as it was
+// before a change still on its way would give that change's figure back.
+function moved(axis, input) {
+  const what = picked;
+  if (!thing()) return;
+  const typed = length(input.value);
+  if (typed === null) {
     refuse("A place is millimetres from the panel's left and from its top: 12.5");
     return;
   }
-  if (at[0] === one.at[0] && at[1] === one.at[1]) return;
-  change([{ op: "place", what: one.what, panel: one.panel, at }]);
+  change(() => {
+    const one = answer?.chassis?.things.find((known) => known.what === what);
+    if (!one || one.at[axis] === typed) return null;
+    const at = [...one.at];
+    at[axis] = typed;
+    return [{ op: "place", what, panel: one.panel, at }];
+  });
 }
-fromLeft.addEventListener("change", moved);
-fromTop.addEventListener("change", moved);
+fromLeft.addEventListener("change", () => moved(0, fromLeft));
+fromTop.addEventListener("change", () => moved(1, fromTop));
 const finishOf = (what) => (how) => change([{ op: "finish", what, ...how }]);
 colour.addEventListener("change", () => thing() && finishOf(picked)({ colour: colour.value }));
 usual.addEventListener("click", () => thing() && finishOf(picked)({ colour: "none" }));

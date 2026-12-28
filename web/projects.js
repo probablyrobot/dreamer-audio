@@ -157,8 +157,11 @@ async function find(query) {
     const found = await request(`/api/search?q=${encodeURIComponent(query)}`);
     // A slower answer to an earlier query is dropped.
     if (mine !== asked) return;
+    // Other results start at their first; the same ones, come again for
+    // a longer query, leave the keyboard's row where it was moved to.
+    const same = hits !== null && hits.length === found.hits.length && hits.every((hit, index) => hit.path === found.hits[index].path);
     hits = found.hits;
-    active = null;
+    if (!same) active = null;
     draw();
   } catch (error) {
     if (mine === asked) fail(error);

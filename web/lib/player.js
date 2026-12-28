@@ -78,6 +78,8 @@ class LiveEngine {
     // whoever asked: taken once.
     this.trip = null;
     this.kept = null;
+    // The largest each meter has said since it was last taken.
+    this.most = {};
     this.node.port.onmessage = (event) => {
       if (event.data.failed) this.failed = event.data.failed;
       else if (event.data.trip) this.trip = event.data.trip;
@@ -85,6 +87,14 @@ class LiveEngine {
       else {
         this.stats = { ...(this.stats ?? {}), ...event.data };
         if (event.data.position !== undefined) this.at = event.data.position;
+        // The engine's meters are of a quarter of a second each, and
+        // whoever reads them reads less often: the largest since the
+        // last reading is held, so that what sounded between two
+        // readings is not missed by where they happened to fall.
+        for (const name of ["inPeak", "outPeak"]) {
+          const now = event.data[name];
+          if (Number.isFinite(now) && now !== null) this.most[name] = Math.max(this.most[name] ?? 0, now);
+        }
       }
     };
     this.node.port.postMessage({ module }, [module]);
@@ -340,6 +350,17 @@ export class Player {
   // What the live engine last said of its blocks, or what went wrong;
   // the sound input that goes in, and what the browser says of its own
   // delays, in seconds.
+  // The largest the live engine's two meters have said since this was
+  // last asked, of full scale: `{ inPeak, outPeak }`, each there only if
+  // its meter said anything. Asking takes them: the next is of what
+  // sounds from now.
+  livePeaks() {
+    if (!this.engine?.live) return {};
+    const most = this.engine.most ?? {};
+    this.engine.most = {};
+    return most;
+  }
+
   liveStats() {
     if (!this.engine?.live) return null;
     const seconds = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
