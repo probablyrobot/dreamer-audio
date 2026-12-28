@@ -1775,3 +1775,168 @@ fn the_single_sheet_is_changed_apart_from_the_staged_drawing() {
         .is_err()
     );
 }
+
+/// Every `rot` of a file set to one figure, and every place (an `at`, a
+/// wire's ends) to another.
+fn spoiled(text: &str, rot: u64, place: i64) -> String {
+    // The other way from the origin, as far as a file's number goes.
+    fn other(place: i64) -> i64 {
+        (-place).min(i64::from(i32::MAX))
+    }
+    fn walk(value: &mut Value, rot: u64, place: i64) {
+        match value {
+            Value::Object(fields) => {
+                for (name, field) in fields.iter_mut() {
+                    match name.as_str() {
+                        "rot" => *field = Value::from(rot),
+                        "at" => *field = Value::from(vec![place, other(place)]),
+                        "wires" => {
+                            for wire in field.as_array_mut().unwrap() {
+                                *wire = Value::from(vec![place, place, other(place), 0]);
+                            }
+                        }
+                        _ => walk(field, rot, place),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, rot, place)),
+            _ => {}
+        }
+    }
+    let mut value: Value = serde_json::from_str(text).unwrap();
+    walk(&mut value, rot, place);
+    value.to_string()
+}
+
+#[test]
+fn a_file_with_any_rotation_and_any_place_is_drawn_and_said_to_be_wrong() {
+    use daudio_core::circuit::CircuitOp;
+    use daudio_core::layout::lint;
+    use daudio_core::scene::{self, Scene, Sheet};
+
+    let largest = i64::from(i32::MAX);
+    let far = i64::from(daudio_core::circuit::FARTHEST);
+    for name in ["booster.json", "overdrive.json", "tube-amp.json"] {
+        let text = fs::read_to_string(fixtures().join(name)).unwrap();
+        for (rot, place) in [
+            (360, 0),
+            (45, 7),
+            (361, -3),
+            (u64::from(u16::MAX), largest),
+            (270, -largest),
+            (90, far + 1),
+            (0, -1 - largest),
+        ] {
+            let what = format!("{name} with every rot {rot} and every place {place}");
+            let circuit = Circuit::from_json(&spoiled(&text, rot, place))
+                .unwrap_or_else(|error| panic!("{what}: {error}"));
+
+            // A figure no place can hold is refused where the file is
+            // read, with where it is.
+            let beyond = text.replacen("\"at\": [", "\"at\": [2147483648, ", 1);
+            assert_ne!(beyond, text);
+            let refused = Circuit::from_json(&beyond).unwrap_err().to_string();
+            assert!(refused.contains("line "), "{refused}");
+
+            // It is said to be wrong, by what is wrong with it.
+            let said: Vec<String> = circuit.problems().iter().map(ToString::to_string).collect();
+            let rotation = said.iter().any(|line| line.contains("is not a rotation"));
+            let off = said.iter().any(|line| line.contains("is off the sheet"));
+            assert_eq!(
+                rotation,
+                !matches!(rot, 0 | 90 | 180 | 270),
+                "{what}: {said:#?}"
+            );
+            assert_eq!(off, place.abs() > far, "{what}: {said:#?}");
+
+            // And drawn all the same, each way it is drawn, with every
+            // figure of the drawing one that can be written.
+            for arrangement in [Arrangement::Staged, Arrangement::Single] {
+                let shown = circuit.arranged(arrangement);
+                let drawn = Scene::of(&shown);
+                assert!(
+                    drawn.bounds.iter().all(|edge| edge.is_finite()),
+                    "{what}: {:?}",
+                    drawn.bounds
+                );
+                assert!(!drawn.to_svg().contains("NaN"), "{what}");
+                lint(&shown);
+                let sheet = Sheet {
+                    stage: None,
+                    palette: scene::DARK,
+                    title: None,
+                };
+                scene::picture(&shown, &sheet).unwrap_or_else(|error| panic!("{what}: {error}"));
+            }
+
+            // What lays a circuit out starts from the same drawing: each
+            // is carried out or refused in words.
+            for op in [
+                r#"{"op":"route"}"#,
+                r#"{"op":"route","sheet":"single"}"#,
+                r#"{"op":"tidy"}"#,
+                r#"{"op":"tidy","sheet":"single"}"#,
+            ] {
+                let op: CircuitOp = serde_json::from_str(op).unwrap();
+                let _ = circuit.changed_by(&[op]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wire_from_one_end_of_the_sheet_to_the_other_does_not_keep_the_router() {
+    use daudio_core::circuit::{CircuitOp, FARTHEST};
+
+    // The booster with nothing drawn but one slanted wire as long as a
+    // sheet may be wide: the router takes of it what lies where it looks
+    // for ways, not its whole box, which is a million million places.
+    let (_, mut circuit) = read("booster.json");
+    for net in &mut circuit.nets {
+        net.wires.clear();
+    }
+    let ground = circuit
+        .nets
+        .iter_mut()
+        .find(|net| net.class == "ground")
+        .unwrap();
+    ground
+        .wires
+        .push([-FARTHEST, -FARTHEST, FARTHEST, FARTHEST - 1]);
+    assert!(
+        !circuit
+            .problems()
+            .iter()
+            .any(|problem| problem.to_string().contains("off the sheet")),
+        "{:?}",
+        circuit.problems()
+    );
+    let route: CircuitOp = serde_json::from_str(r#"{"op":"route"}"#).unwrap();
+    let (routed, _) = circuit.changed_by(&[route]).unwrap();
+    assert!(
+        routed
+            .nets
+            .iter()
+            .any(|net| net.class == "signal" && !net.wires.is_empty()),
+        "nothing was drawn"
+    );
+}
+
+#[test]
+fn the_reference_circuits_are_on_the_sheet() {
+    for name in [
+        "booster.json",
+        "overdrive.json",
+        "tube-amp.json",
+        "power-amp.json",
+    ] {
+        let (_, circuit) = read(name);
+        assert!(
+            !circuit
+                .problems()
+                .iter()
+                .any(|problem| problem.to_string().contains("off the sheet")),
+            "{name}"
+        );
+    }
+}

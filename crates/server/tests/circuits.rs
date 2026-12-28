@@ -173,3 +173,74 @@ async fn a_circuit_is_built_changed_and_undone_through_the_backend() {
     assert_eq!(bare.status(), 401);
     server.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_file_with_a_rotation_that_is_none_and_a_place_off_the_sheet_is_drawn_and_said() {
+    // Whatever can be read is drawn, valid or not: a rotation past a
+    // whole turn, mirrored too, and a place as far as a number goes,
+    // each of which once ended the request.
+    let bench = Bench::empty();
+    let store = bench.store();
+    let booster = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    let text = fixture("booster.json");
+    let spoiled = text
+        .replacen(
+            "\"at\": [12, 20]",
+            "\"at\": [2147483647, -2147483648], \"rot\": 360",
+            1,
+        )
+        .replacen(
+            "\"at\": [26, 17]",
+            "\"at\": [26, 17], \"rot\": 450, \"mirror\": true",
+            1,
+        );
+    assert_ne!(spoiled, text);
+    assert!(
+        spoiled.contains("\"rot\": 450"),
+        "the fixture's places moved"
+    );
+    fs::write(store.directory(&booster).join("circuit.json"), spoiled).unwrap();
+    let server = bench.start().await;
+    let info = server.info().clone();
+
+    for sheet in ["staged", "single"] {
+        let answer = client::get(
+            &info,
+            &format!("/api/circuit?project=booster&sheet={sheet}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(answer["error"], Value::Null, "{sheet}");
+        let said: Vec<&str> = answer["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|problem| problem["message"].as_str())
+            .collect();
+        for wanted in [
+            "360 is not a rotation; use 0, 90, 180 or 270",
+            "450 is not a rotation; use 0, 90, 180 or 270",
+            "(2147483647, -2147483648) is off the sheet; a place is within 1000000 of the origin \
+             either way",
+        ] {
+            assert!(
+                said.contains(&wanted),
+                "{sheet}: no \"{wanted}\" in {said:#?}"
+            );
+        }
+        // Drawn, with the thing that is off the sheet at its edge.
+        let bounds = answer["scene"]["bounds"].as_array().unwrap();
+        assert!(
+            bounds
+                .iter()
+                .all(|edge| edge.as_f64().is_some_and(|edge| edge.abs() < 1_000_100.0)),
+            "{sheet}: {bounds:?}"
+        );
+        assert!(!answer["scene"]["items"].as_array().unwrap().is_empty());
+    }
+    // And the file is as it was written: looking changed nothing.
+    let kept = fs::read_to_string(store.directory(&booster).join("circuit.json")).unwrap();
+    assert!(kept.contains("\"rot\": 450"));
+}

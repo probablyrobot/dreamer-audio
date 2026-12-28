@@ -40,6 +40,94 @@ pub(crate) fn is_rotation(rot: u16) -> bool {
     matches!(rot, 0 | 90 | 180 | 270)
 }
 
+/// As far from the sheet's origin as a place may be, either way, in grid
+/// units. The figure is ours: some two thousand times as far as the
+/// widest of the reference circuits reaches, so farther than any sheet
+/// goes and than the layout sets things apart to measure them, and a
+/// thousandth of what a place's number can hold, so that no sum the
+/// drawing or the layout makes of places leaves it.
+pub const FARTHEST: i32 = 1_000_000;
+
+pub(crate) fn is_near(point: &[i32]) -> bool {
+    point
+        .iter()
+        .all(|value| (-FARTHEST..=FARTHEST).contains(value))
+}
+
+/// What is said of a place that is too far out.
+fn far(point: &[i32]) -> String {
+    let written: Vec<String> = point.iter().map(i32::to_string).collect();
+    format!(
+        "({}) is off the sheet; a place is within {FARTHEST} of the origin either way",
+        written.join(", ")
+    )
+}
+
+/// A rotation that can be drawn: a file's own if it is one, and none if
+/// it is not.
+fn turned(rot: u16) -> u16 {
+    if is_rotation(rot) { rot } else { 0 }
+}
+
+fn brought(point: &mut [i32]) {
+    for value in point {
+        *value = (*value).clamp(-FARTHEST, FARTHEST);
+    }
+}
+
+impl Circuit {
+    /// The circuit as it can be drawn. Any circuit that can be read is
+    /// drawn, valid or not, so one whose file holds a rotation that is
+    /// none, or a place off the sheet, is drawn with that thing not
+    /// turned, or at the sheet's edge: `problems` says which, and the
+    /// file is not changed by being looked at. A circuit with neither is
+    /// itself.
+    pub(crate) fn drawable(&self) -> std::borrow::Cow<'_, Circuit> {
+        let flags = |flags: &[super::Flag]| {
+            flags
+                .iter()
+                .all(|flag| is_rotation(flag.rot) && is_near(&flag.at))
+        };
+        let fine = self.components.iter().all(|component| {
+            is_rotation(component.rot) && component.at.as_ref().is_none_or(|at| is_near(at))
+        }) && self
+            .ports
+            .iter()
+            .all(|port| is_rotation(port.rot) && port.at.as_ref().is_none_or(|at| is_near(at)))
+            && self
+                .probes
+                .iter()
+                .all(|probe| probe.at.as_ref().is_none_or(|at| is_near(at)))
+            && self
+                .nets
+                .iter()
+                .all(|net| net.wires.iter().all(|wire| is_near(wire)) && flags(&net.flags));
+        if fine {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut copy = self.clone();
+        for component in &mut copy.components {
+            component.rot = turned(component.rot);
+            component.at.iter_mut().for_each(|at| brought(at));
+        }
+        for port in &mut copy.ports {
+            port.rot = turned(port.rot);
+            port.at.iter_mut().for_each(|at| brought(at));
+        }
+        for probe in &mut copy.probes {
+            probe.at.iter_mut().for_each(|at| brought(at));
+        }
+        for net in &mut copy.nets {
+            net.wires.iter_mut().for_each(|wire| brought(wire));
+            for flag in &mut net.flags {
+                flag.rot = turned(flag.rot);
+                brought(&mut flag.at);
+            }
+        }
+        std::borrow::Cow::Owned(copy)
+    }
+}
+
 /// A name for a net, stage, port or probe: no spaces, nothing to escape.
 pub(crate) fn is_name(text: &str) -> bool {
     !text.is_empty()
@@ -145,6 +233,9 @@ impl Check<'_> {
                     format!("{reference}.rot"),
                     format!("{} is not a rotation; use 0, 90, 180 or 270", component.rot),
                 );
+            }
+            if let Some(at) = component.at.filter(|at| !is_near(at)) {
+                self.report(format!("{reference}.at"), far(&at));
             }
         }
         for (device, (whole, sections)) in devices {
@@ -319,12 +410,16 @@ impl Check<'_> {
             if !on.contains_key(name) && net.class != "ground" {
                 self.report(&at, "nothing is connected to it");
             }
-            for (index, [x1, y1, x2, y2]) in net.wires.iter().enumerate() {
+            for (index, wire) in net.wires.iter().enumerate() {
+                let [x1, y1, x2, y2] = wire;
                 if (x1, y1) == (x2, y2) {
                     self.report(
                         format!("{at}.wires[{index}]"),
                         format!("a wire from ({x1}, {y1}) to itself"),
                     );
+                }
+                if !is_near(wire) {
+                    self.report(format!("{at}.wires[{index}]"), far(wire));
                 }
             }
             for (index, flag) in net.flags.iter().enumerate() {
@@ -333,6 +428,9 @@ impl Check<'_> {
                         format!("{at}.flags[{index}].rot"),
                         format!("{} is not a rotation; use 0, 90, 180 or 270", flag.rot),
                     );
+                }
+                if !is_near(&flag.at) {
+                    self.report(format!("{at}.flags[{index}].at"), far(&flag.at));
                 }
             }
         }
@@ -512,6 +610,9 @@ impl Check<'_> {
                     format!("{} is not a rotation; use 0, 90, 180 or 270", port.rot),
                 );
             }
+            if let Some(place) = port.at.filter(|place| !is_near(place)) {
+                self.report(format!("{at}.at"), far(&place));
+            }
             // Which of its fields each kind of port has.
             let (source, load, voltage) = match port.kind.as_str() {
                 "input" => (true, false, false),
@@ -587,6 +688,9 @@ impl Check<'_> {
             if !seen.insert(name) {
                 self.report(&at, format!("there are two probes called {name}"));
                 continue;
+            }
+            if let Some(place) = probe.at.filter(|place| !is_near(place)) {
+                self.report(format!("{at}.at"), far(&place));
             }
             match (&probe.net, &probe.through) {
                 (Some(_), Some(_)) | (None, None) => self.report(
@@ -748,6 +852,9 @@ impl Check<'_> {
                     format!("{} is not a rotation; use 0, 90, 180 or 270", placed.rot),
                 );
             }
+            if !is_near(&placed.at) {
+                self.report(format!("{at}.at"), far(&placed.at));
+            }
             once(self, at);
         }
         for drawn in &places.nets {
@@ -755,12 +862,20 @@ impl Check<'_> {
             if !circuit.nets.iter().any(|net| net.name == drawn.name) {
                 self.report(at.clone(), "there is no such net to draw");
             }
+            for (index, wire) in drawn.wires.iter().enumerate() {
+                if !is_near(wire) {
+                    self.report(format!("{at}.wires[{index}]"), far(wire));
+                }
+            }
             for (index, flag) in drawn.flags.iter().enumerate() {
                 if !is_rotation(flag.rot) {
                     self.report(
                         format!("{at}.flags[{index}].rot"),
                         format!("{} is not a rotation; use 0, 90, 180 or 270", flag.rot),
                     );
+                }
+                if !is_near(&flag.at) {
+                    self.report(format!("{at}.flags[{index}].at"), far(&flag.at));
                 }
             }
             once(self, at);
@@ -776,6 +891,9 @@ impl Check<'_> {
                     format!("{} is not a rotation; use 0, 90, 180 or 270", put.rot),
                 );
             }
+            if !is_near(&put.at) {
+                self.report(format!("{at}.at"), far(&put.at));
+            }
             once(self, at);
         }
         for put in &places.probes {
@@ -785,6 +903,9 @@ impl Check<'_> {
             }
             if put.rot != 0 {
                 self.report(format!("{at}.rot"), "a probe is not turned");
+            }
+            if !is_near(&put.at) {
+                self.report(format!("{at}.at"), far(&put.at));
             }
             once(self, at);
         }
