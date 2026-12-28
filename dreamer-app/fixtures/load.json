@@ -1,0 +1,18 @@
+{
+  "found": true,
+  "version": "daudio 0.2.0",
+  "running": true,
+  "status": [
+    "running: http://127.0.0.1:49152 for /home/you/Devel/dreamer-audio-projects (process 4242, version 0.2.0)"
+  ],
+  "listed": true,
+  "projects": [
+    "amps/",
+    "  tube amp",
+    "  power amp",
+    "pedals/",
+    "  booster",
+    "* overdrive",
+    "  fuzz face"
+  ]
+}

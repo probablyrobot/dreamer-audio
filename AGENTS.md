@@ -16,6 +16,7 @@ dreamer-audio is an analog electronics workbench that runs inside Dreamer: desig
 | `crates/live-wasm` (`daudio-live-wasm`) | The live engine as a WebAssembly module with plain exports. `tools/build-web.sh` copies it into `web/pkg/`. |
 | `crates/dsp-wasm` (`daudio-dsp-wasm`) | What the pages call of `daudio-dsp`. `tools/build-web.sh` builds it into `web/pkg/`. |
 | `web/` | The pages: `projects`, `bom`, `circuit`, `chassis`, `analysis`, and what they share in `web/lib/`. Plain ES modules the backend serves as they are: no bundler, no build step, nothing fetched from the network. |
+| `dreamer-app/` | The Dreamer app the registry lists (`probablyrobot.audio`): a pane that runs `daudio` and shows what it says. |
 
 ## Where the plan lives
 
@@ -82,7 +83,8 @@ dreamer-audio is an analog electronics workbench that runs inside Dreamer: desig
 - The backend listens on loopback only. Every request is checked for host and origin, and everything except the pages needs the token (`crates/server/src/guard.rs`). A new route goes behind the same guards.
 - Only `crates/server/src/git.rs` runs git, and only on a projects repository. A test passes `Git::with_env` (or sets `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` for a `daudio` it starts), so the user's git configuration is never read.
 - A test that runs `daudio` gives it its own `HOME` and `DAUDIO_CONFIG_DIR`.
-- Only `crates/cli/src/dream.rs` runs Dreamer's `dream`. Tests put a stand-in script in `DAUDIO_DREAM` (`crates/cli/tests/up.rs`) and never run the real one.
+- **The Dreamer app is a way in, and works nothing out.** `dreamer-app/` (`probablyrobot.audio`) is what Dreamer's app registry lists: it runs `daudio` and shows what it says, and is given nothing a command does not say. What it runs is `--version`, `status`, `projects list` and `up`, and what it asks Dreamer for is `terminal.run` on its own pane and `grants.current`; `crates/cli/tests/app.rs` holds both, and more of either is a decision written there and in the README. Nothing of a page's address is in the package, a token least of all. Its version is the workspace's, raised together, and a version that was listed is never changed. Its test runs `dream app check`, `test` and `preview` on a copy where a `dream` is found, with the environment cleared and a home of its own, so that no daemon is reached; it is never installed or launched from a test, nor in anybody's running Dreamer without their saying so.
+- Only `crates/cli/src/dream.rs` runs Dreamer's `dream`, but for that check of the app's package. Tests put a stand-in script in `DAUDIO_DREAM` (`crates/cli/tests/up.rs`) and never run the real one.
 - **Page tests** (`crates/server/tests/pages.rs`) drive a headless Chrome with its own temporary profile through `crates/server/tests/common/browser.rs`; no window opens. Without a Chrome or Chromium they are skipped with a note, except under `DAUDIO_PAGE_TESTS=required`, which CI sets. `DAUDIO_PAGE_SHOTS=DIR` saves pictures of what a test saw.
 - A test that starts the backend passes its own `runtime_dir` and `projects` in `Config`; see `crates/server/tests/serve.rs`.
 - `unsafe` is forbidden workspace-wide. Lifting it for one crate needs a reason written in that crate.

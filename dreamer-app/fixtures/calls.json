@@ -1,0 +1,11 @@
+{
+  "grants.current": { "owner": false, "methods": ["terminal.run", "grants.current"], "panes": [7], "all_panes": false, "level": "unspecified" },
+  "terminal.run": {
+    "job": { "id": "job-1", "argv": ["daudio", "up"], "pane": 8, "state": "succeeded", "exit_code": 0, "started_unix_ms": 0, "ended_unix_ms": 0, "artifacts": "", "cancelled": false },
+    "finished": true,
+    "output": ["backend already running for /home/you/Devel/dreamer-audio-projects", "selected the audio window"],
+    "truncated": false,
+    "closed": true,
+    "output_lost": false
+  }
+}
