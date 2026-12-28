@@ -1,0 +1,17 @@
+schema_version = 2
+id = "probablyrobot.audio"
+version = "0.2.0"
+title = "Audio Workbench"
+# terminal.run runs `daudio` beside this pane and reads what it prints;
+# grants.current says which pane this one is. Nothing else is asked for:
+# no other pane, no network, no variable of the environment.
+capabilities = ["terminal.run", "grants.current"]
+
+[package]
+description = "The way into dreamer-audio, the analog electronics workbench: whether daudio is installed, whether its backend runs, the projects, and one button that opens the workbench"
+license = "Apache-2.0"
+repository = "https://github.com/probablyrobot/dreamer-audio"
+dreamer = ">=0.30"
+
+[script]
+source = "app.ts"

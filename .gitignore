@@ -5,3 +5,9 @@
 
 # Python leaves these beside the tools it runs.
 __pycache__/
+
+# What Dreamer builds or writes in the app's package; `dream app types
+# dreamer-app` writes the types again.
+/dreamer-app/build
+/dreamer-app/types
+/dreamer-app/tsconfig.json

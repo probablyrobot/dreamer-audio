@@ -1,0 +1,6 @@
+# One event per line, as the app protocol sends them. `dream app test`
+# replays them and compares the screen after each with
+# fixtures/expect/NNN.txt (000.txt is the first view). `o` opens the
+# workbench: in a test the run is answered from fixtures/calls.json.
+{"kind":"key","key":"Tab"}
+{"kind":"key","key":"o"}

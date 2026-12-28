@@ -16,6 +16,31 @@ tools/build-web.sh
 
 The last builds the analysis code for the pages (`crates/dsp-wasm` to `web/pkg/`, which is not in the repository). It needs the `wasm32-unknown-unknown` target and the `wasm-bindgen` of the version in `Cargo.lock`, and says how to get either if it is missing. Without it the analysis pane says that it is not built; everything else works.
 
+## Installing
+
+`daudio` is built and installed from this repository:
+
+```sh
+tools/build-web.sh
+cargo install --locked --path crates/cli
+```
+
+The pages are part of the program, so the first line comes first.
+
+### From Dreamer
+
+The workbench is listed in Dreamer's app registry as `probablyrobot.audio`, a small app that is the way in:
+
+```sh
+dream app repo update
+dream app install probablyrobot.audio
+dream app launch probablyrobot.audio
+```
+
+It says whether `daudio` is installed and which version, whether the backend is running and for which projects repository, and lists the projects with the selected one marked; `o`, or its button, opens the workbench as `daudio up` does. On a machine without `daudio` it says how to build and install it. It does not install `daudio` itself: an app holds no program.
+
+What it asks Dreamer for is two things, shown before it is installed: `terminal.run`, to run `daudio` in a pane split from its own for a moment and read what it prints, and `grants.current`, to learn which pane is its own. It reaches no other pane, no network and nothing of the environment, and it holds no address of the backend's pages and no token. It asks `daudio` when it opens and when `r` is pressed, not on a timer. The package is `dreamer-app/`; its version is this repository's.
+
 ## Running
 
 ```sh
