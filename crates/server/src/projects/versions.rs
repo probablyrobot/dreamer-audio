@@ -84,7 +84,7 @@ pub enum VersionError {
     Detached,
     /// What was given as the remote's address is not one.
     BadRemote(String),
-    /// Symbolic links under `projects/`, from the repository's root.
+    /// Symbolic links in the repository, from its root.
     /// Nothing was committed or exchanged.
     Linked(Vec<std::path::PathBuf>),
     Git(GitError),
@@ -183,7 +183,7 @@ impl Versions {
             .map(|url| url.trim().to_owned())
     }
 
-    /// Fails while anything under `projects/` is a symbolic link.
+    /// Fails while anything of the repository is a symbolic link.
     fn unlinked(&self) -> Result<(), VersionError> {
         let links = Store::new(self.repository.clone())
             .links()
