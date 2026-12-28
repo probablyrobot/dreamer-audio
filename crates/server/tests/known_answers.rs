@@ -1745,3 +1745,58 @@ async fn the_tube_amplifier_in_its_steel_chassis_gets_the_temperatures_of_a_hand
         );
     }
 }
+
+/// The booster is a reference circuit, so it works: its transistor rests
+/// away from both ends of its swing, by a resistor from its collector to
+/// its base. That resistor carries the base current, R2 the collector's
+/// and the base's together: with a gain of `b` and 0.6 V from base to
+/// emitter,
+///
+/// ```text
+/// Vc = (0.6 + 9 k) / (1 + k),  k = R1 / (R2 (b + 1))
+/// ```
+///
+/// The model's gain is its `BF` of 450 at most, and at half a milliamp,
+/// where what leaks past its base (`ISE`) still counts, not under half of
+/// that. So the collector rests between the two answers, 3.35 V and
+/// 4.74 V, and the run has nothing to warn of. The same resistor from the
+/// supply, as the circuit once had it, would saturate the transistor.
+#[tokio::test]
+async fn the_booster_rests_between_the_ends_of_its_swing() {
+    if !ngspice() {
+        return;
+    }
+    let booster = fixture("booster");
+    let ohms = |reference: &str| {
+        let part = booster
+            .components
+            .iter()
+            .find(|component| component.reference == reference)
+            .unwrap();
+        daudio_core::circuit::parse_quantity(
+            part.value.as_deref().unwrap(),
+            daudio_core::circuit::Unit::Ohm,
+        )
+        .unwrap()
+    };
+    let (r1, r2, volts) = (ohms("R1"), ohms("R2"), 9.0);
+    let rests = |gain: f64| {
+        let k = r1 / (r2 * (gain + 1.0));
+        (0.6 + volts * k) / (1.0 + k)
+    };
+    let (low, high) = (rests(450.0), rests(225.0));
+    near("with all of its gain", low, 3.35, 0.01);
+    near("with half of it", high, 4.74, 0.01);
+    let report = Bench::new()
+        .run(&booster, json!({ "name": "op", "kind": "op" }))
+        .await;
+    let collector = net(&report, "c");
+    assert!(
+        low < collector && collector < high,
+        "the collector rests at {collector} V, not between {low} and {high}"
+    );
+    assert_eq!(report.warnings, Vec::new(), "{}", report.text());
+    // What goes through the feedback resistor is the base's current.
+    let base = net(&report, "b");
+    assert!((0.5..0.7).contains(&base), "the base rests at {base} V");
+}

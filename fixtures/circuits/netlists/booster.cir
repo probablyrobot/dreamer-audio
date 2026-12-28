@@ -15,7 +15,7 @@ C1 in b 1e-7
 C2 c o 1e-7
 C3 sw out 1e-9
 Q1 c b 0 QN_SMALL
-R1 vcc b 2.2e6
+R1 b c 2.2e6
 R2 r2_sense c 1e4
 RV1_lo 0 out 2.58435277e4
 RV1_hi out o 7.41584723e4

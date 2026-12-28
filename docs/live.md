@@ -145,7 +145,7 @@ The reference circuits, each stepping as advised, in `crates/server/tests/live.r
 | `fixtures/live/equaliser.json` (an op-amp, two knobs) | 48 kHz, 2 | 0.204 dB | 0.654 dB | | | meets |
 | | 96 kHz, 2 | 0.050 dB | 0.160 dB | | | meets |
 | `fixtures/live/clipper.json` (two diodes, a knob) | 48 kHz, 2 | 0.000 dB | 0.000 dB | 0.000 dB | 0.000 dB | meets |
-| `fixtures/circuits/booster.json` (a transistor, a knob, a switch) | 48 kHz, 4 | 0.034 dB | 0.049 dB | 0.007 dB | 0.150 dB | meets |
+| `fixtures/circuits/booster.json` (a transistor, a knob, a switch) | 48 kHz, 4 | 0.017 dB | 0.026 dB | 0.002 dB | 0.233 dB | meets |
 | `fixtures/circuits/overdrive.json` (two transistors, two op-amps, two diodes, three knobs) | 48 kHz, 4 | 0.113 dB | 0.622 dB | 0.002 dB | 0.021 dB | meets |
 | `fixtures/live/fuzz.json` (two transistors, two knobs) | 48 kHz, 4 | 0.000 dB | 0.006 dB | 0.014 dB | 0.139 dB | meets |
 | `fixtures/live/preamp.json` (three triodes, the third a follower joined to the second's plate, a tone stack, five knobs) | 48 kHz, 4 | 0.064 dB | 0.464 dB | 0.001 dB | 0.010 dB | meets |

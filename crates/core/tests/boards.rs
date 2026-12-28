@@ -2104,7 +2104,7 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
         [
             "RV1 is off the board, on wires: WIRE-3 in place of POT-16",
             "SW1 is off the board, on wires: WIRE-3 in place of TOGGLE-3",
-            "12 things are laid out on a stripboard of 12 holes by 8, with 4 cuts and 3 links",
+            "12 things are laid out on a stripboard of 13 holes by 7, with 5 cuts and 3 links",
         ]
     );
     // Sound, with nothing left to do and nothing against the check:
@@ -2115,11 +2115,11 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
     let strips = laid.strips.clone().unwrap();
     assert_eq!(
         (strips.across, strips.down, strips.run.as_str()),
-        (12, 8, "across")
+        (13, 7, "across")
     );
     assert_eq!(
         laid.outline,
-        [[0, 0], [30_480, 0], [30_480, 20_320], [0, 20_320]]
+        [[0, 0], [33_020, 0], [33_020, 17_780], [0, 17_780]]
     );
     assert!(laid.tracks.is_empty() && laid.vias.is_empty() && laid.zones.is_empty());
     // Worked out apart from the layout: each lead's conductor, by net.
@@ -2167,8 +2167,8 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
     let list = laid.strips_text(&circuit, &catalogue).unwrap();
     assert!(
         list.starts_with(
-            "stripboard, 12 holes across and 8 down, the strips running across; holes are \
-             counted from the top left, seen from the parts' side\ncuts (4) "
+            "stripboard, 13 holes across and 7 down, the strips running across; holes are \
+             counted from the top left, seen from the parts' side\ncuts (5) "
         ),
         "{list}"
     );
@@ -2181,14 +2181,14 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
     let front = drawing(&laid, &circuit, &catalogue, Seen::default());
     let keys: Vec<&str> = front.items.iter().map(|item| item.key.as_str()).collect();
     assert_eq!(keys[..2], ["edge", "strips"]);
-    assert_eq!(keys.iter().filter(|key| key.starts_with("cut:")).count(), 4);
+    assert_eq!(keys.iter().filter(|key| key.starts_with("cut:")).count(), 5);
     assert_eq!(
         keys.iter().filter(|key| key.starts_with("link:")).count(),
         3
     );
     assert!(!keys.iter().any(|key| key.starts_with("air:")));
-    assert_eq!(front.items[1].svg.matches("class=\"strip\"").count(), 8);
-    assert_eq!(front.items[1].svg.matches("class=\"bore\"").count(), 96);
+    assert_eq!(front.items[1].svg.matches("class=\"strip\"").count(), 7);
+    assert_eq!(front.items[1].svg.matches("class=\"bore\"").count(), 91);
     assert_eq!(
         front.about["strips"],
         [
@@ -2198,9 +2198,9 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
             ],
             [
                 "holes".to_owned(),
-                "12 across, 8 down, 2.54 mm apart".to_owned()
+                "13 across, 7 down, 2.54 mm apart".to_owned()
             ],
-            ["cuts".to_owned(), "4".to_owned()],
+            ["cuts".to_owned(), "5".to_owned()],
             ["links".to_owned(), "3".to_owned()],
         ]
     );
@@ -2214,7 +2214,7 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
         },
     );
     assert!(
-        back.items[1].svg.contains("x=\"-30.226\""),
+        back.items[1].svg.contains("x=\"-32.766\""),
         "{}",
         &back.items[1].svg[..200]
     );

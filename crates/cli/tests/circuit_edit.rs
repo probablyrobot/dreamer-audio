@@ -94,28 +94,28 @@ add C2 capacitor 100n 1=c 2=o --stage gain --at 26,17
 add C3 capacitor 1n 1=sw 2=out --stage out --at 41,17 --rot 270
 add Q1 npn c=c b=b e=gnd --model QN_SMALL --part 2N5088 --stage gain --at 20,20
 add R1 resistor 2.2M --stage gain
-connect vcc R1.1
-connect b R1.2
-move R1 16,14
-rotate R1 270
-add R2 resistor 10k 1=vcc 2=c --stage gain --at 21,14 --rot 270
+connect b R1.1
+connect c R1.2
+move R1 18,16
+add R2 resistor 10k 1=vcc 2=c --stage gain --at 21,12
+rotate R2 270
 add RV1 potentiometer 100k_log 1=gnd 2=out 3=o --stage out --at 34,20 --rot 270 --mirror
 add SW1 switch_spst 1=o 2=sw --stage out --at 37,14
 net-class vcc supply
-wire b 15,20,16,20 16,20,18,20 16,17,16,20
-wire c 21,17,21,18 21,17,23,17
+wire b 15,20,18,20 15,16,15,20
+wire c 21,15,21,16 21,16,21,17 21,17,21,18 21,17,23,17
 flag gnd 21,22
 flag gnd 34,23
 wire in 6,20,9,20
 wire o 29,17,34,17 34,17,34,14 34,14,35,14
 wire out 36,20,41,20 41,20,45,20
 wire sw 39,14,41,14
-wire vcc 16,11,21,11 16,8,16,11
+wire vcc 21,6,21,9
 control RV1 0.7 --name Volume
 control SW1 off --name Bright
 add-port in input in --source pickup --resistance 6k --inductance 2.5 --capacitance 500p --at 6,20
 add-port out output out --load resistive --resistance 1M --at 45,20
-add-port 9V supply vcc --voltage 9 --at 16,8
+add-port 9V supply vcc --voltage 9 --at 21,6
 add-probe out --net out --at 36,20
 add-probe ic --through R2
 tidy --sheet single";
@@ -177,7 +177,7 @@ fn the_booster_is_built_with_commands_only_through_the_backend() {
         );
         assert_eq!(
             home.circuit("read vcc").unwrap(),
-            "vcc is a supply net\n  on it: R1.1 R2.1 port 9V\n  wires: 16,11,21,11 16,8,16,11"
+            "vcc is a supply net\n  on it: R2.1 port 9V\n  wires: 21,6,21,9"
         );
         assert_eq!(
             home.circuit("read Q9").unwrap_err(),

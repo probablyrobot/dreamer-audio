@@ -1523,7 +1523,16 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
         .create(&ProjectPath::root(), "booster", &Start::Empty)
         .unwrap();
     let file = store.directory(&made).join("circuit.json");
-    fs::write(&file, fixture("booster.json")).unwrap();
+    // The booster with its bias resistor taken from the supply in place
+    // of the collector: a mistake a run at rest finds.
+    let biased = r#""pins": {"1": "b", "2": "c"}"#;
+    let booster = fixture("booster.json");
+    assert_eq!(booster.matches(biased).count(), 1);
+    fs::write(
+        &file,
+        booster.replace(biased, r#""pins": {"1": "b", "2": "vcc"}"#),
+    )
+    .unwrap();
     let server = bench.start_with_pages().await;
     let info = server.info().clone();
     let select = json!({ "project": "booster" });
@@ -1567,7 +1576,7 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
             .unwrap();
         nets["columns"][0]["values"][row].as_f64().unwrap()
     };
-    // The booster as it stands gives its transistor too much base current
+    // From the supply, 2.2M gives the transistor too much base current
     // for its 10k: it rests saturated, and the run says so.
     let collector = volts(&report, "c");
     assert!(collector < 0.2, "the collector: {collector}");
