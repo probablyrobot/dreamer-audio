@@ -449,7 +449,10 @@ async fn the_generated_circuits_are_held_to_ngspice_as_the_references_are() {
     let mut failed = Vec::new();
     for seed in seeds() {
         let (circuit, kinds) = generated(seed);
-        let compiled = live::compile(&circuit, Library::generic(), 48_000.0, None, None)
+        // Each at one of the rates live play has, by its seed: no
+        // figure of the model is a figure of 48 kHz.
+        let rate = live::RATES[usize::try_from(seed).unwrap() % live::RATES.len()];
+        let compiled = live::compile(&circuit, Library::generic(), rate, None, None)
             .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}) does not compile: {said:?}"));
         let held = live::check(
             &runner,
@@ -458,14 +461,15 @@ async fn the_generated_circuits_are_held_to_ngspice_as_the_references_are() {
             &circuit,
             Path::new(directory.path()),
             &ProjectPath::root(),
-            48_000.0,
+            rate,
             None,
         )
         .await
         .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
         let worst = |of: fn(&live::Held) -> f64| held.iter().map(of).fold(0.0, f64::max);
         eprintln!(
-            "seed {seed} {kinds:?}: {:.3} dB to 10 kHz, {:.3} dB to 20 kHz over {} places",
+            "seed {seed} {kinds:?} at {rate} Hz: {:.3} dB to 10 kHz, {:.3} dB to 20 kHz over {} \
+             places",
             worst(|one| one.to_10k),
             worst(|one| one.to_20k),
             held.len()
@@ -497,7 +501,7 @@ async fn the_generated_circuits_are_held_to_ngspice_as_the_references_are() {
                 &circuit,
                 Path::new(directory.path()),
                 &ProjectPath::root(),
-                48_000.0,
+                rate,
                 over,
             )
             .await
