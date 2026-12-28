@@ -3842,6 +3842,48 @@ async fn the_sound_library_is_searched_shown_added_to_and_played_through_the_cir
 /// picked in one view is picked in the other, the board is seen from
 /// either side with its layers shown or not, and the pane says what a
 /// piece measures.
+/// A view is set a frame after its pieces are drawn and marked, so a
+/// test that has seen the mark may find a piece where the last view put
+/// it. A click aimed at once then went where the piece no longer was
+/// when the browser's frame came between the finding and the press: on
+/// the board, to the board's edge in place of Q1, after which nothing
+/// told the other panes of Q1 and the wait for that ran out. Here the
+/// thing moves as soon as it is found, every time, and the click is
+/// where it comes to rest.
+#[tokio::test]
+async fn a_click_lands_on_a_thing_that_moves_after_it_is_found() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let mut page = browser.open("about:blank", 600, 400).await;
+    page.wait_for("document.body !== null").await;
+    page.eval(
+        "(() => { \
+           const thing = document.createElement('button'); \
+           thing.id = 'thing'; \
+           thing.style.cssText = 'position: absolute; left: 20px; top: 20px; width: 40px; height: 20px'; \
+           document.body.append(thing); \
+           window.clicks = []; \
+           document.addEventListener('click', (event) => window.clicks.push(event.target.id || 'elsewhere')); \
+           const measure = thing.getBoundingClientRect.bind(thing); \
+           let found = false; \
+           thing.getBoundingClientRect = () => { \
+             const box = measure(); \
+             if (!found) { found = true; queueMicrotask(() => { thing.style.left = '400px'; thing.style.top = '300px'; }); } \
+             return box; }; \
+           return true; })()",
+    )
+    .await;
+    page.click("#thing").await;
+    page.wait_for("window.clicks.length > 0").await;
+    assert_eq!(page.eval("window.clicks").await, json!(["thing"]));
+    assert_eq!(
+        page.eval("document.querySelector('#thing').style.left")
+            .await,
+        "400px"
+    );
+}
+
 #[tokio::test]
 async fn the_canvas_shows_the_board_with_what_was_picked_on_the_schematic() {
     use daudio_core::board::Board;
