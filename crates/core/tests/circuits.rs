@@ -381,14 +381,14 @@ fn the_booster_is_drawn_as_placed_with_dots_where_wires_meet() {
     };
     // Placed, turned and mirrored as the file says.
     assert!(svg("component:Q1").contains("transform=\"translate(20 20)\""));
-    assert!(svg("component:R1").contains("transform=\"translate(16 14) rotate(-270)\""));
+    assert!(svg("component:R2").contains("transform=\"translate(21 12) rotate(-270)\""));
     assert!(
         svg("component:RV1").contains("transform=\"translate(34 20) rotate(-270) scale(-1 1)\"")
     );
     assert!(!svg("component:Q1").contains("unplaced"));
     // The base node: the capacitor, the bias resistor and the base meet.
     assert_eq!(svg("net:b").matches("<circle").count(), 1);
-    assert!(svg("net:b").contains("cx=\"16\" cy=\"20\""));
+    assert!(svg("net:b").contains("cx=\"15\" cy=\"20\""));
     // A wire that only turns a corner has no dot.
     assert_eq!(svg("net:sw").matches("<circle").count(), 0);
     // Every pin is reached, so no pin needs a stub and a name.
@@ -652,11 +652,11 @@ fn the_summary_is_the_circuit_in_a_few_lines() {
     assert_eq!(
         booster.detail("Q1").unwrap(),
         "Q1 is an NPN transistor\n  model: QN_SMALL\n  part: 2N5088\n  stage: gain (Gain stage)\n  at: 20, 20\n  \
-         pin c: c, with C2.1 R2.2\n  pin b: b, with C1.2 R1.2\n  pin e: gnd, with RV1.1\n"
+         pin c: c, with C2.1 R1.2 R2.2\n  pin b: b, with C1.2 R1.1\n  pin e: gnd, with RV1.1\n"
     );
     assert_eq!(
         booster.detail("vcc").unwrap(),
-        "vcc is a supply net\n  on it: R1.1 R2.1 port 9V\n  wires: 16,11,21,11 16,8,16,11\n"
+        "vcc is a supply net\n  on it: R2.1 port 9V\n  wires: 21,6,21,9\n"
     );
     assert!(
         booster
@@ -941,7 +941,7 @@ fn the_linter_says_what_reads_badly_and_what_to_do() {
     );
     // Two crossings are allowed in a circuit this small; this makes three.
     has(
-        r#"[{"op":"wire","net":"in","wires":[[19,9,19,12],[31,15,31,19],[38,18,38,22]]}]"#,
+        r#"[{"op":"wire","net":"in","wires":[[14,18,16,18],[31,15,31,19],[38,18,38,22]]}]"#,
         "crossings nets: wires cross in ",
     );
 

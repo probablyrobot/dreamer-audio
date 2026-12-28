@@ -260,7 +260,12 @@ async fn models_from_outside_are_checked_kept_and_used() {
     // the overdrive with the imported op-amp, the tube amplifier with the
     // imported triode.
     for (circuit, from, to, net) in [
-        ("booster", "\"QN_SMALL\"", "\"Q2N5088_CLASS\"", "c"),
+        // The base, which a transistor of the class holds within
+        // millivolts. The collector is where the gain puts it, with the
+        // one resistor from it to the base that sets the bias: volts
+        // apart between two transistors of a class, as between two of a
+        // type.
+        ("booster", "\"QN_SMALL\"", "\"Q2N5088_CLASS\"", "b"),
         ("overdrive", "\"OPAMP_AUDIO\"", "\"TL072_CLASS\"", "o1"),
         (
             "tube-amp",

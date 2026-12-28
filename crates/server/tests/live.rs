@@ -167,7 +167,8 @@ fn the_reference_circuits_compile_with_their_knobs() {
 /// 2026 and rounded up: the tone stack 0.108 and 0.110 dB at 48 kHz,
 /// 0.028 and 0.029 at 96 kHz; the equaliser 0.204 and 0.654 dB at
 /// 48 kHz, 0.050 and 0.160 at 96 kHz; the clipper nothing to three
-/// places; the booster 0.034 and 0.049 dB; the overdrive 0.113 and
+/// places; the booster 0.017 and 0.026 dB (on 28 December, with its
+/// bias resistor from the collector); the overdrive 0.113 and
 /// 0.622 dB; the fuzz 0.000 and 0.006 dB; the preamp, whose three
 /// triodes step four times a sample, 0.064 and 0.464 dB; the
 /// distortion, whose op-amp steps twice, 0.257 and 1.386 dB.
@@ -201,7 +202,7 @@ const STATED: [(&str, f64, f64, f64); 11] = [
     ("equaliser", 48_000.0, 0.25, 0.7),
     ("equaliser", 96_000.0, 0.06, 0.2),
     ("clipper", 48_000.0, 0.01, 0.01),
-    ("booster", 48_000.0, 0.05, 0.06),
+    ("booster", 48_000.0, 0.02, 0.03),
     ("overdrive", 48_000.0, 0.15, 0.7),
     ("fuzz", 48_000.0, 0.01, 0.01),
 ];
@@ -294,7 +295,10 @@ async fn bent(runner: &Runner, directory: &TempDir, circuit: &Circuit) -> Vec<li
 /// 1 kHz sine and of its harmonics to the fifth, in decibels, at 10 mV,
 /// 100 mV and 1 V and, at 100 mV, with each control at each end. Found
 /// on 27 December 2026 and rounded up: the clipper nothing to three
-/// places; the booster 0.007 and 0.150 dB; the overdrive 0.002 and
+/// places; the booster 0.002 and 0.233 dB (on 28 December: with its
+/// bias resistor from the collector it rests in the middle of its swing
+/// and clips at both ends, 55 % of distortion at 1 V where it had sat
+/// saturated); the overdrive 0.002 and
 /// 0.021 dB; the fuzz 0.014 and 0.139 dB; the preamp 0.001 and
 /// 0.010 dB, with 46.468 % of distortion at 1 V where ngspice has
 /// 46.482 %; the distortion 0.002 and 0.062 dB.
@@ -307,7 +311,7 @@ const BENT: [(&str, f64, f64); 6] = [
     ("preamp", 0.01, 0.02),
     ("distortion", 0.01, 0.1),
     ("clipper", 0.01, 0.01),
-    ("booster", 0.02, 0.2),
+    ("booster", 0.01, 0.3),
     ("overdrive", 0.01, 0.05),
     ("fuzz", 0.03, 0.2),
 ];

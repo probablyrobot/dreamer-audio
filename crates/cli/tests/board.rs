@@ -752,7 +752,7 @@ fn a_board_is_routed_and_held_to_its_rules_by_commands_and_tools() {
     let (fine, said, _) = home.ran(&["board", "--project", "booster", "faults", "--no-run"]);
     assert!(!fine);
     assert!(
-        said.contains("unrouted: net vcc has 2 connections not routed, the first, at "),
+        said.contains("unrouted: net c has 3 connections not routed, the first, at "),
         "{said}"
     );
     assert!(
@@ -810,15 +810,17 @@ fn a_board_is_routed_and_held_to_its_rules_by_commands_and_tools() {
         said.contains("the tracks of every supply net are to be 0.8 mm wide"),
         "{said}"
     );
-    let (_, said, _) = home.ran(&["board", "--project", "booster", "route", "R1.1", "R2.1"]);
-    assert!(
-        said.contains("R1.1 is joined to R2.1 on vcc, 0.8 mm wide"),
-        "{said}"
-    );
     let (fine, said, _) = home.ran(&["board", "--project", "booster", "faults", "--no-run"]);
     assert!(!fine);
     assert!(
         said.contains("width: a track of vcc is 0.6 mm wide, and its net is to have 0.8 mm, at "),
+        "{said}"
+    );
+    // Laid again, it is as wide as its net is to be.
+    home.board(&["unroute", "vcc"]).unwrap();
+    let (_, said, _) = home.ran(&["board", "--project", "booster", "route", "port 9V", "R2.1"]);
+    assert!(
+        said.contains("port 9V is joined to R2.1 on vcc, 0.8 mm wide"),
         "{said}"
     );
     home.board(&["width", "class:supply"]).unwrap();
@@ -923,7 +925,7 @@ fn a_stripboard_is_laid_out_and_built_from_by_commands_and_tools() {
     let laid = home.board(&["strip-all"]).unwrap();
     assert!(
         laid.contains(
-            "12 things are laid out on a stripboard of 12 holes by 8, with 4 cuts and 3 links"
+            "12 things are laid out on a stripboard of 13 holes by 7, with 5 cuts and 3 links"
         ),
         "{laid}"
     );
@@ -931,8 +933,8 @@ fn a_stripboard_is_laid_out_and_built_from_by_commands_and_tools() {
     let passed = home.board(&["faults", "--no-run"]).unwrap();
     assert!(passed.contains("the board passes its rules"), "{passed}");
     let board: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(board["strips"]["across"], 12);
-    assert_eq!(board["strips"]["cuts"].as_array().unwrap().len(), 4);
+    assert_eq!(board["strips"]["across"], 13);
+    assert_eq!(board["strips"]["cuts"].as_array().unwrap().len(), 5);
     // Again writes nothing.
     let before = fs::read_to_string(&file).unwrap();
     home.board(&["strip-all"]).unwrap();
@@ -941,11 +943,11 @@ fn a_stripboard_is_laid_out_and_built_from_by_commands_and_tools() {
     // The list to build from, the same to the command and the agent.
     let list = home.board(&["strips"]).unwrap();
     assert!(
-        list.contains("stripboard, 12 holes across and 8 down, the strips running across"),
+        list.contains("stripboard, 13 holes across and 7 down, the strips running across"),
         "{list}"
     );
     assert!(
-        list.contains("\ncuts (4) ") && list.contains("\nlinks (3) "),
+        list.contains("\ncuts (5) ") && list.contains("\nlinks (3) "),
         "{list}"
     );
     let answers = home.tools(&[("board_strips", json!({ "project": "booster" }))]);
@@ -969,11 +971,11 @@ fn a_stripboard_is_laid_out_and_built_from_by_commands_and_tools() {
     assert!(said.contains("unrouted: net "), "{said}");
     home.board(&["link", &from, &to]).unwrap();
     home.board(&["faults", "--no-run"]).unwrap();
-    let said = home.board(&["cut", "1,8"]).unwrap();
-    assert!(said.contains("the strip is cut at hole 1,8"), "{said}");
-    let said = home.board(&["uncut", "1,8"]).unwrap();
+    let said = home.board(&["cut", "1,7"]).unwrap();
+    assert!(said.contains("the strip is cut at hole 1,7"), "{said}");
+    let said = home.board(&["uncut", "1,7"]).unwrap();
     assert!(
-        said.contains("the strip is whole again at hole 1,8"),
+        said.contains("the strip is whole again at hole 1,7"),
         "{said}"
     );
     assert_eq!(
