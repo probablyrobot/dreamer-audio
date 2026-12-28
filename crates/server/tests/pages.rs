@@ -340,6 +340,129 @@ async fn the_projects_pane_draws_searches_and_selects_among_200_projects() {
 }
 
 #[tokio::test]
+async fn the_projects_pane_shows_the_newest_answer_and_enter_is_for_what_was_typed() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    for name in ["alpha", "beta"] {
+        store
+            .create(&ProjectPath::root(), name, &Start::Empty)
+            .unwrap();
+    }
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    Versions::new(store.repository().clone(), git())
+        .commit(None, Some("Two projects"))
+        .unwrap();
+    let create = |name: &'static str| {
+        let info = info.clone();
+        async move {
+            let op = daudio_core::ProjectOp::Create {
+                name: name.into(),
+                folder: ProjectPath::root(),
+                template: None,
+                from: None,
+            };
+            client::post(
+                &info,
+                "/api/projects/op",
+                &serde_json::to_value(&op).unwrap(),
+            )
+            .await
+            .unwrap();
+        }
+    };
+
+    let url = format!(
+        "http://127.0.0.1:{}/projects#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 230, 900).await;
+    page.wait_for(&format!("{ROWS} === 2")).await;
+    page.wait_for("document.querySelector('[data-versions]').textContent !== ''")
+        .await;
+
+    // The next answer of each kind named in `hold` reaches the page only
+    // when the test lets it: it is the backend's answer of that moment,
+    // kept back.
+    page.eval(
+        "(() => { const real = window.fetch; window.hold = {}; window.holding = 0; window.let_go = 0; \
+         window.waiting = []; \
+         window.fetch = async (...given) => { \
+           const answer = await real(...given); \
+           const path = new URL(String(given[0]?.url ?? given[0]), location.href).pathname; \
+           if (window.hold[path]) { delete window.hold[path]; \
+             window.holding += 1; await new Promise((done) => window.waiting.push(done)); window.let_go += 1; } \
+           return answer; }; return true; })()",
+    )
+    .await;
+    page.eval("window.hold = { '/api/projects': true, '/api/versions': true }, true")
+        .await;
+    create("gamma").await;
+    // Both answers are in hand and held: they say three projects.
+    page.wait_for("window.holding === 2").await;
+    create("delta").await;
+    let names = "[...document.querySelectorAll('[role=treeitem]')].map((row) => row.dataset.path).join(' ')";
+    page.wait_for(&format!("{names} === 'alpha beta delta gamma'"))
+        .await;
+    let status = client::get(&info, "/api/versions").await.unwrap();
+    let count = status["changes"].as_array().unwrap().len();
+    let versions = "document.querySelector('[data-versions]').textContent";
+    page.wait_for(&format!("{versions}.includes('{count} changed')"))
+        .await;
+    // The older answers arrive now, and change nothing.
+    assert_eq!(page.eval("window.let_go").await, 0);
+    page.eval("window.waiting.forEach((done) => done()), true")
+        .await;
+    page.wait_for("window.let_go === 2").await;
+    two_frames(&mut page).await;
+    assert_eq!(page.eval(names).await, "alpha beta delta gamma");
+    assert!(
+        page.eval(versions)
+            .await
+            .as_str()
+            .unwrap()
+            .contains(&format!("{count} changed"))
+    );
+
+    // Enter in the same instant as the last letter, before the list has
+    // been searched: it is for what was typed, not for the row that
+    // happened to be first.
+    assert_eq!(
+        client::get(&info, "/api/state").await.unwrap()["project"],
+        json!(null)
+    );
+    page.eval(
+        "(() => { const search = document.querySelector('[data-search]'); search.focus(); \
+         search.value = 'beta'; search.dispatchEvent(new Event('input', { bubbles: true })); \
+         search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); \
+         return true; })()",
+    )
+    .await;
+    page.wait_for("document.querySelector('[aria-current=true]')?.dataset.path === 'beta'")
+        .await;
+    assert_eq!(
+        client::get(&info, "/api/state").await.unwrap()["project"],
+        "beta"
+    );
+    // And once the list is of what was typed, Enter is the row's as ever.
+    page.eval(
+        "(() => { const search = document.querySelector('[data-search]'); search.value = 'gamma'; \
+         search.dispatchEvent(new Event('input', { bubbles: true })); return true; })()",
+    )
+    .await;
+    page.wait_for(&format!("{names} === 'gamma'")).await;
+    page.press("Enter").await;
+    page.wait_for("document.querySelector('[aria-current=true]')?.dataset.path === 'gamma'")
+        .await;
+
+    drop(page);
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn the_symbol_page_draws_every_symbol_in_every_rotation_on_the_grid() {
     let Some(mut browser) = Browser::start().await else {
         return;
@@ -1185,6 +1308,192 @@ async fn the_canvas_links_a_part_to_its_datasheet_and_its_references() {
         2
     );
     assert_eq!(linked["references"], json!([]));
+}
+
+/// Waits for the page to have drawn two frames.
+async fn two_frames(page: &mut common::browser::Page<'_>) {
+    page.eval(
+        "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+    )
+    .await;
+}
+
+/// The canvas's view box as four numbers; what is not a number is null.
+async fn view_box(page: &mut common::browser::Page<'_>) -> Vec<Option<f64>> {
+    let view = page
+        .eval(
+            "document.querySelector('[data-canvas]').getAttribute('viewBox').split(' ')\
+             .map((part) => (Number.isFinite(Number(part)) ? Number(part) : null))",
+        )
+        .await;
+    view.as_array()
+        .unwrap()
+        .iter()
+        .map(serde_json::Value::as_f64)
+        .collect()
+}
+
+/// Whether two views are one: fitting a view into the pane it already
+/// fits works it out again, to the last digit or two.
+fn same_view(one: &[Option<f64>], other: &[Option<f64>]) -> bool {
+    one.len() == 4
+        && other.len() == 4
+        && one.iter().zip(other).all(|pair| match pair {
+            (Some(a), Some(b)) => (a - b).abs() < 1e-9,
+            _ => false,
+        })
+}
+
+#[tokio::test]
+async fn the_canvas_keeps_its_names_and_its_view_through_what_goes_wrong() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    // The booster with a second control, whose reference begins as the
+    // first one's does.
+    let circuit = fixture("booster.json")
+        .replace(
+            r#"    {"ref": "RV1", "kind": "potentiometer""#,
+            r#"    {"ref": "RV10", "kind": "potentiometer", "value": "10k lin", "pins": {"1": "gnd", "2": "out", "3": "o"}, "stage": "out", "at": [48, 20], "rot": 270},
+    {"ref": "RV1", "kind": "potentiometer""#,
+        )
+        .replace(
+            r#"    {"ref": "RV1", "name": "Volume", "setting": 0.7}"#,
+            r#"    {"ref": "RV1", "name": "Volume", "setting": 0.7},
+    {"ref": "RV10", "name": "Bright", "setting": 0.2}"#,
+        );
+    assert!(circuit.contains("RV10") && circuit.contains("Bright"));
+    fs::write(store.directory(&made).join("circuit.json"), circuit).unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    select(&info, "booster").await;
+
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1100, 700).await;
+    // The page's connections are kept where the test can close one.
+    page.before_load(
+        "window.sockets = []; window.WebSocket = class extends WebSocket { \
+         constructor(...given) { super(...given); window.sockets.push(this); } };",
+    )
+    .await;
+    page.reload().await;
+    page.wait_for("window.sockets?.length === 1 && document.querySelector(\"[data-key='component:RV10']\") !== null")
+        .await;
+    two_frames(&mut page).await;
+
+    // A control's name is its own component's: RV10 is not shown RV1's.
+    let details = "[...document.querySelectorAll('[data-info] dt')].map((term) => \
+                   `${term.textContent}=${term.nextElementSibling.textContent}`)";
+    page.click("[data-key='component:RV10'] .hit").await;
+    page.wait_for(&format!("{details}.some((row) => row.startsWith('RV10='))"))
+        .await;
+    let rows = page.eval(details).await.to_string();
+    assert!(rows.contains("\"Bright=0.2\""), "{rows}");
+    // (Its stage is called Volume too; the control of that name is RV1's.)
+    assert!(!rows.contains("\"Volume=0.7\""), "{rows}");
+
+    // The view, moved by hand.
+    let fitted = view_box(&mut page).await;
+    page.drag([500.0, 500.0], [430.0, 470.0]).await;
+    two_frames(&mut page).await;
+    let moved = view_box(&mut page).await;
+    assert!(!same_view(&moved, &fitted), "{moved:?}");
+    assert!(moved.iter().all(Option::is_some), "{moved:?}");
+
+    // A pane of no size, as one that is hidden has: the view waits as it
+    // is, and is numbers before, during and after.
+    page.eval("document.querySelector('[data-canvas]').style.display = 'none'")
+        .await;
+    two_frames(&mut page).await;
+    let now = view_box(&mut page).await;
+    assert!(same_view(&now, &moved), "{now:?} {moved:?}");
+    page.eval("document.querySelector('[data-canvas]').style.display = ''")
+        .await;
+    two_frames(&mut page).await;
+    let now = view_box(&mut page).await;
+    assert!(same_view(&now, &moved), "{now:?} {moved:?}");
+    page.drag([500.0, 500.0], [510.0, 505.0]).await;
+    two_frames(&mut page).await;
+    let after = view_box(&mut page).await;
+    assert!(after.iter().all(Option::is_some), "{after:?}");
+    assert!(!same_view(&after, &moved), "{after:?}");
+    // And what fits a view into a pane gives numbers for a pane of none.
+    let numbers = page
+        .eval(
+            "import('/lib/view.js').then(({ fit, pan, zoom }) => { \
+             const none = { width: 0, height: 0 }; \
+             const view = pan(fit([0, 0, 100, 50], none, 4), 10, 10, none); \
+             const closer = zoom(view, 2, { x: 5, y: 5 }, { min: 1, max: 1000 }); \
+             return [view, closer].every((one) => [one.x, one.y, one.w, one.h].every(Number.isFinite)); })",
+        )
+        .await;
+    assert_eq!(numbers, json!(true));
+
+    // A press the browser takes away ends the drag: the view does not go
+    // on following the pointer, and letting go is no click.
+    let pinned = page
+        .eval("JSON.stringify(window.daudioCanvas.pinned())")
+        .await;
+    page.mouse("mousePressed", [500.0, 500.0], true).await;
+    page.mouse("mouseMoved", [480.0, 490.0], true).await;
+    page.mouse("mouseMoved", [460.0, 480.0], true).await;
+    two_frames(&mut page).await;
+    let dragged = view_box(&mut page).await;
+    assert!(!same_view(&dragged, &after), "{dragged:?}");
+    page.eval(
+        "document.querySelector('[data-canvas]').dispatchEvent(\
+         new PointerEvent('pointercancel', { pointerId: 1, bubbles: true })) && true",
+    )
+    .await;
+    page.mouse("mouseMoved", [400.0, 440.0], true).await;
+    page.mouse("mouseMoved", [300.0, 400.0], true).await;
+    two_frames(&mut page).await;
+    let now = view_box(&mut page).await;
+    assert!(same_view(&now, &dragged), "{now:?} {dragged:?}");
+    page.mouse("mouseReleased", [300.0, 400.0], false).await;
+    page.mouse("mouseMoved", [320.0, 420.0], false).await;
+    two_frames(&mut page).await;
+    let now = view_box(&mut page).await;
+    assert!(same_view(&now, &dragged), "{now:?} {dragged:?}");
+    assert_eq!(
+        page.eval("JSON.stringify(window.daudioCanvas.pinned())")
+            .await,
+        pinned
+    );
+
+    // The connection is lost and comes back: the circuit is asked for
+    // again, and the view stays where it was moved to.
+    let asked = "performance.getEntriesByType('resource')\
+                 .filter((entry) => entry.name.includes('/api/circuit?')).length";
+    let before = page.eval(asked).await.as_u64().unwrap();
+    page.eval("window.sockets[0].close()").await;
+    page.wait_for(&format!(
+        "window.sockets.length === 2 && window.sockets[1].readyState === 1 && {asked} > {before}"
+    ))
+    .await;
+    two_frames(&mut page).await;
+    page.wait_for("document.querySelector(\"[data-key='component:RV10']\") !== null")
+        .await;
+    two_frames(&mut page).await;
+    let now = view_box(&mut page).await;
+    assert!(same_view(&now, &dragged), "{now:?} {dragged:?}");
+    assert_eq!(
+        page.eval("JSON.stringify(window.daudioCanvas.pinned())")
+            .await,
+        pinned
+    );
+    page.shot("canvas-held").await;
+
+    drop(page);
+    server.shutdown().await.unwrap();
 }
 
 /// Whether there is an ngspice to make a simulation with; said when not.

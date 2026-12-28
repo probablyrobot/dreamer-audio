@@ -1212,7 +1212,11 @@ function describe(key) {
   const warned = (results?.warnings ?? []).filter((warning) => warning.ref === reference);
   drawn.get(key)?.node.classList.add("selected");
   const stage = circuit.stages.find((candidate) => candidate.id === component.stage);
-  const control = circuit.controls.find((candidate) => component.ref.startsWith(candidate.ref));
+  // A control is its own component's, or its device's where that has
+  // sections (`RV1a` and `RV1b` are `RV1`): never RV10's because RV1
+  // begins the same.
+  const device = component.ref.replace(/[a-z]$/, "");
+  const control = circuit.controls.find((candidate) => candidate.ref === component.ref || candidate.ref === device);
   rows([
     [component.ref, component.kind.replaceAll("_", " ")],
     ["value", component.value],
@@ -1366,7 +1370,7 @@ canvas.addEventListener("pointermove", (event) => {
   }
 });
 canvas.addEventListener("pointerup", (event) => {
-  canvas.releasePointerCapture(event.pointerId);
+  if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
   // A press without a drag is a click: it pins a component's details, or
   // lets go of them.
   if (drag && drag.travelled <= 3) {
@@ -1379,6 +1383,14 @@ canvas.addEventListener("pointerup", (event) => {
   }
   drag = null;
 });
+// A press the browser takes away (a touch that becomes a scroll, a
+// dialog, the pointer's capture lost) ends the drag and is no click:
+// without this the view went on following a pointer nobody held.
+for (const gone of ["pointercancel", "lostpointercapture"]) {
+  canvas.addEventListener(gone, () => {
+    drag = null;
+  });
+}
 
 canvas.addEventListener(
   "wheel",
@@ -1479,6 +1491,9 @@ for (const button of boxTools.querySelectorAll("[data-turn]")) {
 new ResizeObserver(() => {
   box = null;
   if (!scene) return;
+  // A pane of no size shows nothing: the view waits for it as it is.
+  const { width, height } = pane();
+  if (!(width > 0 && height > 0)) return;
   if (moved) show(fit([view.x, view.y, view.x + view.w, view.y + view.h], pane()));
   else fitAll();
 }).observe(canvas);
@@ -1509,7 +1524,12 @@ if (!hasToken()) {
 function handle(event) {
   if (event.type === "hello" || event.type === "project.selected") {
     const next = event.data.project ?? null;
-    if (next !== project || event.type === "hello") {
+    if (event.type === "hello" && next === project && scene !== null) {
+      // The connection came back to the project that is shown: what is
+      // drawn is asked for again and stays where it was moved to.
+      load(false);
+      loadReading();
+    } else if (next !== project || event.type === "hello") {
       project = next;
       reading = {};
       clear("");
