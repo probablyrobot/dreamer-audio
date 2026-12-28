@@ -1,0 +1,1 @@
+ports.in.source.resistance: -6k is negative

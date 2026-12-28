@@ -8,17 +8,21 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": 1 },
-    "name": { "type": "string" },
-    "description": { "type": "string" },
+    "name": { "$ref": "#/$defs/text" },
+    "description": {
+      "description": "What it is, in a sentence or a few. It may run over lines.",
+      "type": "string",
+      "pattern": "^[^\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f]*$"
+    },
     "origin": {
       "type": "object",
       "description": "Where the circuit came from, if it is somebody else's. A transcription with nothing checked is unverified.",
       "additionalProperties": false,
       "required": ["source", "how"],
       "properties": {
-        "source": { "type": "string", "minLength": 1, "description": "The address it was read at, or its title and author." },
+        "source": { "$ref": "#/$defs/text", "minLength": 1, "description": "The address it was read at, or its title and author." },
         "how": { "enum": ["file", "transcribed"], "description": "Read from a file the source gives, or transcribed from its drawing." },
-        "checked": { "type": "string", "description": "What was held against the source and agreed." }
+        "checked": { "$ref": "#/$defs/text", "description": "What was held against the source and agreed." }
       }
     },
     "stages": {
@@ -110,6 +114,11 @@
         "rot": { "$ref": "#/$defs/rotation" }
       }
     },
+    "text": {
+      "description": "A text somebody reads: a name, a value, a part. No control character is in it, since none can be shown or drawn.",
+      "type": "string",
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+    },
     "name": {
       "description": "A name for a net, stage, port or probe.",
       "type": "string",
@@ -138,7 +147,7 @@
       "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/name" },
-        "name": { "type": "string" }
+        "name": { "$ref": "#/$defs/text" }
       }
     },
     "component": {
@@ -180,16 +189,17 @@
           ]
         },
         "value": {
-          "description": "As written on a schematic: 4.7k, 4k7, 22n, 10uF, 1M; a potentiometer's with its taper, 500k log; a transformer's as primary and secondary impedance, 3.4k:8, with the primary's inductance after them where it is known, 3.4k:8 40H. m is milli and M is mega.",
-          "type": "string"
+          "description": "As written on a schematic: 4.7k, 4k7, 22n, 10uF, 1M; a potentiometer's with its taper, 500k log; a transformer's as primary and secondary impedance, 3.4k:8, with the primary's inductance after them where it is known, 3.4k:8 40H. m is milli and M is mega, which may be written Meg; a space may stand before the prefix and before the unit, and nowhere else.",
+          "$ref": "#/$defs/text"
         },
         "model": {
-          "description": "The device model it is simulated with. Needed by diodes, transistors, op-amps and tubes.",
-          "type": "string"
+          "description": "The device model it is simulated with, by its name in the model library. Needed by diodes, transistors, op-amps and tubes.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_+.-]{0,63}$"
         },
         "part": {
           "description": "The part to buy: 2N5088.",
-          "type": "string"
+          "$ref": "#/$defs/text"
         },
         "pins": {
           "description": "The net on each pin. null is a pin left unconnected on purpose.",
@@ -248,7 +258,7 @@
         },
         "name": {
           "description": "What is printed beside the knob.",
-          "type": "string"
+          "$ref": "#/$defs/text"
         },
         "setting": {
           "description": "A rotation from 0 (pin 1) to 1 (pin 3), or a switch's position: off or on, 1 or 2.",
@@ -263,10 +273,29 @@
       "additionalProperties": false,
       "properties": {
         "kind": { "enum": ["pickup", "line", "ideal", "resistive", "speaker"] },
-        "resistance": { "type": "string" },
-        "inductance": { "type": "string" },
-        "capacitance": { "type": "string" }
-      }
+        "resistance": {
+          "description": "1 mΩ to 100 GΩ. Every kind but ideal has one.",
+          "type": "string"
+        },
+        "inductance": {
+          "description": "A pickup's, which has one: at most 10 kH.",
+          "type": "string"
+        },
+        "capacitance": {
+          "description": "A pickup's cable's, or what is beside a load: at most 10 F.",
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "enum": ["pickup", "line", "resistive", "speaker"] } } },
+          "then": { "required": ["resistance"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "pickup" } } },
+          "then": { "required": ["inductance"] }
+        }
+      ]
     },
     "port": {
       "type": "object",
@@ -285,11 +314,11 @@
           "$ref": "#/$defs/termination"
         },
         "voltage": {
-          "description": "A supply's voltage: 9, -15, 470.",
+          "description": "A supply's voltage: 9, -15, 470. Within 10 kV either way.",
           "type": "string"
         },
         "resistance": {
-          "description": "A supply's internal resistance.",
+          "description": "A supply's internal resistance: none, or at most 100 GΩ.",
           "type": "string"
         },
         "at": { "$ref": "#/$defs/point" },

@@ -1613,6 +1613,76 @@ fn a_transcription_is_unverified_until_what_was_checked_is_said() {
 /// round, what the circuit loses it loses in both, and a circuit that
 /// keeps none is given one that the first change to it keeps.
 #[test]
+fn a_text_with_a_control_character_is_said_and_drawn_without_it() {
+    // Every text of a file given characters that nothing shows: what is
+    // wrong is said in lines that can be shown, and what is drawn holds
+    // none of them, since a drawing that does is read by nothing.
+    use daudio_core::scene::{self, Scene, Sheet};
+    const MORE: &str = "\u{1}\u{1b}\u{7f}\u{ffff}\r";
+    fn spoil(value: &mut Value) {
+        match value {
+            Value::String(text) => text.push_str(MORE),
+            Value::Array(items) => items.iter_mut().for_each(spoil),
+            Value::Object(fields) => fields.values_mut().for_each(spoil),
+            _ => {}
+        }
+    }
+    let unshown = |text: &str| {
+        text.chars()
+            .find(|c| (c.is_control() && *c != '\n') || *c == '\u{ffff}')
+    };
+    for name in [
+        "booster.json",
+        "overdrive.json",
+        "tube-amp.json",
+        "power-amp.json",
+    ] {
+        let text = fs::read_to_string(fixtures().join(name)).unwrap();
+        let mut value: Value = serde_json::from_str(&text).unwrap();
+        spoil(&mut value);
+        let circuit = Circuit::from_json(&value.to_string()).unwrap();
+        let said = circuit.problems();
+        for field in ["name: ", "description: ", "stages."] {
+            assert!(
+                said.iter().any(|problem| {
+                    let line = problem.to_string();
+                    line.starts_with(field) && line.contains("holds a control character (U+0001)")
+                }),
+                "{name}: nothing said of {field}"
+            );
+        }
+        for problem in &said {
+            let line = problem.to_string();
+            assert_eq!(unshown(&line), None, "{name}: {line:?}");
+            assert!(!line.contains('\n'), "{name}: {line:?}");
+        }
+        for arrangement in [Arrangement::Staged, Arrangement::Single] {
+            let shown = circuit.arranged(arrangement);
+            assert_eq!(unshown(&Scene::of(&shown).to_svg()), None, "{name}");
+            let sheet = Sheet {
+                stage: None,
+                palette: scene::DARK,
+                title: None,
+            };
+            let picture = scene::picture(&shown, &sheet).unwrap();
+            assert_eq!(unshown(&picture.svg), None, "{name}");
+        }
+    }
+    // A description may run over lines; a name may not.
+    let text = fs::read_to_string(fixtures().join("booster.json")).unwrap();
+    let mut value: Value = serde_json::from_str(&text).unwrap();
+    value["description"] = Value::from("One transistor.\nA volume control.");
+    assert_eq!(said(&value.to_string()), Vec::<String>::new());
+    value["name"] = Value::from("Boo\nster");
+    assert_eq!(
+        said(&value.to_string()),
+        [
+            "name: holds a control character (U+000A), which nothing can show; write the text without it"
+        ]
+    );
+}
+
+#[test]
 fn the_single_sheet_is_changed_apart_from_the_staged_drawing() {
     use daudio_core::circuit::CircuitOp;
     use daudio_core::layout::lint;

@@ -795,6 +795,101 @@ async fn the_canvas_draws_the_reference_circuits_as_their_stored_pictures() {
 }
 
 #[tokio::test]
+async fn the_canvas_draws_a_circuit_with_control_characters_and_takes_no_error_into_the_page() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    // A part and a control's name with characters no drawing can hold.
+    let mut booster: serde_json::Value = serde_json::from_str(&fixture("booster.json")).unwrap();
+    for component in booster["components"].as_array_mut().unwrap() {
+        if component["ref"] == "Q1" {
+            component["part"] = json!("2N\u{1}50\u{1b}88");
+        }
+    }
+    for control in booster["controls"].as_array_mut().unwrap() {
+        control["name"] = json!(format!("{}\u{7}", control["name"].as_str().unwrap()));
+    }
+    let made = store
+        .create(&ProjectPath::root(), "spoiled", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        booster.to_string(),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1100, 1000).await;
+    page.wait_for("document.querySelector('[data-state]').textContent === 'No project selected.'")
+        .await;
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "spoiled" }),
+    )
+    .await
+    .unwrap();
+    // Every piece the booster has is drawn, the part's among them with
+    // what of its name can be shown, and what is wrong is said.
+    let count = fixture("pictures/booster.svg").matches("data-key=").count();
+    page.wait_for(&format!(
+        "document.querySelectorAll('[data-scene] > [data-key]').length === {count}"
+    ))
+    .await;
+    let none = "document.querySelectorAll('parsererror, .unread').length";
+    assert_eq!(page.eval(none).await, 0);
+    assert_eq!(
+        page.eval("document.querySelector('[data-scene]').textContent.includes('2N5088')")
+            .await,
+        true
+    );
+    page.wait_for(
+        "document.querySelector('[data-problems]').textContent === '3 problems' && \
+         document.querySelector('[data-problems]').title.includes('Q1.part: holds a control character (U+0001)')",
+    )
+    .await;
+
+    // And a piece that is no SVG, whoever made it, is an empty group in
+    // the page and not the browser's message about it.
+    let read = |svg: &str| {
+        format!(
+            "import('./lib/piece.js').then(({{ piece }}) => {{ const node = piece({}); \
+             return [node.namespaceURI, node.localName, node.getAttribute('class'), \
+               node.childNodes.length, node.ownerDocument === document, \
+               node.querySelectorAll('parsererror').length]; }})",
+            json!(svg)
+        )
+    };
+    let svg = "http://www.w3.org/2000/svg";
+    for ill in [
+        "<g data-key=\"x\"><text>a\u{1}b</text></g>",
+        "<g><text>open",
+        "<g>&nbsp;</g>",
+        "",
+        "words and no element",
+    ] {
+        assert_eq!(
+            page.eval(&read(ill)).await,
+            json!([svg, "g", "unread", 0, true, 0]),
+            "{ill:?}"
+        );
+    }
+    assert_eq!(
+        page.eval(&read("<g class=\"wire\"><path d=\"M0 0L1 1\"/></g>"))
+            .await,
+        json!([svg, "g", "wire", 1, true, 0])
+    );
+    drop(page);
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn the_canvas_redraws_only_what_changed_and_shows_what_it_is_pointed_at() {
     let Some(mut browser) = Browser::start().await else {
         return;

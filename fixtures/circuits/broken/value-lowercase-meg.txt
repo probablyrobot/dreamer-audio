@@ -1,0 +1,1 @@
+R1.value: "2.2meg" is not a resistance; write it like 4.7k, 470 or 1M; mega is M or Meg, and case matters

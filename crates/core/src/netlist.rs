@@ -1052,8 +1052,8 @@ pub fn netlist(
     let title: String = if circuit.name.trim().is_empty() {
         "circuit".to_owned()
     } else {
-        circuit
-            .name
+        // One line, of what can be shown: a title is a comment's text.
+        crate::scene::showable(&circuit.name.replace(char::is_control, " "))
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")

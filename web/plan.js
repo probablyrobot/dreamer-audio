@@ -5,6 +5,7 @@
 // changes the plan is asked for again, so what is shown is never of an
 // earlier state.
 import { again, events, hasToken, request } from "./lib/bench.js";
+import { unread } from "./lib/piece.js";
 
 const root = document.getElementById("page");
 const find = (name) => root.querySelector(`[data-${name}]`);
@@ -27,8 +28,9 @@ function el(tag, props = {}, ...children) {
 // A picture the backend made, put in as it is.
 function picture(svg) {
   if (!svg) return null;
-  const read = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
-  if (read.nodeName !== "svg") return null;
+  const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const read = parsed.documentElement;
+  if (read.nodeName !== "svg" || unread(parsed)) return null;
   read.removeAttribute("width");
   read.removeAttribute("height");
   return el("div", { class: "plan-picture" }, document.importNode(read, true));

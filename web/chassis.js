@@ -7,6 +7,7 @@
 
 import { able } from "./lib/able.js";
 import { again, events, hasToken, request } from "./lib/bench.js";
+import { piece as pieceOf } from "./lib/piece.js";
 import { DEFAULT_LOOK, available as shadedAvailable, mount as mountSolid } from "./lib/solid.js";
 
 const root = document.querySelector("#page");
@@ -111,14 +112,6 @@ const mm = (length) => String(length / 1000);
 // as it was stays as it is.
 const drawn = new Map();
 
-function parse(svg) {
-  const parsed = new DOMParser().parseFromString(
-    `<svg xmlns="http://www.w3.org/2000/svg">${svg}</svg>`,
-    "image/svg+xml",
-  );
-  return document.importNode(parsed.documentElement.firstElementChild, true);
-}
-
 function drawFaces() {
   const scene = answer?.exists ? answer.scene : null;
   if (!scene) {
@@ -142,7 +135,7 @@ function drawFaces() {
   for (const item of scene.items) {
     let one = drawn.get(item.key);
     if (!one || one.svg !== item.svg) {
-      const node = parse(item.svg);
+      const node = pieceOf(item.svg);
       if (one) one.node.replaceWith(node);
       one = { svg: item.svg, node };
       drawn.set(item.key, one);

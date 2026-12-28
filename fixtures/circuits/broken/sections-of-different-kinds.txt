@@ -1,0 +1,1 @@
+Q1b.kind: Q1a is an NPN transistor and Q1b a resistor; the sections of one device are of one kind, but for a valve that is a triode and a pentode

@@ -13,6 +13,7 @@
 // whether it is shown.
 import { able } from "./lib/able.js";
 import { again, events, hasToken, request } from "./lib/bench.js";
+import { piece as pieceOf } from "./lib/piece.js";
 import { DEFAULT_LOOK, available as shadedAvailable, mount as mountSolid } from "./lib/solid.js";
 import { fit, pan, pointAt, zoom } from "./lib/view.js";
 
@@ -337,14 +338,6 @@ function fitAll() {
   show(fit(scene.bounds, pane()));
 }
 
-function parse(svg) {
-  const parsed = new DOMParser().parseFromString(
-    `<svg xmlns="http://www.w3.org/2000/svg">${svg}</svg>`,
-    "image/svg+xml",
-  );
-  return document.importNode(parsed.documentElement.firstElementChild, true);
-}
-
 function flash(node) {
   node.classList.add("changed");
   setTimeout(() => node.classList.remove("changed"), 2500);
@@ -365,7 +358,7 @@ function draw(items, announce, group = sceneGroup, pieces = drawn) {
     const item = items[index];
     let piece = pieces.get(item.key);
     if (!piece || piece.svg !== item.svg) {
-      const node = parse(item.svg);
+      const node = pieceOf(item.svg);
       if (piece) piece.node.replaceWith(node);
       piece = { svg: item.svg, node };
       pieces.set(item.key, piece);

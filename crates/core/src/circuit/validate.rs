@@ -136,6 +136,12 @@ pub(crate) fn is_name(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.'))
 }
 
+/// A text as a message or a drawing can show it: without the characters
+/// that nothing shows.
+fn shown(text: &str) -> String {
+    crate::scene::showable(text).replace('\n', " ")
+}
+
 struct Check<'a> {
     circuit: &'a Circuit,
     problems: Vec<Problem>,
@@ -149,14 +155,43 @@ impl Check<'_> {
         });
     }
 
+    /// A text somebody reads: a name, a value, a part. It holds no
+    /// control character: none can be shown, and one ends a line of
+    /// whatever the text is written into.
+    fn text(&mut self, at: impl Into<String>, text: &str, lines: bool) {
+        let found = text
+            .chars()
+            .find(|c| c.is_control() && !(lines && *c == '\n'));
+        if let Some(found) = found {
+            self.report(
+                at,
+                format!(
+                    "holds a control character (U+{:04X}), which nothing can show; write the \
+                     text without it",
+                    u32::from(found)
+                ),
+            );
+        }
+    }
+
     /// A value that must be a quantity of `unit`.
     fn quantity(&mut self, at: &str, text: &str, unit: Unit) -> Option<f64> {
         let value = parse_quantity(text, unit);
         if value.is_none() {
+            // As much of it as says which it is.
+            let mut brief: String = text.chars().take(24).collect();
+            if brief.len() < text.len() {
+                brief.push('…');
+            }
+            let case = if text.to_ascii_lowercase().contains("meg") {
+                "; mega is M or Meg, and case matters"
+            } else {
+                ""
+            };
             self.report(
                 at,
                 format!(
-                    "\"{text}\" is not a {}; write it like {}",
+                    "\"{brief}\" is not a {}; write it like {}{case}",
                     unit.quantity(),
                     unit.examples()
                 ),
@@ -170,6 +205,8 @@ impl Check<'_> {
         let mut seen: BTreeSet<&str> = BTreeSet::new();
         // Each device, and whether it is whole or in sections.
         let mut devices: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+        // The first section of each device, and its kind.
+        let mut sections: BTreeMap<&str, (&str, &Kind)> = BTreeMap::new();
         let stages: BTreeSet<&str> = circuit.stages.iter().map(|s| s.id.as_str()).collect();
 
         for (index, component) in circuit.components.iter().enumerate() {
@@ -209,8 +246,36 @@ impl Check<'_> {
                 );
                 continue;
             };
+            if section.is_some() {
+                let (first, of) = *sections.entry(device).or_insert((reference, kind));
+                // One envelope may hold a triode and a pentode.
+                let valves = |kind: &Kind| matches!(kind.name, "triode" | "pentode");
+                if of.name != kind.name && !(valves(of) && valves(kind)) {
+                    self.report(
+                        format!("{reference}.kind"),
+                        format!(
+                            "{first} is {} and {reference} {}; the sections of one device are \
+                             of one kind, but for a valve that is a triode and a pentode",
+                            of.phrase, kind.phrase
+                        ),
+                    );
+                }
+            }
             self.pins(component, kind);
             self.value(component, kind);
+            for (field, text) in [("value", &component.value), ("part", &component.part)] {
+                if let Some(text) = text {
+                    self.text(format!("{reference}.{field}"), text, false);
+                }
+            }
+            if let Some(problem) = component
+                .model
+                .as_deref()
+                .filter(|model| !model.is_empty())
+                .and_then(crate::models::name_problem)
+            {
+                self.report(format!("{reference}.model"), problem);
+            }
             if kind.needs_model && component.model.as_deref().is_none_or(str::is_empty) {
                 self.report(
                     format!("{reference}.model"),
@@ -481,6 +546,7 @@ impl Check<'_> {
                 self.report(&at, format!("there are two controls for {device}"));
                 continue;
             }
+            self.text(format!("{at}.name"), &control.name, false);
             let Some((kind, wanted)) = devices.get(device) else {
                 self.report(
                     &at,
@@ -563,17 +629,46 @@ impl Check<'_> {
                 ),
             );
         }
+        // What each may be: a resistance as a resistor's, and an
+        // inductance or a capacitance none or as much as a component's.
         let parts = [
-            ("resistance", &termination.resistance, Unit::Ohm),
-            ("inductance", &termination.inductance, Unit::Henry),
-            ("capacitance", &termination.capacitance, Unit::Farad),
+            (
+                "resistance",
+                &termination.resistance,
+                Unit::Ohm,
+                1e-3,
+                1e11,
+                "1 mΩ to 100 GΩ",
+            ),
+            (
+                "inductance",
+                &termination.inductance,
+                Unit::Henry,
+                0.0,
+                1e4,
+                "at most 10 kH",
+            ),
+            (
+                "capacitance",
+                &termination.capacitance,
+                Unit::Farad,
+                0.0,
+                10.0,
+                "at most 10 F",
+            ),
         ];
-        for (field, text, unit) in parts {
-            if let Some(text) = text
-                && let Some(value) = self.quantity(&format!("{at}.{field}"), text, unit)
-                && value < 0.0
-            {
+        for (field, text, unit, least, most, range) in parts {
+            let Some(text) = text else { continue };
+            let Some(value) = self.quantity(&format!("{at}.{field}"), text, unit) else {
+                continue;
+            };
+            if value < 0.0 {
                 self.report(format!("{at}.{field}"), format!("{text} is negative"));
+            } else if !(least..=most).contains(&value) {
+                self.report(
+                    format!("{at}.{field}"),
+                    format!("{text} is out of range for a {what}'s {field} ({range})"),
+                );
             }
         }
         if termination.kind != "ideal" && termination.resistance.is_none() {
@@ -583,6 +678,12 @@ impl Check<'_> {
                     "missing; a {} {what} needs its resistance",
                     termination.kind
                 ),
+            );
+        }
+        if termination.kind == "pickup" && termination.inductance.is_none() {
+            self.report(
+                format!("{at}.inductance"),
+                "missing; a pickup is a resistance and an inductance in series, and needs both",
             );
         }
     }
@@ -603,6 +704,15 @@ impl Check<'_> {
             if !seen.insert(name) {
                 self.report(&at, format!("there are two ports called {name}"));
                 continue;
+            }
+            if !is_name(&port.net) {
+                self.report(
+                    format!("{at}.net"),
+                    format!(
+                        "\"{}\" is not a name for a net; use letters, digits and _ - + .",
+                        port.net
+                    ),
+                );
             }
             if !is_rotation(port.rot) {
                 self.report(
@@ -660,11 +770,29 @@ impl Check<'_> {
             if let (true, Some(termination)) = (load, &port.load) {
                 self.termination(&format!("{at}.load"), termination, &LOAD_KINDS, "load");
             }
-            if let (true, Some(text)) = (voltage, &port.voltage) {
-                self.quantity(&format!("{at}.voltage"), text, Unit::Volt);
+            if let (true, Some(text)) = (voltage, &port.voltage)
+                && let Some(volts) = self.quantity(&format!("{at}.voltage"), text, Unit::Volt)
+                && !(-1e4..=1e4).contains(&volts)
+            {
+                self.report(
+                    format!("{at}.voltage"),
+                    format!("{text} is out of range for a supply's voltage (-10 kV to 10 kV)"),
+                );
             }
-            if let (true, Some(text)) = (voltage, &port.resistance) {
-                self.quantity(&format!("{at}.resistance"), text, Unit::Ohm);
+            // No resistance is said by leaving it out, or by 0.
+            if let (true, Some(text)) = (voltage, &port.resistance)
+                && let Some(ohms) = self.quantity(&format!("{at}.resistance"), text, Unit::Ohm)
+            {
+                if ohms < 0.0 {
+                    self.report(format!("{at}.resistance"), format!("{text} is negative"));
+                } else if ohms > 1e11 {
+                    self.report(
+                        format!("{at}.resistance"),
+                        format!(
+                            "{text} is out of range for a supply's resistance (at most 100 GΩ)"
+                        ),
+                    );
+                }
             }
         }
     }
@@ -745,6 +873,7 @@ impl Check<'_> {
         let mut seen = BTreeSet::new();
         for stage in &self.circuit.stages {
             let id = stage.id.as_str();
+            self.text(format!("stages.{id}.name"), &stage.name, false);
             if !is_name(id) {
                 self.report(
                     format!("stages.{id}"),
@@ -792,7 +921,11 @@ impl Circuit {
                 format!("{} is not a format this build reads", self.format),
             );
         }
+        check.text("name", &self.name, false);
+        check.text("description", &self.description, true);
         if let Some(origin) = &self.origin {
+            check.text("origin.source", &origin.source, false);
+            check.text("origin.checked", &origin.checked, false);
             if origin.source.trim().is_empty() {
                 check.report(
                     "origin.source",
@@ -818,6 +951,11 @@ impl Circuit {
         check.ports();
         check.probes();
         check.single();
+        // A message is a line that can be shown, whatever the file holds.
+        for problem in &mut check.problems {
+            problem.at = shown(&problem.at);
+            problem.message = shown(&problem.message);
+        }
         check.problems
     }
 }
