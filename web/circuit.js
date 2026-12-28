@@ -97,12 +97,19 @@ let shaded = canShade;
 function inThree() {
   return (
     viewName === "enclosure" &&
+    boxed &&
     shaded &&
     !VIEWS.enclosure.overlays.some((name) => overlays.has(name) && OVERLAYS[name].has())
   );
 }
 let viewer = null;
 let solidSize = null;
+// Which box the solid was last fitted to: the project and its size.
+let solidOf = null;
+// Whether what is shown is an enclosure the selected project has. Until
+// one was read for it there is no solid to see: the one the canvas last
+// drew is another project's, or this one's before it was changed.
+let boxed = false;
 // How far the lid is lifted when it is lifted off.
 const APART = 30000;
 // The overlays that are on, by name, whichever view is shown.
@@ -449,6 +456,15 @@ function wipe() {
   lay(null);
   scene = null;
   board = null;
+  // Nothing of a box or a board is kept past what it was drawn for: the
+  // solid's triangles, the board's layers, a lamp's words.
+  boxed = false;
+  viewer?.show(null);
+  layerButtons.replaceChildren();
+  problems.textContent = "";
+  problems.title = "";
+  delete problems.dataset.lamp;
+  showControls();
 }
 
 function clear(message) {
@@ -776,7 +792,11 @@ async function loadSolid(take) {
     lookName.append(new Option("as turned", ""));
     for (const { name, orbit } of answer.looks) lookName.append(new Option(name, orbit.join(",")));
   }
-  const first = solidSize === null || solidSize.join() !== answer.model.size.join();
+  // Another project's box, or this one's at another size, is looked at
+  // afresh; the same box come back to stays as it was turned.
+  const which = `${project} ${answer.model.size.join()}`;
+  const first = solidOf !== which;
+  solidOf = which;
   solidSize = answer.model.size;
   if (take || first) viewer.setLook(take ? answer.look : { ...viewer.look() }, take || first);
   viewer.show(answer.model);
@@ -975,6 +995,7 @@ async function loadEnclosure(announce) {
   }
   const first = scene === null;
   scene = answer.scene;
+  boxed = true;
   if (boxStyle.textContent !== answer.style) boxStyle.textContent = answer.style;
   classesStyle.textContent = "";
   draw(scene.items, announce && !first);

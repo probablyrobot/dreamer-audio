@@ -6360,6 +6360,18 @@ async fn the_other_panes_stay_usable_under_random_presses() {
                             .to_owned()
                     };
                     done.push(format!("{part}: {did}"));
+                    // Among the presses another project is selected, as a
+                    // click in the projects pane or a command does: the
+                    // one with no board and no box, and back.
+                    if press % 7 == 5 && server.is_some() {
+                        let next = if (press / 7) % 2 == 0 {
+                            "booster"
+                        } else {
+                            "overdrive"
+                        };
+                        select(&info, next).await;
+                        done.push(format!("{part}: {next} selected"));
+                    }
                     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
                     let found = page.eval("window.fuzz.check()").await;
                     assert_eq!(
@@ -6369,6 +6381,23 @@ async fn the_other_panes_stay_usable_under_random_presses() {
                         done.len(),
                         done[done.len().saturating_sub(12)..].join("\n  ")
                     );
+                    // Nothing of the overdrive's box is held or shown
+                    // under the name of the project that has none. The
+                    // chassis pane's presses can give that one a box of
+                    // its own: then the backend says so, and it is its own.
+                    let strays = page.eval(STRAYS).await;
+                    if strays != json!([]) {
+                        let own = server.is_some()
+                            && client::get(&info, "/api/enclosure?project=booster")
+                                .await
+                                .is_ok_and(|answer| answer["exists"] == true);
+                        assert!(
+                            own,
+                            "{strays}: seed {seed}, the {pane} pane, after {} presses, the last ones:\n  {}",
+                            done.len(),
+                            done[done.len().saturating_sub(12)..].join("\n  ")
+                        );
+                    }
                 }
             }
             // And it still does what it is for.
@@ -7854,4 +7883,250 @@ async fn the_analysis_pane_plays_the_sound_input_times_its_round_trip_and_record
     page.wait_for("window.daudioAnalysis.sound.engine.engine?.heard == null")
         .await;
     drop(server);
+}
+
+/// The circuit pane shows the overdrive's enclosure.
+const BOXED: &str = "document.querySelector('[data-project]').textContent === 'overdrive' \
+    && window.daudioCanvas.view() === 'enclosure' \
+    && document.querySelector('[data-scene] > [data-key]') !== null \
+    && document.querySelector('[data-state]').textContent === ''";
+
+/// The circuit pane shows the project with no box and no board, in the
+/// view it was last looked at in: its schematic, or that it has no box.
+const BARE: &str = "document.querySelector('[data-project]').textContent === 'bare' \
+    && (document.querySelector('[data-scene] > [data-key]') !== null \
+        || document.querySelector('[data-state]').textContent.includes(' yet'))";
+
+/// What a pane shows or holds of a box under the name of the project
+/// that has none, in whichever pane this is asked: nothing, if all is well.
+const STRAYS: &str = "(() => { \
+    const found = []; \
+    const name = document.querySelector('[data-project]')?.textContent; \
+    if (name !== 'booster') return found; \
+    if (window.daudioCanvas) { \
+      if ((window.daudioCanvas.solid()?.state().solids ?? 0) > 0) found.push('the circuit pane holds a solid'); \
+      if (!document.querySelector('[data-solid-canvas]').hidden) found.push('the circuit pane shows a solid'); \
+    } \
+    if (window.daudioChassis) { \
+      if ((window.daudioChassis.viewer()?.state().solids ?? 0) > 0) found.push('the chassis pane holds a solid'); \
+      if (document.querySelectorAll('[data-things] tr').length > 0) found.push('the chassis pane lists things'); \
+      if (document.querySelector('[data-faces]').childElementCount > 0) found.push('the chassis pane draws panels'); \
+    } \
+    return found; })()";
+
+/// Selects a project as a pane's click or a command does.
+async fn select(info: &daudio_core::ServerInfo, project: &str) {
+    client::post(info, "/api/project/select", &json!({ "project": project }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_of_one_projects_box_or_board_is_shown_for_the_next() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    // One project with a box and a board, and one with neither.
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    fs::write(directory.join("circuit.json"), fixture("overdrive.json")).unwrap();
+    for (from, to) in [
+        ("enclosures/overdrive-125B.json", "enclosure.json"),
+        ("boards/placed/overdrive-125B-routed.json", "board.json"),
+    ] {
+        let from = format!("{}/../../fixtures/{from}", env!("CARGO_MANIFEST_DIR"));
+        fs::copy(from, directory.join(to)).unwrap();
+    }
+    let bare = store
+        .create(&ProjectPath::root(), "bare", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&bare).join("circuit.json"),
+        fixture("booster.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+
+    // The circuit pane, with the shaded solid and with the drawing only.
+    for no3d in ["", "&no3d"] {
+        select(&info, "overdrive").await;
+        let url = format!(
+            "http://127.0.0.1:{}/circuit#token={}{no3d}",
+            info.port, info.token
+        );
+        let mut page = browser.open(&url, 1300, 850).await;
+        page.wait_for("document.querySelector('[data-scene] > [data-key]') !== null")
+            .await;
+        page.press("e").await;
+        page.wait_for("window.daudioCanvas.view() === 'enclosure'")
+            .await;
+        if no3d.is_empty() {
+            assert_eq!(page.eval("window.daudioCanvas.can3d()").await, true);
+            page.wait_for("(window.daudioCanvas.shaded()?.solids ?? 0) > 0")
+                .await;
+        } else {
+            page.wait_for(
+                "document.querySelector('[data-scene] > [data-key^=\"part:\"]') !== null",
+            )
+            .await;
+        }
+        page.wait_for(BOXED).await;
+
+        // The other project is selected, with the enclosure still the view.
+        select(&info, "bare").await;
+        page.wait_for(BARE).await;
+        page.press("e").await;
+        page.wait_for(
+            "document.querySelector('[data-state]').textContent.includes('no enclosure yet')",
+        )
+        .await;
+        let seen = page
+            .eval(
+                "(() => ({ \
+                   project: document.querySelector('[data-project]').textContent, \
+                   pieces: document.querySelectorAll('[data-scene] > [data-key]').length, \
+                   solid_hidden: document.querySelector('[data-solid-canvas]').hidden, \
+                   drawing: document.querySelector('[data-scene]').closest('svg').style.visibility, \
+                   shown: window.daudioCanvas.shaded()?.solids ?? 0, \
+                   held: window.daudioCanvas.solid()?.state().solids ?? 0, \
+                   counts: document.querySelector('[data-count]').textContent, \
+                   problems: document.querySelector('[data-problems]').textContent, \
+                   problems_title: document.querySelector('[data-problems]').title, \
+                 }))()",
+            )
+            .await;
+        assert_eq!(
+            seen,
+            json!({
+                "project": "bare", "pieces": 0, "solid_hidden": true, "drawing": "",
+                "shown": 0, "held": 0, "counts": "", "problems": "", "problems_title": "",
+            }),
+            "with `{no3d}`"
+        );
+
+        // Back and forth once more, by the board: the first has one, and
+        // the second is shown none of it.
+        select(&info, "overdrive").await;
+        page.wait_for(BOXED).await;
+        page.press("b").await;
+        page.wait_for("window.daudioCanvas.view() === 'board'")
+            .await;
+        page.wait_for("document.querySelector('[data-scene] > [data-key]') !== null")
+            .await;
+        page.wait_for("document.querySelector('[data-layers]').childElementCount > 0")
+            .await;
+        select(&info, "bare").await;
+        page.wait_for(BARE).await;
+        page.press("b").await;
+        page.wait_for(
+            "document.querySelector('[data-state]').textContent.includes('no board yet')",
+        )
+        .await;
+        let seen = page
+            .eval(
+                "(() => ({ \
+                   project: document.querySelector('[data-project]').textContent, \
+                   pieces: document.querySelectorAll('[data-scene] > [data-key]').length, \
+                   layers: document.querySelector('[data-layers]').childElementCount, \
+                   counts: document.querySelector('[data-count]').textContent, \
+                   problems: document.querySelector('[data-problems]').textContent, \
+                   problems_title: document.querySelector('[data-problems]').title, \
+                 }))()",
+            )
+            .await;
+        assert_eq!(
+            seen,
+            json!({
+                "project": "bare", "pieces": 0, "layers": 0,
+                "counts": "", "problems": "", "problems_title": "",
+            }),
+            "with `{no3d}`"
+        );
+        // And the enclosure again, come to from the board.
+        page.press("e").await;
+        page.wait_for(
+            "document.querySelector('[data-state]').textContent.includes('no enclosure yet')",
+        )
+        .await;
+        assert_eq!(
+            page.eval(
+                "[document.querySelector('[data-solid-canvas]').hidden, \
+                  document.querySelectorAll('[data-scene] > [data-key]').length, \
+                  window.daudioCanvas.solid()?.state().solids ?? 0]"
+            )
+            .await,
+            json!([true, 0, 0]),
+            "with `{no3d}`"
+        );
+        // The first project's box is there again when it is selected: it
+        // comes back in the view it was last looked at in, the board.
+        select(&info, "overdrive").await;
+        page.wait_for(
+            "document.querySelector('[data-project]').textContent === 'overdrive' \
+             && document.querySelector('[data-scene] > [data-key]') !== null",
+        )
+        .await;
+        page.press("e").await;
+        page.wait_for(BOXED).await;
+        if no3d.is_empty() {
+            page.wait_for("(window.daudioCanvas.shaded()?.solids ?? 0) > 0")
+                .await;
+        }
+    }
+
+    // The chassis pane: its solid, its panels, its list and what is picked.
+    select(&info, "overdrive").await;
+    let url = format!(
+        "http://127.0.0.1:{}/chassis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1300, 850).await;
+    page.wait_for("window.daudioChassis?.settled() && document.querySelectorAll('[data-things] tr').length > 0")
+        .await;
+    page.wait_for("(window.daudioChassis.viewer()?.state().solids ?? 0) > 0")
+        .await;
+    page.eval("document.querySelector('[data-things] tr').click()")
+        .await;
+    page.wait_for("window.daudioChassis.picked() !== null")
+        .await;
+    select(&info, "bare").await;
+    page.wait_for("document.querySelector('[data-lamp]').textContent === 'no box yet'")
+        .await;
+    let seen = page
+        .eval(
+            "(() => ({ \
+               project: document.querySelector('[data-project]').textContent, \
+               things: document.querySelectorAll('[data-things] tr').length, \
+               faces: document.querySelector('[data-faces]').childElementCount, \
+               held: window.daudioChassis.viewer()?.state().solids ?? 0, \
+               picked: window.daudioChassis.picked(), \
+               name: document.querySelector('[data-thing-name]').textContent, \
+             }))()",
+        )
+        .await;
+    assert_eq!(
+        seen,
+        json!({
+            "project": "bare", "things": 0, "faces": 0, "held": 0,
+            "picked": null, "name": "Nothing is picked",
+        })
+    );
+    drop(page);
+
+    // The plan: the second project's own, with no line of the first's box.
+    select(&info, "overdrive").await;
+    let url = format!("http://127.0.0.1:{}/plan#token={}", info.port, info.token);
+    let mut page = browser.open(&url, 1300, 850).await;
+    page.wait_for("document.body.textContent.includes('125B')")
+        .await;
+    select(&info, "bare").await;
+    page.wait_for("document.body.innerText.includes('the project has no enclosure')")
+        .await;
+    page.wait_for("!document.body.textContent.includes('125B')")
+        .await;
 }
