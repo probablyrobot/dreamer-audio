@@ -69,7 +69,7 @@ The operations are `origin` (`daudio circuit origin SOURCE [--transcribed]`) and
 | `part` | The part to buy, once that is decided: `2N5088`. |
 | `pins` | The net on each pin. Every pin of the kind is listed. `null` is a pin left unconnected on purpose. |
 | `stage` | The id of the stage it belongs to. |
-| `at`, `rot`, `mirror` | Where it is drawn: a grid point, a rotation of 0, 90, 180 or 270 degrees counter-clockwise, and whether it is mirrored. A component without `at` is not placed yet. |
+| `at`, `rot`, `mirror` | Where it is drawn: a grid point, a rotation of 0, 90, 180 or 270 degrees counter-clockwise, and whether it is mirrored. A component without `at` is not placed yet. A place, here and wherever a file has one (a port's, a probe's, a flag's, a wire's ends, the single sheet's), is within 1 000 000 of the origin either way: the figure is ours, far beyond any sheet. |
 
 | Kind | Pins | Value |
 | --- | --- | --- |
@@ -188,4 +188,4 @@ nets.oo: only C2.2 is on it; a net joins at least two pins
 R2.value: 0 is out of range for a resistor (1 mΩ to 100 GΩ)
 ```
 
-`fixtures/circuits/broken/` has one file for each, with the message beside it: unknown kinds and pins, open pins, duplicate and malformed references, nets with one pin or none, a missing or second ground, values that are missing, unreadable or out of range, missing models, unknown stages, bad rotations, controls that are missing, out of range or for nothing, ports of the wrong shape, and probes of nets and components that are not there.
+`fixtures/circuits/broken/` has one file for each, with the message beside it: unknown kinds and pins, open pins, duplicate and malformed references, nets with one pin or none, a missing or second ground, values that are missing, unreadable or out of range, missing models, unknown stages, bad rotations, places off the sheet, controls that are missing, out of range or for nothing, ports of the wrong shape, and probes of nets and components that are not there.

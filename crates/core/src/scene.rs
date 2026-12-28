@@ -942,6 +942,10 @@ impl Scene {
 
     /// The drawing, and the same as boxes and pins.
     pub fn with_geometry(circuit: &Circuit) -> (Self, Geometry) {
+        // What a file holds that cannot be drawn as it is (a rotation
+        // that is none, a place off the sheet) is drawn as near to it as
+        // can be: nothing below meets either.
+        let circuit = &*circuit.drawable();
         let mut builder = Builder {
             circuit,
             library: symbol::library(),

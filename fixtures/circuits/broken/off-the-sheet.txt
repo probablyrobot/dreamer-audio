@@ -1,0 +1,2 @@
+R1.at: (4, 1000001) is off the sheet; a place is within 1000000 of the origin either way
+nets.b.wires[0]: (0, 0, -2000000, 0) is off the sheet; a place is within 1000000 of the origin either way

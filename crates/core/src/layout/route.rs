@@ -36,6 +36,50 @@ fn cells(bounds: [f64; 4], by: f64) -> impl Iterator<Item = Cell> {
     (l..=r).flat_map(move |x| (t..=b).map(move |y| (x, y)))
 }
 
+/// The whole points a wire lies on or goes close by, of those inside
+/// `within`: as many as that part of it is long, where its box would be
+/// as many as it is long times as it is wide, and a wire may be as long
+/// as a sheet is allowed to be wide. A level or an upright wire's are
+/// its box's.
+fn along([x1, y1, x2, y2]: [f64; 4], within: [f64; 4]) -> BTreeSet<Cell> {
+    // The part of the wire inside, as the share of its length where it
+    // comes in and where it goes out.
+    // Nowhere to look, with no net to draw: nothing is in the way.
+    if within[0] > within[2] || within[1] > within[3] {
+        return BTreeSet::new();
+    }
+    let (mut enters, mut leaves) = (0.0_f64, 1.0_f64);
+    for (from, by, least, most) in [
+        (x1, x2 - x1, within[0], within[2]),
+        (y1, y2 - y1, within[1], within[3]),
+    ] {
+        if by == 0.0 {
+            if from < least || from > most {
+                return BTreeSet::new();
+            }
+            continue;
+        }
+        let (a, b) = ((least - from) / by, (most - from) / by);
+        enters = enters.max(a.min(b));
+        leaves = leaves.min(a.max(b));
+    }
+    if enters > leaves {
+        return BTreeSet::new();
+    }
+    let steps = (2.0 * (x2 - x1).abs().max((y2 - y1).abs())).ceil().max(1.0);
+    let first = (enters * steps).floor() as u32;
+    let last = (leaves * steps).ceil() as u32;
+    (first..=last)
+        .map(|step| {
+            let part = f64::from(step) / steps;
+            (
+                (x1 + (x2 - x1) * part).round() as i32,
+                (y1 + (y2 - y1) * part).round() as i32,
+            )
+        })
+        .collect()
+}
+
 fn way_of(facing: [f64; 2]) -> usize {
     WAYS.iter()
         .position(|way| [f64::from(way.0), f64::from(way.1)] == facing)
@@ -179,14 +223,28 @@ pub(crate) fn route_across(
             }
         }
     }
+    // Where a way is looked for at all: about the pins of the nets to
+    // draw. A wire is in the way only there.
+    let mine = || geometry.pins.iter().filter(|pin| nets.contains(&pin.net));
+    let edge = |of: usize, least: bool| {
+        mine()
+            .map(|pin| pin.at[of])
+            .fold(if least { f64::MAX } else { f64::MIN }, |all, one| {
+                if least { all.min(one) } else { all.max(one) }
+            })
+    };
+    let reach = [
+        edge(0, true) - 9.0,
+        edge(1, true) - 9.0,
+        edge(0, false) + 9.0,
+        edge(1, false) + 9.0,
+    ];
     for wire in geometry
         .shapes
         .iter()
         .filter(|shape| shape.kind == ShapeKind::Wire)
     {
-        let [x1, y1, x2, y2] = wire.bounds;
-        let around = [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)];
-        for cell in cells(around, 0.0) {
+        for cell in along(wire.bounds, reach) {
             *taken.entry(cell).or_default() += 1;
         }
     }
