@@ -31,6 +31,19 @@ pub fn version_in(text: &str) -> Option<(u32, u32)> {
     Some((major.parse().ok()?, minor.parse().unwrap_or(0)))
 }
 
+/// How often, and how far apart, a program that is busy is tried again.
+pub(crate) const BUSY_TRIES: u32 = 50;
+pub(crate) const BUSY_WAIT: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Whether a program could not be started only because it is open for
+/// writing somewhere ("text file busy"): one being installed, or one
+/// just written while another thread of this process was starting a
+/// program of its own, whose child holds every open file for the moment
+/// before it becomes that program. It is there, and is tried again.
+pub(crate) fn busy(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::ExecutableFileBusy
+}
+
 impl Ngspice {
     /// The one `DAUDIO_NGSPICE` names, or `ngspice` on the path.
     pub fn find() -> Result<Self, SimError> {
@@ -41,10 +54,17 @@ impl Ngspice {
 
     /// This program, asked for its version.
     pub fn at(program: PathBuf) -> Result<Self, SimError> {
-        let output = Command::new(&program)
-            .arg("--version")
-            .output()
-            .map_err(|_| SimError::Missing(program.display().to_string()))?;
+        let mut tried = 0;
+        let output = loop {
+            match Command::new(&program).arg("--version").output() {
+                Ok(output) => break output,
+                Err(error) if busy(&error) && tried < BUSY_TRIES => {
+                    tried += 1;
+                    std::thread::sleep(BUSY_WAIT);
+                }
+                Err(_) => return Err(SimError::Missing(program.display().to_string())),
+            }
+        };
         let said = format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),

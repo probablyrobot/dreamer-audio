@@ -183,7 +183,8 @@ impl Inner {
         std::fs::write(directory.join("deck.cir"), text).map_err(io)?;
         let _ = std::fs::remove_file(directory.join("out.raw"));
         let printed = std::fs::File::create(directory.join("log.txt")).map_err(io)?;
-        let mut child = tokio::process::Command::new(&ngspice.program)
+        let mut command = tokio::process::Command::new(&ngspice.program);
+        command
             // A deck that is a script writes the raw file itself, and
             // ngspice asked for one too would leave none.
             .args(if scripted {
@@ -195,12 +196,26 @@ impl Inner {
             .env_clear()
             .env("HOME", directory)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .stdin(Stdio::null())
-            .stdout(printed.try_clone().map_err(io)?)
-            .stderr(printed)
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| SimError::Missing(ngspice.program.display().to_string()))?;
+            .kill_on_drop(true);
+        let mut tried = 0;
+        let mut child = loop {
+            command
+                .stdin(Stdio::null())
+                .stdout(printed.try_clone().map_err(io)?)
+                .stderr(printed.try_clone().map_err(io)?);
+            match command.spawn() {
+                Ok(child) => break child,
+                // There, and open for writing somewhere for a moment.
+                Err(error)
+                    if super::ngspice::busy(&error) && tried < super::ngspice::BUSY_TRIES =>
+                {
+                    tried += 1;
+                    tokio::time::sleep(super::ngspice::BUSY_WAIT).await;
+                }
+                Err(_) => return Err(SimError::Missing(ngspice.program.display().to_string())),
+            }
+        };
+        drop(printed);
         let mut look = tokio::time::interval(Duration::from_millis(150));
         // The first reading is always said, however small.
         let mut shown = None;
