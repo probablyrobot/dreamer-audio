@@ -1,0 +1,545 @@
+//! Circuits that are not ours: nothing in the product may be tuned to
+//! the reference circuits, since a user's circuit can be any circuit
+//! (`AGENTS.md`).
+//!
+//! The circuits here are made for the purpose and are unlike the
+//! references. Some are generated: a chain of stages chosen by a seed,
+//! of the kinds the live engine plays, with values, supplies and models
+//! drawn by the same seed, each held to ngspice as the references are
+//! (`live::check`, `live::bent`). The same seed gives the same circuit
+//! on every computer: the generator has its own arithmetic and asks no
+//! clock and no library for a number. A few are made by hand to be
+//! awkward: one part, forty controls, an input that is not against the
+//! ground, supplies of other voltages, another sample rate.
+//!
+//! What is stated of them is no figure of a circuit: it is the limit
+//! the product itself states (`live::LIMIT`, `live::BENT_LIMIT`), which
+//! a circuit either meets or is said not to meet. A seed that is found
+//! not to meet it is a finding about the product, and is fixed there.
+
+use std::path::Path;
+
+use daudio_core::ProjectPath;
+use daudio_core::circuit::Circuit;
+use daudio_core::models::Library;
+use daudio_server::live;
+use daudio_server::sim::{Ngspice, Runner};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+fn ngspice() -> bool {
+    let found = Ngspice::at("ngspice".into()).is_ok();
+    if !found {
+        assert!(
+            std::env::var("DAUDIO_SIM_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_SIM_TESTS=required, and there is no ngspice"
+        );
+        eprintln!("skipped: there is no ngspice on this computer");
+    }
+    found
+}
+
+fn runner(directory: &TempDir) -> Runner {
+    Runner::with(Ngspice::find(), directory.path().join("kept"), |_| {})
+}
+
+/// Numbers from a seed, the same everywhere: xorshift64*, which needs
+/// nothing but multiplication and shifts.
+struct Drawn(u64);
+
+impl Drawn {
+    fn new(seed: u64) -> Self {
+        // No seed leaves it at nought, where it would stay.
+        Self(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    /// One of `count`.
+    fn below(&mut self, count: usize) -> usize {
+        usize::try_from(self.next() >> 33).unwrap() % count
+    }
+
+    fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
+        of[self.below(of.len())]
+    }
+
+    /// A value of the E12 series from `least` up to less than `most`, as
+    /// it is written: no arithmetic of the computer's is in it but
+    /// multiplying whole numbers.
+    fn e12(&mut self, least: f64, most: f64) -> String {
+        const SERIES: [u32; 12] = [10, 12, 15, 18, 22, 27, 33, 39, 47, 56, 68, 82];
+        let mut all: Vec<(f64, String)> = Vec::new();
+        for (decade, (scale, suffix)) in [
+            (1e-12, "p"),
+            (1e-9, "n"),
+            (1e-6, "u"),
+            (1e-3, "m"),
+            (1.0, ""),
+            (1e3, "k"),
+            (1e6, "M"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let _ = decade;
+            for times in [1_u32, 10, 100] {
+                for step in SERIES {
+                    // 10 to 82, 100 to 820, 1000 to 8200 of the prefix,
+                    // in tenths: 1.0 to 820.
+                    let tenths = step * times;
+                    let value = f64::from(tenths) / 10.0 * scale;
+                    let written = if tenths % 10 == 0 {
+                        format!("{}{suffix}", tenths / 10)
+                    } else {
+                        format!("{}.{}{suffix}", tenths / 10, tenths % 10)
+                    };
+                    all.push((value, written));
+                }
+            }
+        }
+        let fit: Vec<&String> = all
+            .iter()
+            .filter(|(value, _)| *value >= least * 0.999 && *value < most)
+            .map(|(_, written)| written)
+            .collect();
+        assert!(!fit.is_empty(), "no value from {least} to {most}");
+        fit[self.below(fit.len())].clone()
+    }
+}
+
+/// A circuit as it is being made: parts on nets, each part with a place
+/// of its own.
+struct Making {
+    components: Vec<Value>,
+    nets: Vec<Value>,
+    controls: Vec<Value>,
+    counts: std::collections::BTreeMap<&'static str, usize>,
+}
+
+impl Making {
+    fn new() -> Self {
+        Self {
+            components: Vec::new(),
+            nets: vec![json!({"name": "com", "class": "ground"})],
+            controls: Vec::new(),
+            counts: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn net(&mut self, name: &str, class: &str) {
+        if !self.nets.iter().any(|net| net["name"] == name) {
+            self.nets.push(json!({"name": name, "class": class}));
+        }
+    }
+
+    /// Adds a part and gives its reference.
+    fn add(&mut self, letter: &'static str, kind: &str, more: Value, pins: Value) -> String {
+        let count = self.counts.entry(letter).or_insert(0);
+        *count += 1;
+        let reference = format!("{letter}{count}");
+        let at = self.components.len();
+        let mut part = json!({
+            "ref": reference,
+            "kind": kind,
+            "pins": pins,
+            // A column of eight, far enough apart for any symbol.
+            "at": [12 * (at / 8) as i64, 12 * (at % 8) as i64],
+        });
+        for (key, value) in more.as_object().unwrap() {
+            part[key] = value.clone();
+        }
+        for net in pins_nets(&part) {
+            self.net(&net, "signal");
+        }
+        self.components.push(part);
+        reference
+    }
+
+    fn two(&mut self, letter: &'static str, kind: &str, value: &str, from: &str, to: &str) {
+        self.add(
+            letter,
+            kind,
+            json!({ "value": value }),
+            json!({"1": from, "2": to}),
+        );
+    }
+}
+
+fn pins_nets(part: &Value) -> Vec<String> {
+    part["pins"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|net| net.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// What a seed gives: a chain of one to four stages between an input
+/// and an output, each of a kind the live engine plays. The ground is
+/// called `com` and the supplies by their own names, the input and the
+/// output are `guitar` and `amp`: nothing here has a name a reference
+/// circuit has.
+fn generated(seed: u64) -> (Circuit, Vec<&'static str>) {
+    let mut drawn = Drawn::new(seed);
+    let mut making = Making::new();
+    let volts = drawn.one(&["5", "9", "12", "18", "24"]);
+    let stages = 1 + drawn.below(4);
+    let mut kinds = Vec::new();
+    let mut needs = (false, false);
+    making.net("n0", "signal");
+    for stage in 0..stages {
+        let (from, to) = (format!("n{stage}"), format!("n{}", stage + 1));
+        let kind = drawn.one(&[
+            "lowpass",
+            "highpass",
+            "divider",
+            "clipper",
+            "transistor",
+            "opamp",
+            "jfet",
+            "coil",
+            "bright",
+        ]);
+        kinds.push(kind);
+        match kind {
+            "lowpass" => {
+                making.two("R", "resistor", &drawn.e12(1e3, 100e3), &from, &to);
+                making.two("C", "capacitor", &drawn.e12(100e-12, 10e-9), &to, "com");
+            }
+            "highpass" => {
+                making.two("C", "capacitor", &drawn.e12(10e-9, 1e-6), &from, &to);
+                making.two("R", "resistor", &drawn.e12(10e3, 1e6), &to, "com");
+            }
+            "divider" => {
+                let value = format!("{} {}", drawn.e12(10e3, 1e6), drawn.one(&["lin", "log"]));
+                let reference = making.add(
+                    "RV",
+                    "potentiometer",
+                    json!({ "value": value }),
+                    json!({"1": "com", "2": to, "3": from}),
+                );
+                let setting = [0.2, 0.35, 0.5, 0.65, 0.9][drawn.below(5)];
+                making.controls.push(json!({
+                    "ref": reference, "name": format!("Turn {reference}"), "setting": setting,
+                }));
+            }
+            "clipper" => {
+                making.two("R", "resistor", &drawn.e12(1e3, 22e3), &from, &to);
+                // One each way, and not always the same kind up as
+                // down. Two in series one way is a circuit the engine
+                // refuses, by name (`two_diodes_in_series_are_refused...`).
+                for way in [true, false] {
+                    let (diode, model) = [
+                        ("diode", "D_SIGNAL"),
+                        ("diode", "D_GE"),
+                        ("diode", "D_SCHOTTKY"),
+                        ("led", "D_LED"),
+                    ][drawn.below(4)];
+                    let (anode, cathode) = if way {
+                        (to.as_str(), "com")
+                    } else {
+                        ("com", to.as_str())
+                    };
+                    making.add(
+                        "D",
+                        diode,
+                        json!({ "model": model }),
+                        json!({"a": anode, "k": cathode}),
+                    );
+                }
+            }
+            "transistor" => {
+                needs.0 = true;
+                let (base, collector) = (format!("{to}_b"), format!("{to}_c"));
+                making.two("C", "capacitor", &drawn.e12(22e-9, 470e-9), &from, &base);
+                making.two("R", "resistor", &drawn.e12(1e6, 4.7e6), &base, &collector);
+                making.two("R", "resistor", &drawn.e12(4.7e3, 22e3), "plus", &collector);
+                // Sometimes a resistor under the emitter, with nothing
+                // across it.
+                let emitter = if drawn.below(2) == 0 {
+                    "com".to_owned()
+                } else {
+                    let emitter = format!("{to}_e");
+                    making.two("R", "resistor", &drawn.e12(100.0, 1e3), &emitter, "com");
+                    emitter
+                };
+                making.add(
+                    "Q",
+                    "npn",
+                    json!({ "model": drawn.one(&["QN_SMALL", "QN_GP"]) }),
+                    json!({"c": collector, "b": base, "e": emitter}),
+                );
+                making.two("C", "capacitor", &drawn.e12(47e-9, 1e-6), &collector, &to);
+                making.two("R", "resistor", &drawn.e12(100e3, 1e6), &to, "com");
+            }
+            "opamp" => {
+                needs = (true, true);
+                let (plus, minus) = (format!("{to}_p"), format!("{to}_m"));
+                making.two("C", "capacitor", &drawn.e12(22e-9, 470e-9), &from, &plus);
+                making.two("R", "resistor", &drawn.e12(220e3, 1e6), &plus, "com");
+                making.two("R", "resistor", &drawn.e12(4.7e3, 100e3), &to, &minus);
+                making.two("R", "resistor", &drawn.e12(1e3, 22e3), &minus, "com");
+                making.add(
+                    "U",
+                    "opamp",
+                    json!({ "model": drawn.one(&["OPAMP_AUDIO", "OPAMP_JFET", "OPAMP_LOWNOISE"]) }),
+                    json!({"+": plus, "-": minus, "out": to, "v+": "plus", "v-": "minus"}),
+                );
+            }
+            "jfet" => {
+                needs.0 = true;
+                let (gate, drain, source) =
+                    (format!("{to}_g"), format!("{to}_d"), format!("{to}_s"));
+                making.two("C", "capacitor", &drawn.e12(10e-9, 220e-9), &from, &gate);
+                making.two("R", "resistor", &drawn.e12(470e3, 2.2e6), &gate, "com");
+                making.two("R", "resistor", &drawn.e12(2.2e3, 10e3), "plus", &drain);
+                making.two("R", "resistor", &drawn.e12(470.0, 3.3e3), &source, "com");
+                if drawn.below(2) == 0 {
+                    making.two("C", "capacitor", &drawn.e12(1e-6, 22e-6), &source, "com");
+                }
+                making.add(
+                    "J",
+                    "jfet_n",
+                    json!({ "model": drawn.one(&["JN_LOW", "JN_MID", "JN_HIGH"]) }),
+                    json!({"d": drain, "g": gate, "s": source}),
+                );
+                making.two("C", "capacitor", &drawn.e12(47e-9, 1e-6), &drain, &to);
+                making.two("R", "resistor", &drawn.e12(100e3, 1e6), &to, "com");
+            }
+            "coil" => {
+                making.two("L", "inductor", &drawn.e12(10e-3, 1.0), &from, &to);
+                making.two("R", "resistor", &drawn.e12(1e3, 47e3), &to, "com");
+            }
+            "bright" => {
+                let across = format!("{to}_sw");
+                making.two("R", "resistor", &drawn.e12(10e3, 220e3), &from, &to);
+                making.two("C", "capacitor", &drawn.e12(470e-12, 10e-9), &from, &across);
+                let reference = making.add(
+                    "SW",
+                    "switch_spst",
+                    json!({}),
+                    json!({"1": across, "2": to}),
+                );
+                making.controls.push(json!({
+                    "ref": reference,
+                    "name": format!("Throw {reference}"),
+                    "setting": drawn.one(&["off", "on"]),
+                }));
+                making.two("R", "resistor", &drawn.e12(100e3, 1e6), &to, "com");
+            }
+            _ => unreachable!(),
+        }
+    }
+    let last = format!("n{stages}");
+    let mut ports = vec![
+        json!({
+            "name": "guitar", "kind": "input", "net": "n0", "at": [-12, 0],
+            "source": {"kind": "line", "resistance": drawn.e12(100.0, 22e3)},
+        }),
+        json!({
+            "name": "amp", "kind": "output", "net": last, "at": [-12, 12],
+            "load": {"kind": "resistive", "resistance": drawn.e12(47e3, 1e6)},
+        }),
+    ];
+    if needs.0 {
+        making.net("plus", "supply");
+        ports.push(json!({
+            "name": "up", "kind": "supply", "net": "plus", "voltage": volts, "at": [-12, 24],
+        }));
+    }
+    if needs.1 {
+        making.net("minus", "supply");
+        ports.push(json!({
+            "name": "down", "kind": "supply", "net": "minus", "voltage": format!("-{volts}"),
+            "at": [-12, 36],
+        }));
+    }
+    let mut nets = making.nets;
+    for net in &mut nets {
+        if net["name"] == "plus" || net["name"] == "minus" {
+            net["class"] = json!("supply");
+        }
+    }
+    let text = json!({
+        "format": 1,
+        "name": format!("Seed {seed}"),
+        "components": making.components,
+        "nets": nets,
+        "controls": making.controls,
+        "ports": ports,
+    })
+    .to_string();
+    let circuit = Circuit::from_json(&text).unwrap_or_else(|said| panic!("seed {seed}: {said}"));
+    (circuit, kinds)
+}
+
+/// How many seeds: the first twenty-four, which take about a minute;
+/// `DAUDIO_ANY_SEEDS=N` asks for the first N, and `DAUDIO_ANY_SEED=S`
+/// for one, with each sine's figures printed.
+fn seeds() -> Vec<u64> {
+    if let Ok(one) = std::env::var("DAUDIO_ANY_SEED") {
+        return vec![one.parse().expect("DAUDIO_ANY_SEED is a number")];
+    }
+    let count: u64 = std::env::var("DAUDIO_ANY_SEEDS").ok().map_or(24, |count| {
+        count.parse().expect("DAUDIO_ANY_SEEDS is a number")
+    });
+    (1..=count).collect()
+}
+
+/// The same seed gives the same circuit, and seeds give circuits that
+/// differ: every kind of stage is among the first sixteen's.
+#[test]
+fn a_seed_gives_one_circuit_and_the_seeds_give_every_kind_of_stage() {
+    let mut met = std::collections::BTreeSet::new();
+    let mut texts = std::collections::BTreeSet::new();
+    for seed in 1..=16 {
+        let (circuit, kinds) = generated(seed);
+        assert_eq!(
+            circuit.to_json(),
+            generated(seed).0.to_json(),
+            "seed {seed}"
+        );
+        assert_eq!(
+            circuit
+                .problems()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            Vec::<String>::new(),
+            "seed {seed}"
+        );
+        texts.insert(circuit.to_json());
+        met.extend(kinds);
+    }
+    assert_eq!(texts.len(), 16);
+    assert_eq!(
+        met.into_iter().collect::<Vec<_>>(),
+        [
+            "bright",
+            "clipper",
+            "coil",
+            "divider",
+            "highpass",
+            "jfet",
+            "lowpass",
+            "opamp",
+            "transistor"
+        ]
+    );
+}
+
+/// Every generated circuit plays live and is held to ngspice as the
+/// reference circuits are: what it does to a small signal at five
+/// positions of each of its knobs, and to a sine at three levels where
+/// it has parts that bend one. Each meets the limit the product states.
+#[tokio::test]
+async fn the_generated_circuits_are_held_to_ngspice_as_the_references_are() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let sounds = daudio_server::sounds::Library::starter_only();
+    let mut failed = Vec::new();
+    for seed in seeds() {
+        let (circuit, kinds) = generated(seed);
+        let compiled = live::compile(&circuit, Library::generic(), 48_000.0, None, None)
+            .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}) does not compile: {said:?}"));
+        let held = live::check(
+            &runner,
+            Library::generic(),
+            &sounds,
+            &circuit,
+            Path::new(directory.path()),
+            &ProjectPath::root(),
+            48_000.0,
+            None,
+        )
+        .await
+        .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
+        let worst = |of: fn(&live::Held) -> f64| held.iter().map(of).fold(0.0, f64::max);
+        eprintln!(
+            "seed {seed} {kinds:?}: {:.3} dB to 10 kHz, {:.3} dB to 20 kHz over {} places",
+            worst(|one| one.to_10k),
+            worst(|one| one.to_20k),
+            held.len()
+        );
+        assert!(!held.is_empty(), "seed {seed}");
+        for one in &held {
+            if !(one.meets && one.to_10k.is_finite() && one.to_20k.is_finite()) {
+                failed.push(format!(
+                    "seed {seed} {kinds:?}, {} at {}: {} dB to 10 kHz, {} dB to 20 kHz",
+                    one.control, one.position, one.to_10k, one.to_20k
+                ));
+            }
+        }
+        if compiled.model.devices.is_empty() {
+            continue;
+        }
+        // Stepping as advised; and where that is said not to meet the
+        // limit, stepping eight times a sample, which must: the advice
+        // is from a small signal (`Live::advised`), so a circuit that
+        // clips hard may be advised fewer steps than its harmonics
+        // need, and the product says so. A difference that more steps
+        // do not take away would be the model's, and a failure here.
+        let mut over = None;
+        loop {
+            let bent = live::bent(
+                &runner,
+                Library::generic(),
+                &sounds,
+                &circuit,
+                Path::new(directory.path()),
+                &ProjectPath::root(),
+                48_000.0,
+                over,
+            )
+            .await
+            .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
+            let worst = |of: fn(&live::Bent) -> f64| bent.iter().map(of).fold(0.0, f64::max);
+            eprintln!(
+                "  bent, stepping {} times a sample: {:.3} dB of the fundamental, {:.3} dB of \
+                 the harmonics over {} sines",
+                over.unwrap_or(compiled.model.over),
+                worst(|one| one.fundamental),
+                worst(|one| one.harmonics),
+                bent.len()
+            );
+            assert!(bent.len() >= 3, "seed {seed}");
+            let missed: Vec<String> = bent
+                .iter()
+                .filter(|one| !one.meets)
+                .map(|one| {
+                    format!(
+                        "seed {seed} {kinds:?}, {} V with {} at {}: {} dB of the fundamental, \
+                         {} dB of the harmonics, stepping {} times",
+                        one.level,
+                        one.control,
+                        one.position,
+                        one.fundamental,
+                        one.harmonics,
+                        over.unwrap_or(compiled.model.over)
+                    )
+                })
+                .collect();
+            if missed.is_empty() {
+                break;
+            }
+            // Said in words too, with what to do about it.
+            assert!(live::bent_said(&bent).contains("hold it again stepping more often"));
+            if over.is_some() || compiled.model.over == 8 {
+                failed.extend(missed);
+                break;
+            }
+            eprintln!("  not met as advised; held again stepping 8 times a sample");
+            over = Some(8);
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

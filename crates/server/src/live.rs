@@ -986,7 +986,7 @@ fn compiled(
             .iter()
             .zip(&reference)
             .map(|(ours, theirs)| (20.0 * (ours / theirs).log10()).abs())
-            .fold(0.0_f64, f64::max);
+            .fold(0.0_f64, larger);
         if worst <= STEPPED_WITHIN {
             advised = over;
             differs = worst;
@@ -1184,9 +1184,9 @@ pub async fn check<'a>(
         for (n, hertz) in frequency.iter().enumerate() {
             let error = (20.0 * (ours[n] / against[n]).log10() - gain[n]).abs();
             if *hertz <= 10_000.0 {
-                to_10k = to_10k.max(error);
+                to_10k = larger(to_10k, error);
             } else {
-                to_20k = to_20k.max(error);
+                to_20k = larger(to_20k, error);
             }
         }
         held.push(Held {
@@ -1198,6 +1198,18 @@ pub async fn check<'a>(
         });
     }
     Ok(held)
+}
+
+/// The larger of two differences, and no number where either is none:
+/// `f64::max` passes over what is not a number, so that a model that
+/// gave no answer at all would be found to differ by nothing and to
+/// meet every limit.
+fn larger(one: f64, other: f64) -> f64 {
+    if one.is_nan() || other.is_nan() {
+        f64::NAN
+    } else {
+        one.max(other)
+    }
 }
 
 /// The peak voltages of the sine a live model is held to ngspice with:
@@ -1380,7 +1392,7 @@ pub async fn bent_at<'a>(
             .zip(&of_theirs.harmonics)
             .filter(|(_, theirs)| decibels(**theirs, of_theirs.fundamental) > FLOOR)
             .map(|(ours, theirs)| decibels(*ours, *theirs).abs())
-            .fold(0.0_f64, f64::max);
+            .fold(0.0_f64, larger);
         #[allow(clippy::cast_precision_loss)]
         let mean = theirs.iter().sum::<f64>() / window as f64;
         let (mut apart, mut whole) = (0.0, 0.0);
@@ -1653,7 +1665,7 @@ pub fn source(
 
 /// What a check found, in a sentence or two.
 pub fn held_said(held: &[Held], rate: f64) -> String {
-    let worst = |of: fn(&Held) -> f64| held.iter().map(of).fold(0.0, f64::max);
+    let worst = |of: fn(&Held) -> f64| held.iter().map(of).fold(0.0, larger);
     let over: Vec<String> = held
         .iter()
         .filter(|one| !one.meets)
@@ -1697,7 +1709,7 @@ pub fn times(over: usize) -> String {
 
 /// What the model does to a sine against ngspice, in a sentence.
 pub fn bent_said(bent: &[Bent]) -> String {
-    let worst = |of: fn(&Bent) -> f64| bent.iter().map(of).fold(0.0, f64::max);
+    let worst = |of: fn(&Bent) -> f64| bent.iter().map(of).fold(0.0, larger);
     let over: Vec<String> = bent
         .iter()
         .filter(|one| !one.meets)
@@ -1725,8 +1737,13 @@ pub fn bent_said(bent: &[Bent]) -> String {
             " It meets the limit of {BENT_LIMIT} dB everywhere."
         ));
     } else {
+        // How often to step is advised from what the model does to a
+        // small signal, which says nothing of how hard it clips.
         said.push_str(&format!(
-            " It does not meet the limit of {BENT_LIMIT} dB with {}.",
+            " It does not meet the limit of {BENT_LIMIT} dB with {}. What a part that bends a \
+             signal makes above half the rate folds back less the more often the model steps, \
+             and the advice on stepping is from a small signal: hold it again stepping more \
+             often (`--over 4`, `--over 8`) before taking the difference for the model's.",
             over.join(", ")
         ));
     }
@@ -1847,4 +1864,22 @@ pub fn keep(
         daudio_core::results::eng(full_scale.1, "V"),
     );
     Ok((files, said))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::larger;
+
+    /// A difference that is no number stays none through a fold, where
+    /// `f64::max` would let the comparison pass as if nothing differed.
+    #[test]
+    fn a_difference_that_is_no_number_is_not_folded_away() {
+        let found = [0.1, f64::NAN, 0.3];
+        assert!(found.iter().copied().fold(0.0, larger).is_nan());
+        assert_eq!(found.iter().copied().fold(0.0, f64::max), 0.3);
+        assert_eq!([0.1, 0.4, 0.3].iter().copied().fold(0.0, larger), 0.4);
+        // And none meets a limit.
+        let worst = found.iter().copied().fold(0.0, larger);
+        assert!(!(worst.is_finite() && worst <= 0.5));
+    }
 }

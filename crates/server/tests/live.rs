@@ -155,7 +155,7 @@ fn the_reference_circuits_compile_with_their_knobs() {
     eprintln!("the power amplifier: {said:?}");
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
-        said[0].starts_with("the node q5#2 is held by nothing the live engine can solve for"),
+        said[0].starts_with("a node inside Q5 is held by nothing the live engine can solve for"),
         "{said:?}"
     );
 }

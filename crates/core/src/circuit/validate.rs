@@ -501,6 +501,12 @@ impl Check<'_> {
             }
         }
         for (name, pins) in &on {
+            // The other side of every port is the ground: a source, a
+            // load and a supply all return to it, so one pin there is
+            // joined to them, as in a circuit of one part.
+            if grounds.contains(name) && !circuit.ports.is_empty() {
+                continue;
+            }
             if let [only] = pins.as_slice() {
                 self.report(
                     format!("nets.{name}"),
