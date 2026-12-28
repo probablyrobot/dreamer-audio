@@ -1,0 +1,1 @@
+ports.in.source.inductance: missing; a pickup is a resistance and an inductance in series, and needs both

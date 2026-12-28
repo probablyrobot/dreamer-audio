@@ -3,7 +3,10 @@
 //!
 //! Prefixes are the SI ones and case matters: `m` is milli and `M` is
 //! mega. (SPICE reads `M` as milli; the netlist writer converts.) `Meg` is
-//! accepted for mega as well, and `u` for `µ`.
+//! accepted for mega as well, written so, and `u` for `µ`.
+//!
+//! A space may stand before the prefix and before the unit, as in
+//! `10 kΩ`, and nowhere else: `4 7k` is not 47k.
 
 /// What a value measures, which decides the unit it may end in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,9 +64,8 @@ impl Unit {
     }
 }
 
-const PREFIXES: [(&str, f64); 11] = [
+const PREFIXES: [(&str, f64); 10] = [
     ("Meg", 1e6),
-    ("meg", 1e6),
     ("p", 1e-12),
     ("n", 1e-9),
     ("u", 1e-6),
@@ -75,13 +77,13 @@ const PREFIXES: [(&str, f64); 11] = [
     ("G", 1e9),
 ];
 
-/// Reads a value in base units, or `None` if it is not one.
+/// Reads a value in base units, or `None` if it is not one. A value is a
+/// number that can be counted with: one too large to hold is none.
 pub fn parse_quantity(text: &str, unit: Unit) -> Option<f64> {
-    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut body = text.as_str();
+    let mut body = text.trim();
     for suffix in unit.suffixes() {
         if let Some(rest) = body.strip_suffix(suffix) {
-            body = rest;
+            body = rest.trim_end();
             break;
         }
     }
@@ -94,8 +96,10 @@ pub fn parse_quantity(text: &str, unit: Unit) -> Option<f64> {
         return None;
     }
     let whole: f64 = number.parse().ok()?;
+    let apart = rest.starts_with(char::is_whitespace);
+    let rest = rest.trim_start();
     if rest.is_empty() {
-        return Some(whole);
+        return Some(whole).filter(|value| value.is_finite());
     }
     // `100R` and `4R7`: an R where the decimal point of ohms is.
     let ohms = (unit == Unit::Ohm).then_some(("R", 1.0));
@@ -106,15 +110,15 @@ pub fn parse_quantity(text: &str, unit: Unit) -> Option<f64> {
         .find(|(prefix, _)| rest.starts_with(prefix))?;
     let tail = &rest[prefix.len()..];
     if tail.is_empty() {
-        return Some(whole * scale);
+        return Some(whole * scale).filter(|value| value.is_finite());
     }
     // `4k7`: the prefix stands where the decimal point is.
-    if number.contains('.') || !tail.bytes().all(|b| b.is_ascii_digit()) {
+    if apart || number.contains('.') || !tail.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let fraction: f64 = format!("0.{tail}").parse().ok()?;
     let sign = if number.starts_with('-') { -1.0 } else { 1.0 };
-    Some(sign * (whole.abs() + fraction) * scale)
+    Some(sign * (whole.abs() + fraction) * scale).filter(|value| value.is_finite())
 }
 
 /// How a potentiometer's resistance follows its rotation.
@@ -205,6 +209,21 @@ mod tests {
         }
         // An R is ohms only.
         assert_eq!(parse_quantity("4R7", Unit::Farad), None);
+        // A space stands before the prefix or the unit, not in the number.
+        let ohm = |text| parse_quantity(text, Unit::Ohm);
+        assert!(close(ohm(" 10 k Ω "), 1e4));
+        assert!(close(ohm("10 ohm"), 10.0));
+        for text in ["4 7k", "4k 7", "4 k7", "- 4k", "1 0", "4. 7k"] {
+            assert_eq!(ohm(text), None, "{text}");
+        }
+        // Case matters: mega is `M` or `Meg`.
+        for text in ["1meg", "1MEG", "1K", "1Mega"] {
+            assert_eq!(ohm(text), None, "{text}");
+        }
+        // More than a number holds is not a value.
+        assert_eq!(parse_quantity(&"9".repeat(400), Unit::Ohm), None);
+        let large = format!("{}G", "9".repeat(305));
+        assert_eq!(parse_quantity(&large, Unit::Ohm), None);
     }
 
     #[test]

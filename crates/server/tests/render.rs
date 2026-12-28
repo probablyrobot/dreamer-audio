@@ -66,6 +66,49 @@ fn a_circuit_becomes_a_png_and_a_pdf_without_a_window() {
 }
 
 #[test]
+fn a_circuit_whose_texts_hold_control_characters_is_still_a_picture() {
+    // A drawing with a control character in it is no XML and is read by
+    // nothing: every text of the file given some, the picture is made
+    // and read all the same, by a reader that is not ours.
+    fn spoil(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::String(text) => text.push_str("\u{1}\u{1b}<&\"\u{ffff}\n"),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(spoil),
+            serde_json::Value::Object(fields) => fields.values_mut().for_each(spoil),
+            _ => {}
+        }
+    }
+    let whole: serde_json::Value = serde_json::from_str(&booster()).unwrap();
+    // First only what is free text, so that the drawing is the booster's.
+    let mut named = whole.clone();
+    spoil(&mut named["name"]);
+    for component in named["components"].as_array_mut().unwrap() {
+        if let Some(part) = component.get_mut("part") {
+            spoil(part);
+        }
+    }
+    for control in named["controls"].as_array_mut().unwrap() {
+        spoil(&mut control["name"]);
+    }
+    // Then every text there is, kinds and names of nets among them.
+    let mut all = whole;
+    spoil(&mut all);
+    for value in [named, all] {
+        let circuit = Circuit::from_json(&value.to_string()).unwrap();
+        assert!(!circuit.problems().is_empty());
+        let sheet = Sheet {
+            stage: None,
+            palette: PAPER,
+            title: None,
+        };
+        let picture = render::picture(&circuit, &sheet).unwrap();
+        let png = render::png(&picture, 20.0, render::LONGEST).unwrap();
+        assert!(Pixmap::decode_png(&png.bytes).is_ok());
+        assert!(render::pdf(&picture).unwrap().starts_with(b"%PDF-"));
+    }
+}
+
+#[test]
 fn the_title_block_names_the_project_the_commit_and_the_day() {
     let bench = Bench::empty();
     let store = bench.store();

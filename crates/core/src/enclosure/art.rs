@@ -516,7 +516,8 @@ fn n(um: i32) -> String {
 }
 
 fn esc(text: &str) -> String {
-    text.replace('&', "&amp;")
+    crate::scene::showable(text)
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")

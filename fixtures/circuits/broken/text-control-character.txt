@@ -1,0 +1,2 @@
+Q1.part: holds a control character (U+0001), which nothing can show; write the text without it
+controls.SW1.name: holds a control character (U+001B), which nothing can show; write the text without it

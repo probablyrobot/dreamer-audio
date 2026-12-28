@@ -1,0 +1,2 @@
+nets.out put: only port out is on it; a net joins at least two pins
+ports.out.net: "out put" is not a name for a net; use letters, digits and _ - + .

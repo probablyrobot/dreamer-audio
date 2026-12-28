@@ -1,0 +1,1 @@
+ports.out.load.resistance: 0 is out of range for a load's resistance (1 mΩ to 100 GΩ)

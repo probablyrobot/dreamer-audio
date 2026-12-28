@@ -161,9 +161,20 @@ pub(crate) fn grown(bounds: [f64; 4], by: f64) -> [f64; 4] {
     ]
 }
 
+/// A text without what no XML may hold or show: the control characters
+/// but the end of a line, and the two code points that are no
+/// characters. A drawing with one in it is not read at all, so none is
+/// let into one.
+pub(crate) fn showable(text: &str) -> String {
+    text.chars()
+        .filter(|c| *c == '\n' || !(c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}')))
+        .collect()
+}
+
 /// Text made safe to stand in SVG.
 pub(crate) fn esc(text: &str) -> String {
-    text.replace('&', "&amp;")
+    showable(text)
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")

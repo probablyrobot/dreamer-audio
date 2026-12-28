@@ -1,0 +1,2 @@
+ports.9V.voltage: 9M is out of range for a supply's voltage (-10 kV to 10 kV)
+ports.9V.resistance: -1 is negative
