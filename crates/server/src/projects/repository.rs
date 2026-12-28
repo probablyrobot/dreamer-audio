@@ -35,6 +35,99 @@ struct Marker {
     format: u32,
 }
 
+/// The directories of a repository that are searched all the way down
+/// for links: what is versioned beside the projects.
+const SHARED: [&str; 2] = ["refs", "sounds"];
+
+/// The symbolic links in a directory and below it, in order.
+pub(super) fn links_in(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
+    let mut entries: Vec<fs::DirEntry> = fs::read_dir(directory)?.collect::<io::Result<_>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            found.push(entry.path());
+        } else if kind.is_dir() {
+            links_in(&entry.path(), found)?;
+        }
+    }
+    Ok(())
+}
+
+/// What the app itself reads or writes at a repository's root, besides
+/// its projects. A link of somebody's own beside these is never opened
+/// by the app, and is left alone.
+const OURS: [&str; 20] = [
+    MARKER,
+    "projects",
+    "refs",
+    "sounds",
+    ".trash",
+    ".cache",
+    "bench.sqlite",
+    "bench.sqlite-wal",
+    "bench.sqlite-shm",
+    "bench.sqlite-journal",
+    "README.md",
+    ".gitignore",
+    ".gitattributes",
+    super::AGENTS_FILE,
+    super::CLAUDE_FILE,
+    super::MCP_FILE,
+    ".claude",
+    ".claude/skills",
+    ".claude/skills/circuit-design",
+    super::SKILL_FILE,
+];
+
+/// The symbolic links among what a repository's projects share, as
+/// paths from `root`: each of the app's own files and directories at the
+/// root (the projects directory, the database, the trash and the cache
+/// among them), and everything under `refs/` and `sounds/`.
+fn shared_links(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for ours in OURS {
+        let path = root.join(ours);
+        let Ok(about) = path.symlink_metadata() else {
+            continue;
+        };
+        if about.file_type().is_symlink() {
+            found.push(PathBuf::from(ours));
+        } else if about.is_dir() && SHARED.contains(&ours) {
+            let mut inside = Vec::new();
+            links_in(&path, &mut inside)?;
+            found.extend(
+                inside
+                    .into_iter()
+                    .map(|link| link.strip_prefix(root).map(Path::to_owned).unwrap_or(link)),
+            );
+        }
+    }
+    Ok(found)
+}
+
+/// Every symbolic link of the repository at `root` that could be read,
+/// written through or committed, as paths from `root`: those among what
+/// its projects share, and every one under `projects/`.
+pub fn links_under(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = shared_links(root)?;
+    let projects = root.join("projects");
+    if projects
+        .symlink_metadata()
+        .is_ok_and(|about| about.is_dir())
+    {
+        let mut inside = Vec::new();
+        links_in(&projects, &mut inside)?;
+        found.extend(
+            inside
+                .into_iter()
+                .map(|link| link.strip_prefix(root).map(Path::to_owned).unwrap_or(link)),
+        );
+    }
+    found.sort();
+    Ok(found)
+}
+
 /// A projects repository, by its root directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
@@ -49,6 +142,12 @@ pub enum InitError {
     Newer {
         root: PathBuf,
         format: u32,
+    },
+    /// Something of the repository's own is a symbolic link: its place
+    /// from the root. Nothing is read or written through one.
+    Linked {
+        root: PathBuf,
+        link: PathBuf,
     },
     Git(GitError),
     Io(io::Error),
@@ -67,6 +166,15 @@ impl fmt::Display for InitError {
                 f,
                 "{} was made by a newer dreamer-audio (format {format}; this one reads \
                  {FORMAT}). Update dreamer-audio.",
+                root.display()
+            ),
+            Self::Linked { root, link } => write!(
+                f,
+                "`{}` in {} is a symbolic link, and nothing in a projects repository is one: \
+                 what it points at is outside the repository, and is not read, written or \
+                 committed. Put the file or the directory itself there, or take the link \
+                 away.",
+                link.display(),
                 root.display()
             ),
             Self::Git(error) => write!(f, "{error}"),
@@ -110,6 +218,17 @@ impl Repository {
             return Err(InitError::Newer {
                 root: root.to_owned(),
                 format: marker.format,
+            });
+        }
+        // What every project shares is opened with the repository, so it
+        // is here that a link in it is refused: nothing then reads a
+        // reference or a sound, or writes one, the trash or the cache,
+        // through one. A link in a project is that project's alone, and
+        // refused when the project is asked for.
+        if let Some(link) = shared_links(root)?.into_iter().next() {
+            return Err(InitError::Linked {
+                root: root.to_owned(),
+                link,
             });
         }
         Ok(Some(Self {

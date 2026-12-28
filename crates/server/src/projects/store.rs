@@ -14,6 +14,7 @@ use daudio_core::circuit::Circuit;
 use daudio_core::{NameError, Node, NodeKind, ProjectOp, ProjectOpResult, ProjectPath};
 
 use super::Repository;
+use super::repository::{links_in, links_under};
 use crate::db::SearchSource;
 
 /// The file that makes a directory a project.
@@ -210,38 +211,6 @@ fn real_file(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|found| found.is_file())
 }
 
-/// The symbolic links in a directory and below it, in order.
-fn links_in(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
-    let mut entries: Vec<fs::DirEntry> = fs::read_dir(directory)?.collect::<io::Result<_>>()?;
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for entry in entries {
-        let kind = entry.file_type()?;
-        if kind.is_symlink() {
-            found.push(entry.path());
-        } else if kind.is_dir() {
-            links_in(&entry.path(), found)?;
-        }
-    }
-    Ok(())
-}
-
-/// Every symbolic link under the `projects/` of the repository at `root`,
-/// that directory itself among them, as paths from `root`.
-pub fn links_under(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let directory = root.join("projects");
-    if directory.is_symlink() {
-        return Ok(vec![PathBuf::from("projects")]);
-    }
-    let mut found = Vec::new();
-    if directory.is_dir() {
-        links_in(&directory, &mut found)?;
-    }
-    Ok(found
-        .into_iter()
-        .map(|link| link.strip_prefix(root).map(Path::to_owned).unwrap_or(link))
-        .collect())
-}
-
 impl Store {
     pub fn new(repository: Repository) -> Self {
         Self { repository }
@@ -426,9 +395,9 @@ impl Store {
         }))
     }
 
-    /// Every symbolic link under `projects/`, as paths from the
-    /// repository's root. A commit or a sync would publish what such a
-    /// link says, and a copy what it points at.
+    /// Every symbolic link of the repository, as paths from its root. A
+    /// commit or a sync would publish what such a link says, and a copy
+    /// what it points at.
     pub fn links(&self) -> io::Result<Vec<PathBuf>> {
         links_under(self.repository.root())
     }
