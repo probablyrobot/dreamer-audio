@@ -1017,9 +1017,13 @@ body.pane {
   /* As wide as its figures at their longest, so that a digit more
      wraps nothing. */
   min-width: 30ch;
+  /* And as tall with none as with some: its row is no taller for the
+     first level read. */
+  min-height: 1.45em;
   color: var(--ink);
   font-family: var(--mono);
   font-size: 0.94em;
+  line-height: 1.45;
 }
 
 .analysis-pane .source .readout,
@@ -1027,9 +1031,42 @@ body.pane {
   margin: 0.25rem 0 0;
 }
 
-/* With nothing to say the source bar has no empty line under it. */
-.analysis-pane .source .readout:empty {
-  display: none;
+/* What the pane says of itself has its two lines whether or not it
+   says anything: that nothing has run yet, that the backend is waited
+   for. It goes when the first run arrives and comes back with the
+   backend, and would else move the generator and all under it each
+   time. */
+.analysis-pane .state,
+.analysis-pane .state:empty {
+  display: -webkit-box;
+  height: 2.9em;
+  /* Kept room is empty most of the time: no more of it than the lines. */
+  margin: 0.3rem 0 0;
+  overflow: hidden;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.analysis-pane .state[data-failed] {
+  display: block;
+  height: auto;
+  min-height: 2.9em;
+}
+
+/* What is playing has its two lines under the source bar whether or not
+   anything is: it arrives with a press, before or after what the render
+   made, and would else push everything under it down and back. What is
+   longer than its room ends in an ellipsis, and is whole in its title
+   and under Compare two renders. */
+.analysis-pane .source .readout {
+  display: -webkit-box;
+  height: 2.9em;
+  min-height: 0;
+  overflow: hidden;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .analysis-pane .clips {

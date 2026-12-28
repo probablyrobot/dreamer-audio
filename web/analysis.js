@@ -20,6 +20,17 @@ import { strip } from "./strip.js";
 const root = document.getElementById("page");
 const projectName = root.querySelector("[data-project]");
 const state = root.querySelector("[data-state]");
+
+// What the pane has to say of itself, in the two lines kept for it
+// (style.css): it comes and goes with answers, and nothing under it
+// moves when it does. What is longer is whole in its title; only why a
+// thing failed is as long as it needs to be, and stays until the next
+// thing happens.
+function tell(words, failed = false) {
+  state.textContent = words;
+  state.title = words;
+  state.toggleAttribute("data-failed", failed && words !== "");
+}
 const runLine = root.querySelector("[data-run]");
 const lines = root.querySelector("[data-report]");
 const probes = root.querySelector("[data-probes]");
@@ -698,7 +709,7 @@ async function draw() {
   } catch (error) {
     // A run's report that could not be fetched: said, and drawn when
     // the next thing happens.
-    state.textContent = error.message;
+    tell(error.message, true);
   } finally {
     drawing -= 1;
   }
@@ -788,7 +799,7 @@ async function load() {
     listRuns();
     say(null);
     layout([]);
-    state.textContent = "";
+    tell("");
     return;
   }
   try {
@@ -811,10 +822,11 @@ async function load() {
     if (newest && last && newest.id !== last.id) pinned = null;
     runs = answer.runs;
     listRuns();
-    state.textContent =
+    tell(
       runs.length === 0
         ? "Nothing has run yet. Choose a source above and press Play through the circuit to hear it, or Run a transient under it to see it."
-        : unbuilt;
+        : unbuilt,
+    );
     const said = runs.find((run) => run.id === pinned) ?? runs[0];
     say(said ? await reportOf(said.id) : null);
     if (mine !== asked) return;
@@ -824,13 +836,13 @@ async function load() {
     runs = [];
     say(null);
     layout([]);
-    state.textContent = error.message;
+    tell(error.message, true);
   }
 }
 
 async function start() {
   if (!hasToken()) {
-    state.textContent = "Opened without a token. Run `daudio up`.";
+    tell("Opened without a token. Run `daudio up`.");
     return;
   }
   try {
@@ -840,7 +852,7 @@ async function start() {
   } catch {
     // What the runs said is still shown; nothing is drawn or measured.
     unbuilt = "The analysis code is not built, so nothing is drawn: run tools/build-web.sh in the source tree, then reload.";
-    state.textContent = unbuilt;
+    tell(unbuilt, true);
   }
   if (dsp) readouts();
   if (dsp) {
@@ -988,7 +1000,7 @@ async function start() {
       }
     },
     (connected) => {
-      if (!connected) state.textContent = "Waiting for the backend…";
+      if (!connected) tell("Waiting for the backend…");
     },
   );
 }

@@ -5337,6 +5337,169 @@ async fn the_analysis_pane_holds_still_while_a_press_starts_a_run() {
     page.shot("still-playing").await;
 }
 
+/// What is playing and what a render made are two answers, and either
+/// may be first: the playback the press asked for, which the source bar
+/// writes under itself, and the list of sounds, with which Compare two
+/// renders arrives. Each order is made to happen here, by holding one
+/// answer back until the other has been drawn, and in both nothing
+/// that stands above what the render made moves or changes its height:
+/// not when the first arrives, not when the second does, and not when
+/// the sound is stopped again.
+#[tokio::test]
+async fn what_plays_and_what_was_rendered_arrive_in_either_order_and_move_nothing() {
+    if !ngspice() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    // A project for each order: one that has no render yet.
+    for name in ["list-last", "playback-last"] {
+        let made = store
+            .create(&ProjectPath::root(), name, &Start::Empty)
+            .unwrap();
+        fs::write(
+            store.directory(&made).join("circuit.json"),
+            fixture("overdrive.json"),
+        )
+        .unwrap();
+    }
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let readout = "document.querySelector('[data-source-readout]').textContent";
+    let player = "document.querySelector('[data-player]').hidden";
+    // Which answer is held, what must be so while it is, and what when
+    // it has come.
+    let orders = [
+        ("list-last", "list", format!("{readout} !== '' && {player}")),
+        (
+            "playback-last",
+            "playback",
+            format!("{readout} === '' && !{player}"),
+        ),
+    ];
+    for (project, held, first) in orders {
+        client::post(&info, "/api/project/select", &json!({ "project": project }))
+            .await
+            .unwrap();
+        let mut page = browser.open(&url, 650, 900).await;
+        page.wait_for(
+            "document.querySelectorAll('[data-knobs] .knob').length === 3 \
+             && Boolean(window.daudioAnalysis?.sound) && window.daudioAnalysis.settled() \
+             && !document.querySelector('[data-play-through]').disabled \
+             && document.querySelector('[data-player]').hidden",
+        )
+        .await;
+        page.wait_for("new Promise((done) => setTimeout(() => done(true), 500))")
+            .await;
+        page.eval(
+            r#"(() => {
+              // What is held waits here until it is let go. The
+              // playback, before it is asked for: the list says what is
+              // playing too, so that one asked for would come with it.
+              // The list, as the player's asking for it when it hears
+              // of the render (the source bar asks for the list too,
+              // for itself, and is not kept waiting).
+              const hold = (window.hold = { which: null, waiting: [] });
+              const wait = () => new Promise((go) => hold.waiting.push(go));
+              const real = window.fetch;
+              window.fetch = async (path, init) => {
+                if (String(path) === '/api/play' && hold.which === 'playback') await wait();
+                return real(path, init);
+              };
+              const sound = window.daudioAnalysis.sound;
+              const refresh = sound.refresh;
+              sound.refresh = async () => {
+                if (hold.which === 'list') await wait();
+                return refresh();
+              };
+              hold.go = () => {
+                hold.which = null;
+                for (const go of hold.waiting.splice(0)) go();
+              };
+              // Every frame: where each thing above what the render
+              // made is, and how tall.
+              const root = document.querySelector('#page');
+              const frame = () => {
+                const above = {};
+                for (const part of root.children) {
+                  if (part.matches('[data-player]')) break;
+                  if (part.hidden) continue;
+                  const box = part.getBoundingClientRect();
+                  above[part.className.split(' ')[0]] = `${Math.round(box.top)} ${Math.round(box.height)}`;
+                }
+                return above;
+              };
+              const watch = (window.watch = { frames: [frame()], on: true });
+              const tick = () => {
+                if (!watch.on) return;
+                watch.frames.push(frame());
+                requestAnimationFrame(tick);
+              };
+              requestAnimationFrame(tick);
+              watch.stop = () => {
+                watch.on = false;
+                watch.frames.push(frame());
+                const [first] = watch.frames;
+                const found = new Set();
+                for (const one of watch.frames) {
+                  for (const name of new Set([...Object.keys(first), ...Object.keys(one)])) {
+                    if (one[name] !== first[name]) found.add(`${name} was at ${first[name]} and then at ${one[name]}`);
+                  }
+                }
+                return { frames: watch.frames.length, above: Object.keys(first), found: [...found] };
+              };
+              document.querySelector('[data-source-time]').value = '0.05s';
+              return true;
+            })()"#,
+        )
+        .await;
+        page.eval(&format!(
+            "(() => {{ window.hold.which = '{held}'; return true; }})()"
+        ))
+        .await;
+        page.click("[data-play-through]").await;
+        // The one that was not held has come and is drawn, and the held
+        // one is waiting: this order is the one that happened.
+        page.wait_for(&format!("{first} && window.hold.waiting.length > 0"))
+            .await;
+        page.wait_for("new Promise((done) => setTimeout(() => done(true), 300))")
+            .await;
+        assert_eq!(page.eval(&first).await, json!(true), "{project}");
+        page.shot(&format!("either-order-{project}-first")).await;
+        page.eval("(() => { window.hold.go(); return true; })()")
+            .await;
+        page.wait_for(&format!("{readout} !== '' && !{player}"))
+            .await;
+        page.wait_for("new Promise((done) => setTimeout(() => done(true), 600))")
+            .await;
+        page.shot(&format!("either-order-{project}-both")).await;
+        // And stopped again: what was said of the playing goes, and its
+        // room stays.
+        page.click("[data-source-stop]").await;
+        page.wait_for(&format!("{readout} === ''")).await;
+        page.wait_for("new Promise((done) => setTimeout(() => done(true), 300))")
+            .await;
+        let seen = page.eval("window.watch.stop()").await;
+        assert!(seen["frames"].as_u64().unwrap() > 3, "{project}: {seen}");
+        // The source bar is among what is held, and the strip of knobs.
+        for name in ["source", "controls"] {
+            assert!(
+                seen["above"].as_array().unwrap().contains(&json!(name)),
+                "{project}: {seen}"
+            );
+        }
+        assert_eq!(seen["found"], json!([]), "{project}: {seen}");
+    }
+    server.shutdown().await.unwrap();
+}
+
 /// The controls page is the build's face: with a box, each knob is
 /// where its hole is on the box's top. A knob turned there is the same
 /// trial position the backend holds for every pane, and is stored only
