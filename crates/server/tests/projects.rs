@@ -330,6 +330,100 @@ fn a_symbolic_link_is_never_followed_out_of_the_repository() {
 
 #[cfg(unix)]
 #[test]
+fn a_repository_is_not_opened_through_a_link_among_what_its_projects_share() {
+    use daudio_server::projects::{InitError, Repository, links_under};
+    use std::os::unix::fs::symlink;
+
+    let outside = tempfile::TempDir::new().unwrap();
+    let elsewhere = outside.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let private = outside.path().join("private.wav");
+    fs::write(&private, [1u8, 2, 3]).unwrap();
+
+    // Each of these is read or written by the app for every project: a
+    // sound of the library, a reference's file, the trash a deletion
+    // moves into, the cache, the database, the instructions it writes.
+    let cases: [(&str, bool); 14] = [
+        (".cache/runs/amp/1.part", false),
+        (".cache/sim/run-1/out.raw", false),
+        (".cache/ui", true),
+        (".cache/ui/projects-pane.json", false),
+        (".cache/sim/runs", true),
+        (".trash/refs", true),
+        ("sounds", true),
+        ("sounds/riff.wav", false),
+        ("refs", true),
+        ("refs/sheet.pdf", false),
+        (".trash", true),
+        (".cache", true),
+        ("AGENTS.md", false),
+        (".claude", true),
+    ];
+    for (place, directory) in cases {
+        let bench = Bench::new();
+        let root = bench.projects.path();
+        let at = root.join(place);
+        if let Ok(about) = at.symlink_metadata() {
+            // What the repository starts with there is kept outside it.
+            let _ = about;
+            fs::rename(
+                &at,
+                outside
+                    .path()
+                    .join(format!("kept {}", place.replace('/', " "))),
+            )
+            .unwrap();
+        }
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        symlink(if directory { &elsewhere } else { &private }, &at).unwrap();
+
+        match Repository::open(root) {
+            Err(InitError::Linked { link, .. }) => {
+                assert_eq!(link, std::path::Path::new(place));
+            }
+            other => panic!("{place}: {other:?}"),
+        }
+        let error = Repository::open(root).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("`{place}`")) && error.contains("is a symbolic link"),
+            "{error}"
+        );
+        assert_eq!(
+            links_under(root).unwrap(),
+            [std::path::PathBuf::from(place)]
+        );
+        // With the link away it opens as before.
+        fs::rename(
+            &at,
+            outside
+                .path()
+                .join(format!("link {}", place.replace('/', " "))),
+        )
+        .unwrap();
+        assert!(Repository::open(root).unwrap().is_some(), "{place}");
+    }
+    assert_eq!(listed(&elsewhere), Vec::<String>::new());
+
+    // A link of somebody's own at the root is never opened by the app,
+    // and is left alone; so is one in a folder that was deleted, which
+    // is moved to the trash as it is.
+    let bench = Bench::new();
+    fs::create_dir_all(bench.projects.path().join(".trash/old amp")).unwrap();
+    symlink(
+        &private,
+        bench.projects.path().join(".trash/old amp/notes.md"),
+    )
+    .unwrap();
+    symlink(&elsewhere, bench.projects.path().join("my-notes")).unwrap();
+    assert!(Repository::open(bench.projects.path()).unwrap().is_some());
+    assert_eq!(
+        links_under(bench.projects.path()).unwrap(),
+        Vec::<std::path::PathBuf>::new()
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_copy_that_fails_leaves_no_half_of_a_project() {
     use std::os::unix::fs::PermissionsExt;
 

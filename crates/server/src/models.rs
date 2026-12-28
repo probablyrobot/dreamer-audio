@@ -1057,7 +1057,9 @@ pub(crate) fn trash_file(
     };
     let mut file = trash.join(format!("{stem}.{extension}"));
     let mut count = 1;
-    while file.exists() {
+    // Taken is whatever has the name, a link that leads nowhere too:
+    // writing to that would make a file wherever it points.
+    while file.symlink_metadata().is_ok() {
         count += 1;
         file = trash.join(format!("{stem}-{count}.{extension}"));
     }
@@ -1124,4 +1126,26 @@ pub fn remove(
         .remove_model(&model.name)
         .map_err(|error| io(&error))?;
     Ok(Listed::of(model, false))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::trash_file;
+
+    #[test]
+    fn a_name_in_the_trash_is_never_a_links() {
+        let trash = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        // A link that leads nowhere has the first name: writing to it
+        // would make the file it points at.
+        std::os::unix::fs::symlink(
+            outside.path().join("made.json"),
+            trash.path().join("amp.json"),
+        )
+        .unwrap();
+        let file = trash_file(trash.path(), "amp", "model", "json").unwrap();
+        assert_eq!(file, trash.path().join("amp-2.json"));
+        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
 }

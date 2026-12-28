@@ -291,6 +291,82 @@ fn commit_takes_one_project_and_the_database_and_writes_its_message() {
     assert!(matches!(unknown, Err(VersionError::NoSuchProject(_))));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_sync_takes_no_symbolic_link_from_the_remote() {
+    let world = world();
+    let (here, there) = (&world.here, &world.there);
+    here.store
+        .create(&path("pedals"), "fuzz", &Start::Empty)
+        .unwrap();
+    here.versions.commit(None, None).unwrap();
+    here.versions.sync().unwrap();
+    there.versions.sync().unwrap();
+
+    // Somebody else's copy commits links with git itself, which the
+    // app's own commit refuses: one among what the projects share, one
+    // in a project.
+    let outside = tempfile::TempDir::new().unwrap();
+    fs::write(outside.path().join("private"), "private\n").unwrap();
+    fs::create_dir_all(there.root().join("refs")).unwrap();
+    let coloured = "refs/a\u{1b}[31m.pdf";
+    for place in ["refs/sheet.pdf", "projects/pedals/fuzz/notes.md", coloured] {
+        let at = there.root().join(place);
+        let _ = fs::remove_file(&at);
+        std::os::unix::fs::symlink(outside.path().join("private"), at).unwrap();
+        there.git(&["add", "--", place]);
+    }
+    // The author is given here: the tests' git reads nobody's settings,
+    // and not every system makes one up from the account.
+    there.git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "--quiet",
+        "-m",
+        "Add a sheet",
+    ]);
+    there.git(&["push", "--quiet", "origin", "HEAD"]);
+
+    let before = here.git(&["rev-parse", "HEAD"]);
+    let error = here.versions.sync().unwrap_err();
+    let VersionError::Brings(links) = &error else {
+        panic!("{error}");
+    };
+    assert_eq!(
+        links,
+        &[
+            std::path::PathBuf::from("projects/pedals/fuzz/notes.md"),
+            std::path::PathBuf::from(coloured),
+            std::path::PathBuf::from("refs/sheet.pdf"),
+        ]
+    );
+    let said = error.to_string();
+    // A name from somebody else's commit does nothing to a terminal.
+    assert!(
+        !said.contains('\u{1b}') && said.contains("`refs/a\\u{1b}[31m.pdf`"),
+        "{said}"
+    );
+    assert!(
+        said.contains("`refs/sheet.pdf`") && said.contains("Nothing was taken"),
+        "{said}"
+    );
+    // Nothing here changed: the commit, the files, the repository still
+    // opens.
+    assert_eq!(here.git(&["rev-parse", "HEAD"]), before);
+    assert!(!here.root().join("refs").exists());
+    assert!(
+        here.root()
+            .join("projects/pedals/fuzz/notes.md")
+            .symlink_metadata()
+            .is_ok_and(|about| about.is_file())
+    );
+    assert!(Repository::open(here.root()).unwrap().is_some());
+    assert_eq!(here.git(&["status", "--porcelain"]), "");
+}
+
 #[test]
 fn sync_pushes_and_pulls_by_fast_forward() {
     let world = world();

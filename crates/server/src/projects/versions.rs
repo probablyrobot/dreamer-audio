@@ -84,9 +84,12 @@ pub enum VersionError {
     Detached,
     /// What was given as the remote's address is not one.
     BadRemote(String),
-    /// Symbolic links under `projects/`, from the repository's root.
+    /// Symbolic links in the repository, from its root.
     /// Nothing was committed or exchanged.
     Linked(Vec<std::path::PathBuf>),
+    /// The remote's commits hold symbolic links, at these places. They
+    /// were fetched and not taken: nothing here changed.
+    Brings(Vec<std::path::PathBuf>),
     Git(GitError),
 }
 
@@ -120,11 +123,30 @@ impl fmt::Display for VersionError {
                 "that is not an address for a remote: {why}. Give a URL or a path, such as \
                  git@example.org:me/projects.git"
             ),
+            Self::Brings(links) => {
+                let shown: Vec<String> = links
+                    .iter()
+                    .take(5)
+                    .map(|link| format!("`{}`", shown_path(link)))
+                    .collect();
+                let more = match links.len().saturating_sub(shown.len()) {
+                    0 => String::new(),
+                    n => format!(" and {n} more"),
+                };
+                write!(
+                    f,
+                    "what the remote has holds {}{more} as a symbolic link, and nothing in a \
+                     projects repository is one: a link leads out of the repository. Nothing \
+                     was taken and nothing here changed. Whoever committed it has to put the \
+                     file itself there.",
+                    shown.join(", ")
+                )
+            }
             Self::Linked(links) => {
                 let shown: Vec<String> = links
                     .iter()
                     .take(5)
-                    .map(|link| format!("`{}`", link.display()))
+                    .map(|link| format!("`{}`", shown_path(link)))
                     .collect();
                 let more = match links.len().saturating_sub(shown.len()) {
                     0 => String::new(),
@@ -183,7 +205,7 @@ impl Versions {
             .map(|url| url.trim().to_owned())
     }
 
-    /// Fails while anything under `projects/` is a symbolic link.
+    /// Fails while anything of the repository is a symbolic link.
     fn unlinked(&self) -> Result<(), VersionError> {
         let links = Store::new(self.repository.clone())
             .links()
@@ -198,6 +220,18 @@ impl Versions {
         } else {
             Err(VersionError::Linked(links))
         }
+    }
+
+    /// The symbolic links in a commit's tree, from the repository's root.
+    fn links_at(&self, revision: &str) -> Result<Vec<std::path::PathBuf>, VersionError> {
+        let listed = self.git(["ls-tree", "-r", "-z", revision])?;
+        Ok(listed
+            .split('\0')
+            .filter_map(|entry| entry.split_once('\t'))
+            // Mode 120000 is git's for a symbolic link.
+            .filter(|(about, _)| about.starts_with("120000 "))
+            .map(|(_, path)| std::path::PathBuf::from(path))
+            .collect())
     }
 
     /// Sets the remote's address, adding the remote if there is none.
@@ -416,7 +450,21 @@ impl Versions {
                 behind: 0,
             } => {}
             Distance { ahead: 0, .. } => {
-                let theirs = format!("refs/remotes/{REMOTE}/{branch}");
+                // What is about to be put into the work tree, perhaps
+                // under a running backend, is looked at first: a link in
+                // it would be one in the repository the moment it is
+                // taken. The commit is named once, by its hash, so what
+                // is looked at is what is taken, whatever the remote's
+                // name stands for a moment later.
+                let named = format!("refs/remotes/{REMOTE}/{branch}^{{commit}}");
+                let theirs = self
+                    .git(["rev-parse", "--verify", "--quiet", &named])?
+                    .trim()
+                    .to_owned();
+                let brought = self.links_at(&theirs)?;
+                if !brought.is_empty() {
+                    return Err(VersionError::Brings(brought));
+                }
                 self.git(["merge", "--quiet", "--ff-only", &theirs])?;
             }
             Distance { behind: 0, .. } => {
@@ -429,6 +477,22 @@ impl Versions {
             pushed: distance.ahead,
         })
     }
+}
+
+/// A path as it is said to somebody: a name from a remote's commit may
+/// hold anything, and what would move a terminal's cursor or colour its
+/// text is written out as what it is.
+fn shown_path(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .flat_map(|c| {
+            let plain = !c.is_control() && c != '`';
+            plain
+                .then_some(c)
+                .into_iter()
+                .chain((!plain).then(|| c.escape_unicode()).into_iter().flatten())
+        })
+        .collect()
 }
 
 /// The project a file belongs to: the longest of `projects` its path is in.
