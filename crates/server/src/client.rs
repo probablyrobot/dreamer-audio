@@ -41,12 +41,30 @@ pub async fn status(runtime_dir: &Path, projects: &Path) -> io::Result<Status> {
         // in the instant before the one now starting took it away: only
         // a file that is still there, under a lock still held, is of a
         // process that does not answer.
-        Err(_) if files.is_locked()? && files.read_info().as_ref() == Some(&info) => {
-            Status::NotAnswering(info)
+        Err(_) => {
+            // And looked at twice, a moment apart: a backend that is
+            // ending lets go of its port and its lock one after the
+            // other, and is not one that hangs.
+            for look in 0..2 {
+                if !(files.is_locked()? && files.read_info().as_ref() == Some(&info)) {
+                    return Ok(Status::NotRunning);
+                }
+                if look == 0 {
+                    tokio::time::sleep(ENDING).await;
+                }
+            }
+            if get(&info, "/api/health").await.is_ok() {
+                Status::Running(info)
+            } else {
+                Status::NotAnswering(info)
+            }
         }
-        Err(_) => Status::NotRunning,
     })
 }
+
+/// How long a backend that is ending is given between its port going
+/// silent and its lock being let go, before it is said not to answer.
+const ENDING: Duration = Duration::from_millis(200);
 
 pub async fn get(info: &ServerInfo, path: &str) -> io::Result<Value> {
     let request = client()?.get(format!("{}{path}", info.base_url()));

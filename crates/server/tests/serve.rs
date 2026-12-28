@@ -261,6 +261,36 @@ async fn a_dead_backends_file_goes_as_soon_as_its_lock_is_held() {
 }
 
 #[tokio::test]
+async fn a_backend_that_is_stopping_is_never_one_that_does_not_answer() {
+    let bench = Bench::new();
+    let projects = bench.projects.path().canonicalize().unwrap();
+    let files = RuntimeFiles::new(bench.runtime.path(), &projects);
+    for _ in 0..10 {
+        let server = bench.start().await;
+        let info = server.info().clone();
+        // A connection that is open keeps the backend ending for a
+        // moment after its port has gone.
+        let (_socket, _) = tokio_tungstenite::connect_async(events_of(&info))
+            .await
+            .unwrap();
+        server.stop();
+        // From the moment the port is silent the file is gone: the lock
+        // is still held, by a backend that has only not finished ending.
+        while client::get(&info, "/api/health").await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(files.read_info(), None);
+        assert_eq!(
+            client::status(bench.runtime.path(), bench.projects.path())
+                .await
+                .unwrap(),
+            Status::NotRunning
+        );
+        server.wait().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_restart_keeps_the_port_and_changes_the_token() {
     let bench = Bench::new();
     let first = bench.start().await;

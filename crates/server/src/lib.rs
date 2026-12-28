@@ -448,9 +448,17 @@ impl Server {
         let watcher = tree_watch::start(shared.clone())?;
         files.write_info(&info)?;
         let app = api::router(shared.clone());
+        let leaving = files.clone();
         let task = tokio::spawn(async move {
             axum::serve(listener, app)
-                .with_graceful_shutdown(wait_for_stop(stopped))
+                .with_graceful_shutdown(async move {
+                    wait_for_stop(stopped).await;
+                    // The file goes before the port does: from here on
+                    // this backend takes no request, and whoever reads
+                    // the file and finds the port silent would call it
+                    // a process that does not answer.
+                    leaving.remove_info();
+                })
                 .await
         });
 
