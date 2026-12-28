@@ -1005,6 +1005,10 @@ pub fn netlist(
     // The ground is node 0; every other net keeps its name where SPICE
     // can read it.
     writer.node_names.give("0");
+    // ngspice reads `gnd` as node 0 too, whatever a deck means by it: a
+    // net of that name that is not the ground gets another node, or it
+    // would be tied to the ground by its name alone.
+    writer.node_names.give("gnd");
     let ground: BTreeSet<&str> = circuit
         .nets
         .iter()

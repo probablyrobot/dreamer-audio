@@ -266,6 +266,63 @@ async fn the_frequency_response_gives_gain_corners_and_impedances() {
 }
 
 #[tokio::test]
+async fn the_phase_at_a_mark_between_two_points_goes_the_short_way_round() {
+    if !ngspice() {
+        return;
+    }
+    // The overdrive turns its signal over, and near 13 Hz its phase goes
+    // through half a turn: about -178° at one point of the sweep and
+    // 176° at the next. Where exactly is read from a fine sweep.
+    let bench = Bench::of("overdrive");
+    let wide = bench
+        .run(r#"{"name": "ac", "kind": "ac", "start": 5, "stop": 50, "points": 400}"#)
+        .await
+        .unwrap();
+    let table = wide.table("response").unwrap();
+    let (frequency, phase) = (
+        table.column("frequency").unwrap(),
+        table.column("phase").unwrap(),
+    );
+    let wraps = (1..frequency.len())
+        .find(|n| phase[n - 1] < -90.0 && phase[*n] > 90.0)
+        .expect("the overdrive's phase wraps");
+    let turned = (phase[wraps - 1] + 180.0) / (phase[wraps - 1] + 360.0 - phase[wraps]);
+    let half_turn = frequency[wraps - 1] * (frequency[wraps] / frequency[wraps - 1]).powf(turned);
+    assert!((5.0..50.0).contains(&half_turn), "{half_turn}");
+    // A band with that frequency at its middle, where the mark is put
+    // when 1 kHz is outside, and the sweep's points (twenty in a decade
+    // from its start) half a step to either side of it.
+    let half_band = 10.0_f64.powf(16.5 / 20.0);
+    let (start, stop) = (half_turn / half_band, half_turn * half_band);
+    let report = bench
+        .run(&format!(
+            r#"{{"name": "ac", "kind": "ac", "start": {start}, "stop": {stop}}}"#
+        ))
+        .await
+        .unwrap();
+    let mark = half_turn;
+    let table = report.table("response").unwrap();
+    let frequency = table.column("frequency").unwrap();
+    let phase = table.column("phase").unwrap();
+    let after = frequency.partition_point(|f| *f <= mark);
+    let (below, above) = (phase[after - 1], phase[after]);
+    assert!(frequency[after - 1] < mark && mark < frequency[after]);
+    assert!(
+        below < -170.0 && above > 170.0,
+        "the circuit's phase no longer wraps at the mark: {below} {above}"
+    );
+    // Between -178° and 176° the short way round is through 180°: a
+    // straight line through the two numbers said about 0°.
+    let text = report.text();
+    let said = text
+        .lines()
+        .find_map(|line| line.split_once("(phase ")?.1.strip_suffix("°)"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let said: f64 = said.parse().unwrap();
+    assert!(said.abs() >= 176.0, "{text}");
+}
+
+#[tokio::test]
 async fn a_sine_through_the_circuit_gives_its_distortion() {
     if !ngspice() {
         return;

@@ -159,3 +159,51 @@ fn the_power_amplifier_rests_where_its_reference_netlist_does() {
         same_operating_point("power-amp", 5e-3, 5e-3);
     }
 }
+
+/// ngspice reads a node called `gnd` as node 0, whatever the deck means
+/// by it. A circuit whose ground is `0v` and whose chassis is a net
+/// called `gnd` had its chassis tied to the ground by that.
+#[test]
+fn a_net_called_gnd_that_is_not_the_ground_is_a_node_of_its_own() {
+    let circuit = Circuit::from_json(
+        r#"{
+  "format": 1,
+  "components": [
+    {"ref": "R1", "kind": "resistor", "value": "10k", "pins": {"1": "vcc", "2": "gnd"}},
+    {"ref": "R2", "kind": "resistor", "value": "10k", "pins": {"1": "gnd", "2": "0v"}},
+    {"ref": "C1", "kind": "capacitor", "value": "100n", "pins": {"1": "vcc", "2": "0v"}}
+  ],
+  "nets": [
+    {"name": "0v", "class": "ground"},
+    {"name": "gnd", "class": "signal"},
+    {"name": "vcc", "class": "supply"}
+  ],
+  "ports": [
+    {"name": "9V", "kind": "supply", "net": "vcc", "voltage": "9"}
+  ]
+}"#,
+    )
+    .unwrap();
+    let ours = netlist(&circuit, Library::generic(), Options::default()).unwrap();
+    // The net keeps its name for whoever reads a result, and has a node
+    // that ngspice takes for no other.
+    let node = ours.map.node_of("gnd").unwrap().to_owned();
+    assert_ne!(node.to_ascii_lowercase(), "gnd");
+    assert_eq!(ours.map.net_of(&node), Some("gnd"));
+    for line in ours.text.lines().filter(|line| !line.starts_with('*')) {
+        assert!(
+            !line
+                .split_whitespace()
+                .any(|word| word.eq_ignore_ascii_case("gnd")),
+            "{line}"
+        );
+    }
+    if !ngspice() {
+        return;
+    }
+    // Half the supply, between two equal resistors: tied to the ground
+    // it read 0 V.
+    let at = operating_point(&ours.text);
+    let chassis = at[&node.to_ascii_lowercase()];
+    assert!((chassis - 4.5).abs() < 1e-6, "{at:?}");
+}

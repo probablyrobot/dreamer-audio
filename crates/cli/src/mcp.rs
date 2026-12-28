@@ -339,8 +339,9 @@ pub fn tools() -> Value {
                     "text": { "type": "string", "description":
                         "The SPICE text: .model lines and .subckt blocks." },
                     "file": { "type": "string", "description":
-                        "Or a file to read it from; a relative path is from the projects \
-                         repository." },
+                        "Or a file to read it from: a relative path is from the projects \
+                         repository and stays in it, and a file anywhere else is named whole, \
+                         from the root." },
                     "names": { "type": "array", "items": { "type": "string" }, "description":
                         "Bring in only these models of the text, with what they use." },
                     "for": { "type": "string", "description":
@@ -2398,6 +2399,37 @@ fn names_of(arguments: &Value, key: &str) -> Result<Vec<String>, Failure> {
     }
 }
 
+/// The file a tool was given by name: one named whole, from the root,
+/// as it is; one named from the projects repository only if it is in
+/// it. A name that climbs out with `..`, or leads out through a link,
+/// is not what "from the projects repository" says, and is not read.
+fn named_file(projects: &Path, file: &str) -> Result<std::path::PathBuf, String> {
+    let given = Path::new(file);
+    if given.is_absolute() {
+        return Ok(given.to_owned());
+    }
+    let outside = || {
+        format!(
+            "{file} is not in the projects repository: a relative path is from the \
+             repository and stays in it. Name a file anywhere else whole, from the root."
+        )
+    };
+    if given
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(outside());
+    }
+    let joined = projects.join(given);
+    // Where it really is, if it is there: a link may lead anywhere.
+    if let (Ok(real), Ok(root)) = (joined.canonicalize(), projects.canonicalize())
+        && !real.starts_with(&root)
+    {
+        return Err(outside());
+    }
+    Ok(joined)
+}
+
 fn project_of(arguments: &Value) -> Result<Option<ProjectPath>, Failure> {
     match arguments.get("project") {
         None | Some(Value::Null) => Ok(None),
@@ -3454,7 +3486,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     if !import.text.is_empty() {
                         return Err("give `text` or `file`, not both".into());
                     }
-                    let (text, from) = models::file_text(&projects.join(file))?;
+                    let (text, from) = models::file_text(&named_file(projects, file)?)?;
                     import.text = text;
                     if import.source.is_empty() {
                         import.source = from;
@@ -3894,8 +3926,8 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                         .iter()
                         .map(|file| {
                             file.as_str()
-                                .map(|file| projects.join(file))
-                                .ok_or("`symbols` is the paths of symbol files")
+                                .ok_or_else(|| "`symbols` is the paths of symbol files".to_owned())
+                                .and_then(|file| named_file(projects, file))
                         })
                         .collect::<Result<_, _>>()?,
                     Some(_) => return Err("`symbols` is the paths of symbol files".into()),
@@ -3923,7 +3955,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let imported = import::file(
                     projects,
                     project.as_ref(),
-                    &projects.join(file),
+                    &named_file(projects, file)?,
                     &form,
                     &asked,
                     arguments["source"].as_str(),
@@ -3952,7 +3984,10 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     );
                 }
                 // A file is named from the projects repository, or whole.
-                new.file = new.file.map(|file| projects.join(file));
+                new.file = new
+                    .file
+                    .map(|file| named_file(projects, &file.to_string_lossy()))
+                    .transpose()?;
                 let (project, added) = refs::add(projects, project.as_ref(), &new).await?;
                 refs::headed(project.as_ref(), &added.text())
             }
