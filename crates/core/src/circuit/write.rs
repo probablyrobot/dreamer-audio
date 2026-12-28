@@ -8,11 +8,23 @@
 
 use serde_json::Value;
 
-use super::{Circuit, Component, Net, Places, Port, Probe, Termination, kind_named, natural_order};
+use super::{
+    Circuit, Component, Net, Places, Port, Probe, Setting, Termination, kind_named, natural_order,
+};
 
 /// A JSON string.
 fn quoted(text: &str) -> String {
     Value::String(text.to_owned()).to_string()
+}
+
+/// A control's setting: a rotation as its number, a position as a JSON
+/// string like every other text. (What a setting prints as is for a
+/// sentence, where a position stands between plain quotes.)
+fn setting(setting: &Setting) -> String {
+    match setting {
+        Setting::Rotation(turn) => turn.to_string(),
+        Setting::Position(position) => quoted(position),
+    }
 }
 
 /// One object on one line, from the fields that are there.
@@ -260,7 +272,7 @@ impl Circuit {
                 line(vec![
                     text("ref", &control.reference),
                     text("name", &control.name),
-                    Some(("setting", control.setting.to_string())),
+                    Some(("setting", setting(&control.setting))),
                 ])
             })
             .collect();

@@ -1940,3 +1940,96 @@ fn the_reference_circuits_are_on_the_sheet() {
         );
     }
 }
+
+#[test]
+fn a_position_with_a_quote_a_backslash_or_a_control_character_is_written_as_it_was_read() {
+    // A switch's position is a text like any other: written between
+    // bare quotes it made a file that was not JSON, or one with a key
+    // nobody wrote.
+    let text = fs::read_to_string(fixtures().join("booster.json")).unwrap();
+    for position in [
+        "o\"n",
+        "back\\slash",
+        "a\ttab and a\nline",
+        "\u{1}\u{1f}",
+        "on\", \"name\": \"x",
+        "é ω 音",
+    ] {
+        let mut value: Value = serde_json::from_str(&text).unwrap();
+        let switch = value["controls"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|control| control["ref"] == "SW1")
+            .expect("the booster has a switch");
+        switch["setting"] = Value::from(position);
+        let circuit = Circuit::from_json(&value.to_string()).unwrap();
+        let written = circuit.to_json();
+        let back = Circuit::from_json(&written)
+            .unwrap_or_else(|error| panic!("{position:?} was written as {written}: {error}"));
+        assert_eq!(back, circuit, "{position:?}");
+        // And written the one way: the same bytes from what was read back.
+        assert_eq!(back.to_json(), written, "{position:?}");
+        let read: Value = serde_json::from_str(&written).unwrap();
+        let kept = read["controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|control| control["ref"] == "SW1")
+            .unwrap();
+        assert_eq!(kept["setting"], position);
+        assert_eq!(kept["name"], switch_name(&text), "{position:?}");
+    }
+}
+
+fn switch_name(text: &str) -> Value {
+    let value: Value = serde_json::from_str(text).unwrap();
+    value["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|control| control["ref"] == "SW1")
+        .unwrap()["name"]
+        .clone()
+}
+
+#[test]
+fn every_text_of_a_file_is_written_through_the_one_quoting() {
+    // Every string a file holds, a name of a field of pins among them,
+    // given a quote, a backslash, a line's end and a control character:
+    // what is written reads back as what was read.
+    fn spoil(value: &mut Value) {
+        const MORE: &str = "\"\\\n\u{1}";
+        match value {
+            Value::String(text) => text.push_str(MORE),
+            Value::Array(items) => items.iter_mut().for_each(spoil),
+            Value::Object(fields) => {
+                if let Some(Value::Object(pins)) = fields.get_mut("pins") {
+                    *pins = std::mem::take(pins)
+                        .into_iter()
+                        .map(|(pin, net)| (format!("{pin}{MORE}"), net))
+                        .collect();
+                }
+                fields.values_mut().for_each(spoil);
+            }
+            _ => {}
+        }
+    }
+    for name in [
+        "booster.json",
+        "overdrive.json",
+        "tube-amp.json",
+        "power-amp.json",
+    ] {
+        let text = fs::read_to_string(fixtures().join(name)).unwrap();
+        let mut value: Value = serde_json::from_str(&text).unwrap();
+        spoil(&mut value);
+        let circuit = Circuit::from_json(&value.to_string())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let written = circuit.to_json();
+        let back = Circuit::from_json(&written)
+            .unwrap_or_else(|error| panic!("{name} was written as what is not read: {error}"));
+        assert_eq!(back, circuit, "{name}");
+        assert_eq!(back.to_json(), written, "{name}");
+    }
+}
