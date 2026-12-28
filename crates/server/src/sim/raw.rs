@@ -115,6 +115,16 @@ fn header(bytes: &[u8], from: usize) -> Result<Option<Header>, String> {
     Ok(Some(found))
 }
 
+/// Whether a header that says no points is a finished plot's: another
+/// plot's header comes straight after it, where a plot being written has
+/// its numbers.
+fn finished_empty(bytes: &[u8], header: &Header) -> bool {
+    header.points == 0
+        && [&b"Title:"[..], b"Plotname:"]
+            .iter()
+            .any(|start| bytes[header.data..].starts_with(start))
+}
+
 /// Reads a raw file. A file ngspice was still writing gives the points
 /// that are whole.
 pub fn parse(bytes: &[u8]) -> Result<Vec<Plot>, String> {
@@ -125,8 +135,14 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Plot>, String> {
         let row = header.variables.len() * numbers * 8;
         let there = (bytes.len() - header.data) / row;
         // A header with no points yet is a plot being written: it is the
-        // last one, and has as many points as are there.
-        let points = if header.points == 0 {
+        // last one, and has as many points as are there. Unless another
+        // plot's header comes straight after it: then it is a finished
+        // plot of an analysis that gave nothing, and what follows is not
+        // its numbers.
+        let finished_empty = finished_empty(bytes, &header);
+        let points = if finished_empty {
+            0
+        } else if header.points == 0 {
             there
         } else if header.points > there {
             return Err(format!(
@@ -164,6 +180,10 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Plot>, String> {
             name: header.name,
             vectors,
         });
+        if finished_empty {
+            at = header.data;
+            continue;
+        }
         if header.points == 0 {
             // Still being written: nothing whole comes after it.
             break;
@@ -180,6 +200,10 @@ pub fn newest(bytes: &[u8]) -> Option<f64> {
     let mut at = 0;
     let mut last = None;
     while let Ok(Some(header)) = header(bytes, at) {
+        if finished_empty(bytes, &header) {
+            at = header.data;
+            continue;
+        }
         let row = header.variables.len() * if header.complex { 16 } else { 8 };
         let there = (bytes.len() - header.data) / row;
         let points = if header.points == 0 {
@@ -285,6 +309,45 @@ mod tests {
         let mut padded = bytes.clone();
         padded.extend_from_slice(b"\n\n");
         assert_eq!(parse(&padded).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_finished_plot_of_no_points_is_not_the_one_being_written() {
+        let plot = |name: &str, values: &[f64]| Plot {
+            name: name.to_owned(),
+            vectors: vec![
+                Vector {
+                    name: "time".to_owned(),
+                    kind: "time".to_owned(),
+                    real: values.to_vec(),
+                    imag: None,
+                },
+                Vector {
+                    name: "v(out)".to_owned(),
+                    kind: "voltage".to_owned(),
+                    real: values.iter().map(|value| value * 2.0).collect(),
+                    imag: None,
+                },
+            ],
+        };
+        // An analysis that gave nothing, then two that gave something:
+        // the first plot says no points and is whole, and the header
+        // after it is not its numbers.
+        let bytes = written(&[
+            plot("Operating Point", &[]),
+            plot("Transient Analysis", &[0.0, 1e-3, 2e-3]),
+            plot("Transient Analysis", &[5.0]),
+        ]);
+        assert!(String::from_utf8_lossy(&bytes).contains("No. Points: 0"));
+        let read = parse(&bytes).unwrap();
+        let points: Vec<usize> = read.iter().map(Plot::points).collect();
+        assert_eq!(points, [0, 3, 1]);
+        assert_eq!(read[1].vector("v(out)").unwrap().real, [0.0, 2e-3, 4e-3]);
+        assert_eq!(read[2].vector("time").unwrap().real, [5.0]);
+        assert_eq!(newest(&bytes), Some(5.0));
+        // Alone, or last, it is a plot of no points either way.
+        let alone = written(&[plot("Operating Point", &[])]);
+        assert_eq!(parse(&alone).unwrap()[0].points(), 0);
     }
 
     #[test]

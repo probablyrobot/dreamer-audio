@@ -303,6 +303,13 @@ impl Inner {
                         HELP[help].0
                     ));
                 }
+                if super::ngspice::got_over_singular(&log) {
+                    notes.push(
+                        "ngspice could not solve the circuit from its first guess (a singular \
+                         matrix) and did by stepping towards it"
+                            .to_owned(),
+                    );
+                }
                 if log.contains("Transient op finished successfully") {
                     notes.push(
                         "ngspice found the operating point by a transient run, after its other \
@@ -363,6 +370,13 @@ impl Inner {
         if let Ok(bytes) = std::fs::read(kept.join("out.raw"))
             && let Ok(plots) = raw::parse(&bytes)
         {
+            // Read is used: it is the last to go when room is made.
+            if let Ok(file) = std::fs::File::options()
+                .write(true)
+                .open(kept.join("out.raw"))
+            {
+                let _ = file.set_modified(std::time::SystemTime::now());
+            }
             let read = |name: &str| std::fs::read_to_string(kept.join(name)).unwrap_or_default();
             return Ok(Arc::new(Outcome {
                 plots,
@@ -400,14 +414,112 @@ impl Inner {
                     }
                     std::fs::rename(&directory, &kept)
                 };
-                keep().map_err(io)?;
+                // A run that cannot be kept is still a run: its results
+                // are in hand, and only the next time is not spared.
+                if keep().is_ok() {
+                    prune(&self.kept, KEPT_BYTES, std::time::SystemTime::now());
+                }
                 Ok(Arc::new(outcome))
             }
             Err(error) => Err(error),
         };
+        // Kept or not, the run's own directory does not stay.
         let _ = std::fs::remove_dir_all(&directory);
         result
     }
+}
+
+/// How much the kept results may take together, in bytes. Ours: room
+/// for some thousands of runs of the reference circuits, and little
+/// beside what a projects repository holds.
+pub const KEPT_BYTES: u64 = 1 << 30;
+
+/// How long a run's own directory may lie untouched before it is taken
+/// for one whose process is gone. Ours: no run is given a day.
+pub const ABANDONED: Duration = Duration::from_secs(24 * 3600);
+
+/// What [`prune`] took away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pruned {
+    /// Kept results, the least lately used first.
+    pub results: usize,
+    /// Directories of runs that never ended.
+    pub runs: usize,
+}
+
+/// The bytes in a directory's own files and when the newest was changed.
+fn held(directory: &Path) -> (u64, std::time::SystemTime) {
+    let mut bytes = 0;
+    let mut newest = std::time::SystemTime::UNIX_EPOCH;
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        if let Ok(about) = entry.metadata()
+            && about.is_file()
+        {
+            bytes += about.len();
+            newest = newest.max(about.modified().unwrap_or(newest));
+        }
+    }
+    (bytes, newest)
+}
+
+/// Makes room among the kept results in `kept`: the directory of a run
+/// that was left behind ([`ABANDONED`] ago or more) goes, and while the
+/// results take more than `most` bytes the one read longest ago goes,
+/// whole, but never the newest. Only what the runner made is looked at:
+/// a result is a directory named by its hash with an `out.raw` in it, a
+/// run's is `run-PROCESS-NUMBER`, and anything else there is left. What
+/// cannot be removed is left too: the cache is a convenience.
+pub fn prune(kept: &Path, most: u64, now: std::time::SystemTime) -> Pruned {
+    let mut pruned = Pruned::default();
+    let mut results: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    for entry in std::fs::read_dir(kept).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let path = entry.path();
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let ours = |rest: &str| {
+            rest.split_once('-').is_some_and(|(process, number)| {
+                [process, number]
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            })
+        };
+        if name.strip_prefix("run-").is_some_and(ours) {
+            let (_, newest) = held(&path);
+            let newest = newest.max(
+                entry
+                    .metadata()
+                    .and_then(|about| about.modified())
+                    .unwrap_or(newest),
+            );
+            if now.duration_since(newest).is_ok_and(|age| age >= ABANDONED)
+                && std::fs::remove_dir_all(&path).is_ok()
+            {
+                pruned.runs += 1;
+            }
+        } else if name.len() == 32
+            && name.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(about) = std::fs::metadata(path.join("out.raw"))
+        {
+            let (bytes, newest) = held(&path);
+            results.push((about.modified().unwrap_or(newest), bytes, path));
+        }
+    }
+    results.sort();
+    let mut total: u64 = results.iter().map(|(_, bytes, _)| bytes).sum();
+    let newest = results.len().saturating_sub(1);
+    for (_, bytes, path) in results.iter().take(newest) {
+        if total <= most {
+            break;
+        }
+        if std::fs::remove_dir_all(path).is_ok() {
+            total -= bytes;
+            pruned.results += 1;
+        }
+    }
+    pruned
 }
 
 impl Runner {
@@ -425,6 +537,8 @@ impl Runner {
         emit: impl Fn(Event) + Send + Sync + 'static,
     ) -> Self {
         let slots = std::thread::available_parallelism().map_or(2, usize::from);
+        // What an earlier process left when it died is taken away here.
+        prune(&kept, KEPT_BYTES, std::time::SystemTime::now());
         Self {
             inner: Arc::new(Inner {
                 ngspice,

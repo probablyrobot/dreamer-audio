@@ -24,6 +24,89 @@ pub fn component(samples: &[f64], rate: f64, frequency: f64) -> (f64, f64) {
     )
 }
 
+/// The mean of evenly spaced samples and, of each of `frequencies`, the
+/// amplitude (peak) and phase (radians, of a cosine), found together as
+/// the least squares fit of all of them at once. Where [`component`]
+/// takes each frequency by itself and is exact only over whole cycles, a
+/// fit is exact for a signal made of these frequencies whatever stretch
+/// of it the samples are: a cycle need not be a whole number of samples.
+/// `None` when the samples do not tell the frequencies apart (too few
+/// of them, or two frequencies the same).
+pub fn fitted(samples: &[f64], rate: f64, frequencies: &[f64]) -> Option<(f64, Vec<(f64, f64)>)> {
+    let size = 1 + 2 * frequencies.len();
+    if samples.len() < size {
+        return None;
+    }
+    // The normal equations: what each pair of the mean, the cosines and
+    // the sines have in common over the samples, and each with the
+    // signal.
+    let mut matrix = vec![0.0_f64; size * size];
+    let mut right = vec![0.0_f64; size];
+    let mut basis = vec![1.0_f64; size];
+    let steps: Vec<f64> = frequencies.iter().map(|f| TAU * f / rate).collect();
+    for (n, sample) in samples.iter().enumerate() {
+        for (index, step) in steps.iter().enumerate() {
+            let (sin, cos) = (step * n as f64).sin_cos();
+            basis[1 + 2 * index] = cos;
+            basis[2 + 2 * index] = sin;
+        }
+        for row in 0..size {
+            right[row] += basis[row] * sample;
+            for column in row..size {
+                matrix[row * size + column] += basis[row] * basis[column];
+            }
+        }
+    }
+    for row in 0..size {
+        for column in 0..row {
+            matrix[row * size + column] = matrix[column * size + row];
+        }
+    }
+    // Solved by elimination, the largest of a column first.
+    let scale = samples.len() as f64;
+    for at in 0..size {
+        let pivot = (at..size)
+            .max_by(|a, b| {
+                matrix[a * size + at]
+                    .abs()
+                    .total_cmp(&matrix[b * size + at].abs())
+            })
+            .unwrap_or(at);
+        if matrix[pivot * size + at].abs() < 1e-9 * scale {
+            return None;
+        }
+        if pivot != at {
+            for column in 0..size {
+                matrix.swap(at * size + column, pivot * size + column);
+            }
+            right.swap(at, pivot);
+        }
+        for row in at + 1..size {
+            let by = matrix[row * size + at] / matrix[at * size + at];
+            if by != 0.0 {
+                for column in at..size {
+                    matrix[row * size + column] -= by * matrix[at * size + column];
+                }
+                right[row] -= by * right[at];
+            }
+        }
+    }
+    for at in (0..size).rev() {
+        let known: f64 = (at + 1..size)
+            .map(|column| matrix[at * size + column] * right[column])
+            .sum();
+        right[at] = (right[at] - known) / matrix[at * size + at];
+    }
+    let tones = (0..frequencies.len())
+        .map(|index| {
+            // a·cos(x + p) is a·cos(p)·cos(x) − a·sin(p)·sin(x).
+            let (cos, sin) = (right[1 + 2 * index], right[2 + 2 * index]);
+            (cos.hypot(sin), (-sin).atan2(cos))
+        })
+        .collect();
+    Some((right[0], tones))
+}
+
 /// How many samples at the end of a block span the most whole cycles of
 /// `frequency` that fit in `longest` samples. Zero if not one fits.
 pub fn whole_cycles(rate: f64, frequency: f64, longest: usize) -> usize {
@@ -125,11 +208,19 @@ pub fn thd_and_noise(samples: &[f64], rate: f64, frequency: f64) -> f64 {
     if samples.is_empty() {
         return 0.0;
     }
-    let (amplitude, phase) = component(samples, rate, frequency);
+    // The tone and the mean are fitted together, so that a stretch that
+    // is not quite whole cycles leaves nothing of the tone behind.
+    let (mean, amplitude, phase) = match fitted(samples, rate, &[frequency]) {
+        Some((mean, tones)) => (mean, tones[0].0, tones[0].1),
+        None => {
+            let (amplitude, phase) = component(samples, rate, frequency);
+            let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+            (mean, amplitude, phase)
+        }
+    };
     if amplitude == 0.0 {
         return 0.0;
     }
-    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
     let step = TAU * frequency / rate;
     let left: f64 = samples
         .iter()
@@ -289,8 +380,21 @@ pub fn two_tone(samples: &[f64], rate: f64, first: f64, second: f64, order: u32)
 }
 
 /// The fundamental and up to `orders - 1` harmonics of it in samples that
-/// span a whole number of its cycles (see [`whole_cycles`]).
+/// span about a whole number of its cycles (see [`whole_cycles`]). They
+/// are fitted together ([`fitted`]), so a cycle that is no whole number
+/// of samples, where no stretch is whole cycles exactly, puts nothing of
+/// the fundamental among the harmonics.
 pub fn harmonics(samples: &[f64], rate: f64, frequency: f64, orders: usize) -> Harmonics {
+    let frequencies: Vec<f64> = (1..=orders.max(1))
+        .map(|order| frequency * order as f64)
+        .take_while(|harmonic| *harmonic < rate / 2.0 || *harmonic == frequency)
+        .collect();
+    if let Some((_, tones)) = fitted(samples, rate, &frequencies) {
+        return Harmonics {
+            fundamental: tones[0].0,
+            harmonics: tones[1..].iter().map(|tone| tone.0).collect(),
+        };
+    }
     let amplitude = |order: usize| component(samples, rate, frequency * order as f64).0;
     Harmonics {
         fundamental: amplitude(1),
@@ -304,6 +408,64 @@ pub fn harmonics(samples: &[f64], rate: f64, frequency: f64, orders: usize) -> H
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 96 kHz is not a whole number of samples to a cycle of 440 Hz
+    /// (218.18), and no four cycles end on a sample. Measured by
+    /// projection, a pure tone then showed harmonics it does not have,
+    /// about 70 dB under it: the floor of anything measured at such a
+    /// frequency. Fitted, it has none, and a harmonic it does have is
+    /// read as made.
+    #[test]
+    fn a_tone_whose_cycle_is_no_whole_number_of_samples_has_no_floor() {
+        let rate = 96_000.0;
+        for (frequency, count) in [(440.0, 1920), (440.0, 4800), (1234.5, 3000), (82.41, 9600)] {
+            let pure: Vec<f64> = (0..count)
+                .map(|n| 0.2 + (TAU * frequency * n as f64 / rate + 0.4).cos())
+                .collect();
+            let measured = measure(&pure, rate, frequency, 9).unwrap();
+            let what = format!("{frequency} Hz over {count} samples");
+            assert!(
+                (measured.harmonics.fundamental - 1.0).abs() < 1e-9,
+                "{what}: {}",
+                measured.harmonics.fundamental
+            );
+            // Under -200 dB: nothing but rounding.
+            assert!(
+                measured.harmonics.thd() < 1e-10,
+                "{what}: {:e}",
+                measured.harmonics.thd()
+            );
+            assert!(
+                measured.thd_and_noise < 1e-10,
+                "{what}: {:e}",
+                measured.thd_and_noise
+            );
+
+            // With a second harmonic 80 dB down and a third 100 dB down,
+            // under where the floor was.
+            let bent: Vec<f64> = (0..count)
+                .map(|n| {
+                    let turn = TAU * frequency * n as f64 / rate;
+                    turn.cos() + 1e-4 * (2.0 * turn + 1.0).cos() + 1e-5 * (3.0 * turn).sin()
+                })
+                .collect();
+            let measured = measure(&bent, rate, frequency, 9).unwrap();
+            let second = measured.harmonics.order(2).unwrap();
+            let third = measured.harmonics.order(3).unwrap();
+            assert!((second - 1e-4).abs() < 1e-10, "{what}: {second:e}");
+            assert!((third - 1e-5).abs() < 1e-10, "{what}: {third:e}");
+            // What is left beside the tone is the two harmonics, over a
+            // stretch that is not quite whole cycles of them: their root
+            // mean square there is within a thousandth of its long
+            // run's (a third of a sample in some nine hundred).
+            let both = (1e-4_f64.powi(2) + 1e-5_f64.powi(2)).sqrt();
+            assert!(
+                (measured.thd_and_noise - both).abs() < 1e-3 * both,
+                "{what}: {:e}",
+                measured.thd_and_noise
+            );
+        }
+    }
 
     #[test]
     fn a_tone_with_known_harmonics_measures_as_made() {

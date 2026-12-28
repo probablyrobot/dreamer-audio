@@ -11,7 +11,7 @@ daudio models jfet J201_A --vp -0.62 --idss 0.31m
 daudio models remove J201_A
 ```
 
-The agent's tools are the same: `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`.
+The agent's tools are the same: `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`. A `file` a tool is given (here, in `import_spice` and its kind, and in `ref_add`) is named from the projects repository or whole, from the root: a relative path that climbs out with `..`, or leads out through a link, is refused and not read.
 
 ## The models that come with the app
 

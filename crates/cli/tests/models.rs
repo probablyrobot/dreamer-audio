@@ -296,6 +296,70 @@ fn the_models_are_listed_and_shown_without_a_backend() {
     );
 }
 
+/// A tool's `file` is named from the projects repository or whole. A
+/// path that is neither, one that climbs out of the repository with
+/// `..` or through a link, is not read: `a relative path is from the
+/// projects repository` is what the tool says of it.
+#[cfg(unix)]
+#[test]
+fn a_tools_file_named_from_the_repository_stays_in_it() {
+    let home = Home::with("overdrive");
+    let repository = home.dir.path().join("Devel/dreamer-audio-projects");
+    // A file beside the repository, which no relative name reaches.
+    let secret = "a line of somebody's own, which is no model";
+    fs::write(repository.join("../beside.lib"), secret).unwrap();
+    std::os::unix::fs::symlink(
+        repository.join("../beside.lib"),
+        repository.join("projects/overdrive/linked.lib"),
+    )
+    .unwrap();
+    fs::copy(
+        fixture("2n5088-class.lib"),
+        repository.join("projects/overdrive/own.lib"),
+    )
+    .unwrap();
+    let import = |file: &str| {
+        (
+            "models_import",
+            json!({ "file": file, "trust": "generic", "license": "Apache-2.0" }),
+        )
+    };
+    let tools = home.tools(&[
+        import("../beside.lib"),
+        import("projects/../../beside.lib"),
+        import("projects/overdrive/linked.lib"),
+        import("projects/overdrive/absent.lib"),
+        import("projects/overdrive/own.lib"),
+    ]);
+    for (said, name) in tools[..3].iter().zip([
+        "../beside.lib",
+        "projects/../../beside.lib",
+        "projects/overdrive/linked.lib",
+    ]) {
+        let said = said.as_ref().unwrap_err();
+        assert!(
+            said.contains(name) && said.contains("is not in the projects repository"),
+            "{said}"
+        );
+        // Nothing of the file is in the answer.
+        assert!(!said.contains("somebody"), "{said}");
+    }
+    // One that is not there is said as that, and one that is, is read:
+    // without ngspice it gets as far as being run.
+    let absent = tools[3].as_ref().unwrap_err();
+    assert!(
+        absent.contains("absent.lib") && !absent.contains("is not in the projects"),
+        "{absent}"
+    );
+    match &tools[4] {
+        Ok(said) => assert!(said.starts_with("imported Q2N5088_CLASS"), "{said}"),
+        Err(said) => assert!(
+            !said.contains("is not in the projects repository"),
+            "{said}"
+        ),
+    }
+}
+
 #[test]
 fn a_model_is_brought_in_used_and_taken_out() {
     if !ngspice() {
