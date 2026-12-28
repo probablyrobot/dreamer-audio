@@ -277,6 +277,30 @@ async fn ngspice_s_complaints_name_our_parts() {
         assert!(log.contains("singular matrix"));
     }
 
+    // A singular matrix ngspice got over is no failure. Here a net's only
+    // way to ground conducts nothing at zero volts, where ngspice starts:
+    // 1 mA into a part that takes the cube of its voltage settles at the
+    // cube root of a thousandth, 0.1 V.
+    let mut cubed = reference("booster");
+    cubed
+        .text
+        .push_str("I9 0 cube 1e-3\nB9 cube 0 I=V(cube)*V(cube)*V(cube)\n");
+    let outcome = runner
+        .run(request(cubed, Analysis::op(), MINUTE))
+        .await
+        .unwrap();
+    assert!(outcome.log.contains("singular matrix"), "{}", outcome.log);
+    let found = outcome.plots[0].vector("v(cube)").unwrap().real[0];
+    assert!((found - 0.1).abs() < 1e-6, "{found}");
+    assert!(
+        outcome
+            .notes
+            .iter()
+            .any(|note| note.contains("a singular matrix")),
+        "{:?}",
+        outcome.notes
+    );
+
     let mut unknown = reference("booster");
     unknown.text = unknown.text.replace("Q1 c b 0 QN_SMALL", "Q1 c b 0 BC549");
     let error = runner
@@ -436,6 +460,178 @@ async fn a_run_that_does_not_converge_is_helped_in_order_and_says_so() {
         .unwrap();
     assert!(again.cached);
     assert_eq!(again.notes, outcome.notes);
+}
+
+/// What is under a directory, by name, in order.
+fn names_in(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .map(|entries| {
+            entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_run_that_cannot_be_kept_is_still_a_run_and_leaves_nothing_behind() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let directory = TempDir::new().unwrap();
+    let kept = directory.path().join("kept");
+    let canned = directory.path().join("canned.raw");
+    fs::write(
+        &canned,
+        raw::written(&[Plot {
+            name: "Operating Point".to_owned(),
+            vectors: vec![Vector {
+                name: "v(out)".to_owned(),
+                kind: "voltage".to_owned(),
+                real: vec![4.5],
+                imag: None,
+            }],
+        }]),
+    )
+    .unwrap();
+    // A stand-in that gives its result, and leaves a directory where the
+    // notes of a kept run are written: keeping fails.
+    let script = directory.path().join("ngspice");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"--version\" ]; then echo '** ngspice-47 : a stand-in'; exit 0; fi\n\
+             cp {} out.raw; mkdir -p notes.txt; echo 'No. of Data Rows : 1'\n",
+            canned.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let (runner, _) = runner(Ok(Ngspice::at(script).unwrap()), &kept);
+
+    // The results are there, so the run is one: what could not be done
+    // is only keeping them for the next time.
+    let outcome = runner
+        .run(request(filter(), Analysis::op(), MINUTE))
+        .await
+        .unwrap();
+    assert_eq!(outcome.plots[0].vector("v(out)").unwrap().real, [4.5]);
+    assert!(!outcome.cached);
+    // And its own directory is gone, kept or not.
+    assert_eq!(names_in(&kept), Vec::<String>::new());
+    let again = runner
+        .run(request(filter(), Analysis::op(), MINUTE))
+        .await
+        .unwrap();
+    assert!(!again.cached);
+    assert_eq!(names_in(&kept), Vec::<String>::new());
+}
+
+#[test]
+fn the_kept_results_are_held_to_a_size_and_a_dead_runs_directory_goes() {
+    use daudio_server::sim::{ABANDONED, prune};
+    use std::time::SystemTime;
+
+    let directory = TempDir::new().unwrap();
+    let kept = directory.path().join("kept");
+    let now = SystemTime::now();
+    let aged = |file: &Path, ago: Duration| {
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(now - ago)
+            .unwrap();
+    };
+    // Five results of a thousand bytes each, an hour apart, the first
+    // the oldest.
+    let results: Vec<String> = (0..5_u32).map(|n| format!("{n:032x}")).collect();
+    for (n, name) in results.iter().enumerate() {
+        fs::create_dir_all(kept.join(name)).unwrap();
+        fs::write(kept.join(name).join("out.raw"), vec![0_u8; 900]).unwrap();
+        fs::write(kept.join(name).join("log.txt"), vec![b' '; 100]).unwrap();
+        aged(
+            &kept.join(name).join("out.raw"),
+            Duration::from_secs(3600 * (5 - n as u64)),
+        );
+    }
+    // The directory of a run whose process died long ago, and one of a
+    // run that is going now.
+    for (name, ago) in [
+        ("run-4242-7", ABANDONED + Duration::from_secs(60)),
+        ("run-4242-8", Duration::from_secs(5)),
+    ] {
+        fs::create_dir_all(kept.join(name)).unwrap();
+        fs::write(kept.join(name).join("deck.cir"), "* a deck\n").unwrap();
+        aged(&kept.join(name).join("deck.cir"), ago);
+        // The directory's own time is that of the last file made in it.
+        fs::File::open(kept.join(name))
+            .unwrap()
+            .set_modified(now - ago)
+            .unwrap();
+    }
+    // What is not the runner's is not its to remove: rendered sound is
+    // kept beside the results, and anything may lie there.
+    fs::create_dir_all(kept.join("audio")).unwrap();
+    fs::write(kept.join("audio/clip.wav"), vec![0_u8; 50_000]).unwrap();
+    fs::write(kept.join("a note"), "mine\n").unwrap();
+
+    // Room for all five: only the dead run's directory goes.
+    let gone = prune(&kept, 5000, now);
+    assert_eq!((gone.results, gone.runs), (0, 1));
+    assert!(!kept.join("run-4242-7").exists());
+    assert!(kept.join("run-4242-8").is_dir());
+    // Room for three and a half: the two oldest go, whole.
+    let gone = prune(&kept, 3500, now);
+    assert_eq!((gone.results, gone.runs), (2, 0));
+    let mut left = results[2..].to_vec();
+    left.extend(["a note", "audio", "run-4242-8"].map(str::to_owned));
+    assert_eq!(names_in(&kept), left);
+    assert_eq!(fs::read(kept.join("audio/clip.wav")).unwrap().len(), 50_000);
+    // Room for none: the newest stays, so that what was just run is
+    // there to read.
+    let gone = prune(&kept, 0, now);
+    assert_eq!(gone.results, 2);
+    assert!(kept.join(&results[4]).join("out.raw").is_file());
+    assert!(!kept.join(&results[3]).exists());
+    // Nothing there is nothing to do.
+    let gone = prune(&directory.path().join("absent"), 0, now);
+    assert_eq!((gone.results, gone.runs), (0, 0));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_result_that_is_read_again_is_the_last_to_go() {
+    use daudio_server::sim::prune;
+    use std::time::SystemTime;
+
+    let directory = TempDir::new().unwrap();
+    let kept = directory.path().join("kept");
+    // (Its deck is `* filter`: the stand-in answers the first time.)
+    let (ngspice, _) = stand_in(directory.path(), "filter");
+    let (runner, _) = runner(Ok(ngspice), &kept);
+    let op = || request(filter(), Analysis::op(), MINUTE);
+    runner.run(op()).await.unwrap();
+    let first = names_in(&kept);
+    assert_eq!(first.len(), 1, "{first:?}");
+    // It was kept a day ago, and another result since.
+    let old = SystemTime::now() - Duration::from_secs(86_400);
+    fs::File::options()
+        .write(true)
+        .open(kept.join(&first[0]).join("out.raw"))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let other = format!("{:032x}", 1);
+    fs::create_dir_all(kept.join(&other)).unwrap();
+    fs::write(kept.join(&other).join("out.raw"), [0_u8; 10]).unwrap();
+    // Read again, it is the one in use: with room for one, the other goes.
+    assert!(runner.run(op()).await.unwrap().cached);
+    let gone = prune(&kept, 1, SystemTime::now());
+    assert_eq!(gone.results, 1);
+    assert_eq!(names_in(&kept), first);
 }
 
 #[cfg(unix)]

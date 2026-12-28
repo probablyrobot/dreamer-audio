@@ -74,6 +74,33 @@ pub fn at(frequencies: &[f64], values: &[f64], frequency: f64) -> Option<f64> {
     Some(values[after - 1] + along * (values[after] - values[after - 1]))
 }
 
+/// An angle of a response at a frequency, in degrees from -180 to 180,
+/// where `degrees` are angles that wrap there, as a phase is given. It
+/// goes the short way round between the points around the frequency: an
+/// inverting stage at 179° on one side and -179° on the other is at 180°
+/// between them, where a straight line through the two numbers would
+/// say 0°. Otherwise as [`at`].
+pub fn angle_at(frequencies: &[f64], degrees: &[f64], frequency: f64) -> Option<f64> {
+    let count = frequencies.len().min(degrees.len());
+    if count == 0 {
+        return None;
+    }
+    let after = frequencies[..count].partition_point(|f| *f <= frequency);
+    if after == 0 {
+        return Some(degrees[0]);
+    }
+    if after == count {
+        return Some(degrees[count - 1]);
+    }
+    let (f1, f2) = (frequencies[after - 1], frequencies[after]);
+    let along = (frequency.ln() - f1.ln()) / (f2.ln() - f1.ln());
+    let turn = (degrees[after] - degrees[after - 1]).rem_euclid(360.0);
+    let short = if turn > 180.0 { turn - 360.0 } else { turn };
+    let angle = (degrees[after - 1] + along * short + 180.0).rem_euclid(360.0) - 180.0;
+    // -180 and 180 are one angle; the upper one is the one written.
+    Some(if angle == -180.0 { 180.0 } else { angle })
+}
+
 /// What lies between two marks on a curve, each a place along it and
 /// the curve's value there.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -414,6 +441,33 @@ pub fn of_sweep(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_angle_between_two_points_goes_the_short_way_round() {
+        let frequencies = [100.0, 1000.0];
+        let half = (100.0_f64 * 1000.0).sqrt();
+        // An inverting stage, a degree either side of half a turn.
+        let found = angle_at(&frequencies, &[179.0, -179.0], half).unwrap();
+        assert!((found - 180.0).abs() < 1e-9, "{found}");
+        let found = angle_at(&frequencies, &[-179.0, 179.0], half).unwrap();
+        assert!((found - 180.0).abs() < 1e-9, "{found}");
+        // A quarter of the way, in the logarithm of the frequency.
+        let quarter = 100.0 * 10.0_f64.powf(0.25);
+        let found = angle_at(&frequencies, &[179.0, -179.0], quarter).unwrap();
+        assert!((found - 179.5).abs() < 1e-9, "{found}");
+        let found = angle_at(&frequencies, &[170.0, -170.0], 100.0 * 10.0_f64.powf(0.75)).unwrap();
+        assert!((found + 175.0).abs() < 1e-9, "{found}");
+        // Where nothing wraps it is the straight line `at` gives.
+        for (one, other) in [(10.0, 50.0), (-120.0, -30.0), (90.0, -80.0)] {
+            let angle = angle_at(&frequencies, &[one, other], half).unwrap();
+            let line = at(&frequencies, &[one, other], half).unwrap();
+            assert!((angle - line).abs() < 1e-9, "{one} {other}: {angle} {line}");
+        }
+        // The ends, and nothing.
+        assert_eq!(angle_at(&frequencies, &[30.0, 60.0], 10.0), Some(30.0));
+        assert_eq!(angle_at(&frequencies, &[30.0, 60.0], 1e4), Some(60.0));
+        assert_eq!(angle_at(&[], &[], 1.0), None);
+    }
 
     /// A band-pass: a high-pass at 100 Hz and a low-pass at 10 kHz.
     fn band_pass(frequency: f64) -> f64 {

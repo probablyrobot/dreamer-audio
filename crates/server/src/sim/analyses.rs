@@ -1239,7 +1239,9 @@ impl Bench<'_> {
             output.name,
             db(at(&gain_db)),
             eng(mark, "Hz"),
-            at(&phase)
+            // An angle, which wraps: taken the short way round between
+            // the points either side of the mark.
+            response::angle_at(&frequency, &phase, mark).unwrap_or(f64::NAN)
         ));
         part.headline = format!("{} at {}", db(at(&gain_db)), eng(mark, "Hz"));
         if let Some(band) = response::band(&frequency, &gain_db, 3.0) {

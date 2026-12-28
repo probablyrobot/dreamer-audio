@@ -372,6 +372,35 @@ fn element(name: &str, map: &NameMap) -> (String, Vec<String>) {
     }
 }
 
+/// Whether a singular matrix was got over, going by the lines after it.
+/// ngspice meets one where a node has no way to anywhere at its first
+/// guess (every voltage zero), and then steps towards the circuit as it
+/// is: a stepping that is completed ends with that circuit solved, with
+/// nothing added to it, so its answer is the circuit's. One that only a
+/// transient run got past is a node with no direct current to it, whose
+/// voltage is whatever it started at.
+fn got_over(after: &[&str]) -> bool {
+    for line in after {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("stepping completed") {
+            return true;
+        }
+        if lower.contains("source stepping failed") || lower.contains("transient op") {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether ngspice met a singular matrix and got over it (see
+/// [`troubles`], which then says nothing of it).
+pub fn got_over_singular(log: &str) -> bool {
+    let lines: Vec<&str> = log.lines().collect();
+    lines.iter().enumerate().any(|(index, line)| {
+        line.to_ascii_lowercase().contains("singular matrix") && got_over(&lines[index + 1..])
+    })
+}
+
 /// Everything ngspice complained about in what it printed.
 pub fn troubles(log: &str, map: &NameMap) -> Vec<Trouble> {
     let mut found: Vec<Trouble> = Vec::new();
@@ -389,6 +418,9 @@ pub fn troubles(log: &str, map: &NameMap) -> Vec<Trouble> {
     for (index, line) in lines.iter().enumerate() {
         let lower = line.to_ascii_lowercase();
         if let Some(at) = lower.find("singular matrix") {
+            if got_over(&lines[index + 1..]) {
+                continue;
+            }
             // `check node mid`, `check nodes a and b`.
             let rest = &line[at..];
             let nodes: Vec<&str> = rest
@@ -590,6 +622,23 @@ mod tests {
               [\"nets.mid\", \"C8\", \"C9\"]"
             ]
         );
+        // One it got over by stepping to the circuit as it is, is no
+        // complaint: these are ngspice 47's lines for a node whose only
+        // way to ground conducts nothing at zero volts.
+        let over = "Warning: singular matrix:  check node mid\nNote: Starting dynamic gmin stepping\nNote: Dynamic gmin stepping completed\n";
+        assert_eq!(said(over), [] as [&str; 0]);
+        assert!(got_over_singular(over));
+        // The second way it has, after the first failed.
+        let second = "Warning: singular matrix:  check node mid\nNote: Starting dynamic gmin stepping\nWarning: singular matrix:  check node mid\nWarning: Dynamic gmin stepping failed\nNote: Starting true gmin stepping\nNote: True gmin stepping completed\n";
+        assert_eq!(said(second), [] as [&str; 0]);
+        // Not one that only a transient run got past, whatever a later
+        // analysis of the same deck got over.
+        let floating = "Warning: singular matrix:  check node mid\nNote: Starting dynamic gmin stepping\nWarning: singular matrix:  check node mid\nWarning: Dynamic gmin stepping failed\nNote: Starting true gmin stepping\nWarning: singular matrix:  check node mid\nWarning: True gmin stepping failed\nNote: Starting source stepping\nWarning: source stepping failed\nNote: Transient op started\nNote: Transient op finished successfully\nNote: Starting dynamic gmin stepping\nNote: Dynamic gmin stepping completed\n";
+        assert_eq!(said(floating).len(), 1);
+        assert!(
+            said(floating)[0].starts_with("the net mid (on it: C8 and C9) has no defined voltage")
+        );
+        assert!(!got_over_singular(floating));
         assert_eq!(
             said("warning, can't find model 'nope' from line\n    q1 c b 0 nope\n"),
             ["the model nope of Q1 is not in the netlist [\"Q1\"]"]
