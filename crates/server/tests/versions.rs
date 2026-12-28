@@ -48,6 +48,14 @@ impl Copy {
             .collect()
     }
 
+    /// A new project, with nothing committed of it.
+    #[allow(dead_code)]
+    fn write_new(&self, project: &str) {
+        self.store
+            .create(&ProjectPath::root(), project, &Start::Empty)
+            .unwrap();
+    }
+
     fn write(&self, project: &str, file: &str, text: &str) {
         fs::write(self.store.directory(&path(project)).join(file), text).unwrap();
     }
@@ -449,4 +457,240 @@ fn sync_without_a_remote_says_how_to_set_one() {
         copy.versions.remote().as_deref(),
         Some("https://example.com/b.git")
     );
+}
+
+#[test]
+fn git_is_never_run_on_a_repository_that_holds_the_projects() {
+    // A projects repository inside another work tree, with no `.git` of
+    // its own: git, left to look upward, would commit to and push the
+    // one that holds it.
+    let dir = TempDir::new().unwrap();
+    let git: Git = git();
+    let outer = dir.path().join("outer");
+    fs::create_dir(&outer).unwrap();
+    git.run(&outer, &["init", "--quiet", "--initial-branch=main"])
+        .unwrap();
+    fs::write(outer.join("theirs.txt"), "theirs\n").unwrap();
+    git.run(&outer, &["add", "--all"]).unwrap();
+    git.commit(&outer, "Theirs").unwrap();
+    let remote = dir.path().join("remote.git");
+    fs::create_dir(&remote).unwrap();
+    git.run(
+        &remote,
+        &["init", "--quiet", "--bare", "--initial-branch=main"],
+    )
+    .unwrap();
+    git.run(
+        &outer,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    )
+    .unwrap();
+
+    let inner = outer.join("projects-of-mine");
+    Repository::init(&inner, &git).unwrap();
+    // Its own repository taken away, as a copy of the files alone has it.
+    fs::rename(inner.join(".git"), dir.path().join("taken")).unwrap();
+    let copy = Copy::at(&inner);
+    copy.store
+        .create(&ProjectPath::root(), "amp", &Start::Empty)
+        .unwrap();
+
+    let before = git.run(&outer, &["log", "--format=%H"]).unwrap();
+    let refused = |error: VersionError| {
+        let said = error.to_string();
+        assert!(
+            said.contains("is not a git repository of its own") && said.contains("git init"),
+            "{said}"
+        );
+    };
+    refused(copy.versions.status().unwrap_err());
+    refused(copy.versions.commit(None, None).unwrap_err());
+    refused(
+        copy.versions
+            .set_remote("https://example.com/a.git")
+            .unwrap_err(),
+    );
+    // The one that holds it has a remote, and this one, as far as it can
+    // be asked, has none: nothing is fetched or pushed.
+    assert!(matches!(
+        copy.versions.sync().unwrap_err(),
+        VersionError::NoRemote
+    ));
+    assert_eq!(copy.versions.remote(), None);
+
+    // A `.git` that is no repository is no way up either.
+    fs::create_dir(inner.join(".git")).unwrap();
+    for error in [
+        copy.versions.status().unwrap_err(),
+        copy.versions.commit(None, None).unwrap_err(),
+    ] {
+        assert!(matches!(error, VersionError::Git(_)), "{error}");
+    }
+    assert!(matches!(
+        copy.versions.sync().unwrap_err(),
+        VersionError::NoRemote
+    ));
+
+    assert_eq!(git.run(&outer, &["log", "--format=%H"]).unwrap(), before);
+    assert_eq!(
+        git.run(&outer, &["remote", "get-url", "origin"])
+            .unwrap()
+            .trim(),
+        remote.to_str().unwrap()
+    );
+    assert_eq!(
+        git.run(&outer, &["ls-remote", "origin"]).unwrap(),
+        "",
+        "something was pushed"
+    );
+    // Nothing of the inner one is staged in the outer.
+    assert_eq!(
+        git.run(&outer, &["diff", "--cached", "--name-only"])
+            .unwrap(),
+        ""
+    );
+}
+
+#[test]
+fn a_commit_of_one_project_takes_its_name_as_it_is_written() {
+    // `a*` is a name, and as a pattern it would be `ab` too.
+    let world = world();
+    for name in ["a*", "ab", "a[b]", "b"] {
+        world
+            .here
+            .store
+            .create(&ProjectPath::root(), name, &Start::Empty)
+            .unwrap();
+    }
+    world.here.versions.commit(None, Some("Four")).unwrap();
+    for name in ["a*", "ab", "a[b]", "b"] {
+        world.here.write(name, "notes.md", "# changed\n");
+    }
+
+    let changed = |copy: &Copy| -> Vec<String> {
+        copy.versions
+            .status()
+            .unwrap()
+            .changes
+            .iter()
+            .filter_map(|group| group.project.as_ref().map(ToString::to_string))
+            .collect()
+    };
+    assert_eq!(changed(&world.here), ["a*", "a[b]", "ab", "b"]);
+    world
+        .here
+        .versions
+        .commit(Some(&path("a*")), Some("Only the star"))
+        .unwrap();
+    assert_eq!(changed(&world.here), ["a[b]", "ab", "b"]);
+    assert_eq!(
+        world
+            .here
+            .git(&["show", "--format=", "--name-only", "HEAD"])
+            .trim(),
+        "projects/a*/notes.md"
+    );
+    world
+        .here
+        .versions
+        .commit(Some(&path("a[b]")), Some("Only the brackets"))
+        .unwrap();
+    assert_eq!(changed(&world.here), ["ab", "b"]);
+    assert_eq!(
+        world
+            .here
+            .git(&["show", "--format=", "--name-only", "HEAD"])
+            .trim(),
+        "projects/a[b]/notes.md"
+    );
+}
+
+#[test]
+fn sync_on_no_branch_says_so_and_changes_nothing() {
+    let world = world();
+    world.here.git(&["checkout", "--quiet", "--detach"]);
+    world.here.write_new("amp");
+    let error = world.here.versions.sync().unwrap_err();
+    assert!(matches!(error, VersionError::Detached), "{error}");
+    let said = error.to_string();
+    assert!(
+        said.contains("on no branch") && said.contains("git switch"),
+        "{said}"
+    );
+    // Back on the branch it goes on as ever.
+    world.here.git(&["switch", "--quiet", "main"]);
+    assert_eq!(
+        world.here.versions.sync().unwrap(),
+        Synced {
+            pulled: 0,
+            pushed: 0
+        }
+    );
+}
+
+#[test]
+fn a_remote_is_an_address_and_never_an_option() {
+    let dir = TempDir::new().unwrap();
+    Repository::init(dir.path(), &git()).unwrap();
+    let copy = Copy::at(dir.path());
+    for url in [
+        "--upload-pack=touch pwned",
+        "-f",
+        "",
+        "https://example.com/a.git\nmore",
+    ] {
+        let error = copy.versions.set_remote(url).unwrap_err();
+        assert!(
+            matches!(error, VersionError::BadRemote(_)),
+            "{url:?}: {error}"
+        );
+        assert!(error.to_string().contains("not an address for a remote"));
+    }
+    assert_eq!(copy.versions.remote(), None);
+    assert_eq!(copy.git(&["remote"]), "");
+    assert!(!dir.path().join("pwned").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_committed_or_exchanged_while_a_project_holds_a_link() {
+    let world = world();
+    let outside = world._dir.path().join("private.txt");
+    fs::write(&outside, "not for anybody\n").unwrap();
+    world.here.write_new("amp");
+    world.here.versions.commit(None, Some("An amp")).unwrap();
+    let notes = world.here.store.directory(&path("amp")).join("notes.md");
+    fs::rename(&notes, world._dir.path().join("notes-kept.md")).unwrap();
+    std::os::unix::fs::symlink(&outside, &notes).unwrap();
+
+    let log = world.here.log();
+    for error in [
+        world.here.versions.commit(None, None).unwrap_err(),
+        world
+            .here
+            .versions
+            .commit(Some(&path("amp")), None)
+            .unwrap_err(),
+        world.here.versions.sync().unwrap_err(),
+    ] {
+        assert!(matches!(error, VersionError::Linked(_)), "{error}");
+        let said = error.to_string();
+        assert!(
+            said.contains("`projects/amp/notes.md` is a symbolic link")
+                && said.contains("Nothing was changed"),
+            "{said}"
+        );
+    }
+    assert_eq!(world.here.log(), log);
+    // What is wrong is still told.
+    assert!(world.here.versions.status().is_ok());
+
+    // With the file itself back, it goes on.
+    fs::rename(&notes, world._dir.path().join("the-link")).unwrap();
+    fs::write(&notes, "# amp\n\nmine\n").unwrap();
+    assert!(matches!(
+        world.here.versions.commit(None, None).unwrap(),
+        Committed::Commit { .. }
+    ));
+    assert!(world.here.versions.sync().is_ok());
 }

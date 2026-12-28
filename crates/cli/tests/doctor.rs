@@ -176,6 +176,67 @@ fn an_incomplete_machine_fails_with_a_list_and_the_same_as_data() {
 }
 
 #[test]
+fn a_projects_directory_inside_another_repository_is_not_one_of_its_own() {
+    // The directory is in a work tree and has no `.git` itself: git, asked
+    // there, answers for the repository that holds it.
+    let machine = Machine::complete();
+    fs::remove_dir(machine.path("projects/.git")).unwrap();
+    fs::create_dir(machine.path(".git")).unwrap();
+    machine.program(
+        "git",
+        r#"case "$1" in
+  --version) echo 'git version 2.50.1' ;;
+  *) exit 0 ;;
+esac"#,
+    );
+    let (ok, report) = machine.json();
+    assert!(!ok);
+    let projects = check(&report, "projects repository");
+    assert_eq!(projects["state"], "missing");
+    assert!(
+        projects["found"]
+            .as_str()
+            .unwrap()
+            .contains("is not a git repository of its own"),
+        "{projects}"
+    );
+    assert_eq!(
+        projects["fix"],
+        format!("git -C {} init", machine.path("projects").display())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_in_the_projects_is_reported() {
+    let machine = Machine::complete();
+    fs::create_dir_all(machine.path("projects/projects/amp")).unwrap();
+    fs::write(machine.path("private.md"), "private\n").unwrap();
+    std::os::unix::fs::symlink(
+        machine.path("private.md"),
+        machine.path("projects/projects/amp/notes.md"),
+    )
+    .unwrap();
+    let (ok, report) = machine.json();
+    assert!(!ok);
+    let projects = check(&report, "projects repository");
+    assert_eq!(projects["state"], "missing");
+    assert!(
+        projects["found"]
+            .as_str()
+            .unwrap()
+            .contains("projects/amp/notes.md is a symbolic link"),
+        "{projects}"
+    );
+    assert!(
+        projects["fix"]
+            .as_str()
+            .unwrap()
+            .contains("put the file itself where each link is")
+    );
+}
+
+#[test]
 fn an_old_ngspice_is_too_old() {
     let machine = Machine::complete();
     machine.program(

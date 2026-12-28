@@ -80,6 +80,13 @@ pub enum VersionError {
     Diverged(Distance),
     /// There is nothing at this path, now or in the last commit.
     NoSuchProject(ProjectPath),
+    /// The repository is on no branch, so there is none to exchange.
+    Detached,
+    /// What was given as the remote's address is not one.
+    BadRemote(String),
+    /// Symbolic links under `projects/`, from the repository's root.
+    /// Nothing was committed or exchanged.
+    Linked(Vec<std::path::PathBuf>),
     Git(GitError),
 }
 
@@ -100,6 +107,37 @@ impl fmt::Display for VersionError {
             ),
             Self::NoSuchProject(path) => {
                 write!(f, "there is no project or folder at `{path}` to commit")
+            }
+            Self::Detached => write!(
+                f,
+                "this repository is on no branch (a detached HEAD), so there is none to \
+                 exchange with the remote. Nothing was changed. Go to one with \
+                 `git switch main`, or make one of where you are with `git switch -c NAME`, \
+                 then sync again."
+            ),
+            Self::BadRemote(why) => write!(
+                f,
+                "that is not an address for a remote: {why}. Give a URL or a path, such as \
+                 git@example.org:me/projects.git"
+            ),
+            Self::Linked(links) => {
+                let shown: Vec<String> = links
+                    .iter()
+                    .take(5)
+                    .map(|link| format!("`{}`", link.display()))
+                    .collect();
+                let more = match links.len().saturating_sub(shown.len()) {
+                    0 => String::new(),
+                    n => format!(" and {n} more"),
+                };
+                write!(
+                    f,
+                    "{}{more} {} a symbolic link, and nothing in a projects repository is \
+                     one: a commit would publish where it points. Nothing was changed. Put \
+                     the file itself there, or take the link away.",
+                    shown.join(", "),
+                    if links.len() == 1 { "is" } else { "are" }
+                )
             }
             Self::Git(error) => write!(f, "{error}"),
         }
@@ -145,8 +183,40 @@ impl Versions {
             .map(|url| url.trim().to_owned())
     }
 
+    /// Fails while anything under `projects/` is a symbolic link.
+    fn unlinked(&self) -> Result<(), VersionError> {
+        let links = Store::new(self.repository.clone())
+            .links()
+            .map_err(|error| {
+                VersionError::Git(GitError::Failed {
+                    what: "status".to_owned(),
+                    why: error.to_string(),
+                })
+            })?;
+        if links.is_empty() {
+            Ok(())
+        } else {
+            Err(VersionError::Linked(links))
+        }
+    }
+
     /// Sets the remote's address, adding the remote if there is none.
     pub fn set_remote(&self, url: &str) -> Result<(), VersionError> {
+        // An address is given to git as one: never as an option, and
+        // never over a line.
+        if url.is_empty() {
+            return Err(VersionError::BadRemote("it is empty".to_owned()));
+        }
+        if url.starts_with('-') {
+            return Err(VersionError::BadRemote(
+                "it begins with `-`, as an option does".to_owned(),
+            ));
+        }
+        if url.chars().any(char::is_control) {
+            return Err(VersionError::BadRemote(
+                "it holds a control character".to_owned(),
+            ));
+        }
         let verb = if self.remote().is_some() {
             "set-url"
         } else {
@@ -260,6 +330,7 @@ impl Versions {
         only: Option<&ProjectPath>,
         message: Option<&str>,
     ) -> Result<Committed, VersionError> {
+        self.unlinked()?;
         let all = self.changes()?;
         let chosen: Vec<Changes> = match only {
             None => all,
@@ -324,7 +395,11 @@ impl Versions {
         if self.remote().is_none() {
             return Err(VersionError::NoRemote);
         }
+        self.unlinked()?;
         let branch = self.branch()?;
+        if branch.is_empty() {
+            return Err(VersionError::Detached);
+        }
         self.git(["fetch", "--quiet", REMOTE])?;
         let Some(distance) = self.distance(&branch) else {
             // The remote does not have the branch yet: this is the first push.
