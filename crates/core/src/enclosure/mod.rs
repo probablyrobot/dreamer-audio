@@ -1039,6 +1039,9 @@ pub struct BoardPlace {
 pub const BOARD_UNDER: i32 = 11_000;
 pub const BOARD_TALL: i32 = 12_000;
 const BOARD_THICK: i32 = 1_600;
+/// From one jack to the next of its kind where place all sets several
+/// out: ours, the room a 6.35 mm jack's nut and a plug's body take.
+const JACK_PITCH: i32 = 18_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -3073,31 +3076,41 @@ impl Enclosure {
             };
             let (inputs, outputs) = (jacks("input"), jacks("output"));
             if let Some(from_side) = known.end_jacks() {
+                // A second one of a kind is beside the first, towards
+                // the middle of the end: the end is wider than it is
+                // deep, and one under another would be through its edge.
                 for (index, name) in inputs.iter().enumerate() {
-                    let at = [from_side, z / 2 + index as i32 * 18_000];
+                    let at = [from_side + index as i32 * JACK_PITCH, z / 2];
                     places.push((name.clone(), "jack", "back", at));
                 }
                 for (index, name) in outputs.iter().enumerate() {
-                    let at = [x - from_side, z / 2 + index as i32 * 18_000];
+                    let at = [x - from_side - index as i32 * JACK_PITCH, z / 2];
                     places.push((name.clone(), "jack", "back", at));
                 }
             } else {
                 // Too narrow for three across: through the sides, under
                 // the board's end.
                 for (index, name) in inputs.iter().enumerate() {
-                    let at = [38_000 - index as i32 * 18_000, z / 2 + 3_000];
+                    let at = [38_000 - index as i32 * JACK_PITCH, z / 2 + 3_000];
                     places.push((name.clone(), "jack", "right", at));
                 }
                 for (index, name) in outputs.iter().enumerate() {
-                    let at = [y - 38_000 + index as i32 * 18_000, z / 2 + 3_000];
+                    let at = [y - 38_000 + index as i32 * JACK_PITCH, z / 2 + 3_000];
                     places.push((name.clone(), "jack", "left", at));
                 }
             }
             for wanted in want.iter().filter(|wanted| wanted.kind == "socket") {
                 places.push((wanted.what.clone(), "socket", "back", [x / 2, z / 2]));
             }
-            for wanted in want.iter().filter(|wanted| wanted.kind.starts_with("tube")) {
-                places.push((wanted.what.clone(), wanted.kind, "top", [x / 2, y / 2]));
+            // The tubes in a row across the middle, each in its share
+            // of the width.
+            let tubes: Vec<&Wanted> = want
+                .iter()
+                .filter(|wanted| wanted.kind.starts_with("tube"))
+                .collect();
+            for (index, wanted) in tubes.iter().enumerate() {
+                let across = tenth(x * (index as i32 + 1) / (tubes.len() as i32 + 1));
+                places.push((wanted.what.clone(), wanted.kind, "top", [across, y / 2]));
             }
             if self.board.is_none() {
                 self.board = Some(BoardPlace {

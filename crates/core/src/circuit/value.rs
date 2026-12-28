@@ -146,24 +146,76 @@ pub fn parse_pot(text: &str) -> Option<(f64, Taper)> {
 /// Reads a transformer's value: primary and secondary impedance, as in
 /// `3.4k:8`.
 pub fn parse_ratio(text: &str) -> Option<(f64, f64)> {
-    parse_transformer(text).map(|(primary, secondary, _)| (primary, secondary))
+    parse_transformer(text).map(|read| (read.primary, read.secondary))
 }
 
-/// Reads a transformer's value: primary and secondary impedance and,
-/// where it is known, the primary's inductance: `3.4k:8`, `3.4k:8 40H`.
-pub fn parse_transformer(text: &str) -> Option<(f64, f64, Option<f64>)> {
+/// A transformer as its value writes it: the impedances it is made for,
+/// and what of the part itself is known. What is not written is `None`,
+/// and whoever makes a netlist of it says what it took in its place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transformer {
+    /// The impedance the primary is made for, and the secondary: their
+    /// ratio is the square of the turns'.
+    pub primary: f64,
+    pub secondary: f64,
+    /// The whole primary's inductance.
+    pub henries: Option<f64>,
+    /// The resistance of the whole primary's winding, `rp=`, and of the
+    /// secondary's, `rs=`.
+    pub primary_ohms: Option<f64>,
+    pub secondary_ohms: Option<f64>,
+    /// How much of the flux the two sides share, `k=`, and the halves of
+    /// one side about its centre tap, `kh=`: over 0, and 1 at most.
+    pub coupling: Option<f64>,
+    pub halves_coupling: Option<f64>,
+}
+
+/// Reads a transformer's value: primary and secondary impedance and then,
+/// where they are known and in any order, the primary's inductance, the
+/// windings' resistances and the couplings: `3.4k:8`, `3.4k:8 40H`,
+/// `3.4k:8 32H rp=90 rs=0.4 k=0.9995 kh=0.9997`. Nothing is written twice.
+pub fn parse_transformer(text: &str) -> Option<Transformer> {
     let mut words = text.split_whitespace();
     let (primary, secondary) = words.next()?.split_once(':')?;
-    let henries = match words.next() {
-        None => None,
-        Some(word) => Some(parse_quantity(word, Unit::Henry).filter(|henries| *henries > 0.0)?),
+    let mut read = Transformer {
+        primary: parse_quantity(primary, Unit::Ohm)?,
+        secondary: parse_quantity(secondary, Unit::Ohm)?,
+        henries: None,
+        primary_ohms: None,
+        secondary_ohms: None,
+        coupling: None,
+        halves_coupling: None,
     };
-    words.next().is_none().then_some(())?;
-    Some((
-        parse_quantity(primary, Unit::Ohm)?,
-        parse_quantity(secondary, Unit::Ohm)?,
-        henries,
-    ))
+    let once = |slot: &mut Option<f64>, value: f64| slot.replace(value).is_none().then_some(());
+    for word in words {
+        match word.split_once('=') {
+            None => {
+                let henries = parse_quantity(word, Unit::Henry).filter(|henries| *henries > 0.0)?;
+                once(&mut read.henries, henries)?;
+            }
+            Some((key @ ("rp" | "rs"), ohms)) => {
+                let ohms = parse_quantity(ohms, Unit::Ohm).filter(|ohms| *ohms >= 0.0)?;
+                let slot = if key == "rp" {
+                    &mut read.primary_ohms
+                } else {
+                    &mut read.secondary_ohms
+                };
+                once(slot, ohms)?;
+            }
+            Some((key @ ("k" | "kh"), share)) => {
+                let share: f64 = share.parse().ok()?;
+                (share > 0.0 && share <= 1.0).then_some(())?;
+                let slot = if key == "k" {
+                    &mut read.coupling
+                } else {
+                    &mut read.halves_coupling
+                };
+                once(slot, share)?;
+            }
+            Some(_) => return None,
+        }
+    }
+    Some(read)
 }
 
 #[cfg(test)]
@@ -238,15 +290,31 @@ mod tests {
         assert_eq!(parse_pot("1M log log"), None);
         assert_eq!(parse_ratio("3.4k:8"), Some((3400.0, 8.0)));
         assert_eq!(parse_ratio("3.4k"), None);
-        assert_eq!(parse_transformer("3.4k:8"), Some((3400.0, 8.0, None)));
+        let read = |text: &str| {
+            parse_transformer(text).map(|read| (read.primary, read.secondary, read.henries))
+        };
+        assert_eq!(read("3.4k:8"), Some((3400.0, 8.0, None)));
+        // What is known of the part itself, in any order, each once.
+        let whole = parse_transformer("10k:600 rs=45 12H k=0.998 rp=820 kh=1").unwrap();
         assert_eq!(
-            parse_transformer("3.4k:8 40H"),
-            Some((3400.0, 8.0, Some(40.0)))
+            (whole.henries, whole.primary_ohms, whole.secondary_ohms),
+            (Some(12.0), Some(820.0), Some(45.0))
         );
-        assert_eq!(
-            parse_transformer("10k:10k 2.5"),
-            Some((1e4, 1e4, Some(2.5)))
-        );
+        assert_eq!((whole.coupling, whole.halves_coupling), (Some(0.998), Some(1.0)));
+        assert_eq!(parse_transformer("3.4k:8 rp=0").unwrap().primary_ohms, Some(0.0));
+        for refused in [
+            "3.4k:8 40H 32H",
+            "3.4k:8 rp=90 rp=80",
+            "3.4k:8 k=0",
+            "3.4k:8 k=1.2",
+            "3.4k:8 kh=nearly",
+            "3.4k:8 rs=-1",
+            "3.4k:8 q=3",
+        ] {
+            assert_eq!(parse_transformer(refused), None, "{refused}");
+        }
+        assert_eq!(read("3.4k:8 40H"), Some((3400.0, 8.0, Some(40.0))));
+        assert_eq!(read("10k:10k 2.5"), Some((1e4, 1e4, Some(2.5))));
         assert_eq!(parse_transformer("3.4k:8 40H more"), None);
         assert_eq!(parse_transformer("3.4k:8 0H"), None);
     }
