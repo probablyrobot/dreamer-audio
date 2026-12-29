@@ -1693,6 +1693,56 @@ struct LiveModel {
     /// model, `false` to forget a split and hold the whole. Not given,
     /// what is held is what is played: the split there is, or the whole.
     split: Option<bool>,
+    /// For a check: the sine's frequency in hertz, its three peak
+    /// voltages with commas between (`5mV,50mV,500mV`), how many
+    /// decibels below the fundamental a harmonic is still compared, and
+    /// how many seconds a run of ngspice may take. Each is the usual
+    /// where it is not given (`live::Asked`).
+    tone: Option<f64>,
+    levels: Option<String>,
+    floor: Option<f64>,
+    within: Option<f64>,
+}
+
+impl LiveModel {
+    /// What a check is asked otherwise than as usual.
+    fn asked(&self) -> Result<crate::live::Asked, String> {
+        use daudio_core::circuit::{Unit, parse_quantity};
+        let levels = match &self.levels {
+            None => None,
+            Some(written) => {
+                let volts: Vec<f64> = written
+                    .split(',')
+                    .map(|one| {
+                        parse_quantity(one.trim(), Unit::Volt).ok_or_else(|| {
+                            format!(
+                                "`{}` is not a voltage: the levels are three peak voltages \
+                                 with commas between, like 5mV,50mV,500mV",
+                                one.trim()
+                            )
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+                Some(<[f64; 3]>::try_from(volts).map_err(|volts| {
+                    format!(
+                        "a model is held at three levels, and {} {} given",
+                        volts.len(),
+                        if volts.len() == 1 { "is" } else { "are" }
+                    )
+                })?)
+            }
+        };
+        let asked = crate::live::Asked {
+            tone: self.tone,
+            levels,
+            floor: self.floor.map(|below| -below.abs()),
+            within: self.within,
+        };
+        match asked.problem() {
+            Some(problem) => Err(problem),
+            None => Ok(asked),
+        }
+    }
 }
 
 /// The model of what is asked, compiled now from the circuit as it is
@@ -1760,6 +1810,11 @@ async fn live_model(
         "over": live.model.over,
         "advised": live.advised,
         "advice": live.advice,
+        "levels": live.levels,
+        "levels_said": live.levels_said,
+        // How long a holding to ngspice is given unless it is asked
+        // longer: whoever asks for one waits as long.
+        "held_within": crate::live::HELD_WITHIN,
         "shape": live.shape.clone(),
     })))
 }
@@ -1857,15 +1912,14 @@ fn live_ends(heard: &daudio_core::live::Heard) -> Value {
 fn live_rate(asked: Option<f64>) -> Result<f64, Response> {
     match asked {
         None => Ok(crate::live::RATES[1]),
-        Some(rate) if crate::live::RATES.contains(&rate) => Ok(rate),
-        Some(rate) => Err(refuse(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "refused",
-            &format!(
-                "a live model is made at {} samples a second, not {rate}",
-                crate::live::rates()
-            ),
-        )),
+        Some(rate) => match crate::live::rate_problem(rate) {
+            None => Ok(rate),
+            Some(problem) => Err(refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "refused",
+                &problem,
+            )),
+        },
     }
 }
 
@@ -1874,9 +1928,9 @@ fn live_rate(asked: Option<f64>) -> Result<f64, Response> {
 /// three levels and with each knob at its ends.
 async fn live_check(
     State(shared): State<Arc<Shared>>,
-    Query(of): Query<LiveModel>,
+    Query(mut of): Query<LiveModel>,
 ) -> Result<Json<Value>, Response> {
-    let (project, file) = circuit_file(&shared, of.project)?;
+    let (project, file) = circuit_file(&shared, of.project.take())?;
     let io = |problem: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem);
     let library = shared.library().map_err(io)?;
     let sounds = shared.sounds().map_err(io)?;
@@ -1897,6 +1951,7 @@ async fn live_check(
             "a model steps 1, 2, 4 or 8 times a sample, not {over}"
         )]));
     }
+    let asked = of.asked().map_err(|problem| refused(vec![problem]))?;
     let directory = file.parent().unwrap_or(&file);
     // The circuit as the catalogue makes it ready: ngspice runs each
     // part's whole model, the live engine a fitted card where one stands
@@ -1939,7 +1994,7 @@ async fn live_check(
         playing: &ready.playing,
         cuts: &cuts,
     };
-    let held = crate::live::check(
+    let held = crate::live::check_with(
         &shared.runner,
         library,
         &sounds,
@@ -1948,6 +2003,7 @@ async fn live_check(
         &project,
         rate,
         of.over,
+        asked,
     )
     .await
     .map_err(refused)?;
@@ -1956,7 +2012,7 @@ async fn live_check(
     let bent = if live.model.devices.is_empty() {
         Vec::new()
     } else {
-        crate::live::bent(
+        crate::live::bent_with(
             &shared.runner,
             library,
             &sounds,
@@ -1965,10 +2021,12 @@ async fn live_check(
             &project,
             rate,
             of.over,
+            asked,
         )
         .await
         .map_err(refused)?
     };
+    let tone = asked.tone.unwrap_or(crate::live::TONE);
     let mut said = format!(
         "Stepping {} a sample. {}",
         crate::live::times(live.model.over),
@@ -1976,7 +2034,15 @@ async fn live_check(
     );
     if !bent.is_empty() {
         said.push(' ');
-        said.push_str(&crate::live::bent_said(&bent));
+        said.push_str(&crate::live::bent_said(&bent, tone, live.model.over, rate));
+        // Why it is held at these levels where nobody asked for them,
+        // or that they were asked for.
+        said.push(' ');
+        if asked.levels.is_none() {
+            said.push_str(&live.levels_said);
+        } else {
+            said.push_str("The levels are the ones asked for with this check.");
+        }
     }
     let meets = held.iter().all(|one| one.meets) && bent.iter().all(|one| one.meets);
     // Cuts that met the limits are what the circuit is played with
@@ -2069,7 +2135,12 @@ async fn live_check(
         "limit": crate::live::LIMIT,
         "held": held,
         "bent_limit": crate::live::BENT_LIMIT,
-        "floor": crate::live::FLOOR,
+        "floor": asked.floor.unwrap_or(crate::live::FLOOR),
+        "tone": tone,
+        "judged_to": crate::live::JUDGED_TO,
+        "reltol": [crate::live::HELD_AT, crate::live::ASKED_AGAIN_AT],
+        "agrees": crate::live::AGREES,
+        "levels": asked.levels.unwrap_or(live.levels),
         "bent": bent,
         "meets": meets,
         "said": said,
@@ -3298,6 +3369,27 @@ struct OfBoard {
     side: Option<String>,
 }
 
+/// The last run at rest of a project's circuit, if the circuit is still
+/// the one it measured; why there is none to go by where it is not.
+fn fresh_rest(shared: &Shared, project: &ProjectPath) -> Result<crate::sim::AtRest, String> {
+    let found = shared
+        .at_rest
+        .lock()
+        .expect("results lock")
+        .get(project)
+        .cloned()
+        .ok_or("it has not been run at rest since the backend started")?;
+    let circuit = read_circuit(shared, Some(project.clone()))
+        .ok()
+        .and_then(|(_, circuit)| circuit.ok())
+        .ok_or("its circuit cannot be read")?;
+    if stamp(shared, &circuit).as_deref() == Some(found.stamp.as_str()) {
+        Ok(found)
+    } else {
+        Err("it has changed since it was last run at rest".to_owned())
+    }
+}
+
 fn board_edited(project: &ProjectPath, edited: &crate::boards::Edited) -> Json<Value> {
     let mut answer = serde_json::to_value(edited).expect("an edit is plain data");
     answer["project"] = json!(project);
@@ -3320,9 +3412,18 @@ async fn board_start(
 ) -> Result<Json<Value>, Response> {
     let (project, directory, catalogue) = board_of(&shared, body.project)?;
     // One change at a time, to a circuit or its board.
+    let rest = fresh_rest(&shared, &project);
     let _one = shared.history.lock().expect("history lock");
-    let made = crate::boards::start(&directory, &catalogue, body.size)
-        .map_err(|error| board_error(&error))?;
+    let mut made = crate::boards::start_at(
+        &directory,
+        &catalogue,
+        body.size,
+        rest.as_ref().ok().map(|found| &found.point),
+    )
+    .map_err(|error| board_error(&error))?;
+    if let Err(why) = &rest {
+        made.changes.push(crate::boards::without_a_run(why));
+    }
     Ok(board_edited(&project, &made))
 }
 
@@ -3340,9 +3441,24 @@ async fn board_edit(
     Json(body): Json<BoardEdit>,
 ) -> Result<Json<Value>, Response> {
     let (project, directory, catalogue) = board_of(&shared, body.project)?;
+    // Nothing is run here: what a part is sized by and what the router
+    // keeps follow the last run at rest, if the circuit is still the one
+    // it measured.
+    let rest =
+        daudio_core::board::Board::takes_the_run(&body.ops).then(|| fresh_rest(&shared, &project));
     let _one = shared.history.lock().expect("history lock");
-    let made = crate::boards::edit(&directory, &catalogue, &body.ops)
-        .map_err(|error| board_error(&error))?;
+    let mut made = crate::boards::edit_at(
+        &directory,
+        &catalogue,
+        &body.ops,
+        rest.as_ref()
+            .and_then(|rest| rest.as_ref().ok())
+            .map(|found| &found.point),
+    )
+    .map_err(|error| board_error(&error))?;
+    if let Some(Err(why)) = &rest {
+        made.changes.push(crate::boards::without_a_run(why));
+    }
     Ok(board_edited(&project, &made))
 }
 

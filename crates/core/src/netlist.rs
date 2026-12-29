@@ -161,6 +161,11 @@ pub struct Options<'a> {
     /// under the wiper, from 0 to 1. It means nothing to a source that
     /// is not a pickup.
     pub volume: Option<(f64, f64)>,
+    /// The supplies switched on as a run starts: each supply port is at
+    /// nothing until then and comes to its voltage over so many
+    /// seconds, so that the circuit starts from nothing and not from
+    /// rest. What an oscillator does is seen no other way.
+    pub switched_on: Option<f64>,
 }
 
 impl Default for Options<'_> {
@@ -170,6 +175,7 @@ impl Default for Options<'_> {
             input: None,
             pin_currents: false,
             volume: None,
+            switched_on: None,
         }
     }
 }
@@ -441,14 +447,17 @@ impl<'a> Writer<'a> {
                         .unwrap_or(0.0);
                     let name = self.element('V', &format!("V_{}", port.name), origin.clone());
                     self.map.supplies.insert(port.name.clone(), name.clone());
+                    // Switched on, it is at nothing where the run
+                    // starts and at its voltage a moment after.
+                    let gives = match self.options.switched_on {
+                        None => format!("DC {}", num(volts)),
+                        Some(rise) => format!("PWL(0 0 {} {})", num(rise), num(volts)),
+                    };
                     match ohms(&port.resistance).filter(|ohms| *ohms > 0.0) {
-                        None => self
-                            .lines
-                            .push(format!("{name} {node} 0 DC {}", num(volts))),
+                        None => self.lines.push(format!("{name} {node} 0 {gives}")),
                         Some(ohms) => {
                             let behind = self.inner(&format!("{}_emf", port.name), origin.clone());
-                            self.lines
-                                .push(format!("{name} {behind} 0 DC {}", num(volts)));
+                            self.lines.push(format!("{name} {behind} 0 {gives}"));
                             let series = self.element('R', &format!("R_{}", port.name), origin);
                             self.lines
                                 .push(format!("{series} {behind} {node} {}", num(ohms)));

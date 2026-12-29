@@ -16,7 +16,7 @@
 use super::enclosure::{controls_across, lamps_across};
 use super::left::devices;
 use super::room::{Room, overlap};
-use super::{Board, Key, Point};
+use super::{Board, Footprint, Key, Point};
 use crate::circuit::{Circuit, natural_order};
 
 /// How far apart two rooms on one side are set, how far from the edge,
@@ -194,14 +194,19 @@ impl Board {
             .zip(holes)
             .chain(lamps.iter().zip(lamp_holes))
         {
-            let placed = &mut placer.board.parts[*index];
-            placed.side = "back".to_owned();
-            placed.at = Some([0, 0]);
-            let panel = placer
+            let footprint = placer
                 .board
-                .footprint(&placer.board.parts[*index].footprint)
+                .footprint(&placer.board.parts[*index].footprint);
+            let panel = footprint
                 .and_then(|footprint| footprint.panel)
                 .unwrap_or_default();
+            // The board's back is towards the face, and so is a part
+            // that comes through the face; one whose bush comes through
+            // the board first is behind the board, on its front.
+            let behind = footprint.is_some_and(Footprint::through_board);
+            let placed = &mut placer.board.parts[*index];
+            placed.side = if behind { "front" } else { "back" }.to_owned();
+            placed.at = Some([0, 0]);
             // Where its shaft is from its own middle, as it lies there.
             let from = placer.board.parts[*index]
                 .point([panel[0], panel[1]])

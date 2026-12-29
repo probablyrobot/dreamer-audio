@@ -81,11 +81,27 @@ async fn a_board_is_started_changed_and_follows_its_circuit() {
     assert_eq!(made["project"], "booster");
     assert_eq!(made["changed"], true);
     let changes = made["changes"].as_array().unwrap();
-    assert_eq!(changes.len(), 13);
+    assert_eq!(changes.len(), 15);
     assert_eq!(changes[3], "Q1 (npn, 2N5088) has the footprint TO-92");
+    // The backend runs nothing for a board, and nothing was run: the
+    // parts with no rating on record have the usual of their kind, and
+    // both are said.
     assert_eq!(
-        changes[12],
+        changes[8],
+        "sized by the usual, ours, where no part's record says and no run at rest was given: C1 \
+         for 63.0 V, C2 for 63.0 V, C3 for 63.0 V, R1 for 250 mW, R2 for 250 mW; a capacitor's is \
+         half again what the supplies give and at least 16 V for a can, 63 V for a film one. Choose a part, say a footprint, or see `faults` hold them to a run"
+    );
+    assert_eq!(
+        changes[13],
         "the board's outline has 4 corners and fits in 60 by 40 mm"
+    );
+    assert_eq!(
+        changes[14],
+        "the circuit was not run at rest (it has not been run at rest since the backend \
+         started): a part with no rating on record has the usual footprint of its kind, and what \
+         was routed has the rule set's widths and clearance; `daudio board faults` holds both to \
+         a run"
     );
     assert_eq!(made["problems"], json!([]));
     let written = fs::read_to_string(&file).unwrap();
@@ -191,7 +207,13 @@ async fn a_board_is_started_changed_and_follows_its_circuit() {
         settled["changes"],
         json!([
             "R3 (resistor, 1k) has the footprint AXIAL-10.16",
-            "C3 is off the board"
+            "sized by the usual, ours, where no part's record says and no run at rest was given: \
+             R3 for 250 mW. Choose a part, say a footprint, or see `faults` hold them to a run",
+            "C3 is off the board",
+            "the circuit was not run at rest (it has not been run at rest since the backend \
+             started): a part with no rating on record has the usual footprint of its kind, and \
+             what was routed has the rule set's widths and clearance; `daudio board faults` holds \
+             both to a run"
         ])
     );
     assert_eq!(texts(&settled["left"], "footprint"), Vec::<String>::new());
@@ -201,7 +223,7 @@ async fn a_board_is_started_changed_and_follows_its_circuit() {
     // the connections still to make are lines between them.
     let mut placed = Board::from_json(&fs::read_to_string(&file).unwrap()).unwrap();
     for (index, part) in placed.parts.iter_mut().enumerate() {
-        part.at = Some([5000 + 4500 * i32::try_from(index).unwrap(), 20000]);
+        part.at = Some([5000 + 4500 * i32::try_from(index).unwrap(), 30000]);
     }
     fs::write(&file, placed.to_json()).unwrap();
     let view = get().await.unwrap();
@@ -248,5 +270,111 @@ async fn a_board_is_started_changed_and_follows_its_circuit() {
     // The footprints that come with the app.
     let shipped = client::get(&info, "/api/board/footprints").await.unwrap();
     assert!(shipped["footprints"].as_array().unwrap().len() >= 50);
+    server.shutdown().await.unwrap();
+}
+
+/// The backend runs nothing for a board; it takes the last run at rest
+/// while the circuit is still the one that was run, and says so when it
+/// is not.
+#[tokio::test]
+async fn a_board_started_after_a_run_at_rest_is_sized_by_it_until_the_circuit_changes() {
+    if std::process::Command::new("ngspice")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        assert!(
+            std::env::var("DAUDIO_SIM_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_SIM_TESTS=required, and there is no ngspice"
+        );
+        eprintln!("skipped: there is no ngspice on this computer");
+        return;
+    }
+    let bench = Bench::empty();
+    let store = bench.store();
+    let booster = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&booster);
+    // The booster with its transistor hard on through 100 ohms: the
+    // collector's resistor takes a good half of a watt.
+    let mut circuit: Value = serde_json::from_str(&fixture("circuits/booster.json")).unwrap();
+    for part in circuit["components"].as_array_mut().unwrap() {
+        if part["ref"] == "R2" {
+            part["value"] = json!("100");
+        }
+        if part["ref"] == "R1" {
+            part["value"] = json!("1k");
+        }
+    }
+    let written = |circuit: &Value| {
+        fs::write(
+            directory.join("circuit.json"),
+            serde_json::to_string_pretty(circuit).unwrap(),
+        )
+        .unwrap();
+    };
+    written(&circuit);
+    let server = bench.start().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/sim/run",
+        &json!({ "project": "booster", "name": "op" }),
+    )
+    .await
+    .unwrap();
+    let made = client::post(&info, "/api/board/start", &json!({ "project": "booster" }))
+        .await
+        .unwrap();
+    let changes: Vec<&str> = made["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change.as_str().unwrap())
+        .collect();
+    assert!(
+        changes.iter().any(|change| change.starts_with(
+            "sized by the run at rest, with the bill of materials' room (1.25 times a voltage, 2 \
+             times a dissipation), where no part's record says: R2 for "
+        )),
+        "{changes:?}"
+    );
+    assert!(
+        !changes
+            .iter()
+            .any(|change| change.contains("was not run at rest")),
+        "{changes:?}"
+    );
+    assert!(
+        !changes.contains(&"R2 (resistor, 100) has the footprint AXIAL-10.16"),
+        "{changes:?}"
+    );
+
+    // The circuit changes: the run is of another circuit, and is not
+    // taken for this one's.
+    circuit["components"].as_array_mut().unwrap().push(json!({
+        "ref": "R9", "kind": "resistor", "value": "47", "at": [60, 30],
+        "pins": { "1": "vcc", "2": "gnd" }
+    }));
+    written(&circuit);
+    let filled = client::post(
+        &info,
+        "/api/board/edit",
+        &json!({ "project": "booster", "ops": [{ "op": "fill" }] }),
+    )
+    .await
+    .unwrap();
+    let changes = filled["changes"].as_array().unwrap();
+    assert_eq!(
+        changes[0],
+        "R9 (resistor, 47) has the footprint AXIAL-10.16"
+    );
+    assert_eq!(
+        changes.last().unwrap(),
+        "the circuit was not run at rest (it has changed since it was last run at rest): a part \
+         with no rating on record has the usual footprint of its kind, and what was routed has \
+         the rule set's widths and clearance; `daudio board faults` holds both to a run"
+    );
     server.shutdown().await.unwrap();
 }

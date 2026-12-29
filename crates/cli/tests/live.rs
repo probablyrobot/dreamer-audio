@@ -24,6 +24,7 @@ impl Home {
             ("tube", "circuits/tube-amp.json"),
             ("power", "circuits/power-amp.json"),
             ("preamp", "live/preamp.json"),
+            ("chain", "live/stages.json"),
         ] {
             home.run(&["projects", "new", project]).unwrap();
             let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/");
@@ -113,6 +114,101 @@ fn ngspice() -> bool {
         eprintln!("skipped: there is no ngspice on this computer");
     }
     found
+}
+
+/// A check is asked at any rate from 44.1 kHz on, and one live play
+/// does not take is refused with the reason and
+/// the nearest: there was a list of six, and 50 kHz was refused with
+/// it. The sine's levels, its frequency, the floor under which a
+/// harmonic is not compared and the time a check may take are the
+/// usual, which are ours, unless they are said; what is said that is
+/// not one of them is refused in words.
+#[test]
+fn a_check_takes_any_rate_above_the_band_and_its_levels_and_its_time_as_they_are_said() {
+    let home = Home::new();
+    home.with_backend(|| {
+        let check = |more: &[&str], project: &str| {
+            let mut arguments = vec!["live", "check"];
+            arguments.extend_from_slice(more);
+            arguments.extend_from_slice(&["--project", project]);
+            home.run(&arguments)
+        };
+        assert_eq!(
+            check(&["--rate", "32000"], "tone").unwrap_err(),
+            "daudio: live play does not take 32000 samples a second: it takes any rate from \
+             44100 to 768000, since a model is held to ngspice up to 20000 Hz and half the rate \
+             must be far enough above that, and both ends are limits of ours; the nearest it \
+             takes is 44100"
+        );
+        for (flag, value, said) in [
+            (
+                "--levels",
+                "1,2",
+                "a model is held at three levels, and 2 are given",
+            ),
+            ("--levels", "1,loud,3", "`loud` is not a voltage"),
+            ("--levels", "3,2,1", "from the smallest to the largest"),
+            (
+                "--levels",
+                "1;2;3",
+                "is not three voltages with commas between",
+            ),
+            ("--within", "soon", "`soon` is not a time a check may take"),
+            (
+                "--tone",
+                "15000",
+                "a model is held with a sine from 20 Hz to 10000 Hz",
+            ),
+            ("--floor", "300", "from 0 to 200, and 300 is not that"),
+        ] {
+            let refused = check(&[flag, value], "booster").unwrap_err();
+            assert!(refused.contains(said), "{flag} {value}: {refused}");
+        }
+        if !ngspice() {
+            return;
+        }
+        let held = check(&["--rate", "50000"], "tone").unwrap();
+        assert!(
+            held.contains("At 50000 samples a second the live model is within")
+                && held
+                    .contains("It meets the limit of 0.5 dB to 20 kHz, which is ours, everywhere."),
+            "{held}"
+        );
+        // The booster held where it is said to be played, and not at a
+        // guitar's levels: the answer says the levels, and why a
+        // harmonic is or is not judged.
+        let held = check(
+            &[
+                "--levels",
+                "5mV,50mV,0.5V",
+                "--within",
+                "10min",
+                "--floor",
+                "30",
+            ],
+            "booster",
+        )
+        .unwrap();
+        eprintln!("{held}");
+        assert!(
+            held.contains("A 1000 Hz sine of 0.005 V, 0.05 V, 0.5 V peak comes out")
+                && held.contains("its harmonics up to 20000 Hz within")
+                && held.contains("of those less than 30 dB below the fundamental")
+                && held.contains("ngspice was run with `reltol` at 1e-5, and again at 1e-4"),
+            "{held}"
+        );
+        // Without them it is held at a guitar's, which its input is
+        // said to be, and the answer says so.
+        let held = check(&[], "booster").unwrap();
+        assert!(
+            held.contains("A 1000 Hz sine of 0.01 V, 0.1 V, 1 V peak comes out")
+                && held.contains(
+                    "The levels are the usual 10.0 mV, 100 mV, 1.00 V, a guitar's, which its \
+                     input is said to be"
+                ),
+            "{held}"
+        );
+    });
 }
 
 /// The tone stack is played by the native engine: started by the
@@ -222,10 +318,10 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             .unwrap();
         let said = home.status_with("booster", "the devices' equations take");
         eprintln!("the native engine on this computer, the booster:\n{said}");
-        assert!(said.contains("the model steps 4 times a sample"), "{said}");
+        assert!(said.contains("the model steps 8 times a sample"), "{said}");
         assert!(said.contains("none of them without an answer"), "{said}");
         assert!(
-            said.contains("  the model steps as advised: 4 times a sample is advised: it has parts that bend a signal"),
+            said.contains("  the model steps as advised: 8 times a sample is advised: it has parts that bend a signal"),
             "{said}"
         );
         let transistor = said.lines().find(|line| line.starts_with("  Q1, ")).unwrap();
@@ -234,11 +330,11 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             "{transistor}"
         );
         assert!(said.contains("left out of every npn: "), "{said}");
-        home.run(&["live", "start", "--native", "--over", "8", "--project", "booster"])
+        home.run(&["live", "start", "--native", "--over", "4", "--project", "booster"])
             .unwrap();
-        let said = home.status_with("booster", "the model steps 8 times a sample;");
+        let said = home.status_with("booster", "the model steps 4 times a sample;");
         assert!(
-            said.contains("  the model steps 8 times a sample as asked, and 4 times a sample is advised"),
+            said.contains("  the model steps 4 times a sample as asked, and 8 times a sample is advised"),
             "{said}"
         );
         let refused = home
@@ -284,7 +380,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         if ngspice() {
             let held = home.run(&["live", "check", "--project", "tone"]).unwrap();
             assert!(
-                held.contains("It meets the limit of 0.5 dB to 20 kHz everywhere."),
+                held.contains("It meets the limit of 0.5 dB to 20 kHz, which is ours, everywhere."),
                 "{held}"
             );
             assert_eq!(held.lines().count(), 16, "{held}");
@@ -292,10 +388,10 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             // levels, and the other ends of its knob and its switch.
             let held = home.run(&["live", "check", "--project", "booster"]).unwrap();
             eprintln!("{held}");
-            assert!(held.starts_with("booster: Stepping 4 times a sample."), "{held}");
+            assert!(held.starts_with("booster: Stepping 8 times a sample."), "{held}");
             assert!(
-                held.contains("It meets the limit of 0.5 dB to 20 kHz everywhere.")
-                    && held.contains("It meets the limit of 0.5 dB everywhere."),
+                held.contains("It meets the limit of 0.5 dB to 20 kHz, which is ours, everywhere.")
+                    && held.contains("It meets the limit of 0.5 dB, which is ours, everywhere."),
                 "{held}"
             );
             assert_eq!(
@@ -500,7 +596,11 @@ fn the_native_engine_plays_an_input_times_its_round_trip_and_records_it() {
 /// A circuit is split when that is asked with a check and the split
 /// model meets the limits against ngspice; it is then played split, and
 /// said to be wherever what the model is made of is said, until a check
-/// of the whole is asked.
+/// of the whole is asked. The circuit is two JFET stages and two
+/// clippers in a row, which part cleanly. The preamp's three triodes
+/// do not: its split is found, held, and refused for a harmonic above
+/// the fifth, which is as far as a harmonic was judged while it was
+/// played split.
 #[test]
 fn a_split_that_meets_the_limits_is_played_and_said_and_forgotten_when_asked() {
     if !ngspice() {
@@ -509,54 +609,66 @@ fn a_split_that_meets_the_limits_is_played_and_said_and_forgotten_when_asked() {
     let home = Home::new();
     home.with_backend(|| {
         let held = home
-            .run(&["live", "check", "--split", "--over", "4", "--project", "preamp"])
+            .run(&["live", "check", "--split", "--over", "4", "--project", "chain"])
             .unwrap();
         eprintln!("{held}");
         assert!(
-            held.starts_with("preamp: Split by 2 cuts (at the node ")
-                && held.contains("its devices are solved in groups of 6, 3 voltages where the whole model has 9, which is 33 % of the solving")
+            held.starts_with("chain: Split by 7 cuts (at the node ")
+                && held.contains("its devices are solved in groups of 1, 1, 3, 1, 2, 2 voltages where the whole model has 10, which is 5 % of the solving")
                 && held.contains("The split model against ngspice, which runs the circuit whole: Stepping 4 times a sample.")
                 && held.contains("So it is played split from now on"),
             "{held}"
         );
         home.run(&[
-            "live", "start", "--native", "--over", "4", "--project", "preamp",
+            "live", "start", "--native", "--over", "4", "--project", "chain",
         ])
         .unwrap();
-        let said = home.status_with("preamp", "the devices' equations take");
+        let said = home.status_with("chain", "the devices' equations take");
         assert!(
             said.contains("  this is the circuit split, each cut letting one side see the other a step of the model late: not the circuit as it is")
-                && said.lines().filter(|line| line.starts_with("  cut at the node ")).count() == 2,
+                && said.lines().filter(|line| line.starts_with("  cut at the node ")).count() == 7,
             "{said}"
         );
         assert!(said.contains("none of them without an answer"), "{said}");
-        home.run(&["live", "stop", "--project", "preamp"]).unwrap();
+        home.run(&["live", "stop", "--project", "chain"]).unwrap();
         // Stepping another number of times it is the whole circuit:
         // the cuts were held for four.
         home.run(&[
-            "live", "start", "--native", "--over", "2", "--project", "preamp",
+            "live", "start", "--native", "--over", "2", "--project", "chain",
         ])
         .unwrap();
-        let whole = home.status_with("preamp", "the devices' equations take");
+        let whole = home.status_with("chain", "the devices' equations take");
         assert!(!whole.contains("the circuit split"), "{whole}");
-        home.run(&["live", "stop", "--project", "preamp"]).unwrap();
+        home.run(&["live", "stop", "--project", "chain"]).unwrap();
         // A plain check is of what is played: the split model.
         let held = home
-            .run(&["live", "check", "--over", "4", "--project", "preamp"])
+            .run(&["live", "check", "--over", "4", "--project", "chain"])
             .unwrap();
         assert!(
-            held.starts_with("preamp: The split model that is played, against ngspice, which runs the circuit whole: Stepping 4 times a sample.")
-                && held.contains("within 0.25 dB of ngspice from 20 Hz to 10 kHz"),
+            held.starts_with("chain: The split model that is played, against ngspice, which runs the circuit whole: Stepping 4 times a sample.")
+                && held.contains("within 0.02 dB of ngspice from 20 Hz to 10 kHz"),
             "{held}"
         );
         // A check of the whole forgets the split.
         let held = home
-            .run(&["live", "check", "--whole", "--over", "4", "--project", "preamp"])
+            .run(&["live", "check", "--whole", "--over", "4", "--project", "chain"])
             .unwrap();
         assert!(
             held.lines().next().is_some_and(|said| {
                 said.ends_with("The split it was played with is forgotten: it is played whole.")
             }),
+            "{held}"
+        );
+        // The preamp's split does not meet the limit, and is not
+        // played.
+        let held = home
+            .run(&["live", "check", "--split", "--over", "4", "--project", "preamp"])
+            .unwrap();
+        assert!(
+            held.starts_with("preamp: Split by 2 cuts (at the node ")
+                && held.contains("its devices are solved in groups of 6, 3 voltages where the whole model has 9, which is 33 % of the solving")
+                && held.contains("It does not meet the limit of 0.5 dB, which is ours, with 1 V")
+                && held.contains("So it is not played split."),
             "{held}"
         );
     });

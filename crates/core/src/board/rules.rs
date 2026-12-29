@@ -15,6 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::enclosure::controls_across_before;
+use super::footprint::By;
 use super::left::devices;
 use super::{Board, Key, Point, said};
 use crate::circuit::Circuit;
@@ -183,7 +185,8 @@ impl Rules {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fault {
     /// `unrouted`, `short`, `clearance`, `creepage`, `width`, `hole`,
-    /// `ring`, `edge`, `courtyard`, `star_ground`, `separation`.
+    /// `ring`, `edge`, `courtyard`, `rating`, `panel`, `star_ground`,
+    /// `separation`.
     pub rule: &'static str,
     /// What it is about: a net, a part, a footprint.
     pub about: String,
@@ -441,6 +444,27 @@ impl Board {
         })
     }
 
+    /// The width a new track of a net is given where the run at rest is
+    /// known: `width_of`, or what the net's current asks where that is
+    /// more, as the check holds a track to it.
+    pub fn width_at(&self, circuit: &Circuit, net: &str, rest: Option<&OperatingPoint>) -> i32 {
+        let usual = self.width_of(circuit, net);
+        let carrying = rest.map_or(0, |rest| {
+            width_for_current(Self::current_of(circuit, rest, net))
+        });
+        usual.max(carrying)
+    }
+
+    /// What two nets are apart at rest, as the check takes it: the
+    /// ground is at nothing, and a net the run does not have is not
+    /// known.
+    pub(crate) fn volts_at(circuit: &Circuit, rest: &OperatingPoint, net: &str) -> Option<f64> {
+        if Self::class_of(circuit, net) == "ground" {
+            return Some(0.0);
+        }
+        rest.nets.get(net).copied()
+    }
+
     /// Every piece of copper on the board, as it lies.
     pub fn copper(&self, circuit: &Circuit, catalogue: &[Part]) -> Vec<Copper> {
         let layers = self.layer_names();
@@ -518,7 +542,7 @@ impl Board {
     /// The most current a net carries at rest, as far as the run says:
     /// the most any one part on it carries, and for a supply or the
     /// ground half of what all its parts carry together.
-    fn current_of(circuit: &Circuit, point: &OperatingPoint, net: &str) -> f64 {
+    pub(crate) fn current_of(circuit: &Circuit, point: &OperatingPoint, net: &str) -> f64 {
         let mut most: f64 = 0.0;
         let mut sum = 0.0;
         for component in &circuit.components {
@@ -545,6 +569,65 @@ impl Board {
     /// Everything about the board that breaks a rule, with the place.
     /// The run at rest, when there is one, gives the current a track
     /// must carry and the voltage two nets are apart.
+    /// The controls that are where they were put while `POT-16` had its
+    /// shaft 7.5 mm from its pins: each was put with that point under a
+    /// hole of the box's face, in rows 21 mm apart, and the part's shaft
+    /// is 16 mm from its pins.
+    fn placed_for_the_figure_before(&self) -> Vec<Fault> {
+        const BEFORE: i32 = 7_500;
+        let (Some([left, top, right, _]), Some(_)) = (self.extent(), &self.enclosure) else {
+            return Vec::new();
+        };
+        let Some(now) = self
+            .footprint("POT-16")
+            .and_then(|footprint| footprint.panel)
+            .filter(|panel| panel[1] != -BEFORE)
+        else {
+            return Vec::new();
+        };
+        let controls = self
+            .parts
+            .iter()
+            .filter(|placed| {
+                !placed.footprint.starts_with("LED-")
+                    && self
+                        .footprint(&placed.footprint)
+                        .is_some_and(|footprint| footprint.panel.is_some())
+            })
+            .count();
+        let holes = controls_across_before(right - left, controls);
+        let mut faults = Vec::new();
+        for placed in &self.parts {
+            let (Some(Key::Part(name)), Some(before)) =
+                (placed.key(), placed.point([now[0], -BEFORE]))
+            else {
+                continue;
+            };
+            if placed.footprint != "POT-16"
+                || !holes
+                    .iter()
+                    .any(|hole| [left + hole[0], top + hole[1]] == before)
+            {
+                continue;
+            }
+            faults.push(Fault::new(
+                "panel",
+                name,
+                placed.point([now[0], now[1]]),
+                format!(
+                    "{name} is where it was put while POT-16 had its shaft {} from its pins, \
+                     which no such part has: its shaft is {} from them (Taiwan Alpha, \
+                     RV16AF-41), {} from the hole it was put under. Move it and route it \
+                     again, or the enclosure's `refit` drills where its shaft is",
+                    said(BEFORE),
+                    said(-now[1]),
+                    said(-now[1] - BEFORE)
+                ),
+            ));
+        }
+        faults
+    }
+
     pub fn faults(
         &self,
         circuit: &Circuit,
@@ -556,6 +639,7 @@ impl Board {
         }
         let set = self.rules.set();
         let mut faults = Vec::new();
+        faults.extend(self.placed_for_the_figure_before());
 
         // Connections not made.
         let mut unrouted: BTreeMap<String, (usize, Point)> = BTreeMap::new();
@@ -578,11 +662,7 @@ impl Board {
         // Copper against copper.
         let copper = self.copper(circuit, catalogue);
         let volts = |net: &Option<String>| -> Option<f64> {
-            let net = net.as_deref()?;
-            if Self::class_of(circuit, net) == "ground" {
-                return Some(0.0);
-            }
-            point?.nets.get(net).copied()
+            Self::volts_at(circuit, point?, net.as_deref()?)
         };
         let separate = self.rules.also.iter().any(|rule| rule == "separation");
         let reach = f64::from(set.clearance.max(SEPARATION).max(2_500));
@@ -908,6 +988,37 @@ impl Board {
                         &room.name,
                         Some([(l + r) / 2, (t + b) / 2]),
                         format!("{} and {} take the same room", room.name, other.name),
+                    ));
+                }
+            }
+        }
+
+        // A footprint that was the usual for want of a rating and of a
+        // run, where the run now asks more of the part than that usual
+        // takes.
+        if let Some(point) = point {
+            for device in devices(circuit) {
+                let Some(placed) = self.placed(Key::Part(&device.reference)) else {
+                    continue;
+                };
+                let (Some((blind, By::Usual(takes, unit))), Some((seen, By::Run(needs, _)))) = (
+                    device.chosen(circuit, catalogue, None),
+                    device.chosen(circuit, catalogue, Some(point)),
+                ) else {
+                    continue;
+                };
+                if placed.footprint == blind && seen != blind && needs > takes {
+                    faults.push(Fault::new(
+                        "rating",
+                        &device.reference,
+                        placed.at,
+                        format!(
+                            "{} has the footprint {blind}, the usual for {}, and the run at \
+                             rest asks {} of it: the usual for that is {seen}",
+                            device.reference,
+                            eng(takes, unit),
+                            eng(needs, unit)
+                        ),
                     ));
                 }
             }

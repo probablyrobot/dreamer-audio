@@ -460,9 +460,28 @@ A projects repository tells a harness about them itself, so nothing in your own 
 
 - `.mcp.json` names the server. Claude Code asks once whether to use it.
 - `AGENTS.md` (and `CLAUDE.md`, which imports it) says what the workbench is and lists the tools beside their commands.
-- `.claude/skills/circuit-design/SKILL.md` is how to design here: in stages, how to place, how to check, how to record where a circuit or a part came from.
+- `.claude/skills/` holds a skill for each kind of work, which a harness finds by its description and reads when the work comes up:
 
-`daudio projects init` writes these. After updating dreamer-audio, `daudio projects update-instructions` brings them up to date; it replaces only the marked block of `AGENTS.md` and its own entry in `.mcp.json`, and keeps what you wrote.
+  | Skill | For |
+  | --- | --- |
+  | `circuit-design` | designing or reworking a circuit and its drawing |
+  | `parts-and-buying` | the parts catalogue, searching the web through Parallel or Exa where a key is set and with the harness's own tools where none is, references, the bill of materials, where to buy |
+  | `simulation` | running analyses, measuring, targets, the generator, sounds, listening to a render |
+  | `live-play` | playing the circuit live and holding the live model to ngspice |
+  | `heat` | dissipation, heatsinks, how warm the box gets |
+  | `board` | footprints and which are not verified, placing, routing, the rules, the files for a maker, stripboard |
+  | `chassis` | the box, what goes through its panels, holes over the parts on the board, knobs, artwork, its files |
+  | `production` | the production plan and its gates, the design package, built units |
+  | `circuit-import` | a circuit from a SPICE netlist, LTspice, KiCad or a published schematic |
+
+  They are the files of `crates/server/src/projects/starting/`. A test holds them to the program: every tool and command a skill names exists with the options given, and every tool the agent has is named by some skill or listed in the test as left out, with the reason.
+
+`daudio projects init` writes these. After updating dreamer-audio, `daudio projects update-instructions` brings them up to date in a repository that exists, and says each file it wrote. It keeps what you wrote:
+
+- In `AGENTS.md` only the marked block is replaced, and in `.mcp.json` only its own entry.
+- A skill that is not there is written. One that is as a build wrote it is replaced: each carries a line with the hash of the rest of it, and the one skill of earlier builds is known by its text.
+- A skill you changed is left as it is. This build's text is written beside it as `SKILL.md.daudio`, which no harness reads as a skill, and the command says so each time it is run. Compare the two and carry over what you want, or `daudio projects update-instructions --replace NAME` puts this build's in place of yours.
+- A skill of your own under another name is never touched.
 
 ## The circuit pane
 

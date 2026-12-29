@@ -1,0 +1,58 @@
+---
+name: board
+description: Make the board for a circuit with the daudio tools. Covers a printed board with footprints, placing, routing, design rules and the files a maker takes (Gerber, drill, placement, a KiCad board), or a stripboard built by hand. Use when the user asks for a PCB, a layout, a footprint, a stripboard, Gerber files, or whether a board can be made.
+---
+
+<!-- daudio:skill -->
+
+# The board
+
+The order: the circuit right and simulated first, then `board_new`, footprints, the enclosure and placing, routing, `board_faults`, and only then the files. `board_read` gives what is on the board at any time.
+
+When the user wants a board, `board_new` starts one from the circuit: every part gets a footprint, each port a pad for its wire, and the ground one. Read what it answers. The footprint of a part the catalogue has is its package's; the rest are the usual for the kind and the rating, and a default is only that: a power transistor or a large resistor with no part chosen gets a small footprint. Choose the part in the circuit (`circuit_edit`, `set` its `part`) or say the footprint (`board_edit`, `footprint`), and tell the user which were defaults.
+
+The board holds only what the circuit does not. Never copy a net or a part into it: change the circuit, then read `board_left`, which says what the board now has to do (a new part with no footprint, a part that is gone, a pin no pad is settled for, connections not routed). `fill` gives new parts their footprints and `prune` lets go of what the circuit no longer has. Which pad a transistor's pin is on comes from its part's `pinout`; with no part the commonest order is taken, so name the part before trusting it. A footprint from a KiCad file comes in with `board_import`, with where it is from and the licence its source states; do not guess one.
+
+`board_picture` shows you the board as the user's pane draws it: copper coloured by layer, thin lines for the connections still to make, and what has no place yet in a dashed box under the board. The user sees the same in the circuit pane, under Board.
+
+To place it: say the enclosure if there is one (`{"op": "enclosure", "name": NAME}`; `board_enclosures` lists them), which gives the outline; keep free what must stay free (`{"op": "keepout", "name": "heatsink", "area": [20000, 2000, 38000, 9000], "why": "the heatsink"}`); then `{"op": "place_all"}`. It puts controls and lamps on the back where they come through the box's face, pads for wires at the edges and the rest on the front by stage, and says what did not fit. Then look at `board_picture` and mend by hand what you see: `place`, `turn`, `flip`, `move`, `align`, and `lock` what must stay before placing all again. Lengths in operations are whole micrometres. Read what is left after each change: `overlap`, `keepout` and `place` lines say what is in another's way, in an area kept free, or over the edge. The boxes' sizes are the usual ones, not a maker's drawing: tell the user to hold their box against the drilling before it is drilled.
+
+To route it: `{"op": "route_all"}` makes every connection it finds a way for, on the front and the back, and says what it could not. It moves nothing, so when connections are left, move or turn a part that is in the way (`unroute` the nets about it first), or make the hard one yourself with `{"op": "route", "from": "R1.1", "to": "Q1.b"}` before routing all again. Give a net that carries real current its width before routing (`{"op": "width", "net": "out", "width": 1200}`): the usual is 0.3 mm for a signal and 0.6 mm for a supply, and the check knows only the current at rest. A ground plane is `{"op": "zone", "net": "gnd", "layer": "back"}`.
+
+When the board passes and the user wants it made, `board_export` with a directory they name writes the files a maker takes (Gerber, drill, where each part goes, the bill with footprints), a KiCad board file, and the drilling template for the box as a PDF to print at 100 %. Ask where they want them; nothing goes into the project. Say plainly that the box's holes are the usual places and sizes and are to be held against the parts in hand, and that a ruler goes on the template's own before drilling.
+
+For a small circuit somebody will build by hand, stripboard is the other way: `{"op": "strip_all"}` puts every part in holes with the cuts and links that make it the circuit, and controls off the board on wires. It replaces every place, so do it in place of placing and routing, not after. Holes are `[across, down]` from 1 at the top left, seen from the parts' side. To change what it gave: `{"op": "place", "ref": "R1", "hole": [3, 1], "rot": 270}` puts a part's first lead in a hole, `{"op": "cut", "at": [5, 3]}` cuts a strip, `{"op": "link", "from": [2, 3], "to": [2, 7]}` joins two. `board_strips` is the list to build from; give it to the user with the picture from both sides. `board_faults` says whether the stripboard is the circuit, as it does for copper.
+
+Then `board_faults`, every time before you say a board is done: it measures the copper and says each short, each thing too near, each track too thin, each hole too small, with its place. `board_rules` lists the makers' rule sets; `{"op": "rules", "set": "jlcpcb"}` holds the board to one, and `"also": ["star_ground", "separation"]` asks for the optional rules. In a tube circuit run it with the circuit runnable, so that spacing is held to the voltages; it is a rule of thumb for making a board, not a statement that a high-voltage design is safe, and say that to the user.
+
+## Footprints
+
+`board_footprints` lists the footprints there are, by words, and one by its name with every pad, its holes with no copper, where it comes through a panel, and the maker's sheet it is held to. One that no sheet was read for says it is ours and not verified, and `board_faults` names each such footprint on the board in a note: tell the user which they are, and that the part in hand is to be held against the footprint before the board is ordered. A sheet is one maker's; a part of another maker in the same package may differ.
+
+A potentiometer's footprint goes by its terminal, which sets how far its shaft is from its pins: read the three there are with `board_footprints` and ask the user which part they have before placing. A board whose potentiometers were placed for an older figure is said by the check (`panel`); nothing is moved for you, so move the parts and route again, or let the enclosure drill where the shafts are (the skill `chassis`).
+
+## Before you say a board is done
+
+- `board_left` says nothing is left, or you have told the user what is.
+- `board_faults` says no fault, with the circuit runnable so that widths and spacing are held to its currents and voltages.
+- You have looked at `board_picture` from both sides.
+- You have said which footprints were defaults and which are not verified.
+
+## What not to do
+
+- Do not write places or tracks into `board.json` by hand.
+- Do not export for a maker a board that has faults without saying so.
+- Do not call a high-voltage board safe: the spacing rule is a rule of thumb for making it.
+
+## The other skills
+
+Each is beside this one, in `.claude/skills/NAME/SKILL.md`. Read the one for the work before starting it.
+
+- `circuit-design`: designing or reworking a circuit and its drawing.
+- `parts-and-buying`: the parts catalogue, searching the web for parts, datasheets and models, references, the bill of materials and where to buy.
+- `simulation`: running analyses, measuring, targets, the signal generator, sounds and listening to a render.
+- `live-play`: playing the circuit live, holding the live model to ngspice, an instrument through it.
+- `heat`: what each part dissipates, heatsinks, how warm the box gets.
+- `chassis`: the enclosure: the box, what goes through its panels, knobs, artwork, its files.
+- `production`: the production plan, its gates, the design package, logging built units.
+- `circuit-import`: bringing a circuit in from a SPICE netlist, LTspice, KiCad or a published schematic.

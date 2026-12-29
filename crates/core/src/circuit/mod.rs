@@ -240,6 +240,11 @@ pub struct Port {
     /// A supply's internal resistance, when it matters.
     #[serde(default)]
     pub resistance: Option<String>,
+    /// An input's: the largest its source gives, as a peak voltage
+    /// (`100m`, `2`). What is done with it is whoever reads it's: a
+    /// live model is held to ngspice at it and below it.
+    #[serde(default)]
+    pub level: Option<String>,
     #[serde(default)]
     pub at: Option<Point>,
     #[serde(default)]

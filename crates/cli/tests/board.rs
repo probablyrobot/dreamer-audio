@@ -153,27 +153,42 @@ fn a_board_is_started_from_the_circuit_and_follows_it() {
     assert!(!file.exists());
 
     // Started: a line for each footprint chosen, then what is left.
-    let made = home.board(&["new", "--size", "60x40"]).unwrap();
+    let made = home.board(&["new", "--size", "60x40", "--no-run"]).unwrap();
     let lines: Vec<&str> = made.lines().collect();
     assert_eq!(lines[0], "booster:");
     assert_eq!(lines[1], "  C1 (capacitor, 100n) has the footprint BOX-5");
     assert_eq!(lines[4], "  Q1 (npn, 2N5088) has the footprint TO-92");
+    // The circuit was not run, so what has no rating on record has the
+    // usual of its kind, which is said with what each is taken to stand.
     assert_eq!(
         lines[9],
+        "  sized by the usual, ours, where no part's record says and no run at rest was given: \
+         C1 for 63.0 V, C2 for 63.0 V, C3 for 63.0 V, R1 for 250 mW, R2 for 250 mW; a \
+         capacitor's is half again what the supplies give and at least 16 V for a can, 63 V for \
+         a film one. Choose a part, say a footprint, or see `faults` hold them to a run"
+    );
+    assert_eq!(
+        lines[10],
         "  port in (net in) has a pad for its wire, WIRE-1"
     );
-    assert_eq!(lines[12], "  pad gnd is on net gnd, as WIRE-1");
+    assert_eq!(lines[13], "  pad gnd is on net gnd, as WIRE-1");
     assert_eq!(
-        lines[13],
+        lines[14],
         "  the board's outline has 4 corners and fits in 60 by 40 mm"
     );
-    assert_eq!(lines[14], "left to do (12):");
     assert_eq!(
         lines[15],
+        "  the circuit was not run at rest (it was asked not to be): a part with no rating on \
+         record has the usual footprint of its kind, and what was routed has the rule set's \
+         widths and clearance; `daudio board faults` holds both to a run"
+    );
+    assert_eq!(lines[16], "left to do (12):");
+    assert_eq!(
+        lines[17],
         "  12 things have no place yet: C1, C2, C3, Q1, R1, R2, RV1, SW1, port 9V, port in, \
          port out, pad gnd"
     );
-    assert_eq!(lines.len(), 16);
+    assert_eq!(lines.len(), 18);
     // The file is the fixture's board, with its edge.
     let fixture = fs::read_to_string(format!(
         "{}/../../fixtures/boards/booster.json",
@@ -209,7 +224,7 @@ fn a_board_is_started_from_the_circuit_and_follows_it() {
         !fine,
         "something is left, and the command says so by how it ends"
     );
-    assert_eq!(left, format!("booster:\n{}\n{}", lines[14], lines[15]));
+    assert_eq!(left, format!("booster:\n{}\n{}", lines[16], lines[17]));
     let said = home.tools(&[
         ("board_read", json!({ "project": "booster" })),
         ("board_left", json!({ "project": "booster" })),
@@ -386,14 +401,17 @@ fn a_board_is_started_from_the_circuit_and_follows_it() {
         "{left}"
     );
     let said = home.tools(&[
-        ("board_edit", json!({ "project": "booster", "ops": [{ "op": "fill" }, { "op": "prune" }] })),
+        ("board_edit", json!({ "project": "booster", "run": false, "ops": [{ "op": "fill" }, { "op": "prune" }] })),
         ("board_edit", json!({ "project": "booster", "ops": [{ "op": "footprint", "ref": "R3", "footprint": "nothing" }] })),
         ("board_edit", json!({ "project": "booster", "ops": [] })),
         ("board_left", json!({ "project": "booster" })),
     ]);
     assert!(
         said[0].as_deref().unwrap().starts_with(
-            "booster:\n  R3 (resistor, 1k) has the footprint AXIAL-10.16\n  C3 is off the board\n"
+            "booster:\n  R3 (resistor, 1k) has the footprint AXIAL-10.16\n  sized by the usual, \
+             ours, where no part's record says and no run at rest was given: R3 for 250 mW. \
+             Choose a part, say a footprint, or see `faults` hold them to a run\n  C3 is off the \
+             board\n  the circuit was not run at rest (it was asked not to be): "
         ),
         "{:?}",
         said[0]
@@ -425,7 +443,7 @@ fn a_new_board_and_its_tools_work_on_a_project_named_to_them() {
         ("board_read", json!({ "project": "booster" })),
         (
             "board_new",
-            json!({ "project": "booster", "size": "50x30" }),
+            json!({ "project": "booster", "size": "50x30", "run": false }),
         ),
         ("board_new", json!({ "project": "booster" })),
         ("board_footprints", json!({ "words": ["DIP-8"] })),
@@ -447,7 +465,9 @@ fn a_new_board_and_its_tools_work_on_a_project_named_to_them() {
         started.contains("the board's outline has 4 corners and fits in 50 by 30 mm"),
         "{started}"
     );
-    assert_eq!(started.trim_end().lines().count(), 16);
+    // With the two lines that say the circuit was not run and what
+    // the parts were then sized by.
+    assert_eq!(started.trim_end().lines().count(), 18);
     assert!(
         made[2]
             .as_ref()
@@ -716,7 +736,7 @@ fn a_board_is_placed_by_commands_and_by_the_tools() {
             json!({ "project": "booster", "ops": [
                 { "op": "enclosure" },
                 { "op": "outline", "points": [[0, 0], [50000, 0], [50000, 40000], [0, 40000]] },
-                { "op": "keepout", "name": "tube", "area": [2000, 24000, 20000, 34000] },
+                { "op": "keepout", "name": "tube", "area": [2000, 30000, 14000, 38000] },
                 { "op": "place_all" },
                 { "op": "lock", "things": ["Q1"] },
             ] }),
@@ -925,7 +945,7 @@ fn a_stripboard_is_laid_out_and_built_from_by_commands_and_tools() {
     let laid = home.board(&["strip-all"]).unwrap();
     assert!(
         laid.contains(
-            "12 things are laid out on a stripboard of 13 holes by 7, with 5 cuts and 3 links"
+            "12 things are laid out on a stripboard of 9 holes by 8, with 4 cuts and 3 links"
         ),
         "{laid}"
     );
@@ -933,8 +953,8 @@ fn a_stripboard_is_laid_out_and_built_from_by_commands_and_tools() {
     let passed = home.board(&["faults", "--no-run"]).unwrap();
     assert!(passed.contains("the board passes its rules"), "{passed}");
     let board: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(board["strips"]["across"], 13);
-    assert_eq!(board["strips"]["cuts"].as_array().unwrap().len(), 5);
+    assert_eq!(board["strips"]["across"], 9);
+    assert_eq!(board["strips"]["cuts"].as_array().unwrap().len(), 4);
     // Again writes nothing.
     let before = fs::read_to_string(&file).unwrap();
     home.board(&["strip-all"]).unwrap();
@@ -943,11 +963,11 @@ fn a_stripboard_is_laid_out_and_built_from_by_commands_and_tools() {
     // The list to build from, the same to the command and the agent.
     let list = home.board(&["strips"]).unwrap();
     assert!(
-        list.contains("stripboard, 13 holes across and 7 down, the strips running across"),
+        list.contains("stripboard, 9 holes across and 8 down, the strips running across"),
         "{list}"
     );
     assert!(
-        list.contains("\ncuts (5) ") && list.contains("\nlinks (3) "),
+        list.contains("\ncuts (4) ") && list.contains("\nlinks (3) "),
         "{list}"
     );
     let answers = home.tools(&[("board_strips", json!({ "project": "booster" }))]);
@@ -1027,7 +1047,13 @@ fn what_a_maker_needs_is_written_by_a_command_and_a_tool() {
     home.board(&["route-all"]).unwrap();
     let out = home.project().join("../made-for-a-test");
     let said = home.board(&["export", out.to_str().unwrap()]).unwrap();
-    assert!(said.contains("booster: wrote 13 files"), "{said}");
+    assert!(said.contains("booster: wrote 12 files"), "{said}");
+    // A board with no holes without copper has no drill file for them,
+    // and that is said.
+    assert!(
+        said.contains("no -NPTH.drl is written: the board has no holes without copper"),
+        "{said}"
+    );
     assert!(
         said.contains("hold it to its rules with `daudio board faults`"),
         "{said}"
@@ -1047,7 +1073,6 @@ fn what_a_maker_needs_is_written_by_a_command_and_a_tool() {
             "booster-F_Cu.gbr",
             "booster-F_Mask.gbr",
             "booster-F_Silk.gbr",
-            "booster-NPTH.drl",
             "booster-PTH.drl",
             "booster-bom.csv",
             "booster-drilling.pdf",
@@ -1113,7 +1138,11 @@ fn what_a_maker_needs_is_written_by_a_command_and_a_tool() {
         json!({ "project": "booster", "directory": other.to_str().unwrap() }),
     )]);
     let answer = answers[0].as_ref().unwrap();
-    assert!(answer.contains("booster: wrote 13 files"), "{answer}");
+    assert!(answer.contains("booster: wrote 12 files"), "{answer}");
+    assert!(
+        answer.contains("no -NPTH.drl is written: the board has no holes without copper"),
+        "{answer}"
+    );
     for (name, bytes) in names.iter().zip(&before) {
         if name.ends_with(".pdf") {
             continue;
@@ -1128,7 +1157,7 @@ fn what_a_maker_needs_is_written_by_a_command_and_a_tool() {
     home.board(&["enclosure", "none"]).unwrap();
     let plain = home.project().join("../made-without-a-box");
     let said = home.board(&["export", plain.to_str().unwrap()]).unwrap();
-    assert!(said.contains("wrote 12 files"), "{said}");
+    assert!(said.contains("wrote 11 files"), "{said}");
     home.board(&["unroute", "--all"]).unwrap();
     home.board(&["strip-all"]).unwrap();
     let said = home
@@ -1136,6 +1165,79 @@ fn what_a_maker_needs_is_written_by_a_command_and_a_tool() {
         .unwrap_err();
     assert!(
         said.contains("a stripboard is built by hand from its list"),
+        "{said}"
+    );
+}
+
+/// With ngspice, starting a board runs the circuit at rest first, and a
+/// part with no rating on record is sized by what it must stand; left
+/// unrun it gets the usual of its kind, and the check then says so.
+#[test]
+fn a_new_board_sizes_a_part_by_the_run_at_rest_and_faults_holds_a_usual_one_to_it() {
+    let found = Command::new("ngspice").arg("--version").output().is_ok();
+    if !found {
+        assert!(
+            std::env::var("DAUDIO_SIM_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_SIM_TESTS=required, and there is no ngspice"
+        );
+        eprintln!("skipped: there is no ngspice on this computer");
+        return;
+    }
+    // The booster with a collector resistor of 100 ohms and its base
+    // fed through 1 kilohm: the transistor is hard on, and the resistor
+    // has most of the supply across it, a good half of a watt.
+    let hot = |home: &Home| {
+        let file = home.project().join("circuit.json");
+        let mut circuit: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        for part in circuit["components"].as_array_mut().unwrap() {
+            if part["ref"] == "R2" {
+                part["value"] = json!("100");
+            }
+            if part["ref"] == "R1" {
+                part["value"] = json!("1k");
+            }
+        }
+        fs::write(&file, serde_json::to_string_pretty(&circuit).unwrap()).unwrap();
+    };
+
+    let home = Home::new();
+    hot(&home);
+    let made = home.board(&["new"]).unwrap();
+    assert!(
+        made.contains("R2 (resistor, 100) has the footprint AXIAL-")
+            && !made.contains("R2 (resistor, 100) has the footprint AXIAL-10.16"),
+        "{made}"
+    );
+    assert!(
+        made.contains(
+            "sized by the run at rest, with the bill of materials' room (1.25 times a voltage, \
+             2 times a dissipation), where no part's record says: R2 for "
+        ),
+        "{made}"
+    );
+    assert!(!made.contains("was not run at rest"), "{made}");
+    let (_, said, _) = home.ran(&["board", "--project", "booster", "faults"]);
+    assert!(!said.contains("rating"), "{said}");
+
+    // Left unrun, it is the usual quarter of a watt, which is said; and
+    // the check, which runs the circuit, says what the run asks of it.
+    let home = Home::new();
+    hot(&home);
+    let made = home.board(&["new", "--no-run"]).unwrap();
+    assert!(
+        made.contains("R2 (resistor, 100) has the footprint AXIAL-10.16"),
+        "{made}"
+    );
+    assert!(
+        made.contains("the circuit was not run at rest (it was asked not to be)"),
+        "{made}"
+    );
+    let (fine, said, _) = home.ran(&["board", "--project", "booster", "faults"]);
+    assert!(!fine);
+    assert!(
+        said.contains(
+            "R2 has the footprint AXIAL-10.16, the usual for 250 mW, and the run at rest asks "
+        ),
         "{said}"
     );
 }

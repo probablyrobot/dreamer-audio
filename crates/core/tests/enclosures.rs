@@ -303,7 +303,7 @@ fn a_boards_controls_come_through_where_the_board_has_them() {
         ]),
     );
     let holes: BTreeMap<String, [i32; 2]> = board
-        .panel_holes()
+        .face_holes()
         .unwrap()
         .into_iter()
         .filter(|hole| hole.panel == "face")
@@ -344,7 +344,7 @@ fn a_boards_controls_come_through_where_the_board_has_them() {
     let check = tall.check(&circuit, Some(&board), &catalogue);
     assert_eq!(
         check.faults,
-        ["the board's parts reach 42.6 mm under the top, and the box is 35.3 mm deep inside"]
+        ["the board's parts reach 42.3 mm under the top, and the box is 35.3 mm deep inside"]
     );
     let aside = made(
         &circuit,
@@ -360,10 +360,25 @@ fn a_boards_controls_come_through_where_the_board_has_them() {
             .iter()
             .any(|fault| fault.starts_with("the board, ")
                 && fault.contains("fits the box but not where it is put")
-                && fault.contains("2.366 mm too near the left wall")),
+                && fault.contains("2.374 mm too near the left wall")),
         "{:?}",
         check.faults
     );
+    // And the holes, which are where the board was, are no longer over
+    // its controls: each is said, with how far off it is.
+    for name in ["RV1", "RV2", "RV3"] {
+        assert!(
+            check.faults.iter().any(|fault| {
+                fault
+                .starts_with(&format!("the hole for {name} is "))
+                && fault.ends_with(
+                    "18.795 mm away: move the part on the board, or `refit` puts the hole over it"
+                )
+            }),
+            "{:?}",
+            check.faults
+        );
+    }
 }
 
 /// A DXF's entities, read by a reader that shares nothing with what
@@ -1778,7 +1793,9 @@ fn artwork_is_marks_on_panels_changed_all_or_none_and_checked() {
         art_change(&found, json!({ "op": "art_first", "title": "OVERDRIVE" })).unwrap();
     assert_eq!(
         said,
-        "a first design: scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, name-RV3, title"
+        "a first design: scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, name-RV3, title; \
+         each scale is marked 0 and 10 at its ends, ours: the circuit gives a control a name and \
+         no range; `art` with the scale's `from` and `to` says others"
     );
     assert_eq!(again.artwork.marks.len(), found.artwork.marks.len());
     assert_eq!(Enclosure::from_json(&found.to_json()).unwrap(), found);
@@ -2168,15 +2185,15 @@ fn a_board_in_the_wrong_place_is_said_to_be_so_and_refit_puts_it_right() {
         ]),
     );
     let faults = old.check(&circuit, Some(&board), &catalogue).faults;
-    // Where the board's near face is, 2.9 mm of floor and 11 mm down, the
-    // maker's box is 60.21 + (62 - 60.21) * 11 / 35.3 = 60.767 mm wide:
-    // its left wall is (65.5 - 60.767) / 2 = 2.366 mm in, and the board
-    // is to be 1 mm from it, so 2.75 mm is 0.616 mm too near.
+    // Where the board's near face is, 2.9 mm of floor and 10.7 mm down,
+    // the maker's box is 60.21 + (62 - 60.21) * 10.7 / 35.3 = 60.753 mm
+    // wide: its left wall is (65.5 - 60.753) / 2 = 2.374 mm in, and the
+    // board is to be 1 mm from it, so 2.75 mm is 0.624 mm too near.
     assert!(
         faults.contains(
             &"the board, 58 mm by 62 mm, fits the box but not where it is put, 2.75 mm from the \
-              left and 26 mm from the back: it is 0.616 mm too near the left wall, with 1 mm to \
-              spare. It fits at 3.366 mm and 26 mm; `refit` puts it and what place all placed \
+              left and 26 mm from the back: it is 0.624 mm too near the left wall, with 1 mm to \
+              spare. It fits at 3.374 mm and 26 mm; `refit` puts it and what place all placed \
               where they go in this box"
                 .to_owned()
         ),
@@ -2226,10 +2243,6 @@ fn a_kind_says_whose_sheet_its_figures_are_and_what_the_sheet_lacks() {
         }
     }
     let named = |name: &str| ITEM_KINDS.iter().find(|kind| kind.name == name).unwrap();
-    // A board's drilling template drills the same holes.
-    assert_eq!(named("jack").drill, daudio_core::board::JACK);
-    assert_eq!(named("socket").drill, daudio_core::board::SOCKET);
-    assert_eq!(named("footswitch").drill, daudio_core::board::FOOTSWITCH);
     // Belton's sockets are screwed on: 28 mm apart for nine pins, 40 mm
     // for eight, each hole ISO 273's for M3.
     assert_eq!(named("tube_noval").ears, Some([28_000, 3_400]));

@@ -122,13 +122,15 @@ The setting belongs to the device: `RV1` sets `RV1a` and `RV1b` together.
 
 Where the circuit meets the world. Each is on a net, and measured from the ground.
 
-- `input`, with a `source`: `pickup` (resistance and inductance in series, both needed, its cable's capacitance across), `line` (a resistance), or `ideal`.
+- `input`, with a `source`: `pickup` (resistance and inductance in series, both needed, its cable's capacitance across), `line` (a resistance), or `ideal`. It may state its `level`: the largest its source gives, as a peak voltage (`"level": "100m"`, `"level": "2"`).
 - `output`, with a `load`: `resistive` (a resistance, and any capacitance beside it) or `speaker` (its nominal impedance as `resistance`, and where they are known its voice coil's `inductance`, the `resonance` of its cone and that resonance's `q`).
 
 A speaker is simulated as its voice coil's resistance and inductance, then the cone's resonance as a resistor, an inductor and a capacitor side by side. What a load does not say is the usual, scaled from 8 Ω to its impedance: a coil of 6.4 Ω and 0.6 mH, and a resonance of 40 Ω more at 63.4 Hz with a Q of 5.6. Those are ours and they are one loudspeaker's, a twelve-inch one for a guitar: a woofer, a small full-range driver or a horn resonates elsewhere, and says so with `"resonance": "32Hz", "q": "3.1", "inductance": "1.2m"`. The Q is the one the amplifier sees: the resonance's resistance times the square root of its capacitance over its inductance.
 - `supply`, with a `voltage` and, when it matters, its internal `resistance`.
 
 The `net` is a net's name, as a pin's is. A source's or a load's `resistance` is 1 mΩ to 100 GΩ, as a resistor's: a source of no resistance is `ideal`, and a load of none is a short. Its `inductance` is at most 10 kH and its `capacitance` at most 10 F, and neither is negative. A supply's `voltage` is within 10 kV either way; its `resistance` is 0, which is none, to 100 GΩ.
+
+An input's `level` is more than nothing and at most 10 kV, and only an input has one. Nothing in a circuit says otherwise how large what goes into it is: a guitar gives some 100 mV, a line 1 to 2 V, a moving-coil cartridge a few hundred microvolts. What reads it today is the check of a live model against ngspice ([live](live.md)), which holds the model with a sine at the level, a tenth and a hundredth of it; with none stated it assumes a guitar's and says so. The analyses do not read it: a signal's amplitude is the analysis's own.
 
 ### Probes
 

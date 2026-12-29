@@ -23,6 +23,8 @@ mod refs;
 mod search;
 mod settings;
 mod sim;
+#[cfg(test)]
+mod skills;
 mod sounds;
 mod up;
 

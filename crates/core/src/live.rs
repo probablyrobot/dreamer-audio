@@ -71,6 +71,115 @@ pub struct Asked {
 /// How many times a sample a model may step.
 pub const OVER: [usize; 4] = [1, 2, 4, 8];
 
+/// The top of the band a live model is judged in, in hertz: its gain
+/// against ngspice's from 20 Hz to this, and the harmonics of a sine it
+/// bends as far as this. Ours: what is heard.
+pub const JUDGED_TO: f64 = 20_000.0;
+
+/// The fewest samples a second live play takes. Ours: the least a sound
+/// card usually gives. Half the rate has to be above [`JUDGED_TO`], and
+/// by enough that a model which steps more than once a sample can
+/// bring its sound up to the rate it steps at and back with everything
+/// up to there as it was: the nearer half the rate is, the longer the
+/// filters that takes, without end.
+pub const RATE_LEAST: f64 = 44_100.0;
+
+/// The most samples a second live play takes. Ours: the fastest a sound
+/// interface gives, and what keeps the signal that goes round, thirty
+/// seconds of it at most, a size a computer holds.
+pub const RATE_MOST: f64 = 768_000.0;
+
+/// The rates a sound card usually gives, of those live play takes: what
+/// is named where one is to be chosen, and the second what is played at
+/// where nobody says. Live play takes any rate between; these are no
+/// list of the ones it takes.
+pub const RATES: [f64; 6] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0];
+
+/// Why live play does not take a rate, with the nearest it does; nothing
+/// for one it takes. It takes any from [`RATE_LEAST`] to [`RATE_MOST`]:
+/// a model at 32 kHz has nothing between 16 and 20 kHz to be held to
+/// ngspice by, and what it was said to meet would not be what every
+/// other model is said to meet.
+pub fn rate_problem(rate: f64) -> Option<String> {
+    if rate.is_finite() && (RATE_LEAST..=RATE_MOST).contains(&rate) {
+        return None;
+    }
+    let nearest = if rate.is_finite() && rate > RATE_MOST {
+        RATE_MOST
+    } else {
+        RATE_LEAST
+    };
+    let asked = if rate.is_finite() {
+        format!("{rate} samples a second")
+    } else {
+        "a rate that is no number".to_owned()
+    };
+    Some(format!(
+        "live play does not take {asked}: it takes any rate from {RATE_LEAST} to {RATE_MOST}, \
+         since a model is held to ngspice up to {JUDGED_TO} Hz and half the rate must be far \
+         enough above that, and both ends are limits of ours; the nearest it takes is {nearest}"
+    ))
+}
+
+/// The rate live play takes that is nearest a sound output's own, of
+/// those the output gives: its own where live play takes it, then the
+/// nearest of the usual ones ([`RATES`]) it gives, then the least it
+/// gives that live play takes. `gives` is the spans of rates the output
+/// says it runs at, each from its least to its most. An output none of
+/// whose rates live play takes is refused with what it gives.
+pub fn rate_of_output(own: u32, gives: &[(u32, u32)]) -> Result<u32, String> {
+    let taken = |rate: u32| rate_problem(f64::from(rate)).is_none();
+    let given = |rate: u32| {
+        gives
+            .iter()
+            .any(|(least, most)| (*least..=*most).contains(&rate))
+    };
+    if taken(own) && given(own) {
+        return Ok(own);
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let mut usual: Vec<u32> = RATES.iter().map(|rate| *rate as u32).collect();
+    usual.sort_by_key(|rate| rate.abs_diff(own));
+    if let Some(rate) = usual.into_iter().find(|rate| given(*rate)) {
+        return Ok(rate);
+    }
+    // No usual rate: the least of a span that live play takes.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let least = RATE_LEAST as u32;
+    if let Some(rate) = gives
+        .iter()
+        .filter_map(|(from, to)| {
+            let rate = (*from).max(least);
+            (rate <= *to && taken(rate)).then_some(rate)
+        })
+        .min_by_key(|rate| rate.abs_diff(own))
+    {
+        return Ok(rate);
+    }
+    let spans: Vec<String> = gives
+        .iter()
+        .map(|(least, most)| {
+            if least == most {
+                format!("{least}")
+            } else {
+                format!("{least} to {most}")
+            }
+        })
+        .collect();
+    Err(format!(
+        "the sound output runs at {own} samples a second and gives {} in floating point; {}",
+        if spans.is_empty() {
+            "no rate".to_owned()
+        } else {
+            spans.join(", ")
+        },
+        rate_problem(f64::from(own)).unwrap_or_else(|| format!(
+            "live play takes any rate from {RATE_LEAST} to {RATE_MOST}, and it gives none of \
+             them"
+        ))
+    ))
+}
+
 /// The engines there are.
 pub const ENGINES: [&str; 2] = ["wasm", "native"];
 
@@ -641,6 +750,84 @@ impl LiveState {
 
 #[cfg(test)]
 mod tests {
+    /// Live play takes any rate from the least a sound card usually
+    /// gives, and says of another why not, with the nearest. It
+    /// took a list of six, and an interface at 352.8 kHz or a rate
+    /// between two of the list was refused with the list.
+    #[test]
+    fn any_rate_above_the_band_is_taken_and_another_is_refused_with_the_nearest() {
+        for rate in [
+            44_100.0, 45_000.0, 47_952.0, 48_000.0, 50_000.0, 64_000.0, 88_200.0, 96_000.0,
+            176_400.0, 192_000.0, 352_800.0, 384_000.0, 768_000.0,
+        ] {
+            assert_eq!(super::rate_problem(rate), None, "{rate}");
+        }
+        assert_eq!(
+            super::rate_problem(32_000.0).unwrap(),
+            "live play does not take 32000 samples a second: it takes any rate from 44100 to \
+             768000, since a model is held to ngspice up to 20000 Hz and half the rate must be \
+             far enough above that, and both ends are limits of ours; the nearest it takes is \
+             44100"
+        );
+        for rate in [0.0, -48_000.0, 8_000.0, 22_050.0, 40_000.0, 44_099.0] {
+            assert!(
+                super::rate_problem(rate)
+                    .unwrap()
+                    .ends_with("the nearest it takes is 44100"),
+                "{rate}"
+            );
+        }
+        assert!(
+            super::rate_problem(1_536_000.0)
+                .unwrap()
+                .ends_with("the nearest it takes is 768000")
+        );
+        assert!(
+            super::rate_problem(f64::NAN)
+                .unwrap()
+                .starts_with("live play does not take a rate that is no number")
+        );
+    }
+
+    /// The native engine plays at the sound output's own rate where
+    /// live play takes it. It knew four rates: an output running at
+    /// 192 kHz was asked for 48 kHz, and one that gives no 48 kHz was
+    /// refused whatever else it gives.
+    #[test]
+    fn a_sound_output_is_played_at_its_own_rate_or_the_nearest_it_gives() {
+        let of = super::rate_of_output;
+        // Its own, usual or not.
+        assert_eq!(of(192_000, &[(44_100, 192_000)]), Ok(192_000));
+        assert_eq!(
+            of(176_400, &[(44_100, 44_100), (176_400, 176_400)]),
+            Ok(176_400)
+        );
+        assert_eq!(of(50_000, &[(50_000, 50_000)]), Ok(50_000));
+        assert_eq!(of(352_800, &[(44_100, 384_000)]), Ok(352_800));
+        // Not its own: the nearest usual rate it gives.
+        assert_eq!(
+            of(32_000, &[(32_000, 32_000), (48_000, 48_000)]),
+            Ok(48_000)
+        );
+        assert_eq!(of(22_050, &[(8_000, 96_000)]), Ok(44_100));
+        // None usual: the least of what it gives that is taken.
+        assert_eq!(
+            of(16_000, &[(16_000, 16_000), (60_000, 70_000)]),
+            Ok(60_000)
+        );
+        assert_eq!(of(16_000, &[(8_000, 46_000)]), Ok(44_100));
+        // And an output that gives nothing live play takes says what it
+        // gives, and why that is not taken.
+        let refused = of(16_000, &[(8_000, 8_000), (16_000, 32_000)]).unwrap_err();
+        assert!(
+            refused.starts_with(
+                "the sound output runs at 16000 samples a second and gives 8000, 16000 to \
+                 32000 in floating point; live play does not take 16000 samples a second"
+            ) && refused.ends_with("the nearest it takes is 44100"),
+            "{refused}"
+        );
+    }
+
     use super::*;
 
     #[test]

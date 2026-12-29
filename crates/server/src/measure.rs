@@ -34,7 +34,8 @@ use crate::sim::report::{Report, RunError};
 /// The band a response is looked at over, and its points in a decade.
 const BAND: (f64, f64, u32) = (1.0, 1e6, 30);
 /// The levels a search for clipping starts from: a millivolt to ten
-/// volts, four in a decade.
+/// volts, four in a decade. What does not clip by then is looked at on
+/// to `HIGHEST_LEVEL`.
 const COARSE: usize = 17;
 /// How many levels are tried between the two the clipping lies between.
 const FINE: usize = 7;
@@ -457,25 +458,66 @@ pub async fn measure(
         let coarse: Vec<f64> = (0..COARSE)
             .map(|k| 1e-3 * 10f64.powf(k as f64 / 4.0))
             .collect();
+        // How far up a level was looked at, and why no further.
+        let mut reached = (coarse[COARSE - 1], String::new());
         let clipping: Result<Option<(f64, f64, String)>, RunError> = async {
-            let rough = bench.distortion(&coarse).await?;
-            let Some(first) = rough.iter().position(|(.., thd)| *thd >= mark) else {
-                return Ok(None);
-            };
-            if first == 0 {
-                let (level, out, _) = rough[0];
+            let mut rough = bench.distortion(&coarse).await?;
+            // And on to the highest a level is looked for at: a stage
+            // on thirty volts and more clips above ten, and one that
+            // is over the mark at ten may be under it again at thirty.
+            // A run that fails up there leaves what was found below.
+            let further: Vec<f64> = (COARSE..)
+                .map(|k| 1e-3 * 10f64.powf(k as f64 / 4.0))
+                .take_while(|level| *level <= HIGHEST_LEVEL * (1.0 + 1e-9))
+                .collect();
+            match bench.distortion(&further).await {
+                Ok(more) => {
+                    reached.0 = more.last().map_or(reached.0, |(level, ..)| *level);
+                    rough.extend(more);
+                }
+                Err(error) => {
+                    reached.1 = format!("; above that the run failed: {error}");
+                }
+            }
+            // Clipping is where the distortion goes over the mark and
+            // stays over: after the last level that is under it. What is
+            // over the mark lower down and comes back under (a stage
+            // that distorts a small signal where its halves cross) is
+            // not clipping, and is said.
+            let Some(under) = rough.iter().rposition(|(.., thd)| *thd < mark) else {
+                let Some((level, out, _)) = rough.first().copied() else {
+                    return Ok(None);
+                };
                 return Ok(Some((
                     level,
                     out,
                     format!(
-                        "the distortion is over {mark} % at {} mV already: it clips at or \
-                         under this",
+                        "the distortion is over {mark} % at {} mV already and at every level \
+                         above: it clips at or under this",
                         level * 1e3
                     ),
                 )));
+            };
+            if under + 1 == rough.len() {
+                return Ok(None);
             }
-            // Between the last level under the mark and the first over.
-            let (below, above) = (rough[first - 1], rough[first]);
+            let lower = rough[..under]
+                .iter()
+                .filter(|(.., thd)| *thd >= mark)
+                .map(|(level, ..)| *level)
+                .fold(None, |most: Option<f64>, level| {
+                    Some(most.map_or(level, |most| most.max(level)))
+                });
+            let note = lower.map_or(String::new(), |level| {
+                format!(
+                    "the distortion is also over {mark} % at {} and under, and comes back \
+                     under it above: that is not clipping, and this is where it goes over for \
+                     good",
+                    crate::sim::report::eng(level, "V")
+                )
+            });
+            // Between the last level under the mark and the next.
+            let (below, above) = (rough[under], rough[under + 1]);
             let step = (above.0 / below.0).powf(1.0 / (FINE + 1) as f64);
             let between: Vec<f64> = (1..=FINE).map(|k| below.0 * step.powi(k as i32)).collect();
             let mut fine = vec![below];
@@ -483,19 +525,20 @@ pub async fn measure(
             fine.push(above);
             let at = fine
                 .iter()
-                .position(|(.., thd)| *thd >= mark)
-                .unwrap_or(fine.len() - 1)
-                .max(1);
+                .rposition(|(.., thd)| *thd < mark)
+                .map_or(1, |under| under + 1)
+                .min(fine.len() - 1);
             let (level, out) = crossing(fine[at - 1], fine[at], mark);
-            Ok(Some((level, out, String::new())))
+            Ok(Some((level, out, note)))
         }
         .await;
         match clipping {
             Err(error) => failed(&mut all, Group::Clipping, error)?,
             Ok(None) => all.missing.push(format!(
                 "clipping, headroom, max_output, max_power: the distortion stays under {mark} % \
-                 up to {} V at the source: it does not clip there",
-                coarse[COARSE - 1]
+                 up to {} V at the source: it does not clip there. A level is looked for up \
+                 to {HIGHEST_LEVEL} V, which is a limit of ours{}",
+                reached.0, reached.1
             )),
             Ok(Some((at, out, note))) => {
                 let rms = out / std::f64::consts::SQRT_2;

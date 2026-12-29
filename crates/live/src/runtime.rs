@@ -167,7 +167,7 @@ impl Runtime {
             .flat_map(|(device, first)| vec![(*first, device.size()); device.size()])
             .collect();
         let halves = (0..model.over.trailing_zeros() as usize)
-            .map(Half::new)
+            .map(|level| Half::new(level, model.rate))
             .collect();
         let mut runtime = Self {
             rows,

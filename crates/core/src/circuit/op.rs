@@ -170,6 +170,8 @@ pub enum CircuitOp {
         #[serde(default)]
         resistance: Option<String>,
         #[serde(default)]
+        level: Option<String>,
+        #[serde(default)]
         at: Option<Point>,
         #[serde(default)]
         rot: u16,
@@ -1050,6 +1052,7 @@ impl Circuit {
                 load,
                 voltage,
                 resistance,
+                level,
                 at,
                 rot,
             } => {
@@ -1072,6 +1075,7 @@ impl Circuit {
                     load: load.clone(),
                     voltage: voltage.clone(),
                     resistance: resistance.clone(),
+                    level: level.clone(),
                     at: *at,
                     rot: *rot,
                 });

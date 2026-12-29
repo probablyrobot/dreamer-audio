@@ -10,8 +10,12 @@ use std::path::{Path, PathBuf};
 
 use daudio_core::board::{Board, BoardOp, Copper, FabFile, Kind, MASK_BACK};
 use daudio_core::circuit::Circuit;
+use daudio_core::enclosure::{Enclosure, EnclosureOp};
 use daudio_core::parts::{self, Part};
 use serde_json::json;
+
+mod read;
+use read::{Drawn, Image, Sexp, drilled, sexp};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -38,223 +42,6 @@ fn file<'a>(files: &'a [FabFile], ending: &str) -> &'a str {
         .find(|file| file.ending == ending)
         .unwrap_or_else(|| panic!("no file {ending}"))
         .text
-}
-
-// ---- A Gerber reader of its own ------------------------------------
-
-/// What a Gerber file draws, in millimetres, in the order drawn.
-#[derive(Debug, Clone, PartialEq)]
-enum Drawn {
-    Flash {
-        at: [f64; 2],
-        across: f64,
-    },
-    Stroke {
-        a: [f64; 2],
-        b: [f64; 2],
-        across: f64,
-    },
-    Region {
-        corners: Vec<[f64; 2]>,
-    },
-}
-
-#[derive(Debug, Default)]
-struct Image {
-    function: String,
-    /// Each thing drawn, and whether it adds copper or takes it away.
-    drawn: Vec<(Drawn, bool)>,
-}
-
-fn segment_away(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let long = dx * dx + dy * dy;
-    let t = if long == 0.0 {
-        0.0
-    } else {
-        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / long).clamp(0.0, 1.0)
-    };
-    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
-}
-
-fn in_polygon(p: [f64; 2], corners: &[[f64; 2]]) -> bool {
-    let mut inside = false;
-    for index in 0..corners.len() {
-        let (a, b) = (corners[index], corners[(index + 1) % corners.len()]);
-        if (a[1] > p[1]) != (b[1] > p[1])
-            && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
-        {
-            inside = !inside;
-        }
-    }
-    inside
-}
-
-impl Drawn {
-    fn holds(&self, p: [f64; 2]) -> bool {
-        match self {
-            Self::Flash { at, across } => (p[0] - at[0]).hypot(p[1] - at[1]) <= across / 2.0,
-            Self::Stroke { a, b, across } => segment_away(p, *a, *b) <= across / 2.0,
-            Self::Region { corners } => in_polygon(p, corners),
-        }
-    }
-}
-
-impl Image {
-    /// Reads a file as the specification says it is read: the format of
-    /// its numbers, its unit, its round tools, and then what is drawn
-    /// with them, dark or clear.
-    fn read(text: &str) -> Self {
-        let mut image = Self::default();
-        let mut tools: BTreeMap<u32, f64> = BTreeMap::new();
-        let mut tool = None;
-        let mut decimals = None;
-        let mut metric = false;
-        let mut dark = true;
-        let mut at = [0.0, 0.0];
-        let mut region: Option<Vec<[f64; 2]>> = None;
-        let mut ended = false;
-        for line in text.lines() {
-            assert!(!ended, "something after the end of the file: {line}");
-            if let Some(command) = line.strip_prefix('%') {
-                let command = command.strip_suffix("*%").expect(line);
-                if let Some(function) = command.strip_prefix("TF.FileFunction,") {
-                    image.function = function.to_owned();
-                } else if command.starts_with("TF.") {
-                } else if let Some(format) = command.strip_prefix("FSLAX") {
-                    let (x, y) = format.split_once('Y').unwrap();
-                    assert_eq!(x, y);
-                    decimals = Some(x[1..].parse::<i32>().unwrap());
-                } else if command == "MOMM" {
-                    metric = true;
-                } else if command == "LPD" {
-                    dark = true;
-                } else if command == "LPC" {
-                    dark = false;
-                } else if let Some(definition) = command.strip_prefix("ADD") {
-                    let (number, shape) = definition.split_once("C,").expect(line);
-                    assert!(
-                        tools
-                            .insert(number.parse().unwrap(), shape.parse().unwrap())
-                            .is_none()
-                    );
-                } else {
-                    panic!("a command this reader does not know: {line}");
-                }
-                continue;
-            }
-            let word = line.strip_suffix('*').expect(line);
-            match word {
-                "G01" => {}
-                "G36" => region = Some(Vec::new()),
-                "G37" => {
-                    let mut corners = region.take().expect("a region ended that never began");
-                    assert_eq!(corners.first(), corners.last(), "a region not closed");
-                    corners.pop();
-                    assert!(corners.len() >= 3);
-                    image.drawn.push((Drawn::Region { corners }, dark));
-                }
-                "M02" => ended = true,
-                _ if word.starts_with('D') => {
-                    let number: u32 = word[1..].parse().unwrap();
-                    assert!(number >= 10 && tools.contains_key(&number), "{line}");
-                    tool = Some(number);
-                }
-                _ => {
-                    let decimals = decimals.expect("a coordinate before the format");
-                    assert!(metric, "a coordinate before the unit");
-                    let rest = word.strip_prefix('X').expect(line);
-                    let (x, rest) = rest.split_once('Y').expect(line);
-                    let (y, code) = rest.split_once('D').expect(line);
-                    let scale = 10f64.powi(decimals);
-                    let to = [
-                        x.parse::<i64>().unwrap() as f64 / scale,
-                        y.parse::<i64>().unwrap() as f64 / scale,
-                    ];
-                    match (code, region.as_mut()) {
-                        ("02", Some(corners)) => {
-                            assert!(corners.is_empty());
-                            corners.push(to);
-                        }
-                        ("01", Some(corners)) => corners.push(to),
-                        ("02", None) => {}
-                        ("01", None) => image.drawn.push((
-                            Drawn::Stroke {
-                                a: at,
-                                b: to,
-                                across: tools[&tool.expect("drawn with no tool")],
-                            },
-                            dark,
-                        )),
-                        ("03", None) => image.drawn.push((
-                            Drawn::Flash {
-                                at: to,
-                                across: tools[&tool.expect("flashed with no tool")],
-                            },
-                            dark,
-                        )),
-                        _ => panic!("{line}"),
-                    }
-                    at = to;
-                }
-            }
-        }
-        assert!(ended, "the file does not end");
-        image
-    }
-
-    /// Whether there is copper at a point: what was drawn last there
-    /// says.
-    fn copper_at(&self, p: [f64; 2]) -> bool {
-        self.drawn
-            .iter()
-            .rev()
-            .find(|(drawn, _)| drawn.holds(p))
-            .is_some_and(|(_, dark)| *dark)
-    }
-}
-
-/// A drill file read: each hole's place and diameter, in millimetres.
-fn drilled(text: &str) -> Vec<([f64; 2], f64)> {
-    let mut lines = text.lines();
-    assert_eq!(lines.next(), Some("M48"));
-    let mut sizes: BTreeMap<u32, f64> = BTreeMap::new();
-    let mut metric = false;
-    for line in lines.by_ref() {
-        if line == "%" {
-            break;
-        }
-        if line == "METRIC" {
-            metric = true;
-        } else if let Some(tool) = line.strip_prefix('T') {
-            let (number, size) = tool.split_once('C').unwrap();
-            sizes.insert(number.parse().unwrap(), size.parse().unwrap());
-        } else {
-            assert!(line.starts_with(';') || line == "FMAT,2", "{line}");
-        }
-    }
-    assert!(metric);
-    let mut holes = Vec::new();
-    let mut size = None;
-    let mut ended = false;
-    for line in lines {
-        assert!(!ended);
-        match line {
-            "G90" | "G05" => {}
-            "T0" => size = None,
-            "M30" => ended = true,
-            _ if line.starts_with('T') => size = Some(sizes[&line[1..].parse().unwrap()]),
-            _ => {
-                let (x, y) = line.strip_prefix('X').unwrap().split_once('Y').unwrap();
-                holes.push((
-                    [x.parse().unwrap(), y.parse().unwrap()],
-                    size.expect("a hole with no tool"),
-                ));
-            }
-        }
-    }
-    assert!(ended);
-    holes
 }
 
 /// A place of the board, in micrometres with Y down, as a file's
@@ -320,9 +107,23 @@ fn the_overdrives_gerber_and_drill_files_read_back_to_the_same_copper_and_holes(
             "-B_Silk.gbr",
             "-Edge_Cuts.gbr",
             "-PTH.drl",
-            "-NPTH.drl",
             "-place.csv",
         ]
+    );
+    // The board has no hole without copper, so no file of them: a drill
+    // file with no hole in it is one a maker's reader warns of. That
+    // there is none is said with the files.
+    assert_eq!(
+        board
+            .drilled(&circuit, &catalogue)
+            .iter()
+            .filter(|hole| !hole.plated)
+            .count(),
+        0
+    );
+    assert_eq!(
+        board.fabrication_said(&circuit, &catalogue),
+        ["no -NPTH.drl is written: the board has no holes without copper"]
     );
     // The same bytes every time, and nothing of the day or the computer.
     assert_eq!(board.fabrication(&circuit, &catalogue).unwrap(), files);
@@ -403,7 +204,7 @@ fn the_overdrives_gerber_and_drill_files_read_back_to_the_same_copper_and_holes(
     }
     wanted.sort_unstable();
     assert!(
-        wanted.len() == 88 && board.vias.len() == 3,
+        wanted.len() == 92 && board.vias.len() == 7,
         "{}",
         wanted.len()
     );
@@ -434,16 +235,6 @@ fn the_overdrives_gerber_and_drill_files_read_back_to_the_same_copper_and_holes(
         }
         let _ = bit;
     }
-    // Holes with no copper: the footprints' own, for the board-mounted
-    // controls' lugs, if any; the board has none of its own.
-    let bare: Vec<_> = drilled(file(&files, "-NPTH.drl"));
-    let expected = board
-        .drilled(&circuit, &catalogue)
-        .into_iter()
-        .filter(|hole| !hole.plated)
-        .count();
-    assert_eq!(bare.len(), expected);
-
     // The mask is open over each pad, a little wider, and over no via.
     let pads: Vec<Copper> = copper
         .iter()
@@ -501,11 +292,10 @@ fn the_overdrives_gerber_and_drill_files_read_back_to_the_same_copper_and_holes(
             );
         }
     }
-    // The back has print just when something is on it.
-    assert_eq!(
-        Image::read(file(&files, "-B_Silk.gbr")).drawn.is_empty(),
-        !board.parts.iter().any(|placed| placed.side == "back")
-    );
+    // Each side has the name of everything that has pads on it: what
+    // stands on it, and what is soldered on it from the other side.
+    let back = Image::read(file(&files, "-B_Silk.gbr"));
+    assert!(back.drawn.len() > 100, "{}", back.drawn.len());
 
     // Where each part goes.
     let places = file(&files, "-place.csv");
@@ -564,6 +354,58 @@ fn the_overdrives_gerber_and_drill_files_read_back_to_the_same_copper_and_holes(
     }
 }
 
+/// What the files of an export say of each other, for every reference
+/// circuit: its board for a box that holds it, placed and routed by the
+/// product, and the overdrive's as it is kept.
+#[test]
+fn the_files_of_every_reference_boards_export_agree_with_each_other() {
+    let catalogue = parts::seed();
+    let (board, kept, _) = overdrive();
+    let found = read::files_agree("the kept overdrive", &board, &kept, &catalogue);
+    assert_eq!([found.pads, found.vias, found.bare], [85, 7, 0]);
+    let mut pads = 0;
+    // The two large ones are placed and not routed: their files are
+    // their pads and holes, which is what is held here.
+    for (name, outline, routed) in [
+        ("booster.json", [60_000, 50_000], true),
+        ("overdrive.json", [80_000, 80_000], true),
+        ("power-amp.json", [200_000, 160_000], false),
+        ("tube-amp.json", [200_000, 160_000], false),
+    ] {
+        let of = circuit(name);
+        let mut ops = vec![
+            json!({"op": "outline", "points": [[0, 0], [outline[0], 0], outline, [0, outline[1]]]}),
+            json!({"op": "place_all"}),
+        ];
+        if routed {
+            ops.push(json!({"op": "route_all"}));
+        }
+        let ops: Vec<BoardOp> = serde_json::from_value(json!(ops)).unwrap();
+        let (board, _) = Board::started(&of, &catalogue)
+            .and_then(|(board, _)| board.changed_by(&ops, &of, &catalogue))
+            .unwrap_or_else(|said| panic!("{name}: {said:?}"));
+        let found = read::files_agree(name, &board, &of, &catalogue);
+        assert!(found.pads > 0, "{name}");
+        pads += found.pads;
+    }
+    assert!(pads > 300, "{pads}");
+    // One with holes that have no copper: a potentiometer behind the
+    // board, whose bush and tab come through it.
+    let of = circuit("overdrive.json");
+    let ops: Vec<BoardOp> = serde_json::from_value(json!([
+        {"op": "footprint", "ref": "RV1", "footprint": "POT-16-30"},
+        {"op": "enclosure", "name": "125B"},
+        {"op": "place_all"},
+        {"op": "route_all"},
+    ]))
+    .unwrap();
+    let (board, _) = Board::started(&of, &catalogue)
+        .and_then(|(board, _)| board.changed_by(&ops, &of, &catalogue))
+        .unwrap();
+    let found = read::files_agree("a bush through the board", &board, &of, &catalogue);
+    assert_eq!(found.bare, 2);
+}
+
 #[test]
 fn a_pour_is_written_cut_back_from_other_nets_and_the_edge() {
     let (board, circuit, catalogue) = overdrive();
@@ -616,92 +458,6 @@ fn a_pour_is_written_cut_back_from_other_nets_and_the_edge() {
             "-F_Cu.gbr"
         )
     );
-}
-
-// ---- The KiCad file, as nested lists --------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-enum Sexp {
-    Word(String),
-    List(Vec<Sexp>),
-}
-
-fn sexp(text: &str) -> Sexp {
-    let mut stack: Vec<Vec<Sexp>> = vec![Vec::new()];
-    let mut letters = text.chars().peekable();
-    while let Some(letter) = letters.next() {
-        match letter {
-            '(' => stack.push(Vec::new()),
-            ')' => {
-                let done = stack.pop().unwrap();
-                stack
-                    .last_mut()
-                    .expect("a list closed that never opened")
-                    .push(Sexp::List(done));
-            }
-            '"' => {
-                let mut word = String::new();
-                for next in letters.by_ref() {
-                    if next == '"' {
-                        break;
-                    }
-                    assert_ne!(next, '\\');
-                    word.push(next);
-                }
-                stack.last_mut().unwrap().push(Sexp::Word(word));
-            }
-            _ if letter.is_whitespace() => {}
-            _ => {
-                let mut word = String::from(letter);
-                while let Some(next) = letters.peek() {
-                    if next.is_whitespace() || *next == '(' || *next == ')' {
-                        break;
-                    }
-                    word.push(letters.next().unwrap());
-                }
-                stack.last_mut().unwrap().push(Sexp::Word(word));
-            }
-        }
-    }
-    assert_eq!(stack.len(), 1, "a list left open");
-    let mut top = stack.pop().unwrap();
-    assert_eq!(top.len(), 1);
-    top.pop().unwrap()
-}
-
-impl Sexp {
-    fn list(&self) -> &[Sexp] {
-        match self {
-            Self::List(items) => items,
-            Self::Word(word) => panic!("{word} is no list"),
-        }
-    }
-
-    fn word(&self) -> &str {
-        match self {
-            Self::Word(word) => word,
-            Self::List(_) => panic!("a list where a word was looked for"),
-        }
-    }
-
-    fn named(&self) -> &str {
-        self.list()[0].word()
-    }
-
-    fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Sexp> {
-        self.list()
-            .iter()
-            .filter(move |item| matches!(item, Self::List(items) if items.first() == Some(&Self::Word(name.to_owned()))))
-    }
-
-    fn one<'a>(&'a self, name: &'a str) -> &'a Sexp {
-        self.all(name).next().unwrap_or_else(|| panic!("no {name}"))
-    }
-
-    /// A number of a list, as micrometres.
-    fn um(&self, index: usize) -> i64 {
-        (self.list()[index].word().parse::<f64>().unwrap() * 1000.0).round() as i64
-    }
 }
 
 #[test]
@@ -884,12 +640,41 @@ fn what_cannot_be_made_is_said() {
     );
 }
 
+/// A box with what place all gives a circuit in it, and the board's
+/// own places for what the board holds.
+fn boxed(circuit: &Circuit, board: &Board, catalogue: &[Part], name: &str) -> Enclosure {
+    let ops: Vec<EnclosureOp> = serde_json::from_value(json!([
+        {"op": "box", "name": name},
+        {"op": "place_all"},
+    ]))
+    .unwrap();
+    ops.iter().fold(Enclosure::new(), |now, op| {
+        now.changed_by(circuit, Some(board), catalogue, op)
+            .unwrap()
+            .0
+    })
+}
+
+/// Where a thing of an enclosure is on the board's sheet, worked out
+/// here: the enclosure sees its back and its sides with the top's edge
+/// up, the sheet draws the end with the face's edge down and the sides
+/// with the jacks' end up.
+fn on_sheet(panel: &str, at: [i32; 2], outer: [i32; 3]) -> (&'static str, [i32; 2]) {
+    let [wide, long, deep] = outer;
+    match panel {
+        "top" => ("face", at),
+        "back" => ("end", [wide - at[0], deep - at[1]]),
+        "right" => ("right side", [at[1], long - at[0]]),
+        "left" => ("left side", [at[1], at[0]]),
+        other => panic!("{other}"),
+    }
+}
+
 #[test]
 fn the_drilling_template_is_the_box_at_full_size_with_a_hole_for_each_control() {
-    use daudio_core::board::{FOOTSWITCH, JACK, SOCKET, enclosure_named};
+    use daudio_core::board::enclosure_named;
     let (board, circuit, catalogue) = overdrive();
-    let _ = (&circuit, &catalogue);
-    let template = board.drilling().unwrap();
+    let template = board.drilling(&circuit, &catalogue, None).unwrap();
     let known = enclosure_named("125B").unwrap();
     // A hole for each control and the lamp, where its shaft is: the
     // board is seen from its back, so mirrored across.
@@ -926,19 +711,44 @@ fn the_drilling_template_is_the_box_at_full_size_with_a_hole_for_each_control() 
         );
     }
     assert!(controls >= 3, "{controls}");
-    let said: Vec<(&str, &str, i32)> = template.holes[controls..]
+    // Everything else is the enclosure's: what its place all puts on the
+    // box for this circuit, by the circuit's own names, each with the
+    // hole its kind takes.
+    let enclosure = boxed(&circuit, &board, &catalogue, "125B");
+    let rest: Vec<(&str, &str, [i32; 2], i32)> = template.holes[controls..]
         .iter()
-        .map(|hole| (hole.panel, hole.what.as_str(), hole.drill))
+        .map(|hole| (hole.panel, hole.what.as_str(), hole.at, hole.drill))
         .collect();
+    let wanted: Vec<(&str, &str, [i32; 2], i32)> = enclosure
+        .items
+        .iter()
+        .filter(|item| {
+            !template.holes[..controls]
+                .iter()
+                .any(|hole| hole.what == item.what)
+        })
+        .map(|item| {
+            let (panel, at) = on_sheet(&item.panel, item.at, known.outer);
+            (panel, item.what.as_str(), at, item.drill())
+        })
+        .collect();
+    assert_eq!(rest, wanted);
+    let names: Vec<(&str, &str)> = rest.iter().map(|hole| (hole.0, hole.1)).collect();
     assert_eq!(
-        said,
+        names,
         [
-            ("face", "footswitch", FOOTSWITCH),
-            ("end", "supply", SOCKET),
-            ("end", "in", JACK),
-            ("end", "out", JACK),
+            ("face", "footswitch"),
+            ("face", "lamp"),
+            ("end", "9V"),
+            ("end", "in"),
+            ("end", "out"),
         ]
     );
+    // The input is on the right of the end as it is drawn, the face's
+    // edge down, and the supply between the jacks.
+    let across = |what: &str| rest.iter().find(|hole| hole.1 == what).unwrap().2[0];
+    assert!(across("in") > across("9V") && across("9V") > across("out"));
+    assert!(template.elsewhere.is_empty());
     // The footswitch is clear of the board, and no two holes of a panel
     // run into each other.
     let footswitch = &template.holes[controls];
@@ -983,6 +793,45 @@ fn the_drilling_template_is_the_box_at_full_size_with_a_hole_for_each_control() 
     }
     assert_eq!(template.svg, fs::read_to_string(&kept).unwrap_or_default());
 
+    // Where the project has an enclosure that is this box, the sheet is
+    // of its things where it has them: a jack that was moved is drilled
+    // where it was moved to, and what was taken off is not drilled.
+    let ops: Vec<EnclosureOp> = serde_json::from_value(json!([
+        {"op": "place", "what": "out", "panel": "back", "at": [20000, 14000]},
+        {"op": "remove", "what": "footswitch"},
+    ]))
+    .unwrap();
+    let moved = ops.iter().fold(enclosure.clone(), |now, op| {
+        now.changed_by(&circuit, Some(&board), &catalogue, op)
+            .unwrap()
+            .0
+    });
+    let of_project = board.drilling(&circuit, &catalogue, Some(&moved)).unwrap();
+    let out = of_project
+        .holes
+        .iter()
+        .find(|hole| hole.what == "out")
+        .unwrap();
+    assert_eq!(
+        (out.panel, out.at),
+        on_sheet("back", [20_000, 14_000], known.outer)
+    );
+    assert!(
+        !of_project
+            .holes
+            .iter()
+            .any(|hole| hole.what == "footswitch")
+    );
+    // An enclosure that is another box is not this board's.
+    let other = boxed(&circuit, &board, &catalogue, "1590BB");
+    assert_eq!(
+        board
+            .drilling(&circuit, &catalogue, Some(&other))
+            .unwrap()
+            .svg,
+        template.svg
+    );
+
     // Every box's holes fit its panels; the narrow one has its jacks in
     // its sides.
     for known in daudio_core::board::enclosures() {
@@ -991,7 +840,7 @@ fn the_drilling_template_is_the_box_at_full_size_with_a_hole_for_each_control() 
         let booster = circuit_named("booster.json");
         let (started, _) = Board::started(&booster, &catalogue).unwrap();
         let (boxed, _) = started.changed_by(&ops, &booster, &catalogue).unwrap();
-        let holes = boxed.panel_holes().unwrap();
+        let (holes, _) = boxed.panel_holes(&booster, &catalogue, None).unwrap();
         for hole in &holes {
             let size = match hole.panel {
                 "face" => [known.outer[0], known.outer[1]],
@@ -1020,15 +869,456 @@ fn the_drilling_template_is_the_box_at_full_size_with_a_hole_for_each_control() 
         // corner bosses stand in: its jacks are kept away from them.
         let sideways = matches!(known.name, "1590A" | "1590B" | "1590DD");
         assert_eq!(sides, if sideways { 2 } else { 0 }, "{}", known.name);
-        assert!(boxed.drilling().unwrap().svg.len() > 1_000);
+        assert!(
+            boxed
+                .drilling(&booster, &catalogue, None)
+                .unwrap()
+                .svg
+                .len()
+                > 1_000
+        );
     }
     // No box, no template.
-    let (bare, _) = Board::started(&circuit_named("booster.json"), &catalogue).unwrap();
+    let booster = circuit_named("booster.json");
+    let (bare, _) = Board::started(&booster, &catalogue).unwrap();
     assert!(
-        bare.drilling()
+        bare.drilling(&booster, &catalogue, None)
             .unwrap_err()
             .contains("the board is for no enclosure")
     );
+}
+
+#[test]
+fn the_drilling_template_follows_the_circuit_and_not_a_pedal() {
+    // The board made for the print is of a circuit with one input, one
+    // output and a supply called `plus`: a bypass goes between its
+    // input and its output, so it has a footswitch, and its holes are
+    // by its own names.
+    let (board, circuit, catalogue) = made();
+    let ops: Vec<BoardOp> =
+        serde_json::from_value(json!([{ "op": "enclosure", "name": "1590BB" }])).unwrap();
+    let (in_a_box, _) = board.changed_by(&ops, &circuit, &catalogue).unwrap();
+    let (holes, _) = in_a_box.panel_holes(&circuit, &catalogue, None).unwrap();
+    let mut names: Vec<&str> = holes.iter().map(|hole| hole.what.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["RV1", "RV2", "footswitch", "from", "lamp", "plus", "to"]
+    );
+
+    // A circuit that is no pedal: no input, two outputs, and two
+    // supplies either side of the ground. The sheet has a jack for each
+    // output and a socket for each supply, and no footswitch, no `in`,
+    // no `out` and no `supply`, which it had whatever the circuit was.
+    let circuit = Circuit::from_json(
+        &json!({
+            "format": 1,
+            "name": "No input",
+            "components": [
+                {"ref": "R1", "kind": "resistor", "value": "10k", "at": [0, 0],
+                 "pins": {"1": "under", "2": "a"}},
+                {"ref": "R2", "kind": "resistor", "value": "4.7k", "at": [0, 10],
+                 "pins": {"1": "a", "2": "b"}},
+                {"ref": "R3", "kind": "resistor", "value": "22k", "at": [0, 20],
+                 "pins": {"1": "b", "2": "com"}},
+                {"ref": "R4", "kind": "resistor", "value": "100k", "at": [0, 30],
+                 "pins": {"1": "over", "2": "b"}},
+            ],
+            "nets": [
+                {"name": "com", "class": "ground"},
+                {"name": "a", "class": "signal"},
+                {"name": "b", "class": "signal"},
+                {"name": "under", "class": "supply"},
+                {"name": "over", "class": "supply"},
+            ],
+            "ports": [
+                {"name": "left", "kind": "output", "net": "a", "at": [-10, 0]},
+                {"name": "right", "kind": "output", "net": "b", "at": [-10, 10]},
+                {"name": "minus12", "kind": "supply", "net": "under", "voltage": "-12",
+                 "at": [-10, 20]},
+                {"name": "phantom", "kind": "supply", "net": "over", "voltage": "48",
+                 "at": [-10, 30]},
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let ops: Vec<BoardOp> = serde_json::from_value(json!([
+        {"op": "enclosure", "name": "1590DD"},
+        {"op": "place_all"},
+    ]))
+    .unwrap();
+    let (board, _) = Board::started(&circuit, &catalogue)
+        .and_then(|(board, _)| board.changed_by(&ops, &circuit, &catalogue))
+        .unwrap();
+    let template = board.drilling(&circuit, &catalogue, None).unwrap();
+    let said: Vec<(&str, &str)> = template
+        .holes
+        .iter()
+        .map(|hole| (hole.panel, hole.what.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("end", "minus12"),
+            ("end", "phantom"),
+            ("left side", "left"),
+            ("left side", "right"),
+        ]
+    );
+    // They are the enclosure's own, and its check finds nothing in
+    // another's way.
+    let enclosure = boxed(&circuit, &board, &catalogue, "1590DD");
+    let check = enclosure.check(&circuit, Some(&board), &catalogue);
+    assert_eq!(check.faults, Vec::<String>::new());
+    for hole in &template.holes {
+        assert!(
+            template.svg.contains(&format!(">{} ", hole.what)),
+            "{}",
+            hole.what
+        );
+    }
+}
+
+/// What gerbv says of a set of files that is no note: its warnings and
+/// its errors. None where there is no gerbv, which is said. gerbv notes
+/// each X2 attribute and each comment it passes over, and those are
+/// expected.
+fn gerbv(files: &[FabFile], name: &str) -> Option<Vec<String>> {
+    let required = std::env::var("DAUDIO_GERBV_TESTS").is_ok_and(|said| said == "required");
+    let found = std::process::Command::new("gerbv")
+        .arg("--version")
+        .output();
+    if found.is_err() {
+        assert!(!required, "there is no gerbv on this computer");
+        eprintln!("skipped: there is no gerbv on this computer");
+        return None;
+    }
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("gerbv-{name}"));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).unwrap();
+    let mut said = Vec::new();
+    // Each file by itself, so that a warning is of that file, and then
+    // the print over the copper and the edge as one picture.
+    let mut sets: Vec<Vec<&str>> = files
+        .iter()
+        .filter(|file| file.ending.ends_with(".gbr") || file.ending.ends_with(".drl"))
+        .map(|file| vec![file.ending.as_str()])
+        .collect();
+    sets.push(vec![
+        "-F_Silk.gbr",
+        "-PTH.drl",
+        "-F_Cu.gbr",
+        "-Edge_Cuts.gbr",
+    ]);
+    sets.push(vec![
+        "-B_Silk.gbr",
+        "-PTH.drl",
+        "-B_Cu.gbr",
+        "-Edge_Cuts.gbr",
+    ]);
+    for file in files {
+        fs::write(directory.join(format!("{name}{}", file.ending)), &file.text).unwrap();
+    }
+    for (index, set) in sets.iter().enumerate() {
+        let picture = directory.join(format!("{index}{}.png", set[0].replace('.', "-")));
+        let ran = std::process::Command::new("gerbv")
+            .args(["-x", "png", "-D", "300", "-o"])
+            .arg(&picture)
+            .args(
+                set.iter()
+                    .map(|ending| directory.join(format!("{name}{ending}"))),
+            )
+            .output()
+            .unwrap();
+        let all = [ran.stdout, ran.stderr].concat();
+        for line in String::from_utf8_lossy(&all).lines() {
+            let lower = line.to_lowercase();
+            if lower.contains("warning") || lower.contains("error") || lower.contains("critical") {
+                said.push(format!("{}: {line}", set.join(" ")));
+            }
+        }
+        assert!(
+            ran.status.success(),
+            "{set:?}: gerbv ended with {}",
+            ran.status
+        );
+        assert!(
+            fs::metadata(&picture).is_ok_and(|file| file.len() > 0),
+            "{set:?}: gerbv drew no picture"
+        );
+    }
+    Some(said)
+}
+
+#[test]
+fn gerbv_reads_what_is_written_without_a_warning() {
+    let (board, circuit, catalogue) = overdrive();
+    let files = board.fabrication(&circuit, &catalogue).unwrap();
+    if let Some(said) = gerbv(&files, "overdrive") {
+        assert_eq!(said, Vec::<String>::new());
+    }
+}
+
+/// A board made for the purpose, of a circuit that is none of ours: a
+/// few parts of several kinds on a board of its own size, placed and
+/// routed by the product, with a hole for a screw and words of its own.
+fn made() -> (Board, Circuit, Vec<Part>) {
+    let circuit = Circuit::from_json(
+        &json!({
+            "format": 1,
+            "name": "Made for the print",
+            "components": [
+                {"ref": "R1", "kind": "resistor", "value": "10k", "at": [0, 0],
+                 "pins": {"1": "sig", "2": "a"}},
+                {"ref": "R2", "kind": "resistor", "value": "4.7k", "at": [0, 10],
+                 "pins": {"1": "plus", "2": "a"}},
+                {"ref": "C1", "kind": "capacitor_polarized", "value": "220u", "at": [0, 20],
+                 "pins": {"+": "a", "-": "com"}},
+                {"ref": "C2", "kind": "capacitor", "value": "100n", "at": [0, 30],
+                 "pins": {"1": "a", "2": "b"}},
+                {"ref": "L1", "kind": "inductor", "value": "10m", "at": [10, 0],
+                 "pins": {"1": "b", "2": "far"}},
+                {"ref": "RV1", "kind": "potentiometer", "value": "100k lin", "at": [10, 10],
+                 "pins": {"1": "com", "2": "far", "3": "b"}},
+                {"ref": "RV2", "kind": "potentiometer", "value": "10k log", "at": [10, 20],
+                 "pins": {"1": "com", "2": "b", "3": "a"}},
+            ],
+            "nets": [
+                {"name": "com", "class": "ground"},
+                {"name": "plus", "class": "supply"},
+                {"name": "sig", "class": "signal"},
+                {"name": "a", "class": "signal"},
+                {"name": "b", "class": "signal"},
+                {"name": "far", "class": "signal"},
+            ],
+            "ports": [
+                {"name": "from", "kind": "input", "net": "sig", "at": [-10, 0]},
+                {"name": "to", "kind": "output", "net": "far", "at": [-10, 10]},
+                {"name": "plus", "kind": "supply", "net": "plus", "voltage": "24", "at": [-10, 20]},
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let catalogue = parts::seed();
+    let ops: Vec<BoardOp> = serde_json::from_value(json!([
+        {"op": "outline", "points": [[0, 0], [70000, 0], [70000, 50000], [0, 50000]]},
+        {"op": "place_all"},
+        {"op": "route_all"},
+    ]))
+    .unwrap();
+    let (mut board, _) = Board::started(&circuit, &catalogue)
+        .and_then(|(board, _)| board.changed_by(&ops, &circuit, &catalogue))
+        .unwrap();
+    board.holes.push(daudio_core::board::Hole {
+        at: [3_500, 46_500],
+        drill: 3_200,
+    });
+    board.texts.push(daudio_core::board::Text {
+        text: "REV A".to_owned(),
+        at: [60_000, 47_000],
+        side: "front".to_owned(),
+        size: 1_500,
+        rot: 0,
+    });
+    assert_eq!(board.problems(), Vec::new(), "the made board");
+    (board, circuit, catalogue)
+}
+
+/// Holds what is printed on each side of a board to what a maker
+/// expects of it: everything that has pads on a side is named there or
+/// said to have found no room, and a name is over no pad, no hole, no
+/// outline and no other name. The names are looked for in the file as
+/// it reads back: a stroke that comes into a name's room and is not
+/// wholly inside it is something else printed over the name.
+fn print_is_clear(board: &Board, circuit: &Circuit, catalogue: &[Part]) -> Vec<String> {
+    let files = board.fabrication(circuit, catalogue).unwrap();
+    let copper = board.copper(circuit, catalogue);
+    let holes = board.drilled(circuit, catalogue);
+    let layers = board.layer_names().len();
+    let mut unplaced = Vec::new();
+    for (side, ending, bit) in [
+        ("front", "-F_Silk.gbr", 1u8),
+        ("back", "-B_Silk.gbr", 1u8 << (layers - 1)),
+    ] {
+        let image = Image::read(file(&files, ending));
+        let print = board.print(side);
+        for (of, placed) in board.parts.iter().enumerate() {
+            let Some(footprint) = board.footprint(&placed.footprint) else {
+                continue;
+            };
+            let on_it = placed.side == side || footprint.pads.iter().any(|pad| pad.drill > 0);
+            let name = placed
+                .reference
+                .as_ref()
+                .or(placed.port.as_ref())
+                .or(placed.pad.as_ref())
+                .unwrap();
+            let named = print.names.iter().filter(|known| known.of == of).count();
+            let left_out = print.unplaced.iter().filter(|known| *known == name).count();
+            assert_eq!(
+                named + left_out,
+                usize::from(on_it && placed.at.is_some()),
+                "{name} on the {side}"
+            );
+        }
+        for printed in &print.names {
+            let letters = printed.name.chars().count() as f64;
+            let middle = in_file(board, [f64::from(printed.at[0]), f64::from(printed.at[1])]);
+            // A letter is a millimetre tall in a cell a millimetre wide.
+            let room = |more: f64| {
+                [
+                    middle[0] - letters / 2.0 - more,
+                    middle[1] - 0.5 - more,
+                    middle[0] + letters / 2.0 + more,
+                    middle[1] + 0.5 + more,
+                ]
+            };
+            let within = |p: [f64; 2], room: [f64; 4]| {
+                p[0] >= room[0] && p[0] <= room[2] && p[1] >= room[1] && p[1] <= room[3]
+            };
+            let mut own = 0;
+            for (drawn, _) in &image.drawn {
+                let Drawn::Stroke { a, b, .. } = drawn else {
+                    panic!("{drawn:?}");
+                };
+                let comes_in = (0..=200).any(|step| {
+                    let t = f64::from(step) / 200.0;
+                    within(
+                        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+                        room(0.1),
+                    )
+                });
+                if comes_in {
+                    assert!(
+                        within(*a, room(0.001)) && within(*b, room(0.001)),
+                        "{side}: something is printed over the name {}: a stroke from {a:?} \
+                         to {b:?}",
+                        printed.name
+                    );
+                    own += 1;
+                }
+            }
+            assert!(own > 0, "{side}: the name {} is not drawn", printed.name);
+            // No pad of this side and no hole under it.
+            let mut y = -0.5;
+            while y <= 0.5 {
+                let mut x = -letters / 2.0;
+                while x <= letters / 2.0 {
+                    let p = [
+                        f64::from(printed.at[0]) + x * 1000.0,
+                        f64::from(printed.at[1]) + y * 1000.0,
+                    ];
+                    for piece in &copper {
+                        if piece.kind == Kind::Pad && piece.layers & bit != 0 {
+                            assert!(
+                                piece.away(p) > 75.0,
+                                "{side}: the name {} is over {}",
+                                printed.name,
+                                piece.name
+                            );
+                        }
+                    }
+                    for hole in &holes {
+                        let away =
+                            (p[0] - f64::from(hole.at[0])).hypot(p[1] - f64::from(hole.at[1]));
+                        assert!(
+                            away > f64::from(hole.drill) / 2.0 + 75.0,
+                            "{side}: the name {} is over a hole",
+                            printed.name
+                        );
+                    }
+                    x += 0.1;
+                }
+                y += 0.1;
+            }
+        }
+        unplaced.extend(print.unplaced.iter().map(|name| format!("{side}: {name}")));
+    }
+    unplaced
+}
+
+#[test]
+fn a_name_is_printed_over_nothing_else_on_any_board() {
+    // The overdrive's board had C6 over U1's outline, Q2 over C10's, C1
+    // over R16's and C2 over C1's circle, and nothing by the nine pads
+    // of its potentiometers on the side they are soldered on.
+    let (board, circuit, catalogue) = overdrive();
+    assert_eq!(
+        print_is_clear(&board, &circuit, &catalogue),
+        Vec::<String>::new()
+    );
+    let front = board.print("front");
+    for name in ["RV1", "RV2", "RV3"] {
+        let of = board
+            .parts
+            .iter()
+            .position(|placed| placed.reference.as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(board.parts[of].side, "back");
+        assert!(front.names.iter().any(|printed| printed.of == of), "{name}");
+    }
+    // A board that is none of ours, with a hole and words of its own.
+    let (board, circuit, catalogue) = made();
+    assert_eq!(
+        print_is_clear(&board, &circuit, &catalogue),
+        Vec::<String>::new()
+    );
+    // It has a hole with no copper, and so a file of them.
+    let files = board.fabrication(&circuit, &catalogue).unwrap();
+    assert_eq!(drilled(file(&files, "-NPTH.drl")).len(), 1);
+    assert_eq!(
+        board.fabrication_said(&circuit, &catalogue),
+        Vec::<String>::new()
+    );
+    if let Some(said) = gerbv(&files, "made") {
+        assert_eq!(said, Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_name_with_no_clear_room_is_left_out_and_said() {
+    // A board no larger than the one pad on it, for the wire of a port:
+    // its name has no room over the pad and none beside it.
+    let (board, circuit, catalogue) = made();
+    let mut crowded = board.clone();
+    crowded.tracks.clear();
+    crowded.vias.clear();
+    crowded.holes.clear();
+    crowded.texts.clear();
+    for placed in &mut crowded.parts {
+        if placed.port.as_deref() != Some("from") {
+            placed.at = None;
+        }
+    }
+    let at = crowded.parts.iter().find_map(|placed| placed.at).unwrap();
+    crowded.outline = vec![
+        [at[0] - 2_000, at[1] - 2_000],
+        [at[0] + 2_000, at[1] - 2_000],
+        [at[0] + 2_000, at[1] + 2_000],
+        [at[0] - 2_000, at[1] + 2_000],
+    ];
+    let unplaced = print_is_clear(&crowded, &circuit, &catalogue);
+    assert_eq!(unplaced, ["front: from", "back: from"]);
+    // Nothing is printed in its place, and the file says which.
+    let files = crowded.fabrication(&circuit, &catalogue).unwrap();
+    for ending in ["-F_Silk.gbr", "-B_Silk.gbr"] {
+        let about = &files
+            .iter()
+            .find(|file| file.ending == ending)
+            .unwrap()
+            .about;
+        assert!(
+            about.ends_with(
+                "; not printed, for want of room clear of pads, holes, outlines and other \
+                 names: from"
+            ),
+            "{about}"
+        );
+    }
+    assert!(crowded.print("front").names.is_empty());
+    assert!(Image::read(file(&files, "-B_Silk.gbr")).drawn.is_empty());
 }
 
 fn circuit_named(name: &str) -> Circuit {

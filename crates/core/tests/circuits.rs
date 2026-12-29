@@ -224,6 +224,60 @@ fn the_writer_orders_and_fills_in_what_a_hand_left_out() {
     assert_eq!(Circuit::from_json(&written).unwrap().to_json(), written);
 }
 
+/// An input may state the largest its source gives. It is one optional
+/// field: a file without it is as it was, the operation that adds a
+/// port takes it, it is written after what else a port states, and the
+/// schema has it.
+#[test]
+fn an_input_states_the_largest_its_source_gives() {
+    let (text, booster) = read("booster.json");
+    assert!(!text.contains("\"level\""));
+    assert!(booster.ports.iter().all(|port| port.level.is_none()));
+    let ops: Vec<daudio_core::circuit::CircuitOp> = serde_json::from_str(
+        r#"[
+            {"op": "remove_port", "name": "in"},
+            {"op": "add_port", "name": "in", "kind": "input", "net": "in",
+             "source": {"kind": "line", "resistance": "600"}, "level": "2", "at": [6, 20]}
+        ]"#,
+    )
+    .unwrap();
+    let (stated, _) = booster.changed_by(&ops).unwrap();
+    assert_eq!(stated.problems(), []);
+    let written = stated.to_json();
+    assert!(
+        written.contains(
+            r#"{"name": "in", "kind": "input", "net": "in", "source": {"kind": "line", "resistance": "600"}, "level": "2", "at": [6, 20]}"#
+        ),
+        "{written}"
+    );
+    assert_eq!(Circuit::from_json(&written).unwrap(), stated);
+    assert!(
+        stated
+            .summary()
+            .contains("  in input on in, source line R=600, at most 2 V peak\n"),
+        "{}",
+        stated.summary()
+    );
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/circuit.schema.json");
+    let schema: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    assert!(schema["$defs"]["port"]["properties"]["level"].is_object());
+    // It is a voltage, read as any value is.
+    let mut unreadable = stated.clone();
+    unreadable
+        .ports
+        .iter_mut()
+        .find(|port| port.name == "in")
+        .unwrap()
+        .level = Some("loud".to_owned());
+    let problems: Vec<String> = unreadable
+        .problems()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("ports.in.level: "), "{problems:?}");
+}
+
 #[test]
 fn the_schema_lists_what_the_code_knows() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/circuit.schema.json");

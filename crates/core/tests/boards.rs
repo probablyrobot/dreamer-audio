@@ -86,7 +86,18 @@ fn each_reference_circuit_gets_a_board_with_a_footprint_for_every_component() {
         assert_eq!(circuit.ports.len(), ports, "{name}");
         // Every part, a pad for each port, and one for the ground.
         assert_eq!(board.parts.len(), parts + ports + 1, "{name}");
-        assert_eq!(changes.len(), board.parts.len(), "{name}");
+        // Each is said, and after the parts one line more: which of them
+        // are the usual of their kind for want of a rating and of a run,
+        // and what each is taken to stand.
+        assert_eq!(changes.len(), board.parts.len() + 1, "{name}");
+        assert!(
+            changes[parts].starts_with(
+                "sized by the usual, ours, where no part's record says and no run at rest was \
+                 given: "
+            ),
+            "{name}: {}",
+            changes[parts]
+        );
 
         // The file is what the writer writes, and reads back the same.
         let file = fixtures().join("boards").join(name);
@@ -216,7 +227,14 @@ fn changing_the_circuit_changes_what_is_left_to_do() {
     let (filled, changes) = board
         .changed_by(&[BoardOp::Fill {}], &circuit, &catalogue)
         .unwrap();
-    assert_eq!(changes, ["R3 (resistor, 1k) has the footprint AXIAL-10.16"]);
+    assert_eq!(
+        changes,
+        [
+            "R3 (resistor, 1k) has the footprint AXIAL-10.16",
+            "sized by the usual, ours, where no part's record says and no run at rest was given: \
+             R3 for 250 mW. Choose a part, say a footprint, or see `faults` hold them to a run",
+        ]
+    );
     let left = filled.left(&circuit, &catalogue);
     assert_eq!(kinds(&left, "footprint"), Vec::<String>::new());
     assert!(kinds(&left, "place").contains(&"R3 (AXIAL-10.16) has no place yet".to_owned()));
@@ -1268,6 +1286,82 @@ fn overdrive_in_a_125b() -> (Circuit, Board, Vec<String>) {
     (circuit, board, changes)
 }
 
+/// A board laid out while `POT-16` had its shaft 7.5 mm from its pins has
+/// its potentiometers 8.5 mm off their holes: the check says so of each,
+/// and moves nothing.
+/// A footprint that is held to no maker's sheet is said with what
+/// stands on it, and one that is held is not.
+#[test]
+fn a_board_says_which_of_its_footprints_no_sheet_was_read_for() {
+    let (_, mut board, _) = overdrive_in_a_125b();
+    assert_eq!(board.unverified(), Vec::<String>::new());
+    for placed in &mut board.parts {
+        if matches!(placed.reference.as_deref(), Some("R1" | "R2")) {
+            "AXIAL-12.7".clone_into(&mut placed.footprint);
+        }
+    }
+    let said = board.unverified();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("AXIAL-12.7 (R1, R2) is ours and not verified, "),
+        "{said:?}"
+    );
+    assert!(
+        said[0].ends_with(
+            ": hold the part against `daudio board footprints AXIAL-12.7` before the board is \
+             ordered"
+        ),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_potentiometer_placed_for_the_figure_before_is_said_and_not_moved() {
+    let catalogue = catalogue();
+    let (circuit, board, _) = overdrive_in_a_125b();
+    let said = |board: &Board| -> Vec<String> {
+        board
+            .faults(&circuit, &catalogue, None)
+            .into_iter()
+            .filter(|fault| fault.rule == "panel")
+            .map(|fault| fault.text)
+            .collect()
+    };
+    assert_eq!(said(&board), Vec::<String>::new());
+    // As it was laid out then: the pins 7.5 mm under each hole.
+    let mut before = board.clone();
+    for placed in &mut before.parts {
+        if placed.footprint == "POT-16" {
+            placed.at = placed.at.map(|at| [at[0], at[1] - 8_500]);
+        }
+    }
+    assert_eq!(
+        said(&before),
+        [
+            "RV1 is where it was put while POT-16 had its shaft 7.5 mm from its pins, which no \
+             such part has: its shaft is 16 mm from them (Taiwan Alpha, RV16AF-41), 8.5 mm from \
+             the hole it was put under. Move it and route it again, or the enclosure's `refit` \
+             drills where its shaft is, at 9.6, 2.5 mm",
+            "RV2 is where it was put while POT-16 had its shaft 7.5 mm from its pins, which no \
+             such part has: its shaft is 16 mm from them (Taiwan Alpha, RV16AF-41), 8.5 mm from \
+             the hole it was put under. Move it and route it again, or the enclosure's `refit` \
+             drills where its shaft is, at 29, 2.5 mm",
+            "RV3 is where it was put while POT-16 had its shaft 7.5 mm from its pins, which no \
+             such part has: its shaft is 16 mm from them (Taiwan Alpha, RV16AF-41), 8.5 mm from \
+             the hole it was put under. Move it and route it again, or the enclosure's `refit` \
+             drills where its shaft is, at 48.3, 2.5 mm",
+        ]
+    );
+    // One that was moved since is the user's own business.
+    let mut moved = before.clone();
+    for placed in &mut moved.parts {
+        if placed.footprint == "POT-16" {
+            placed.at = placed.at.map(|at| [at[0] + 1_000, at[1]]);
+        }
+    }
+    assert_eq!(said(&moved), Vec::<String>::new());
+}
+
 #[test]
 fn place_all_gives_the_overdrive_a_board_in_a_125b_with_nothing_in_anothers_way() {
     use daudio_core::board::scene::{Seen, Sheet, picture};
@@ -1681,7 +1775,7 @@ fn route_all_routes_the_booster_and_the_overdrive_and_they_pass_the_check() {
         .unwrap();
     assert_eq!(
         changes,
-        ["62 of 62 connections are routed, in 65 tracks and 3 vias"]
+        ["62 of 62 connections are routed, in 69 tracks and 7 vias"]
     );
     assert_eq!(routed.problems(), Vec::new());
     assert_eq!(routed.airwires(&overdrive, &catalogue), Vec::new());
@@ -2104,7 +2198,7 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
         [
             "RV1 is off the board, on wires: WIRE-3 in place of POT-16",
             "SW1 is off the board, on wires: WIRE-3 in place of TOGGLE-3",
-            "12 things are laid out on a stripboard of 13 holes by 7, with 5 cuts and 3 links",
+            "12 things are laid out on a stripboard of 9 holes by 8, with 4 cuts and 3 links",
         ]
     );
     // Sound, with nothing left to do and nothing against the check:
@@ -2115,11 +2209,11 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
     let strips = laid.strips.clone().unwrap();
     assert_eq!(
         (strips.across, strips.down, strips.run.as_str()),
-        (13, 7, "across")
+        (9, 8, "across")
     );
     assert_eq!(
         laid.outline,
-        [[0, 0], [33_020, 0], [33_020, 17_780], [0, 17_780]]
+        [[0, 0], [22_860, 0], [22_860, 20_320], [0, 20_320]]
     );
     assert!(laid.tracks.is_empty() && laid.vias.is_empty() && laid.zones.is_empty());
     // Worked out apart from the layout: each lead's conductor, by net.
@@ -2167,8 +2261,8 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
     let list = laid.strips_text(&circuit, &catalogue).unwrap();
     assert!(
         list.starts_with(
-            "stripboard, 13 holes across and 7 down, the strips running across; holes are \
-             counted from the top left, seen from the parts' side\ncuts (5) "
+            "stripboard, 9 holes across and 8 down, the strips running across; holes are \
+             counted from the top left, seen from the parts' side\ncuts (4) "
         ),
         "{list}"
     );
@@ -2181,14 +2275,14 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
     let front = drawing(&laid, &circuit, &catalogue, Seen::default());
     let keys: Vec<&str> = front.items.iter().map(|item| item.key.as_str()).collect();
     assert_eq!(keys[..2], ["edge", "strips"]);
-    assert_eq!(keys.iter().filter(|key| key.starts_with("cut:")).count(), 5);
+    assert_eq!(keys.iter().filter(|key| key.starts_with("cut:")).count(), 4);
     assert_eq!(
         keys.iter().filter(|key| key.starts_with("link:")).count(),
         3
     );
     assert!(!keys.iter().any(|key| key.starts_with("air:")));
-    assert_eq!(front.items[1].svg.matches("class=\"strip\"").count(), 7);
-    assert_eq!(front.items[1].svg.matches("class=\"bore\"").count(), 91);
+    assert_eq!(front.items[1].svg.matches("class=\"strip\"").count(), 8);
+    assert_eq!(front.items[1].svg.matches("class=\"bore\"").count(), 72);
     assert_eq!(
         front.about["strips"],
         [
@@ -2198,9 +2292,9 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
             ],
             [
                 "holes".to_owned(),
-                "13 across, 7 down, 2.54 mm apart".to_owned()
+                "9 across, 8 down, 2.54 mm apart".to_owned()
             ],
-            ["cuts".to_owned(), "5".to_owned()],
+            ["cuts".to_owned(), "4".to_owned()],
             ["links".to_owned(), "3".to_owned()],
         ]
     );
@@ -2214,7 +2308,7 @@ fn the_booster_gets_a_stripboard_that_the_check_finds_equal_to_its_circuit() {
         },
     );
     assert!(
-        back.items[1].svg.contains("x=\"-32.766\""),
+        back.items[1].svg.contains("x=\"-22.606\""),
         "{}",
         &back.items[1].svg[..200]
     );

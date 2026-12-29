@@ -9,11 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::footprint::{Section, Wanted, pads_of, usual};
+use super::footprint::{By, Section, Seen, Wanted, chosen, pads_of};
 use super::{Board, Footprint, Key, Placed, Point, said};
 use crate::bom::NOT_PARTS;
 use crate::circuit::{Circuit, Component, natural_order, split_reference};
 use crate::parts::{self, Part};
+use crate::results::OperatingPoint;
 
 /// The components of a circuit that are in one case: `U1a` and `U1b` are
 /// the device `U1`.
@@ -82,14 +83,62 @@ impl<'a> Device<'a> {
 
     /// The footprint it gets when nothing says which.
     pub fn usual(&self, circuit: &Circuit, catalogue: &[Part]) -> Option<&'static str> {
-        usual(&Wanted {
+        self.chosen(circuit, catalogue, None)
+            .map(|(footprint, _)| footprint)
+    }
+
+    /// The footprint it gets when nothing says which, and what its size
+    /// was chosen by, with the circuit's run at rest where one is
+    /// given.
+    pub fn chosen(
+        &self,
+        circuit: &Circuit,
+        catalogue: &[Part],
+        rest: Option<&OperatingPoint>,
+    ) -> Option<(&'static str, By)> {
+        chosen(&Wanted {
             kind: self.kind(),
             value: self.components[0].value.as_deref(),
             part: self.part(catalogue),
             sections: self.components.len(),
             pins: self.components[0].pins.len(),
             supply: supply(circuit),
+            seen: rest.map_or_else(Seen::default, |rest| self.seen(circuit, rest)),
         })
+    }
+
+    /// What a run at rest found of it: the most voltage across any of
+    /// its sections, and the most any dissipates. The ground is at
+    /// nothing; a pin on a net the run does not have says nothing.
+    fn seen(&self, circuit: &Circuit, rest: &OperatingPoint) -> Seen {
+        let mut seen = Seen::default();
+        let most = |known: &mut Option<f64>, found: f64| {
+            if found.is_finite() && known.is_none_or(|known| found > known) {
+                *known = Some(found);
+            }
+        };
+        for component in &self.components {
+            let volts = |pin: &str| -> Option<f64> {
+                let net = component.pins.get(pin)?.as_deref()?;
+                Board::volts_at(circuit, rest, net)
+            };
+            let across = match component.kind.as_str() {
+                "capacitor" => volts("1").zip(volts("2")),
+                "capacitor_polarized" => volts("+").zip(volts("-")),
+                _ => None,
+            };
+            if let Some((a, b)) = across {
+                most(&mut seen.volts, (a - b).abs());
+            }
+            if let Some(watts) = rest
+                .components
+                .get(&component.reference)
+                .and_then(|reading| reading.power)
+            {
+                most(&mut seen.watts, watts.abs());
+            }
+        }
+        seen
     }
 
     /// What it is, in a few words: `R1 (resistor, 10k)`.

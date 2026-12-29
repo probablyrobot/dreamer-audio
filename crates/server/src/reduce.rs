@@ -395,14 +395,43 @@ pub fn no_model(part: &Part) -> String {
     }
 }
 
+/// How far backwards a fit looks for a diode's breakdown where its
+/// part's record says nothing of one, in volts. Ours.
+pub const LOOKS_BACK: f64 = 100.0;
+
+/// How far backwards the fit of a part looks, in volts, and whether the
+/// part's record is what said so: twice the voltage the record says a
+/// zener holds (`zener_voltage`) or the part is rated for in reverse
+/// (`voltage`), the larger, and [`LOOKS_BACK`] at least. It looked 100 V
+/// back whatever the part, and a zener of 150 V was fitted as a diode
+/// that never breaks down.
+fn looks_back(part: &Part) -> (f64, bool) {
+    let stated = ["zener_voltage", "voltage"]
+        .into_iter()
+        .filter_map(|name| part.number(name))
+        .filter(|volts| *volts > 0.0)
+        .fold(0.0, f64::max);
+    if 2.0 * stated > LOOKS_BACK {
+        (2.0 * stated, true)
+    } else {
+        (LOOKS_BACK, false)
+    }
+}
+
+/// The share of the voltage it is run from backwards under which a
+/// diode is taken to have broken down: one that holds more than this
+/// of it is only leaking.
+const BROKEN_UNDER: f64 = 0.95;
+
 /// Runs a diode's model from 9 V through each of [`THROUGH`], and from
-/// 100 V backwards through 100k: the voltage across it at each, and
-/// backwards.
+/// `back` volts backwards through what lets a milliampere go: the
+/// voltage across it at each, and backwards.
 async fn swept(
     runner: &Runner,
     library: &Library,
     kind: &str,
     model: &str,
+    back: f64,
 ) -> Result<(Vec<f64>, f64), String> {
     let mut components = Vec::new();
     for (at, ohms) in THROUGH.iter().enumerate() {
@@ -422,13 +451,13 @@ async fn swept(
     components.push(resistor_of(
         "R90",
         "resistor",
-        "100k",
+        &format!("{}", back / BACK_AMPS),
         &[("1", "high"), ("2", "k")],
     ));
     components.push(device("D90", kind, model, &[("a", "gnd"), ("k", "k")]));
     let bench = circuit(
         components,
-        vec![supply("9V", "vcc", 9.0), supply("100V", "high", 100.0)],
+        vec![supply("9V", "vcc", 9.0), supply("back", "high", back)],
     );
     let bench = Circuit::from_json(&bench.to_string())
         .map_err(|error| format!("the circuit a diode is fitted in: {error}"))?;
@@ -462,10 +491,15 @@ async fn swept(
     Ok((forward, back))
 }
 
+/// The current a diode is run at backwards, in amperes, were it to
+/// hold nothing.
+const BACK_AMPS: f64 = 1e-3;
+
 /// The card of a diode that does what was measured: `IS` and `N` from
 /// the straight line the small currents make, `RS` from what the large
-/// ones are above it, and a breakdown where it broke down.
-fn diode_from(forward: &[f64], back: f64) -> Result<BTreeMap<String, String>, String> {
+/// ones are above it, and a breakdown where it broke down: `back` is
+/// what it held of the `looked` volts it was run from backwards.
+fn diode_from(forward: &[f64], back: f64, looked: f64) -> Result<BTreeMap<String, String>, String> {
     let points: Vec<(f64, f64)> = forward
         .iter()
         .zip(THROUGH)
@@ -532,9 +566,12 @@ fn diode_from(forward: &[f64], back: f64) -> Result<BTreeMap<String, String>, St
     if series > 1e-4 {
         params.insert("rs".to_owned(), written(series));
     }
-    if back < 95.0 {
+    if back < BROKEN_UNDER * looked {
         params.insert("bv".to_owned(), written(back));
-        params.insert("ibv".to_owned(), written((100.0 - back) / 1e5));
+        params.insert(
+            "ibv".to_owned(),
+            written((looked - back) / (looked / BACK_AMPS)),
+        );
     }
     Ok(params)
 }
@@ -560,8 +597,35 @@ pub async fn fit(
             part.id, model.name, part.kind
         ));
     }
-    let (forward, back) = swept(runner, library, &part.kind, &model.name).await?;
-    let params = diode_from(&forward, back)
+    let (looked, stated) = looks_back(part);
+    let (forward, back) = swept(runner, library, &part.kind, &model.name, looked).await?;
+    let broke = back < BROKEN_UNDER * looked;
+    // A zener is the voltage it breaks down at: a card of one that
+    // never does is a diode, and would play as one without a word in
+    // the circuit.
+    if part.kind == "zener" && !broke {
+        return Err(format!(
+            "{} does not break down up to the {} backwards the fit looks to, and a zener with \
+             no breakdown is no zener: {}",
+            model.name,
+            eng(BROKEN_UNDER * looked, "V"),
+            if stated {
+                format!(
+                    "that is twice what the record of {} says it holds or is rated for",
+                    part.id
+                )
+            } else {
+                format!(
+                    "the fit looks {} back where a part's record states no voltage, which is \
+                     ours; say what it holds (`daudio parts edit {} --set zener_voltage=...`) \
+                     and it looks twice as far as that",
+                    eng(LOOKS_BACK, "V"),
+                    part.id
+                )
+            }
+        ));
+    }
+    let params = diode_from(&forward, back, looked)
         .map_err(|why| format!("{} cannot be fitted as a diode: {why}", model.name))?;
     let mut record = Reduced {
         device: "d".to_owned(),
@@ -587,7 +651,7 @@ pub async fn fit(
     ))
     .and_then(|fitted| library.with(fitted.models().cloned()))
     .map_err(|problem| format!("the fitted card does not read: {problem}"))?;
-    let (again, back_again) = swept(runner, &with, &part.kind, stand_in).await?;
+    let (again, back_again) = swept(runner, &with, &part.kind, stand_in, looked).await?;
     let worst = forward
         .iter()
         .zip(&again)
@@ -602,18 +666,26 @@ pub async fn fit(
             "A"
         ),
     );
-    if back < 95.0 {
+    if broke {
         record.error.push_str(&format!(
             ", and {} of where it breaks down",
             eng((back - back_again).abs(), "V")
         ));
     } else {
-        // The fit looks no further back than this, which is ours: a
-        // breakdown beyond it is not in the card, and that is said.
-        record.error.push_str(
-            ". It does not break down up to the 95 V backwards the fit looks to: one that \
+        // How far back the fit looks follows from the part's record,
+        // and is ours where the record says nothing: a breakdown beyond
+        // it is not in the card, and that is said.
+        record.error.push_str(&format!(
+            ". It does not break down up to the {} backwards the fit looks to ({}): one that \
              does further back is not in the card, which never breaks down",
-        );
+            eng(BROKEN_UNDER * looked, "V"),
+            if stated {
+                "twice what its record says it holds or is rated for"
+            } else {
+                "ours, where its record states no `voltage`; with one it looks twice as far \
+                 as that"
+            },
+        ));
     }
     Ok(record)
 }
