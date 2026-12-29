@@ -56,7 +56,19 @@ pub struct RuntimeFiles {
 /// Held for as long as a backend runs. Dropping it lets the next one start.
 #[derive(Debug)]
 pub struct ServeLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for ServeLock {
+    /// Lets the lock go, and does not leave that to the file's closing.
+    /// The lock is the open file's and not this process's descriptor's:
+    /// a process this one is starting on another thread has the file
+    /// open too until it becomes its program, and until then closing
+    /// the file here frees nothing. A backend that had stopped was seen
+    /// as running for that long.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 impl RuntimeFiles {
@@ -112,7 +124,7 @@ impl RuntimeFiles {
             .mode(0o600)
             .open(&self.lock)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(ServeLock { _file: file })),
+            Ok(()) => Ok(Some(ServeLock { file })),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }
