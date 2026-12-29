@@ -415,8 +415,9 @@ impl Check<'_> {
                         at,
                         format!(
                             "\"{text}\" is not a transformer's value; write its primary and \
-                             secondary impedance, such as 3.4k:8, and its primary inductance after \
-                             them where it is known: 3.4k:8 40H"
+                             secondary impedance, such as 3.4k:8, and after them what is known of it, \
+                             each once: its primary inductance, its windings' resistances, its \
+                             couplings (over 0, at most 1): 3.4k:8 40H rp=90 rs=0.4 k=0.9995 kh=0.9997"
                         ),
                     );
                 }
@@ -500,6 +501,12 @@ impl Check<'_> {
             }
         }
         for (name, pins) in &on {
+            // The other side of every port is the ground: a source, a
+            // load and a supply all return to it, so one pin there is
+            // joined to them, as in a circuit of one part.
+            if grounds.contains(name) && !circuit.ports.is_empty() {
+                continue;
+            }
             if let [only] = pins.as_slice() {
                 self.report(
                     format!("nets.{name}"),
@@ -668,6 +675,41 @@ impl Check<'_> {
                 self.report(
                     format!("{at}.{field}"),
                     format!("{text} is out of range for a {what}'s {field} ({range})"),
+                );
+            }
+        }
+        // Only a speaker resonates, and says where and how sharply.
+        for (field, text) in [("resonance", &termination.resonance), ("q", &termination.q)] {
+            let Some(text) = text else { continue };
+            if termination.kind != "speaker" {
+                self.report(
+                    format!("{at}.{field}"),
+                    format!(
+                        "only a speaker has one; this is a {} {what}",
+                        termination.kind
+                    ),
+                );
+                continue;
+            }
+            if field == "resonance" {
+                let Some(hertz) = self.quantity(&format!("{at}.{field}"), text, Unit::Hertz) else {
+                    continue;
+                };
+                if !(1.0..=20e3).contains(&hertz) {
+                    self.report(
+                        format!("{at}.{field}"),
+                        format!(
+                            "{text} is out of range for a speaker's resonance (1 Hz to 20 kHz)"
+                        ),
+                    );
+                }
+            } else if !text
+                .parse::<f64>()
+                .is_ok_and(|q| (0.1..=100.0).contains(&q))
+            {
+                self.report(
+                    format!("{at}.{field}"),
+                    format!("\"{text}\" is not a resonance's Q: a number from 0.1 to 100"),
                 );
             }
         }

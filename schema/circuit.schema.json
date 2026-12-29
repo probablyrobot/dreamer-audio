@@ -189,7 +189,7 @@
           ]
         },
         "value": {
-          "description": "As written on a schematic: 4.7k, 4k7, 22n, 10uF, 1M; a potentiometer's with its taper, 500k log; a transformer's as primary and secondary impedance, 3.4k:8, with the primary's inductance after them where it is known, 3.4k:8 40H. m is milli and M is mega, which may be written Meg; a space may stand before the prefix and before the unit, and nowhere else.",
+          "description": "As written on a schematic: 4.7k, 4k7, 22n, 10uF, 1M; a potentiometer's with its taper, 500k log; a transformer's as primary and secondary impedance, 3.4k:8, with what is known of the part after them, each once: the primary's inductance, 3.4k:8 40H, its windings' resistances and its couplings, 3.4k:8 32H rp=90 rs=0.4 k=0.9995 kh=0.9997. m is milli and M is mega, which may be written Meg; a space may stand before the prefix and before the unit, and nowhere else.",
           "$ref": "#/$defs/text"
         },
         "model": {
@@ -278,11 +278,19 @@
           "type": "string"
         },
         "inductance": {
-          "description": "A pickup's, which has one: at most 10 kH.",
+          "description": "A pickup's, which has one, or a speaker's voice coil's: at most 10 kH.",
           "type": "string"
         },
         "capacitance": {
           "description": "A pickup's cable's, or what is beside a load: at most 10 F.",
+          "type": "string"
+        },
+        "resonance": {
+          "description": "A speaker's only: where its cone resonates, 1 Hz to 20 kHz.",
+          "type": "string"
+        },
+        "q": {
+          "description": "A speaker's only: its resonance's Q as the amplifier sees it, a number from 0.1 to 100.",
           "type": "string"
         }
       },

@@ -42,6 +42,7 @@ impl Database {
                         resistance: given(row.get(5)?),
                         inductance: given(row.get(6)?),
                         capacitance: given(row.get(7)?),
+                        ..Termination::default()
                     })
                 },
                 seconds: row.get(8)?,

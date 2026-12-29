@@ -414,6 +414,7 @@ fn record(
                 resistance: Some("6k".to_owned()),
                 inductance: Some("2.5".to_owned()),
                 capacitance: Some("500p".to_owned()),
+                ..Termination::default()
             })
         }
         (None, "line") => Some(Termination {
@@ -421,6 +422,7 @@ fn record(
             resistance: Some("100".to_owned()),
             inductance: None,
             capacitance: None,
+            ..Termination::default()
         }),
         (None, _) => None,
     };

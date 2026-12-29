@@ -252,6 +252,12 @@ pub enum CircuitCommand {
         inductance: Option<String>,
         #[arg(long)]
         capacitance: Option<String>,
+        /// A speaker's: where its cone resonates, like 45Hz.
+        #[arg(long)]
+        resonance: Option<String>,
+        /// A speaker's: its resonance's Q, like 3.1.
+        #[arg(long)]
+        q: Option<String>,
         /// A supply's voltage.
         #[arg(long, allow_hyphen_values = true)]
         voltage: Option<String>,
@@ -643,6 +649,8 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
             resistance,
             inductance,
             capacitance,
+            resonance,
+            q,
             voltage,
             at,
             rot,
@@ -658,12 +666,17 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
                     "say what the inductance or capacitance is of: --source or --load".into(),
                 );
             }
+            if load.as_deref() != Some("speaker") && (resonance.is_some() || q.is_some()) {
+                return Err("only a speaker has a resonance and a q: --load speaker".into());
+            }
             let termination = |kind: Option<String>| {
                 kind.map(|kind| Termination {
                     kind,
                     resistance: resistance.clone(),
                     inductance: inductance.clone(),
                     capacitance: capacitance.clone(),
+                    resonance: resonance.clone(),
+                    q: q.clone(),
                 })
             };
             vec![CircuitOp::AddPort {

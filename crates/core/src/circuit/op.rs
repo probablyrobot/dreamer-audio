@@ -30,6 +30,10 @@ pub enum Field {
 }
 
 /// One change. In JSON: `{"op": "connect", "ref": "R1", "pin": "1", "net": "vcc"}`.
+// A port with its source and its load is several times the size of
+// the others. Operations come a few at a time and are applied at once:
+// none is kept in number, so a box in a pattern is not worth the room.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CircuitOp {

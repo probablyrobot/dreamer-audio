@@ -760,6 +760,7 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
                 resistance: None,
                 inductance: None,
                 capacitance: None,
+                ..Termination::default()
             });
         }
         ops.push(op);
@@ -772,6 +773,7 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
                 resistance: Some("1G".to_owned()),
                 inductance: None,
                 capacitance: None,
+                ..Termination::default()
             });
         }
         ops.push(op);

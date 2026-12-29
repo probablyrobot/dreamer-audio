@@ -485,13 +485,21 @@
             },
             "capacitance": {
               "type": "string"
+            },
+            "resonance": {
+              "type": "string",
+              "description": "A speaker's: where its cone resonates, 45Hz."
+            },
+            "q": {
+              "type": "string",
+              "description": "A speaker's: its resonance's Q, a number from 0.1 to 100."
             }
           },
           "required": [
             "kind"
           ],
           "additionalProperties": false,
-          "description": "What an output drives: kind is resistive or speaker."
+          "description": "What an output drives: kind is resistive or speaker. A speaker may say its voice coil's inductance, its resonance and its q; what it does not say is the usual of a guitar loudspeaker."
         },
         "voltage": {
           "type": "string",

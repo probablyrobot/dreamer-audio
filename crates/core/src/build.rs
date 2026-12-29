@@ -1417,13 +1417,24 @@ fn wiring(inputs: &Inputs<'_>, notes: &mut Vec<String>) -> Vec<Wire> {
             .iter()
             .find(|placed| placed.port.as_deref() == Some(name))
     };
-    let ground_pad = board.parts.iter().find(|placed| {
-        placed.pad.is_some()
-            && placed
-                .net
-                .as_deref()
-                .is_some_and(|net| net == "gnd" || net == "0" || net == "ground")
-    });
+    // The ground is the net of that class, whatever it is called.
+    let is_ground = |net: &str| {
+        inputs
+            .circuit
+            .nets
+            .iter()
+            .any(|known| known.name == net && known.class == "ground")
+    };
+    let ground_pad = board
+        .parts
+        .iter()
+        .find(|placed| placed.pad.is_some() && placed.net.as_deref().is_some_and(is_ground));
+    let ground_name = inputs
+        .circuit
+        .nets
+        .iter()
+        .find(|net| net.class == "ground")
+        .map_or("ground", |net| net.name.as_str());
     let has = |what: &str, kind: &str| {
         enclosure
             .items
@@ -1435,10 +1446,20 @@ fn wiring(inputs: &Inputs<'_>, notes: &mut Vec<String>) -> Vec<Wire> {
         .iter()
         .find(|item| item.kind == "footswitch")
         .map(|item| item.what.clone());
+    // The lamp that says the circuit is in: one the box has and the
+    // circuit has not. A lamp that is a component of the circuit is
+    // wired as its schematic says, which is not this lamp's wiring.
+    let of_circuit = |what: &str| {
+        inputs
+            .circuit
+            .components
+            .iter()
+            .any(|component| component.reference == what)
+    };
     let lamp = enclosure
         .items
         .iter()
-        .find(|item| item.kind == "lamp")
+        .find(|item| item.kind == "lamp" && !of_circuit(&item.what))
         .map(|item| item.what.clone());
 
     // A thing named as its kind is said once: the footswitch.
@@ -1476,7 +1497,7 @@ fn wiring(inputs: &Inputs<'_>, notes: &mut Vec<String>) -> Vec<Wire> {
     let board_pad = |placed: Option<&Placed>, name: &str| -> (String, Option<[i32; 3]>) {
         (format!("the board's pad {name}"), placed.and_then(pad_at))
     };
-    let ground = board_pad(ground_pad, "gnd");
+    let ground = board_pad(ground_pad, ground_name);
     let ground = (ground.0.as_str(), ground.1);
 
     let inputs_of = |kind: &str| -> Vec<&str> {
@@ -1499,20 +1520,35 @@ fn wiring(inputs: &Inputs<'_>, notes: &mut Vec<String>) -> Vec<Wire> {
         let pad = board_pad(pad_of_port(name), name);
         if has(name, "socket") {
             let socket = named("socket", name);
+            // A supply under the ground has its negative pole on its
+            // pad, and the ground takes the positive one.
+            let under = inputs
+                .circuit
+                .ports
+                .iter()
+                .find(|port| port.kind == "supply" && port.name == name)
+                .and_then(|port| port.voltage.as_deref())
+                .and_then(|volts| crate::circuit::parse_quantity(volts, crate::circuit::Unit::Volt))
+                .is_some_and(|volts| volts < 0.0);
+            let (its, grounds) = if under {
+                ("negative", "positive")
+            } else {
+                ("positive", "negative")
+            };
             wire(
-                (&format!("{socket}, its positive pole"), item_at(name)),
+                (&format!("{socket}, its {its} pole"), item_at(name)),
                 (&pad.0, pad.1),
                 name,
             );
             wire(
-                (&format!("{socket}, its negative pole"), item_at(name)),
+                (&format!("{socket}, its {grounds} pole"), item_at(name)),
                 ground,
                 "ground",
             );
             notes.push(format!(
                 "which contact of {socket} is positive is the supply's doing and no record \
-                 says it: a pedal's supply usually has its centre negative; measure before \
-                 soldering"
+                 says it: a barrel plug has its centre positive on some supplies and \
+                 negative on others; measure before soldering"
             ));
         } else {
             notes.push(format!(
@@ -1568,6 +1604,26 @@ fn wiring(inputs: &Inputs<'_>, notes: &mut Vec<String>) -> Vec<Wire> {
             );
         }
         None => {
+            if let Some(switch) = &footswitch {
+                // Said, and not left out without a word: a bypass is
+                // between one input and one output.
+                notes.push(format!(
+                    "{} is not wired: a bypass goes between one input and one output with a \
+                     jack each, and the circuit has {} and {}; what else it switches no \
+                     schematic of the project says",
+                    named("footswitch", switch),
+                    count(
+                        ins.iter().filter(|name| has(name, "jack")).count(),
+                        "input",
+                        "inputs"
+                    ),
+                    count(
+                        outs.iter().filter(|name| has(name, "jack")).count(),
+                        "output",
+                        "outputs"
+                    ),
+                ));
+            }
             for (name, word) in ins
                 .iter()
                 .map(|name| (name, "the signal in"))
@@ -1787,7 +1843,17 @@ fn tests(inputs: &Inputs<'_>) -> Tests {
 fn safety(inputs: &Inputs<'_>, check: Option<&Check>) -> Vec<String> {
     let mains = check.is_some_and(|check| check.mains);
     let mut said = Vec::new();
-    if mains || hazardous(inputs.circuit) {
+    // What the supplies say, and what the run at rest found on any net:
+    // a circuit makes voltages its supply ports do not state, behind a
+    // transformer, a rectifier or a converter.
+    let highest = inputs.point.map(|point| {
+        point
+            .nets
+            .values()
+            .fold(0.0_f64, |highest, volts| highest.max(volts.abs()))
+    });
+    let high = highest.is_some_and(|volts| volts > crate::enclosure::HAZARDOUS);
+    if mains || high || hazardous(inputs.circuit) {
         said.push(
             "This build has voltages that can kill. Nothing here is a certification, and no \
              check below makes it one."
@@ -1816,10 +1882,18 @@ fn safety(inputs: &Inputs<'_>, check: Option<&Check>) -> Vec<String> {
              from the chassis."
                 .to_owned(),
         );
-    } else {
+    } else if highest.is_some() {
         said.push(
             "A low-voltage build: nothing in it is a hazardous voltage. Check the supply's \
              polarity before plugging it in."
+                .to_owned(),
+        );
+    } else {
+        said.push(
+            "Its supplies are low voltages, but no run at rest says the same of every net: \
+             what a transformer, a rectifier or a converter makes of them is not known. Run \
+             it at rest (`daudio sim run op`) before taking it for a low-voltage build, and \
+             check the supply's polarity before plugging it in."
                 .to_owned(),
         );
     }

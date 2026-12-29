@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use crate::circuit::{
-    Circuit, Component, ControlKind, Problem, Setting, Taper, Unit, kind_named, parse_pot,
-    parse_quantity, parse_transformer, split_reference,
+    Circuit, Component, ControlKind, Problem, Setting, Taper, Termination, Unit, kind_named,
+    parse_pot, parse_quantity, parse_transformer, split_reference,
 };
 use crate::models::{Library, ModelKind};
 
@@ -24,9 +24,12 @@ const OPEN_PIN: f64 = 1e9;
 /// A logarithmic potentiometer has a tenth of its resistance at half its
 /// rotation.
 pub const LOG_BASE: f64 = 81.0;
-/// A transformer whose value gives only its impedances: its primary
-/// inductance puts the low corner here, its windings lose this share of
-/// each impedance, and this much of the flux is shared.
+/// What a transformer is taken to be where its value does not say: its
+/// primary inductance puts the low corner here, its windings lose this
+/// share of each impedance, and this much of the flux is shared. They
+/// are ours, the figures of one output transformer for a pair of valves
+/// and right for no other: a value states its own (`40H`, `rp=`, `rs=`,
+/// `k=`, `kh=`; `docs/circuit-file.md`), and each stated one is used.
 pub(crate) const TRANSFORMER_CORNER: f64 = 16.9;
 pub(crate) const PRIMARY_LOSS: f64 = 0.0265;
 pub(crate) const SECONDARY_LOSS: f64 = 0.05;
@@ -182,16 +185,55 @@ struct Speaker {
     cone_farads: f64,
 }
 
+/// What a speaker is taken to be where its load does not say, for one
+/// of 8 Ω and scaled to another's impedance: its voice coil's resistance
+/// and inductance, the resistance its cone's resonance adds, where the
+/// cone resonates and how sharply. They are ours, the figures of one
+/// twelve-inch guitar loudspeaker and right for no other: a load states
+/// its own `inductance`, `resonance` and `q` (`docs/circuit-file.md`).
+const SPEAKER_COIL_OHMS: f64 = 6.4;
+const SPEAKER_COIL_HENRIES: f64 = 0.6e-3;
+const SPEAKER_CONE_OHMS: f64 = 40.0;
+const SPEAKER_CONE_HENRIES: f64 = 18e-3;
+const SPEAKER_CONE_FARADS: f64 = 350e-6;
+
 impl Speaker {
-    /// An 8 ohm driver, scaled to this impedance.
-    fn of(ohms: f64) -> Self {
+    /// A driver of this nominal impedance: what its load says of it, and
+    /// the usual for the rest.
+    fn of(ohms: f64, load: &Termination) -> Self {
         let scale = ohms / 8.0;
+        let cone_ohms = SPEAKER_CONE_OHMS * scale;
+        let (usual_henries, usual_farads) =
+            (SPEAKER_CONE_HENRIES * scale, SPEAKER_CONE_FARADS / scale);
+        // The cone as the amplifier sees it is a resistor, an inductor
+        // and a capacitor side by side: they resonate at
+        // 1 / (2 pi sqrt(L C)) with a Q of R sqrt(C / L).
+        let hertz = load
+            .resonance
+            .as_deref()
+            .and_then(|text| parse_quantity(text, Unit::Hertz))
+            .unwrap_or_else(|| 1.0 / (TAU * (usual_henries * usual_farads).sqrt()));
+        let q = load
+            .q
+            .as_deref()
+            .and_then(|text| text.parse::<f64>().ok())
+            .unwrap_or_else(|| cone_ohms * (usual_farads / usual_henries).sqrt());
+        let (cone_henries, cone_farads) = if load.resonance.is_none() && load.q.is_none() {
+            // Nothing said: the usual, to the digit.
+            (usual_henries, usual_farads)
+        } else {
+            (cone_ohms / (TAU * hertz * q), q / (TAU * hertz * cone_ohms))
+        };
         Self {
-            coil_ohms: 6.4 * scale,
-            coil_henries: 0.6e-3 * scale,
-            cone_ohms: 40.0 * scale,
-            cone_henries: 18e-3 * scale,
-            cone_farads: 350e-6 / scale,
+            coil_ohms: SPEAKER_COIL_OHMS * scale,
+            coil_henries: load
+                .inductance
+                .as_deref()
+                .and_then(|text| parse_quantity(text, Unit::Henry))
+                .unwrap_or(SPEAKER_COIL_HENRIES * scale),
+            cone_ohms,
+            cone_henries,
+            cone_farads,
         }
     }
 }
@@ -208,7 +250,7 @@ pub fn load_impedance(load: &crate::circuit::Termination, frequency: f64) -> Opt
         (re / size, -im / size)
     };
     if load.kind == "speaker" {
-        let speaker = Speaker::of(ohms);
+        let speaker = Speaker::of(ohms, load);
         let cone = over((
             1.0 / speaker.cone_ohms,
             omega * speaker.cone_farads - 1.0 / (omega * speaker.cone_henries),
@@ -509,7 +551,7 @@ impl<'a> Writer<'a> {
                     if load.kind == "speaker" {
                         // A voice coil and the cone's resonance, scaled
                         // from an 8 ohm driver to this impedance.
-                        let speaker = Speaker::of(ohms);
+                        let speaker = Speaker::of(ohms, load);
                         let coil = self.inner(&format!("{}_coil", port.name), origin.clone());
                         let cone = self.inner(&format!("{}_cone", port.name), origin.clone());
                         for (letter, what, from, to, value) in [
@@ -789,12 +831,15 @@ impl<'a> Writer<'a> {
     fn transformer(&mut self, component: &'a Component, nodes: &[String]) {
         let reference = component.reference.as_str();
         let origin = Origin::Component(reference.to_owned());
-        let Some((primary, secondary, known)) =
-            component.value.as_deref().and_then(parse_transformer)
-        else {
+        let Some(read) = component.value.as_deref().and_then(parse_transformer) else {
             return;
         };
-        let henries = known.unwrap_or(primary / (TAU * TRANSFORMER_CORNER));
+        let (primary, secondary) = (read.primary, read.secondary);
+        let henries = read.henries.unwrap_or(primary / (TAU * TRANSFORMER_CORNER));
+        let (between, halves) = (
+            read.coupling.unwrap_or(COUPLING),
+            read.halves_coupling.unwrap_or(HALVES_COUPLING),
+        );
         let tap = |pin: &str| match component.pins.get(pin) {
             Some(Some(net)) => Some(self.node(net)),
             _ => None,
@@ -806,7 +851,7 @@ impl<'a> Writer<'a> {
                 &nodes[1],
                 tap("pct"),
                 henries,
-                primary * PRIMARY_LOSS,
+                read.primary_ohms.unwrap_or(primary * PRIMARY_LOSS),
             ),
             (
                 "s",
@@ -814,7 +859,7 @@ impl<'a> Writer<'a> {
                 &nodes[3],
                 tap("sct"),
                 henries * secondary / primary,
-                secondary * SECONDARY_LOSS,
+                read.secondary_ohms.unwrap_or(secondary * SECONDARY_LOSS),
             ),
         ];
         // Each winding: its name, and which side it is of.
@@ -841,13 +886,20 @@ impl<'a> Writer<'a> {
                 ],
             };
             for (piece, from, to, henries, ohms) in pieces {
-                let between = self.inner(&format!("{reference}_{piece}"), origin.clone());
                 let coil = self.element('L', &format!("L_{reference}_{piece}"), origin.clone());
-                let loss = self.element('R', &format!("R_{reference}_{piece}"), origin.clone());
-                self.lines
-                    .push(format!("{coil} {from} {between} {}", num(henries)));
-                self.lines
-                    .push(format!("{loss} {between} {to} {}", num(ohms)));
+                if ohms > 0.0 {
+                    let between = self.inner(&format!("{reference}_{piece}"), origin.clone());
+                    let loss = self.element('R', &format!("R_{reference}_{piece}"), origin.clone());
+                    self.lines
+                        .push(format!("{coil} {from} {between} {}", num(henries)));
+                    self.lines
+                        .push(format!("{loss} {between} {to} {}", num(ohms)));
+                } else {
+                    // A winding said to have no resistance is its coil
+                    // and nothing in series.
+                    self.lines
+                        .push(format!("{coil} {from} {to} {}", num(henries)));
+                }
                 windings.push((coil, side));
             }
         }
@@ -861,7 +913,7 @@ impl<'a> Writer<'a> {
                     "{name} {} {} {}",
                     windings[first].0,
                     windings[second].0,
-                    num(if same_side { HALVES_COUPLING } else { COUPLING })
+                    num(if same_side { halves } else { between })
                 ));
             }
         }

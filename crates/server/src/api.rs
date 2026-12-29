@@ -1715,10 +1715,7 @@ async fn live_model(
             "Nothing is asked to be played live.",
         ));
     };
-    let rate = of
-        .rate
-        .filter(|rate| crate::live::RATES.contains(rate))
-        .unwrap_or(crate::live::RATES[1]);
+    let rate = live_rate(of.rate)?;
     let (live, source) = live_made(&shared, &project, &file, &asked, rate)?;
     let bytes: Vec<u8> = source
         .volts
@@ -1851,6 +1848,24 @@ fn live_ends(heard: &daudio_core::live::Heard) -> Value {
     })
 }
 
+/// The rate a live model is asked for at: the usual one where none is
+/// said, and a refusal for one that is not offered. A model made at
+/// another rate than the one asked for would be held and said as if it
+/// were that one.
+fn live_rate(asked: Option<f64>) -> Result<f64, Response> {
+    match asked {
+        None => Ok(crate::live::RATES[1]),
+        Some(rate) if crate::live::RATES.contains(&rate) => Ok(rate),
+        Some(rate) => Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            &format!(
+                "a live model is made at 44100, 48000, 88200 or 96000 samples a second, not {rate}"
+            ),
+        )),
+    }
+}
+
 /// A project's live model held to ngspice: what it does to a small
 /// signal at five positions of each of its knobs, and to a sine at
 /// three levels and with each knob at its ends.
@@ -1864,10 +1879,7 @@ async fn live_check(
     let sounds = shared.sounds().map_err(io)?;
     let (_, circuit) = circuits::read(&file)
         .map_err(|error| io(format!("the circuit cannot be read: {error}")))?;
-    let rate = of
-        .rate
-        .filter(|rate| crate::live::RATES.contains(rate))
-        .unwrap_or(crate::live::RATES[1]);
+    let rate = live_rate(of.rate)?;
     let refused = |problems: Vec<String>| {
         refuse(
             StatusCode::UNPROCESSABLE_ENTITY,

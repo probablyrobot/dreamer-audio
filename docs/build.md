@@ -63,6 +63,8 @@ Then the box: drilling from the template, mounting what goes through the panels,
 
 Every wire that is on no board, with what it carries and how long to cut it. Between jacks, a footswitch of three poles and the board it is the usual true bypass: the input's tip to one pole, the output's tip to another, the third for the lamp. **No schematic says these wires, so they are a rule of ours**, and the plan says so. So is the lamp through its resistor, which is in no bill until it is added as an extra line. Which contact of the supply's socket is positive no record says; the plan says to measure.
 
+The wiring follows the circuit, not a pedal: the ground is the net of that class whatever it is called, and a supply under the ground has its negative pole on its pad and its positive on the ground. The bypass is wired only between one input and one output with a jack each; a footswitch on a box whose circuit has more of either is said to be left unwired, with the counts. The lamp wired through the footswitch is one the box has and the circuit has not: a lamp that is a component of the circuit is wired as its schematic says.
+
 A length is the straight line between the two ends where the enclosure and the board put them, with 30 mm of slack, rounded up to 10 mm: an estimate, to be measured in the box before the first wire is cut. The diagram is boxes for the things and a numbered line for each wire; it is not a picture of the inside of the box.
 
 ## Test and set-up
@@ -74,7 +76,7 @@ A length is the straight line between the two ends where the enclosure and the b
 
 ## Safety
 
-What the circuit's voltages call for, in plain words: a supply from the mains, a supply above 60 V, or an enclosure that says it holds mains. It reminds; it certifies nothing, and says so.
+What the circuit's voltages call for, in plain words: a supply from the mains, a supply above 60 V, any net the run at rest found above 60 V (a circuit makes voltages its supply ports do not state, behind a transformer, a rectifier or a converter), or an enclosure that says it holds mains. It is called a low-voltage build only where a run at rest found every net low; with no run it says that nobody has said so, and how to run one. It reminds; it certifies nothing, and says so.
 
 ## Batch and the log of units
 

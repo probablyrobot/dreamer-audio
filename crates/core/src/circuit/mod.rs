@@ -249,8 +249,10 @@ pub struct Port {
 /// What is on the other side of an input or output: its kind and the
 /// impedance it presents. A pickup is a resistance and inductance in
 /// series with its cable's capacitance across; a speaker's resistance is
-/// its nominal impedance.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// its nominal impedance, and it may say its voice coil's inductance,
+/// the frequency its cone resonates at and how sharply (`q`): what it
+/// does not say is the usual of a guitar loudspeaker, in the netlist.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Termination {
     pub kind: String,
@@ -260,6 +262,13 @@ pub struct Termination {
     pub inductance: Option<String>,
     #[serde(default)]
     pub capacitance: Option<String>,
+    /// A speaker's: where its cone resonates, `45Hz`.
+    #[serde(default)]
+    pub resonance: Option<String>,
+    /// A speaker's: the resonance's Q as the amplifier sees it, a plain
+    /// number.
+    #[serde(default)]
+    pub q: Option<String>,
 }
 
 /// A named point to measure: the voltage of a net (against `minus`, or

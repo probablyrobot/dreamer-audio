@@ -1,2 +1,1 @@
 Q1.pins.e: left open; connect it to a net, or write null to leave it unconnected on purpose
-nets.gnd: only RV1.1 is on it; a net joins at least two pins

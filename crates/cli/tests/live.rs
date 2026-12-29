@@ -198,7 +198,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             .run(&["live", "start", "--native", "--project", "power"])
             .unwrap_err();
         assert!(
-            refused.contains("the node q5#2 is held by nothing the live engine can solve for"),
+            refused.contains("a node inside Q5 is held by nothing the live engine can solve for"),
             "{refused}"
         );
 

@@ -502,6 +502,7 @@ mod tests {
                 resistance: Some("6k".to_owned()),
                 inductance: Some("2.5".to_owned()),
                 capacitance: Some("500p".to_owned()),
+                ..Termination::default()
             }),
             seconds: 6.0,
             rate: 48_000,

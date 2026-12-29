@@ -895,12 +895,17 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
         Ok(solved) => solved,
         Err(at) => {
             let what = if at < nodes.len() {
+                // A node of a part's own, behind its series resistance,
+                // is said as the part's: nobody drew `d2#0`.
+                let said = match nodes[at].split_once('#') {
+                    Some((part, _)) => format!("a node inside {}", part.to_uppercase()),
+                    None => format!("the node {}", nodes[at]),
+                };
                 format!(
-                    "the node {} is held by nothing the live engine can solve for: an op-amp \
+                    "{said} is held by nothing the live engine can solve for: an op-amp \
                      with no feedback, a node with no way to ground, two sources across one \
-                     another, or a node that only devices hold, as between a transistor and \
-                     one stacked on it",
-                    nodes[at]
+                     another, or a node that only devices hold, as between two diodes in \
+                     series or a transistor and one stacked on it"
                 )
             } else {
                 format!(

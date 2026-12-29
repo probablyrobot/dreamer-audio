@@ -1039,6 +1039,9 @@ pub struct BoardPlace {
 pub const BOARD_UNDER: i32 = 11_000;
 pub const BOARD_TALL: i32 = 12_000;
 const BOARD_THICK: i32 = 1_600;
+/// From one jack to the next of its kind where place all sets several
+/// out: ours, the room a 6.35 mm jack's nut and a plug's body take.
+const JACK_PITCH: i32 = 18_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1400,8 +1403,12 @@ pub fn wanted(circuit: &Circuit, catalogue: &[Part], mains: bool) -> Vec<Wanted>
             _ => {}
         }
     }
-    if !mains && let Some(port) = circuit.ports.iter().find(|port| port.kind == "supply") {
-        add(&port.name, "socket", format!("the supply {}", port.name));
+    // A socket for each supply: one with two rails has two ways in,
+    // and whoever feeds both through one connector takes one away.
+    if !mains {
+        for port in circuit.ports.iter().filter(|port| port.kind == "supply") {
+            add(&port.name, "socket", format!("the supply {}", port.name));
+        }
     }
     found
 }
@@ -3036,7 +3043,20 @@ impl Enclosure {
                 .filter(|wanted| wanted.kind == "lamp")
                 .map(|wanted| wanted.what.clone())
                 .collect();
-            if lamps.is_empty() {
+            // A footswitch and the lamp that says the circuit is in are
+            // a pedal's: a bypass is between one input and one output,
+            // and nothing fed from the mains is switched by a foot. Any
+            // other circuit in a standard box gets neither; whoever
+            // wants one adds it (`add`).
+            let count = |kind: &str| {
+                circuit
+                    .ports
+                    .iter()
+                    .filter(|port| port.kind == kind)
+                    .count()
+            };
+            let bypassed = !mains && count("input") == 1 && count("output") == 1;
+            if lamps.is_empty() && bypassed {
                 lamps.push("lamp".to_owned());
             }
             let under = crate::board::lamps_across(
@@ -3055,12 +3075,14 @@ impl Enclosure {
                 );
                 places.push((lamp, "lamp", "top", at));
             }
-            places.push((
-                "footswitch".to_owned(),
-                "footswitch",
-                "top",
-                [x / 2, y - 20_000],
-            ));
+            if bypassed {
+                places.push((
+                    "footswitch".to_owned(),
+                    "footswitch",
+                    "top",
+                    [x / 2, y - 20_000],
+                ));
+            }
             // Seen from above the input is on the right, as a pedal has
             // it; seen from behind that is the left.
             let jacks = |kind: &str| -> Vec<String> {
@@ -3072,32 +3094,72 @@ impl Enclosure {
                     .collect()
             };
             let (inputs, outputs) = (jacks("input"), jacks("output"));
-            if let Some(from_side) = known.end_jacks() {
-                for (index, name) in inputs.iter().enumerate() {
-                    let at = [from_side, z / 2 + index as i32 * 18_000];
-                    places.push((name.clone(), "jack", "back", at));
+            let sockets: Vec<String> = want
+                .iter()
+                .filter(|wanted| wanted.kind == "socket")
+                .map(|wanted| wanted.what.clone())
+                .collect();
+            let pedal = inputs.len() <= 1 && outputs.len() <= 1 && sockets.len() <= 1;
+            match known.end_jacks() {
+                // A pedal's end: a jack towards each side and the
+                // socket between them.
+                Some(from_side) if pedal => {
+                    for name in &inputs {
+                        places.push((name.clone(), "jack", "back", [from_side, z / 2]));
+                    }
+                    for name in &outputs {
+                        places.push((name.clone(), "jack", "back", [x - from_side, z / 2]));
+                    }
+                    for name in &sockets {
+                        places.push((name.clone(), "socket", "back", [x / 2, z / 2]));
+                    }
                 }
-                for (index, name) in outputs.iter().enumerate() {
-                    let at = [x - from_side, z / 2 + index as i32 * 18_000];
-                    places.push((name.clone(), "jack", "back", at));
+                // More of a kind than a pedal has: all of them across
+                // the end, each in the middle of its share of the
+                // width, the inputs, then the supplies, then the
+                // outputs. Whether they have room there is the check's
+                // to say.
+                Some(_) => {
+                    let across: Vec<(&String, &'static str)> = inputs
+                        .iter()
+                        .map(|name| (name, "jack"))
+                        .chain(sockets.iter().map(|name| (name, "socket")))
+                        .chain(outputs.iter().map(|name| (name, "jack")))
+                        .collect();
+                    let count = across.len() as i32;
+                    for (index, (name, kind)) in across.into_iter().enumerate() {
+                        let at = [tenth((2 * index as i32 + 1) * x / (2 * count)), z / 2];
+                        places.push((name.clone(), kind, "back", at));
+                    }
                 }
-            } else {
-                // Too narrow for three across: through the sides, under
-                // the board's end.
-                for (index, name) in inputs.iter().enumerate() {
-                    let at = [38_000 - index as i32 * 18_000, z / 2 + 3_000];
-                    places.push((name.clone(), "jack", "right", at));
-                }
-                for (index, name) in outputs.iter().enumerate() {
-                    let at = [y - 38_000 + index as i32 * 18_000, z / 2 + 3_000];
-                    places.push((name.clone(), "jack", "left", at));
+                // Too narrow for three across: the jacks through the
+                // sides, under the board's end, a second of a kind
+                // beside the first; the sockets about the middle of the
+                // end.
+                None => {
+                    for (index, name) in inputs.iter().enumerate() {
+                        let at = [38_000 - index as i32 * JACK_PITCH, z / 2 + 3_000];
+                        places.push((name.clone(), "jack", "right", at));
+                    }
+                    for (index, name) in outputs.iter().enumerate() {
+                        let at = [y - 38_000 + index as i32 * JACK_PITCH, z / 2 + 3_000];
+                        places.push((name.clone(), "jack", "left", at));
+                    }
+                    for (index, name) in sockets.iter().enumerate() {
+                        let off = (2 * index as i32 + 1 - sockets.len() as i32) * JACK_PITCH / 2;
+                        places.push((name.clone(), "socket", "back", [tenth(x / 2 + off), z / 2]));
+                    }
                 }
             }
-            for wanted in want.iter().filter(|wanted| wanted.kind == "socket") {
-                places.push((wanted.what.clone(), "socket", "back", [x / 2, z / 2]));
-            }
-            for wanted in want.iter().filter(|wanted| wanted.kind.starts_with("tube")) {
-                places.push((wanted.what.clone(), wanted.kind, "top", [x / 2, y / 2]));
+            // The tubes in a row across the middle, each in its share
+            // of the width.
+            let tubes: Vec<&Wanted> = want
+                .iter()
+                .filter(|wanted| wanted.kind.starts_with("tube"))
+                .collect();
+            for (index, wanted) in tubes.iter().enumerate() {
+                let across = tenth(x * (index as i32 + 1) / (tubes.len() as i32 + 1));
+                places.push((wanted.what.clone(), wanted.kind, "top", [across, y / 2]));
             }
             if self.board.is_none() {
                 self.board = Some(BoardPlace {
