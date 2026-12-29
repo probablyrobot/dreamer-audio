@@ -28,9 +28,12 @@ fn tools() -> BTreeSet<String> {
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
+    // With those that are offered only where a search provider has a
+    // key, whether this computer has one or not.
     named(crate::mcp::tools())
         .into_iter()
         .chain(named(crate::mcp::web_tools()))
+        .chain(named(crate::mcp::buying_web_tools()))
         .collect()
 }
 
