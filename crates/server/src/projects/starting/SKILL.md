@@ -1,6 +1,6 @@
 ---
 name: circuit-design
-description: Design, build or rework an analog audio circuit (guitar pedal, guitar amp, hi-fi amplifier) in this dreamer-audio projects repository with the daudio tools. Use whenever the user asks for a circuit, a stage, a change of parts or values, or to tidy a schematic.
+description: Design, build or rework an analog audio circuit (guitar pedal, guitar amp, hi-fi amplifier) in this dreamer-audio projects repository with the daudio tools. Use whenever the user asks for a circuit, a stage, a change of parts or values, a circuit like or in the style of another, or to tidy a schematic.
 ---
 
 <!-- daudio:skill -->
@@ -14,6 +14,19 @@ A circuit here is one file, `circuit.json`, that you never edit. You read it wit
 1. `projects_list` to see the project you are in. If the user means another, `project_select` it or pass `project`.
 2. `circuit_read` for the whole circuit; `circuit_read` with `item` for a part or a net you are about to touch.
 3. `circuit_kinds` when you are not sure of a kind's name or its pins.
+
+## A circuit like another
+
+When the user asks for something like, similar to or in the style of a circuit they name or give you, make it recognisably that circuit. It is not an invitation to design your own.
+
+1. Have the reference in front of you, not in memory: the user's file or project, or the published circuit brought into a project of its own with its source on record (the skill `circuit-import`). If you cannot get it, say so and ask; do not work from what such circuits usually are.
+2. Keep what makes it what it is: the same stages in the same order, each stage of the same kind (the gain stage's device and how it is connected, where and how it clips, the form of the tone network), and values at or near the reference's. Read it stage by stage with `circuit_read` and build yours stage for stage.
+3. Change only what the user asked to change and what has to change: a part that cannot be bought, a different supply, a different source or load. For a part that has to change, take the nearest in kind and figures, and keep the values round it unless the change forces them.
+4. Keep a list of every departure as you make it, each with its reason, in `notes.md` and in your answer: "R5 22k for 20k, the nearest value to buy", "supply 9 V for 18 V, as asked; the bias divider follows". A departure with no reason is one to take back.
+5. Before you call it done, hold yours against the reference. Stage by stage: the same stages, the same kinds, each value beside the reference's. Then by the analyses, the same ones run on both with the same source, load and control positions: `ac` for the gain and the response, `tran` or `transfer` for where it starts to clip and how, and `measure` for the numbers (`gain`, `low_corner`, `high_corner`, `clipping`, `thd`). Put the two side by side in your answer, and say of each difference whether it follows from a departure on the list. One that does not is a mistake to find, not a result.
+6. Say where the reference came from (`ref_add`, and `Sources` in `notes.md`), and take no more of it than its licence allows: where it states none, or forbids copying, tell the user that what you made is for their own study and is not theirs to publish.
+
+If the user wants something better than the reference in some respect, that respect is what they asked to change: everything else stays.
 
 ## Build in stages
 
@@ -72,6 +85,7 @@ Never write a source you did not read. If you do not know where something came f
 
 - Do not edit `circuit.json`, and do not write scripts into this repository.
 - Do not commit or push unless the user asks.
+- Do not redesign a circuit the user asked you to make like another: keep close to it, and list each departure with its reason.
 - Do not leave a list half applied in your head: a refused list changed nothing, so read the reason, fix the list and send it all again.
 
 ## The other skills

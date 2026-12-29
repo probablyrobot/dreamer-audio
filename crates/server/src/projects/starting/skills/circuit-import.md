@@ -60,6 +60,10 @@ A `.kicad_sch` file is brought in with `import_kicad`. Give the first sheet; the
 
 A pulled circuit is for study. It is not yours to publish: say so if the user asks to share it.
 
+## When it is the reference for a new circuit
+
+When the user wants a circuit like the one brought in, the import is the reference and stays as it is, in its own project: do not change it into the new circuit. Start a second project for theirs and follow "A circuit like another" in the skill `circuit-design`: the same stages and kinds, values near the reference's, each departure listed with its reason, and the two held against each other by the same analyses before it is called done. A reference that is still `unverified` is checked against its source first, or the comparison is with your reading of a picture and not with the circuit. What its source's licence allows is what may be taken from it: say in the new project's `notes.md` where the reference came from and under what terms.
+
 To start from something that is free to change instead, `daudio projects templates` lists the circuits that come with the app, and `daudio projects new NAME --template TEMPLATE` starts a project from one: those are nobody else's.
 
 ## The other skills
