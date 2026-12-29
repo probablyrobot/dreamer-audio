@@ -788,11 +788,50 @@ impl Item {
         self.drill.unwrap_or(self.of_kind().drill)
     }
 
+    /// Its cut-out's width and height, if it is not a round hole.
+    pub fn cut_out(&self) -> Option<[i32; 2]> {
+        self.cut()
+    }
+
     fn cut(&self) -> Option<[i32; 2]> {
         match self.kind.as_str() {
             "vent" | "transformer" => None,
             _ => self.size.or(self.of_kind().cut),
         }
+    }
+
+    /// A thing of a kind at a place, with everything else as its kind
+    /// has it.
+    fn bare(what: &str, kind: &str, panel: &str, at: [i32; 2]) -> Self {
+        Self {
+            what: what.to_owned(),
+            kind: kind.to_owned(),
+            panel: panel.to_owned(),
+            at,
+            drill: None,
+            size: None,
+            pitch: None,
+            body: None,
+            behind: None,
+            finish: None,
+            knob: None,
+            shaft: None,
+        }
+    }
+
+    /// From one of a kind to the next where several are set out in a
+    /// row, across and down: its outline with its holes or what of it
+    /// is outside the panel, whichever is wider, the least there is to
+    /// be between two, and the tenth of a millimetre places are
+    /// rounded to.
+    fn pitch(kind: &str) -> [i32; 2] {
+        let item = Self::bare("", kind, "", [0, 0]);
+        let [left, top, right, bottom] = item.outline();
+        let outside = item.outside().map_or([0, 0], |outside| outside.size);
+        [
+            (right - left).max(outside[0]) + BETWEEN + 100,
+            (bottom - top).max(outside[1]) + BETWEEN + 100,
+        ]
     }
 
     /// How wide it is in the panel's plane, across and down, with what
@@ -1034,14 +1073,14 @@ pub struct BoardPlace {
     pub tall: i32,
 }
 
-/// How far under the face a board hangs by its potentiometers, and how
-/// tall the parts on it are taken to be, unless said.
+/// How far under the face a board hangs, and how tall the parts on it
+/// are taken to be, until `board` says: ours, for a board hung by 16 mm
+/// potentiometers with a can of 11 mm on it. A footprint has no height
+/// and a board no way to say how it is held, so neither follows from
+/// the project; `place_all` says both where it sets them.
 pub const BOARD_UNDER: i32 = 11_000;
 pub const BOARD_TALL: i32 = 12_000;
 const BOARD_THICK: i32 = 1_600;
-/// From one jack to the next of its kind where place all sets several
-/// out: ours, the room a 6.35 mm jack's nut and a plug's body take.
-const JACK_PITCH: i32 = 18_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2059,12 +2098,26 @@ impl Enclosure {
                 did
             }
             EnclosureOp::PlaceAll => {
+                let had = next.board;
                 let placed = next.place_all(circuit, board, catalogue)?;
-                if placed.is_empty() {
+                let mut text = if placed.is_empty() {
                     "everything of the circuit was placed already".to_owned()
                 } else {
                     format!("placed {}", placed.join(", "))
+                };
+                // Where the board hangs and how tall it stands are
+                // ours until they are said: nothing of a board says them.
+                if let (None, Some(place)) = (had, next.board) {
+                    let _ = write!(
+                        text,
+                        "; the board is taken to hang {} under the top and its parts to stand {} \
+                         from it, ours for one hung by 16 mm potentiometers: `board` with `under` \
+                         and `tall` says what yours does",
+                        said(place.under),
+                        said(place.tall)
+                    );
                 }
+                text
             }
             EnclosureOp::Refit => {
                 let mut fresh = Enclosure {
@@ -2434,11 +2487,25 @@ impl Enclosure {
                 told.join(", ")
             }
             EnclosureOp::ArtFirst { title, font } => {
-                let made = next.art_first(title.as_deref(), font.as_deref())?;
+                let made = next.art_first(circuit, title.as_deref(), font.as_deref())?;
                 let names: Vec<String> = made.iter().map(|mark| mark.id.clone()).collect();
+                let scales = made
+                    .iter()
+                    .any(|mark| matches!(mark.mark, art::Drawn::Scale { .. }));
                 next.artwork.marks.retain(|mark| !names.contains(&mark.id));
                 next.artwork.marks.extend(made);
-                format!("a first design: {}", names.join(", "))
+                let mut text = format!("a first design: {}", names.join(", "));
+                if scales {
+                    let _ = write!(
+                        text,
+                        "; each scale is marked {} and {} at its ends, ours: the circuit gives a \
+                         control a name and no range; `art` with the scale's `from` and `to` \
+                         says others",
+                        art::SCALE_ENDS[0],
+                        art::SCALE_ENDS[1]
+                    );
+                }
+                text
             }
             EnclosureOp::ArtPalette { name, colour } => {
                 let name = name.to_ascii_lowercase();
@@ -3013,7 +3080,7 @@ impl Enclosure {
                         .as_deref()
                         .is_some_and(|its| its.eq_ignore_ascii_case(name))
                 })
-                .and_then(|board| board.panel_holes().ok())
+                .and_then(|board| board.face_holes().ok())
                 .into_iter()
                 .flatten()
                 .filter(|hole| hole.panel == "face")
@@ -3137,16 +3204,19 @@ impl Enclosure {
                 // beside the first; the sockets about the middle of the
                 // end.
                 None => {
+                    // From one to the next of its kind: what the kind
+                    // takes of a panel, and the least between two.
+                    let (jack, socket) = (Item::pitch("jack")[0], Item::pitch("socket")[0]);
                     for (index, name) in inputs.iter().enumerate() {
-                        let at = [38_000 - index as i32 * JACK_PITCH, z / 2 + 3_000];
+                        let at = [38_000 - index as i32 * jack, z / 2 + 3_000];
                         places.push((name.clone(), "jack", "right", at));
                     }
                     for (index, name) in outputs.iter().enumerate() {
-                        let at = [y - 38_000 + index as i32 * JACK_PITCH, z / 2 + 3_000];
+                        let at = [y - 38_000 + index as i32 * jack, z / 2 + 3_000];
                         places.push((name.clone(), "jack", "left", at));
                     }
                     for (index, name) in sockets.iter().enumerate() {
-                        let off = (2 * index as i32 + 1 - sockets.len() as i32) * JACK_PITCH / 2;
+                        let off = (2 * index as i32 + 1 - sockets.len() as i32) * socket / 2;
                         places.push((name.clone(), "socket", "back", [tenth(x / 2 + off), z / 2]));
                     }
                 }
@@ -3216,43 +3286,50 @@ impl Enclosure {
                 .iter()
                 .filter(|wanted| wanted.kind.starts_with("tube"))
                 .collect();
-            let row = |things: &[&Wanted], panel: &'static str, down: i32, places: &mut Vec<_>| {
+            // In one row at `middle` where the panel is wide enough for
+            // them all; in as many rows as that takes where it is not,
+            // each with its share of the panel's height. Whether the
+            // rows themselves have room is the check's to say.
+            let row = |things: &[&Wanted],
+                       panel: &'static str,
+                       [across, down]: [i32; 2],
+                       middle: i32,
+                       places: &mut Vec<_>| {
                 let count = things.len() as i32;
+                let widest = things
+                    .iter()
+                    .map(|wanted| Item::pitch(wanted.kind)[0])
+                    .max();
+                let in_a_row = widest.map_or(1, |widest| (across / widest.max(1)).max(1));
+                let rows = ((count + in_a_row - 1) / in_a_row).max(1);
+                let each = (count + rows - 1) / rows;
                 for (index, wanted) in things.iter().enumerate() {
-                    let across = tenth((2 * index as i32 + 1) * x / (2 * count));
-                    places.push((
-                        wanted.what.clone(),
-                        wanted.kind,
-                        panel,
-                        [across, tenth(down)],
-                    ));
+                    let index = index as i32;
+                    let (which, at) = (index / each, index % each);
+                    let here = each.min(count - which * each);
+                    let at = [
+                        tenth((2 * at + 1) * across / (2 * here)),
+                        if rows == 1 {
+                            tenth(middle)
+                        } else {
+                            tenth((2 * which + 1) * down / (2 * rows))
+                        },
+                    ];
+                    places.push((wanted.what.clone(), wanted.kind, panel, at));
                 }
             };
-            row(&front, "front", z / 2, &mut places);
-            row(&back, "back", z / 2, &mut places);
+            row(&front, "front", [x, z], z / 2, &mut places);
+            row(&back, "back", [x, z], z / 2, &mut places);
             // A third of the way from the back, where the heat goes up
             // behind the controls.
-            row(&tubes, "top", y / 3, &mut places);
+            row(&tubes, "top", [x, y], y / 3, &mut places);
         }
         let mut placed = Vec::new();
         for (what, kind, panel, at) in places {
             if self.items.iter().any(|item| item.what == what) {
                 continue;
             }
-            self.items.push(Item {
-                what: what.clone(),
-                kind: kind.to_owned(),
-                panel: panel.to_owned(),
-                at,
-                drill: None,
-                size: None,
-                pitch: None,
-                body: None,
-                behind: None,
-                finish: None,
-                knob: None,
-                shaft: None,
-            });
+            self.items.push(Item::bare(&what, kind, panel, at));
             placed.push(what);
         }
         Ok(placed)

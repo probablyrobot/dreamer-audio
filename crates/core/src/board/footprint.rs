@@ -20,6 +20,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bom::{POWER_MARGIN, VOLTAGE_MARGIN};
 use crate::circuit::{Unit, parse_quantity};
 use crate::parts::Part;
 
@@ -107,6 +108,13 @@ pub fn name_problem(name: &str) -> Option<String> {
 
 /// The largest a footprint may be in any direction: 400 mm.
 const FARTHEST: i32 = 400_000;
+
+/// Whether a footprint of this name is pads for the wires of something
+/// that is not on the board: the `WIRE-n` ones.
+pub fn on_wires(name: &str) -> bool {
+    name.strip_prefix("WIRE-")
+        .is_some_and(|pads| pads.parse::<u8>().is_ok_and(|pads| pads > 1))
+}
 
 impl Footprint {
     /// What is wrong with it, if anything.
@@ -824,6 +832,14 @@ pub fn of_package(kind: &str, package: &str) -> Option<&'static str> {
     }
 }
 
+/// What a run at rest found of a component, where one was given: the
+/// most voltage across it and what it dissipates.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Seen {
+    pub volts: Option<f64>,
+    pub watts: Option<f64>,
+}
+
 /// What is known of a component when a footprint is chosen for it.
 #[derive(Debug, Clone, Copy)]
 pub struct Wanted<'a> {
@@ -836,47 +852,130 @@ pub struct Wanted<'a> {
     /// How many pins it has connected in the circuit.
     pub pins: usize,
     /// The most voltage the circuit's supplies give, for want of a
-    /// rating.
+    /// rating and of a run.
     pub supply: f64,
+    /// What the circuit's run at rest found of it; nothing where no run
+    /// was given.
+    pub seen: Seen,
 }
 
-/// The footprint a component gets when nothing says which: its part's
-/// package where the record names one, or the usual for its kind and its
-/// rating. None for what is no part of a board.
-pub fn usual(wanted: &Wanted<'_>) -> Option<&'static str> {
+/// What a footprint's size was chosen by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum By {
+    /// Its part's record: its package, or a rating.
+    Record,
+    /// What the run at rest found, with the bill of materials' room: so
+    /// many volts or watts.
+    Run(f64, &'static str),
+    /// The run at rest asks no more of it than the least of its kind,
+    /// which is so many volts or watts.
+    Least(f64, &'static str),
+    /// Neither says: the usual, ours, which takes it to stand so much.
+    Usual(f64, &'static str),
+    /// Its kind alone: nothing about it grows with a rating.
+    Kind,
+}
+
+/// The least a resistor is taken to dissipate, and a small transistor's
+/// case to stand in free air: the usual quarter-watt part and the usual
+/// TO-92, ours, where no record and no run says more.
+pub const USUAL_WATTS: f64 = 0.25;
+/// The least voltage a can and a film capacitor are taken to be for:
+/// the least such parts are commonly sold for, ours.
+pub const USUAL_CAN_VOLTS: f64 = 16.0;
+pub const USUAL_FILM_VOLTS: f64 = 63.0;
+/// What a transistor's case stands in free air with no heatsink, as
+/// such cases are usually rated, ours: a TO-92, a TO-126, and above
+/// that a TO-220, which takes a heatsink.
+const TO_92_WATTS: f64 = 0.625;
+const TO_126_WATTS: f64 = 1.25;
+
+/// The footprint a component gets when nothing says which, and what its
+/// size was chosen by: its part's package where the record names one,
+/// or the usual for its kind and what it must stand. That is its part's
+/// rating; where no record says, what the run at rest found with the
+/// room the bill of materials gives it (`bom::VOLTAGE_MARGIN`,
+/// `bom::POWER_MARGIN`); and where there is no run either, a usual of
+/// ours. None for what is no part of a board.
+pub fn chosen(wanted: &Wanted<'_>) -> Option<(&'static str, By)> {
     let Wanted {
-        kind, part, supply, ..
+        kind,
+        part,
+        supply,
+        seen,
+        ..
     } = *wanted;
     if let Some(found) = part
         .and_then(|part| part.params.get("package"))
         .and_then(|package| of_package(kind, package))
     {
-        return Some(found);
+        return Some((found, By::Record));
     }
     let rated = |name: &str| part.and_then(|part| part.number(name));
-    // A working voltage half again what the supplies give.
-    let volts = |least: f64| rated("voltage").unwrap_or(supply * 1.5).max(least);
+    // A working voltage: the record's, or what the run found with room,
+    // or half again what the supplies give; never under the least such
+    // a part is sold for.
+    let volts = |least: f64| -> (f64, By) {
+        if let Some(rated) = rated("voltage") {
+            return (rated.max(least), By::Record);
+        }
+        match seen.volts.filter(|volts| volts.is_finite()) {
+            Some(volts) => {
+                let needs = volts.abs() * VOLTAGE_MARGIN;
+                if needs > least {
+                    (needs, By::Run(needs, "V"))
+                } else {
+                    (least, By::Least(least, "V"))
+                }
+            }
+            None => {
+                let takes = (supply * 1.5).max(least);
+                (takes, By::Usual(takes, "V"))
+            }
+        }
+    };
+    let watts = |least: f64| -> (f64, By) {
+        if let Some(rated) = rated("power") {
+            return (rated, By::Record);
+        }
+        match seen.watts.filter(|watts| watts.is_finite()) {
+            Some(watts) => {
+                let needs = watts.abs() * POWER_MARGIN;
+                if needs > least {
+                    (needs, By::Run(needs, "W"))
+                } else {
+                    (least, By::Least(least, "W"))
+                }
+            }
+            None => (least, By::Usual(least, "W")),
+        }
+    };
     let farads = || {
         wanted
             .value
             .and_then(|value| parse_quantity(value, Unit::Farad))
     };
     Some(match kind {
-        "resistor" => match rated("power").unwrap_or(0.25) {
-            watts if watts <= 0.125 => "AXIAL-7.62",
-            watts if watts <= 0.25 => "AXIAL-10.16",
-            watts if watts <= 0.5 => "AXIAL-12.7",
-            watts if watts <= 1.0 => "AXIAL-15.24",
-            watts if watts <= 2.0 => "AXIAL-20.32",
-            watts if watts <= 3.0 => "AXIAL-25.4",
-            _ => "AXIAL-30.48",
-        },
+        "resistor" => {
+            let (watts, by) = watts(USUAL_WATTS);
+            let footprint = match watts {
+                watts if watts <= 0.125 => "AXIAL-7.62",
+                watts if watts <= 0.25 => "AXIAL-10.16",
+                watts if watts <= 0.5 => "AXIAL-12.7",
+                watts if watts <= 1.0 => "AXIAL-15.24",
+                watts if watts <= 2.0 => "AXIAL-20.32",
+                watts if watts <= 3.0 => "AXIAL-25.4",
+                _ => "AXIAL-30.48",
+            };
+            (footprint, by)
+        }
         "capacitor" | "capacitor_polarized" => {
             let farads = farads().unwrap_or(100e-9);
             if kind == "capacitor_polarized" || farads > 2.2e-6 {
                 // An electrolytic's can grows with what it stores:
                 // microfarads times volts.
-                match farads * 1e6 * volts(16.0) {
+                let (volts, by) = volts(USUAL_CAN_VOLTS);
+                let footprint = match farads * 1e6 * volts {
                     cv if cv <= 250.0 => "RADIAL-5",
                     cv if cv <= 1000.0 => "RADIAL-6.3",
                     cv if cv <= 4000.0 => "RADIAL-8",
@@ -887,20 +986,24 @@ pub fn usual(wanted: &Wanted<'_>) -> Option<&'static str> {
                     cv if cv <= 300e3 => "RADIAL-22",
                     cv if cv <= 600e3 => "RADIAL-30",
                     _ => "RADIAL-35",
-                }
-            } else if farads <= 1e-9 && volts(63.0) <= 100.0 {
-                "DISC-2.5"
+                };
+                (footprint, by)
             } else {
-                // A film capacitor's box grows with its energy:
-                // microfarads times volts squared.
-                let volts = volts(63.0);
-                match farads * 1e6 * volts * volts {
-                    cvv if cvv <= 5e3 => "BOX-5",
-                    cvv if cvv <= 8e3 => "BOX-7.5",
-                    cvv if cvv <= 20e3 => "BOX-10",
-                    cvv if cvv <= 60e3 => "BOX-15",
-                    cvv if cvv <= 250e3 => "BOX-22.5",
-                    _ => "BOX-27.5",
+                let (volts, by) = volts(USUAL_FILM_VOLTS);
+                if farads <= 1e-9 && volts <= 100.0 {
+                    ("DISC-2.5", by)
+                } else {
+                    // A film capacitor's box grows with its energy:
+                    // microfarads times volts squared.
+                    let footprint = match farads * 1e6 * volts * volts {
+                        cvv if cvv <= 5e3 => "BOX-5",
+                        cvv if cvv <= 8e3 => "BOX-7.5",
+                        cvv if cvv <= 20e3 => "BOX-10",
+                        cvv if cvv <= 60e3 => "BOX-15",
+                        cvv if cvv <= 250e3 => "BOX-22.5",
+                        _ => "BOX-27.5",
+                    };
+                    (footprint, by)
                 }
             }
         }
@@ -911,29 +1014,58 @@ pub fn usual(wanted: &Wanted<'_>) -> Option<&'static str> {
             // A choke of a tenth of a henry or more is iron, and bolted
             // to the chassis: the board has its two wires.
             if henries.is_some_and(|henries| henries >= 0.1) {
-                "WIRE-2"
+                ("WIRE-2", By::Kind)
             } else {
-                "CHOKE-8"
+                ("CHOKE-8", By::Kind)
             }
         }
         // A transformer is not on the board: a pad for each of its wires.
-        "transformer" => match wanted.pins {
-            0..=4 => "WIRE-4",
-            5 => "WIRE-5",
-            _ => "WIRE-6",
-        },
-        "diode" | "zener" => "DO-35",
-        "led" => "LED-5",
-        "npn" | "pnp" | "jfet_n" | "jfet_p" | "mosfet_n" | "mosfet_p" => "TO-92",
-        "opamp" if wanted.sections > 2 => "DIP-14",
-        "opamp" => "DIP-8",
-        "triode" => "NOVAL",
-        "pentode" | "rectifier_tube" => "OCTAL",
-        "potentiometer" => "POT-16",
-        "trimmer" => "TRIM-3362",
-        "switch_spst" | "switch_spdt" => "TOGGLE-3",
+        "transformer" => (
+            match wanted.pins {
+                0..=4 => "WIRE-4",
+                5 => "WIRE-5",
+                _ => "WIRE-6",
+            },
+            By::Kind,
+        ),
+        "diode" | "zener" => ("DO-35", By::Kind),
+        "led" => ("LED-5", By::Kind),
+        "npn" | "pnp" | "jfet_n" | "jfet_p" | "mosfet_n" | "mosfet_p" => {
+            // The case by what it dissipates: a record with a package
+            // was taken above, so only a run says more than the usual.
+            let (watts, by) = match seen.watts.filter(|watts| watts.is_finite()) {
+                Some(watts) => {
+                    let needs = watts.abs() * POWER_MARGIN;
+                    if needs > TO_92_WATTS {
+                        (needs, By::Run(needs, "W"))
+                    } else {
+                        (TO_92_WATTS, By::Least(TO_92_WATTS, "W"))
+                    }
+                }
+                None => (TO_92_WATTS, By::Usual(TO_92_WATTS, "W")),
+            };
+            let footprint = match watts {
+                watts if watts <= TO_92_WATTS => "TO-92",
+                watts if watts <= TO_126_WATTS => "TO-126",
+                _ => "TO-220",
+            };
+            (footprint, by)
+        }
+        "opamp" if wanted.sections > 2 => ("DIP-14", By::Kind),
+        "opamp" => ("DIP-8", By::Kind),
+        "triode" => ("NOVAL", By::Kind),
+        "pentode" | "rectifier_tube" => ("OCTAL", By::Kind),
+        "potentiometer" => ("POT-16", By::Kind),
+        "trimmer" => ("TRIM-3362", By::Kind),
+        "switch_spst" | "switch_spdt" => ("TOGGLE-3", By::Kind),
         _ => return None,
     })
+}
+
+/// The footprint a component gets when nothing says which: see
+/// [`chosen`].
+pub fn usual(wanted: &Wanted<'_>) -> Option<&'static str> {
+    chosen(wanted).map(|(footprint, _)| footprint)
 }
 
 // Which pin is on which pad.
@@ -1297,6 +1429,7 @@ mod tests {
             sections: 1,
             pins: 2,
             supply,
+            seen: Seen::default(),
         };
         let of = |kind, value, supply| usual(&wanted(kind, value, None, supply));
         assert_eq!(of("resistor", Some("10k"), 9.0), Some("AXIAL-10.16"));

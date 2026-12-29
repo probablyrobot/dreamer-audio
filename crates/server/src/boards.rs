@@ -13,6 +13,7 @@ use std::path::Path;
 use daudio_core::board::{self, Airwire, Board, BoardOp, Left, OpError, PadAt, Point, Problem};
 use daudio_core::circuit::Circuit;
 use daudio_core::parts::Part;
+use daudio_core::results::OperatingPoint;
 use serde::Serialize;
 
 use crate::circuits::write_whole;
@@ -142,6 +143,19 @@ pub fn view(directory: &Path, catalogue: &[Part]) -> Result<View, BoardError> {
     Ok(View::of(board, &circuit(directory)?, catalogue))
 }
 
+/// What is said with a change that would have taken the circuit's run
+/// at rest and had none: what was done without it, and why there was
+/// none.
+pub fn without_a_run(why: &str) -> String {
+    // On one line, whatever the reason was written on.
+    let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!(
+        "the circuit was not run at rest ({why}): a part with no rating on record has the usual \
+         footprint of its kind, and what was routed has the rule set's widths and clearance; \
+         `daudio board faults` holds both to a run"
+    )
+}
+
 /// Starts a project's board from its circuit: every part with its usual
 /// footprint, a pad for each port and for the ground, and a rectangle of
 /// `size` for its edge if one is given.
@@ -150,12 +164,23 @@ pub fn start(
     catalogue: &[Part],
     size: Option<Point>,
 ) -> Result<Edited, BoardError> {
+    start_at(directory, catalogue, size, None)
+}
+
+/// Starts a project's board where the circuit's run at rest is known: a
+/// part with no rating on record is sized by what the run found.
+pub fn start_at(
+    directory: &Path,
+    catalogue: &[Part],
+    size: Option<Point>,
+    rest: Option<&OperatingPoint>,
+) -> Result<Edited, BoardError> {
     if read(directory)?.is_some() {
         return Err(BoardError::Exists);
     }
     let circuit = circuit(directory)?;
     let (mut board, mut changes) =
-        Board::started(&circuit, catalogue).map_err(BoardError::Refused)?;
+        Board::started_at(&circuit, catalogue, rest).map_err(BoardError::Refused)?;
     if let Some([width, height]) = size {
         let outline = BoardOp::Outline {
             points: vec![[0, 0], [width, 0], [width, height], [0, height]],
@@ -176,10 +201,22 @@ pub fn start(
 
 /// Makes these changes to a project's board, all or none.
 pub fn edit(directory: &Path, catalogue: &[Part], ops: &[BoardOp]) -> Result<Edited, BoardError> {
+    edit_at(directory, catalogue, ops, None)
+}
+
+/// Makes these changes where the circuit's run at rest is known: what
+/// sizes a part and what looks for a track's way follow it
+/// (`Board::changed_by_at`). The run is given; nothing is run here.
+pub fn edit_at(
+    directory: &Path,
+    catalogue: &[Part],
+    ops: &[BoardOp],
+    rest: Option<&OperatingPoint>,
+) -> Result<Edited, BoardError> {
     let (before, board) = read(directory)?.ok_or(BoardError::Missing)?;
     let circuit = circuit(directory)?;
     let (changed, changes) = board
-        .changed_by(ops, &circuit, catalogue)
+        .changed_by_at(ops, &circuit, catalogue, rest)
         .map_err(BoardError::Refused)?;
     let after = changed.to_json();
     // A change that changes nothing writes nothing.

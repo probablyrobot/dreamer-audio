@@ -1703,6 +1703,100 @@ fn wiring(inputs: &Inputs<'_>, notes: &mut Vec<String>) -> Vec<Wire> {
             )),
         }
     }
+    // What stands off the board on wires, whatever it is: a wire from
+    // each of its pads on the board to the pin the pad is for. The
+    // circuit says which net each carries; nothing here is a rule of
+    // ours but the length.
+    let pads = board.pads(inputs.circuit, inputs.catalogue);
+    let said_of = |reference: &str| {
+        inputs
+            .circuit
+            .components
+            .iter()
+            .find(|component| component.reference == reference)
+            .map_or_else(
+                || reference.to_owned(),
+                |component| format!("the {} {reference}", component.kind.replace('_', " ")),
+            )
+    };
+    let mut standing: Vec<&str> = Vec::new();
+    for placed in &board.parts {
+        let Some(reference) = placed.reference.as_deref() else {
+            continue;
+        };
+        if !crate::board::on_wires(&placed.footprint) {
+            continue;
+        }
+        standing.push(reference);
+        let there = item_at(reference);
+        for pad in pads.iter().filter(|pad| pad.of == reference) {
+            let from = enclosure.board.as_ref().map(|place| {
+                [
+                    place.at[0] + pad.at[0] - corner[0],
+                    place.at[1] + pad.at[1] - corner[1],
+                    place.under,
+                ]
+            });
+            // The pins of the circuit on this pad: `RV1.2`, or a
+            // section's, `U1a.out`.
+            let pins: Vec<&str> = pad
+                .pins
+                .iter()
+                .map(|pin| pin.split_once('.').map_or(pin.as_str(), |(_, pin)| pin))
+                .collect();
+            let to = if pins.is_empty() {
+                format!("{}, a pin nothing is connected to", said_of(reference))
+            } else {
+                format!(
+                    "{}, its pin{} {}",
+                    said_of(reference),
+                    if pins.len() == 1 { "" } else { "s" },
+                    pins.join(" and ")
+                )
+            };
+            let Some(net) = &pad.net else {
+                continue;
+            };
+            wire(
+                (
+                    &format!("the board's pad {reference}.{}", pad.pad),
+                    placed.at.and(from),
+                ),
+                (&to, there),
+                net,
+            );
+        }
+        if there.is_none() {
+            notes.push(format!(
+                "{reference} stands off the board and the enclosure has no place for it: its \
+                 wires have no lengths"
+            ));
+        }
+    }
+    // What is on a panel and has pads of its own on the board: nothing
+    // says whether it stands on the board there or is wired to it.
+    for item in &enclosure.items {
+        let Some(placed) = board
+            .parts
+            .iter()
+            .find(|placed| placed.reference.as_deref() == Some(item.what.as_str()))
+        else {
+            continue;
+        };
+        if standing.contains(&item.what.as_str())
+            || board
+                .footprint(&placed.footprint)
+                .is_none_or(|footprint| footprint.panel.is_some())
+        {
+            continue;
+        }
+        notes.push(format!(
+            "{} is on the {} of the enclosure and has the footprint {} on the board: whether it \
+             stands on the board there or is wired to it nothing says, and no wires are listed \
+             for it; a footprint of wires (`WIRE-n`) says that it is wired",
+            item.what, item.panel, placed.footprint
+        ));
+    }
     if size.is_none() || enclosure.board.is_none() {
         notes.push(
             "the wires have no lengths: the enclosure does not say where the board sits".to_owned(),

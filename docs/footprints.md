@@ -31,12 +31,19 @@ They are drawn from the packages' standard dimensions and not from any one maker
 When a board is started or filled, each part of the circuit gets, in this order:
 
 1. **Its part's package.** Where the component names a part the catalogue has ([parts.md](parts.md)) and the record's `package` says enough (`TO-92`, `DIP-8`, `DO-41`, `noval B9A`, `octal`, `16 mm, …` for a potentiometer), that is its footprint.
-2. **The usual for its kind and rating.** A resistor by its part's `power`, a quarter of a watt if no record says. A capacitor by its value and the voltage it must stand: its part's `voltage`, or half again the largest voltage the circuit's supplies give. Up to 2.2 µF it is a film box sized by microfarads times volts squared (a ceramic disc at a nanofarad or less under 100 V); above that, or polarized, a can sized by microfarads times volts. Transistors are `TO-92`, op-amps `DIP-8` (`DIP-14` for more than two in a case), diodes `DO-35`, triodes `NOVAL`, pentodes and rectifiers `OCTAL`, potentiometers `POT-16`.
+2. **The one for its kind and what it must stand.** A resistor by the watts it must take, a capacitor by its value and the volts across it, a transistor by the watts it dissipates. What it must stand is, in this order:
+   - its part's record: `power`, `voltage`;
+   - **the run at rest**, where there is one of the circuit as it is: the voltage across the capacitor's two pins times 1.25, the dissipation of the resistor or the transistor times 2. These are the bill of materials' margins ([bom.md](bom.md)), so the footprint is the size of the part the bill asks for;
+   - **the usual, ours**, where there is neither: a quarter of a watt for a resistor; for a capacitor half again the largest voltage the circuit's supplies give, and never under 16 V for a can or 63 V for a film one, the least such parts are commonly sold for; a `TO-92` for a transistor.
+
+   A resistor's footprint is the axial one for its watts, from 7.62 mm between the leads at an eighth of a watt to 30.48 mm above three. A capacitor up to 2.2 µF is a film box sized by microfarads times volts squared (a ceramic disc at a nanofarad or less under 100 V); above that, or polarized, a can sized by microfarads times volts. A transistor is a `TO-92` up to 0.625 W, a `TO-126` up to 1.25 W and a `TO-220` above, which are what such cases stand in free air as they are usually rated, ours. Op-amps are `DIP-8` (`DIP-14` for more than two in a case), diodes `DO-35`, triodes `NOVAL`, pentodes and rectifiers `OCTAL`, potentiometers `POT-16`.
 3. **Pads for wires** for what is not on a board: a transformer (`WIRE-4` to `WIRE-6`), and an inductor of a tenth of a henry or more (`WIRE-2`), which is iron and bolted to the chassis.
 
 Voltage and current sources are in a circuit only to simulate it, and are no part of a board.
 
-These are defaults, and the answer of `daudio board new` lists every one. A power transistor or a five-watt resistor with no part chosen gets a small footprint: choose the part (`daudio circuit set Q28 part …`) or say the footprint (`daudio board footprint Q28 TO-247`).
+`daudio board new` and `daudio board fill` (and the tools `board_new` and `board_edit`) run the circuit at rest first, as `daudio board faults` does, so that a part with no rating on record is sized by what it must stand; `--no-run` (`run: false`) leaves it unrun. The backend's own `/api/board` runs nothing: it takes the last run at rest if the circuit is still the one that was run. The answer lists every footprint, and after them says which were sized by the run and for what (`sized by the run at rest, with the bill of materials' room …: C1 for 438 V, Q1 for 7.20 W`), which were sized by the usual for want of a record and a run (`sized by the usual, ours, …: C2 for 18.0 V`), and, where the circuit was not run, why not.
+
+A board filled with no run can hold a footprint too small for its part. `daudio board faults` says so once the circuit runs (the rule `rating`: `R3 has the footprint AXIAL-10.16, the usual for 250 mW, and the run at rest asks 7.20 W of it: the usual for that is AXIAL-30.48`). It holds only footprints that are still the usual: one you said, and one from a part's record, are yours. Choose the part (`daudio circuit set Q28 part …`) or say the footprint (`daudio board footprint Q28 TO-247`).
 
 ## Which pin is on which pad
 

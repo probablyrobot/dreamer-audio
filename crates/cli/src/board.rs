@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use daudio_core::ProjectPath;
 use daudio_core::board::scene::{Seen, Sheet};
-use daudio_core::board::{self, BoardOp, Footprint, Point, What, left_text, mm};
+use daudio_core::board::{self, Board, BoardOp, Footprint, Point, What, left_text, mm};
 use daudio_core::scene::{self, Picture};
 use daudio_server::boards::{self, Edited, View};
 use daudio_server::git::Git;
@@ -33,11 +33,14 @@ pub(crate) const ABOUT: &str = "A project's board (board.json) holds only what i
     routed), never as a silent difference. A thing on the board is a part by its reference (R1; \
     U1 for U1a and U1b, since a case is placed whole), a port of the circuit (port:in), or a \
     pad for a wire on a net (pad:gnd). A new board gives every part the footprint of its \
-    part's package where the catalogue names one, else the usual for its kind and rating (a \
-    quarter-watt axial resistor, a film box or a can sized by the value and the supply's \
-    voltage, TO-92, DIP-8, a tube's socket), a pad for each port's wire and one for the \
-    ground. Those are defaults: a power transistor or a large resistor with no part chosen \
-    gets a small footprint until you say otherwise. Which pad a pin is on comes from the kind, \
+    part's package where the catalogue names one, else the one for its kind and what it must \
+    stand, a pad for each port's wire and one for the ground. What a part with no rating on \
+    record must stand is taken from the circuit's run at rest, which `new` and `fill` make \
+    first (a capacitor by 1.25 times the voltage across it, a resistor and a transistor by \
+    twice what they dissipate); with `--no-run`, or where the circuit does not run, it gets \
+    the usual of its kind (a quarter-watt axial resistor, a film box or a can sized by the \
+    value and the supplies' voltage, TO-92), which may be too small. The answer says which \
+    were sized by which, and `faults` says a usual one the run asks more of. Which pad a pin is on comes from the kind, \
     the package and the part's `pinout` (EBC, or written out: p=1 g=2 k=3); with no part the \
     commonest order is taken. Lengths are given in millimetres and kept in whole micrometres; \
     X is to the right and Y downwards, seen from the front. A place is where a footprint's \
@@ -48,7 +51,10 @@ pub(crate) const ABOUT: &str = "A project's board (board.json) holds only what i
     in what is left. `route_all` routes what is not connected on the front and the back, by \
     a way that keeps the rule set's clearance, and leaves unrouted what has no way; `route` \
     does one connection, or lays a track along points as said. Tracks get their net's width: \
-    the rule set's usual for a signal or a supply, or what `width` says. `faults` holds the \
+    the rule set's usual for a signal or a supply, or what `width` says. Both run the circuit \
+    at rest first, unless `--no-run` says not to: a track is then as wide as its net's \
+    current asks, and nets more than 30 V apart are kept as far apart as that asks, so that \
+    the router lays nothing `faults` then says. `faults` holds the \
     board to its rules and says each thing with its place.";
 
 #[derive(Args)]
@@ -59,6 +65,13 @@ pub struct Target {
     /// Print the answer as JSON.
     #[arg(long, global = true)]
     json: bool,
+    /// Do not run the circuit at rest for what takes it. `new` and
+    /// `fill` then give a part with no rating on record the usual
+    /// footprint of its kind, `route` and `route-all` keep only the
+    /// rule set's widths and clearance, and `faults` holds no width to
+    /// its current and no spacing to a voltage.
+    #[arg(long, global = true)]
+    no_run: bool,
 }
 
 #[derive(Subcommand)]
@@ -299,12 +312,7 @@ pub enum BoardCommand {
     /// circuit, clearance, widths, holes, the edge, courtyards. Each
     /// thing is said with its place. Ends with a failure if there is
     /// any.
-    Faults {
-        /// Do not run the circuit at rest: widths are then not held to
-        /// their currents, nor spacing to the voltage.
-        #[arg(long)]
-        no_run: bool,
-    },
+    Faults,
     /// An area nothing is to be placed in, by two opposite corners in
     /// millimetres: `keepout heatsink 20,2 38,9 --why "the heatsink"`.
     /// With no corners, take the keep-out of that name away.
@@ -553,7 +561,7 @@ pub(crate) async fn export(
     projects: &Path,
     chosen: Option<&ProjectPath>,
     directory: &Path,
-) -> Result<(ProjectPath, Vec<(String, String)>), Failure> {
+) -> Result<(ProjectPath, Vec<(String, String)>, Vec<String>), Failure> {
     let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
     let catalogue = parts::all_of(store.repository())?;
     let Some((_, board)) = boards::read(&store.directory(&project))? else {
@@ -562,6 +570,9 @@ pub(crate) async fn export(
         );
     };
     let name = project.name().unwrap_or("board").to_owned();
+    // What is not written, and why: a file of holes where there are
+    // none, a name that found no clear room.
+    let said = board.fabrication_said(&circuit, &catalogue);
     let mut files: Vec<(String, String, Vec<u8>)> = Vec::new();
     for file in board.fabrication(&circuit, &catalogue)? {
         files.push((
@@ -583,7 +594,10 @@ pub(crate) async fn export(
     ));
     // The template only where there is a box to drill.
     if board.enclosure.is_some() {
-        let template = board.drilling()?;
+        // The project's own enclosure where it has one, and what place
+        // all gives this circuit in the box where it has none.
+        let boxed = daudio_server::enclosure::kept(&store.directory(&project)).ok();
+        let template = board.drilling(&circuit, &catalogue, boxed.as_ref())?;
         let sheet = Picture {
             svg: template.svg,
             size: [
@@ -606,14 +620,21 @@ pub(crate) async fn export(
             .map_err(|error| format!("{} cannot be written: {error}", path.display()))?;
         wrote.push((path.display().to_string(), about));
     }
-    Ok((project, wrote))
+    Ok((project, wrote, said))
 }
 
-/// What was written, as a command and a tool say it.
-pub(crate) fn exported_text(project: &ProjectPath, wrote: &[(String, String)]) -> String {
+/// What was written and what was not, as a command and a tool say it.
+pub(crate) fn exported_text(
+    project: &ProjectPath,
+    wrote: &[(String, String)],
+    said: &[String],
+) -> String {
     let mut text = format!("{project}: wrote {} files\n", wrote.len());
     for (file, about) in wrote {
         text.push_str(&format!("  {file}: {about}\n"));
+    }
+    for line in said {
+        text.push_str(&format!("  {line}\n"));
     }
     text.push_str(
         "these are what the board is now: hold it to its rules with `daudio board faults` before \
@@ -739,27 +760,69 @@ pub(crate) async fn shown(
     Ok((project, view))
 }
 
-/// Starts the project's board.
+/// The project's circuit at rest, for what sizes a part and what looks
+/// for a track's way, as `faults` runs it; why not, where it cannot be
+/// run or was asked not to be.
+async fn at_rest(
+    projects: &Path,
+    project: &ProjectPath,
+    run: bool,
+) -> Result<daudio_core::results::OperatingPoint, String> {
+    if !run {
+        return Err("it was asked not to be".to_owned());
+    }
+    match sim::analysed(projects, Some(project), Which::Named("op".to_owned())).await {
+        Ok(report) => report
+            .at_rest()
+            .ok_or_else(|| "the analysis `op` did not give the circuit at rest".to_owned()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Starts the project's board. The circuit is run at rest first, unless
+/// asked not to be, so that a part with no rating on record is sized by
+/// what it must stand.
 pub(crate) async fn start(
     projects: &Path,
     chosen: Option<&ProjectPath>,
     size: Option<Point>,
+    run: bool,
 ) -> Result<(ProjectPath, Edited), Failure> {
     let (store, project, _) = circuit::on_disk(projects, chosen).await?;
     let catalogue = parts::all_of(store.repository())?;
-    let made = boards::start(&store.directory(&project), &catalogue, size)?;
+    let directory = store.directory(&project);
+    if boards::read(&directory)?.is_some() {
+        return Err(boards::BoardError::Exists.into());
+    }
+    let rest = at_rest(projects, &project, run).await;
+    let mut made = boards::start_at(&directory, &catalogue, size, rest.as_ref().ok())?;
+    if let Err(why) = &rest {
+        made.changes.push(boards::without_a_run(why));
+    }
     Ok((project, made))
 }
 
-/// Changes the project's board, all or none.
+/// Changes the project's board, all or none. Where an operation sizes a
+/// part or looks for a track's way, the circuit is run at rest first,
+/// unless asked not to be: the check holds both to that run.
 pub(crate) async fn edit(
     projects: &Path,
     chosen: Option<&ProjectPath>,
     ops: &[BoardOp],
+    run: bool,
 ) -> Result<(ProjectPath, Edited), Failure> {
     let (store, project, _) = circuit::on_disk(projects, chosen).await?;
     let catalogue = parts::all_of(store.repository())?;
-    let made = boards::edit(&store.directory(&project), &catalogue, ops)?;
+    let directory = store.directory(&project);
+    if !Board::takes_the_run(ops) || boards::read(&directory)?.is_none() {
+        let made = boards::edit(&directory, &catalogue, ops)?;
+        return Ok((project, made));
+    }
+    let rest = at_rest(projects, &project, run).await;
+    let mut made = boards::edit_at(&directory, &catalogue, ops, rest.as_ref().ok())?;
+    if let Err(why) = &rest {
+        made.changes.push(boards::without_a_run(why));
+    }
     Ok((project, made))
 }
 
@@ -891,7 +954,7 @@ pub async fn run(
         }
         BoardCommand::New { size: given } => {
             let size = given.as_deref().map(size).transpose()?;
-            let (project, made) = start(&projects, chosen, size).await?;
+            let (project, made) = start(&projects, chosen, size, !target.no_run).await?;
             if target.json {
                 let mut answer = serde_json::to_value(&made)?;
                 answer["project"] = json!(project);
@@ -1103,15 +1166,18 @@ pub async fn run(
         }
         BoardCommand::RouteAll => BoardOp::RouteAll {},
         BoardCommand::Export { directory } => {
-            let (project, wrote) = export(&projects, chosen, &directory).await?;
+            let (project, wrote, said) = export(&projects, chosen, &directory).await?;
             if target.json {
                 let files: Vec<_> = wrote
                     .iter()
                     .map(|(file, about)| json!({ "file": file, "about": about }))
                     .collect();
-                println!("{:#}", json!({ "project": project, "files": files }));
+                println!(
+                    "{:#}",
+                    json!({ "project": project, "files": files, "said": said })
+                );
             } else {
-                print!("{}", exported_text(&project, &wrote));
+                print!("{}", exported_text(&project, &wrote, &said));
             }
             return Ok(ExitCode::SUCCESS);
         }
@@ -1170,8 +1236,8 @@ pub async fn run(
             remove: Some(true),
         },
         BoardCommand::StripAll => BoardOp::StripAll {},
-        BoardCommand::Faults { no_run } => {
-            let (project, found, note) = faults(&projects, chosen, !no_run).await?;
+        BoardCommand::Faults => {
+            let (project, found, note) = faults(&projects, chosen, !target.no_run).await?;
             if target.json {
                 println!(
                     "{:#}",
@@ -1248,7 +1314,7 @@ pub async fn run(
             return Ok(ExitCode::SUCCESS);
         }
     };
-    let (project, made) = edit(&projects, chosen, &[op]).await?;
+    let (project, made) = edit(&projects, chosen, &[op], !target.no_run).await?;
     if target.json {
         let mut answer = serde_json::to_value(&made)?;
         answer["project"] = json!(project);

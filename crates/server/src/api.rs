@@ -3298,6 +3298,27 @@ struct OfBoard {
     side: Option<String>,
 }
 
+/// The last run at rest of a project's circuit, if the circuit is still
+/// the one it measured; why there is none to go by where it is not.
+fn fresh_rest(shared: &Shared, project: &ProjectPath) -> Result<crate::sim::AtRest, String> {
+    let found = shared
+        .at_rest
+        .lock()
+        .expect("results lock")
+        .get(project)
+        .cloned()
+        .ok_or("it has not been run at rest since the backend started")?;
+    let circuit = read_circuit(shared, Some(project.clone()))
+        .ok()
+        .and_then(|(_, circuit)| circuit.ok())
+        .ok_or("its circuit cannot be read")?;
+    if stamp(shared, &circuit).as_deref() == Some(found.stamp.as_str()) {
+        Ok(found)
+    } else {
+        Err("it has changed since it was last run at rest".to_owned())
+    }
+}
+
 fn board_edited(project: &ProjectPath, edited: &crate::boards::Edited) -> Json<Value> {
     let mut answer = serde_json::to_value(edited).expect("an edit is plain data");
     answer["project"] = json!(project);
@@ -3320,9 +3341,18 @@ async fn board_start(
 ) -> Result<Json<Value>, Response> {
     let (project, directory, catalogue) = board_of(&shared, body.project)?;
     // One change at a time, to a circuit or its board.
+    let rest = fresh_rest(&shared, &project);
     let _one = shared.history.lock().expect("history lock");
-    let made = crate::boards::start(&directory, &catalogue, body.size)
-        .map_err(|error| board_error(&error))?;
+    let mut made = crate::boards::start_at(
+        &directory,
+        &catalogue,
+        body.size,
+        rest.as_ref().ok().map(|found| &found.point),
+    )
+    .map_err(|error| board_error(&error))?;
+    if let Err(why) = &rest {
+        made.changes.push(crate::boards::without_a_run(why));
+    }
     Ok(board_edited(&project, &made))
 }
 
@@ -3340,9 +3370,24 @@ async fn board_edit(
     Json(body): Json<BoardEdit>,
 ) -> Result<Json<Value>, Response> {
     let (project, directory, catalogue) = board_of(&shared, body.project)?;
+    // Nothing is run here: what a part is sized by and what the router
+    // keeps follow the last run at rest, if the circuit is still the one
+    // it measured.
+    let rest =
+        daudio_core::board::Board::takes_the_run(&body.ops).then(|| fresh_rest(&shared, &project));
     let _one = shared.history.lock().expect("history lock");
-    let made = crate::boards::edit(&directory, &catalogue, &body.ops)
-        .map_err(|error| board_error(&error))?;
+    let mut made = crate::boards::edit_at(
+        &directory,
+        &catalogue,
+        &body.ops,
+        rest.as_ref()
+            .and_then(|rest| rest.as_ref().ok())
+            .map(|found| &found.point),
+    )
+    .map_err(|error| board_error(&error))?;
+    if let Some(Err(why)) = &rest {
+        made.changes.push(crate::boards::without_a_run(why));
+    }
     Ok(board_edited(&project, &made))
 }
 

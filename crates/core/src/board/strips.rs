@@ -397,15 +397,25 @@ struct Lay {
     cuts: usize,
     /// The box of what is used: left, top, right, bottom.
     used: Option<[i32; 4]>,
-    /// The part of the grid anything can be in while one part is tried:
-    /// only that is looked through.
-    window: [i32; 4],
+    /// The box of every hole that is not free: only that is looked
+    /// through, so how large the grid is changes neither a layout nor
+    /// the time it takes. Left, top, right, bottom; right is less than
+    /// left while nothing is used.
+    extent: [i32; 4],
     /// The holes each net is in.
     of_net: BTreeMap<usize, Vec<usize>>,
     /// The boxes of holes that parts' bodies are over: no link ends
     /// under one.
     under: Vec<[i32; 4]>,
 }
+
+/// Where a layout was, to take a try back to: how much was changed, how
+/// many links and cuts there were, and the box of what was used.
+type Mark = (usize, usize, usize, [i32; 4]);
+
+/// A link that could be made: how far it goes down and how far from the
+/// middle of what is laid it is, and its two ends.
+type Link = ((i32, i32), [i32; 2], [i32; 2]);
 
 /// A way a part can be turned: how far, its leads as holes from its
 /// first with their nets, and where the first is from its middle.
@@ -435,7 +445,7 @@ impl Lay {
             links: Vec::new(),
             cuts: 0,
             used: None,
-            window: [0, 0, wide - 1, tall - 1],
+            extent: [wide, tall, -1, -1],
             of_net: BTreeMap::new(),
             under: Vec::new(),
         }
@@ -449,6 +459,8 @@ impl Lay {
         let cell = (r * self.wide + c) as usize;
         self.log.push((cell, self.cells[cell]));
         self.cells[cell] = what;
+        let [left, top, right, bottom] = self.extent;
+        self.extent = [left.min(c), top.min(r), right.max(c), bottom.max(r)];
         if let In::Net(net) = what {
             self.of_net.entry(net).or_default().push(cell);
         }
@@ -459,14 +471,22 @@ impl Lay {
     }
 
     /// The piece of strip a hole is on: from where to where.
+    /// Beyond the box of what is used every hole is free, so a piece
+    /// with no cut inside it runs to the board's end.
     fn piece(&self, c: i32, r: i32) -> (i32, i32) {
         let mut left = c;
-        while left > 0 && self.get(left - 1, r) != In::Cut {
+        while left > self.extent[0] && self.get(left - 1, r) != In::Cut {
             left -= 1;
         }
+        if left <= self.extent[0] {
+            left = 0;
+        }
         let mut right = c;
-        while right + 1 < self.wide && self.get(right + 1, r) != In::Cut {
+        while right < self.extent[2] && self.get(right + 1, r) != In::Cut {
             right += 1;
+        }
+        if right >= self.extent[2] {
+            right = self.wide - 1;
         }
         (left, right)
     }
@@ -479,7 +499,12 @@ impl Lay {
         }
         for step in [-1, 1] {
             let mut x = c + step;
-            while self.inside(x, r) {
+            // Beyond what is used there is nothing to meet.
+            while if step < 0 {
+                x >= self.extent[0]
+            } else {
+                x <= self.extent[2]
+            } {
                 match self.get(x, r) {
                     In::Cut => break,
                     In::Net(other) if other == net => break,
@@ -521,6 +546,20 @@ impl Lay {
         pieces.into_iter().collect()
     }
 
+    /// Whether a net can still be reached: a piece of its strip has a
+    /// free hole that no part's body is over, for a lead or a link's end.
+    fn open_to(&self, net: usize) -> bool {
+        self.pieces_of(net).iter().any(|(r, left, right)| {
+            (*left..=*right).any(|c| {
+                self.get(c, *r) == In::Free
+                    && !self
+                        .under
+                        .iter()
+                        .any(|[l, t, rgt, b]| (*l..=*rgt).contains(&c) && (*t..=*b).contains(r))
+            })
+        })
+    }
+
     /// Joins the pieces of a net with links until it is one conductor.
     /// How many links, or none if it cannot.
     fn join(&mut self, net: usize) -> Option<usize> {
@@ -554,13 +593,13 @@ impl Lay {
             let Some(apart) = (0..pieces.len()).find(|index| group[*index] != group[0]) else {
                 return Some(made);
             };
-            // The shortest link from the first group to that one, upright
-            // if it can be.
-            let mut best: Option<(i32, [i32; 2], [i32; 2])> = None;
-            let free: Vec<Vec<i32>> = pieces
-                .iter()
-                .map(|(r, left, right)| (*left..=*right).filter(|c| open(self, *c, *r)).collect())
-                .collect();
+            // The shortest link from the first group to that one. A link
+            // is upright and over no part; of two as short, the one
+            // nearer the middle of what is laid, so that where it goes
+            // does not follow from how large the grid is.
+            let [used_left, _, used_right, _] = self.extent;
+            let middle = (used_left + used_right) / 2;
+            let mut best: Option<Link> = None;
             for (a, one) in pieces.iter().enumerate() {
                 if group[a] != group[0] {
                     continue;
@@ -569,23 +608,20 @@ impl Lay {
                     if group[b] != group[apart] {
                         continue;
                     }
-                    for ca in free[a].iter().copied() {
-                        for cb in free[b].iter().copied() {
-                            // A link is upright, and over no part.
-                            if ca != cb
-                                || self.under.iter().any(|[l, t, rgt, b]| {
-                                    (*l..=*rgt).contains(&ca)
-                                        && *t <= one.0.max(two.0)
-                                        && *b >= one.0.min(two.0)
-                                })
-                            {
-                                continue;
-                            }
-                            // Upright and short is easiest to fit.
-                            let cost = (ca - cb).abs() * 8 + (one.0 - two.0).abs();
-                            if best.is_none_or(|known| cost < known.0) {
-                                best = Some((cost, [ca, one.0], [cb, two.0]));
-                            }
+                    for c in one.1.max(two.1)..=one.2.min(two.2) {
+                        if !open(self, c, one.0)
+                            || !open(self, c, two.0)
+                            || self.under.iter().any(|[l, t, rgt, b]| {
+                                (*l..=*rgt).contains(&c)
+                                    && *t <= one.0.max(two.0)
+                                    && *b >= one.0.min(two.0)
+                            })
+                        {
+                            continue;
+                        }
+                        let cost = ((one.0 - two.0).abs(), (c - middle).abs());
+                        if best.is_none_or(|known| cost < known.0) {
+                            best = Some((cost, [c, one.0], [c, two.0]));
                         }
                     }
                 }
@@ -599,7 +635,7 @@ impl Lay {
     }
 
     /// Takes everything back to a mark.
-    fn back(&mut self, mark: (usize, usize, usize)) {
+    fn back(&mut self, mark: Mark) {
         while self.log.len() > mark.0 {
             let (cell, was) = self.log.pop().expect("longer than the mark");
             if let In::Net(net) = self.cells[cell]
@@ -611,14 +647,15 @@ impl Lay {
         }
         self.links.truncate(mark.1);
         self.cuts = mark.2;
+        self.extent = mark.3;
     }
 
-    fn mark(&self) -> (usize, usize, usize) {
-        (self.log.len(), self.links.len(), self.cuts)
+    fn mark(&self) -> Mark {
+        (self.log.len(), self.links.len(), self.cuts, self.extent)
     }
 
     /// The box of what was used at a mark and everything changed since.
-    fn grown(&self, before: Option<[i32; 4]>, mark: (usize, usize, usize)) -> Option<[i32; 4]> {
+    fn grown(&self, before: Option<[i32; 4]>, mark: Mark) -> Option<[i32; 4]> {
         let mut bounds = before;
         for (cell, _) in &self.log[mark.0..] {
             let (c, r) = (*cell as i32 % self.wide, *cell as i32 / self.wide);
@@ -632,19 +669,7 @@ impl Lay {
 
     /// The box of every hole that is used.
     fn bounds(&self) -> Option<[i32; 4]> {
-        let mut bounds: Option<[i32; 4]> = None;
-        let [left, top, right, bottom] = self.window;
-        for r in top..=bottom {
-            for c in left..=right {
-                if self.get(c, r) != In::Free {
-                    bounds = Some(match bounds {
-                        None => [c, r, c, r],
-                        Some([l, t, rgt, b]) => [l.min(c), t.min(r), rgt.max(c), b.max(r)],
-                    });
-                }
-            }
-        }
-        bounds
+        (self.extent[2] >= self.extent[0]).then_some(self.extent)
     }
 }
 
@@ -658,19 +683,205 @@ fn long(links: &[[[i32; 2]; 2]]) -> i32 {
 }
 
 /// What a board of that box costs: its holes, and a little for being
-/// long and thin, which is harder to fit in a box.
+/// long and thin, which is harder to fit in a box. One more than
+/// `SLENDER` times as long as it is wide costs what a board that much
+/// wider would: nothing else keeps a layout from being one long row.
 fn area(bounds: Option<[i32; 4]>) -> i32 {
     bounds.map_or(0, |[l, t, r, b]| {
         let (wide, tall) = (r - l + 1, b - t + 1);
-        wide * tall + (wide - tall).abs() * 2
+        let (long, short) = (wide.max(tall), wide.min(tall));
+        long * short.max((long + SLENDER - 1) / SLENDER) + (long - short) * 2
     })
 }
+
+/// How many times as long as it is wide a stripboard may be before its
+/// length costs it as if it were wider. Ours.
+const SLENDER: i32 = 3;
+/// How many holes across and down a layout is worked out on: the
+/// largest a stripboard may be (`Board::problems`).
+const MOST: i32 = 200;
+/// How far beyond what is laid a part's first lead is tried, in holes:
+/// room for a cut and a free hole each side of it.
+const NEAR: i32 = 3;
+/// How many parts a layout is started from: every one of a circuit that
+/// has no more, and otherwise the ones joined to most others, fewer the
+/// more parts there are. A budget of ours, said in the answer where it
+/// leaves parts untried.
+const STARTS: usize = 12;
+
+/// What it costs a place to shut a net in that parts still to come are
+/// on: more than any board, so that it is taken only where there is no
+/// other.
+const SHUT: i32 = 1_000_000;
 
 /// What a link and a cut cost a layout, in holes of board.
 const LINK: i32 = 14;
 const CUT: i32 = 6;
 
 impl Board {
+    /// The cheapest layout found on a grid of so many holes, starting
+    /// from each of `starts` in turn and laying the rest in the order
+    /// they are joined to what is laid. None if none fits the grid.
+    fn strips_laid(
+        tried: &Board,
+        parts: &[Laid],
+        starts: &[usize],
+        wide: i32,
+        tall: i32,
+    ) -> Option<(i32, Vec<Set>, Lay)> {
+        let mut best: Option<(i32, Vec<Set>, Lay)> = None;
+        for &start in starts {
+            let mut lay = Lay::new(wide, tall);
+            let mut placed: Vec<Set> = Vec::new();
+            let mut rooms: Vec<Room> = Vec::new();
+            let mut waiting: Vec<usize> = (0..parts.len()).collect();
+            let mut on_board: BTreeSet<usize> = BTreeSet::new();
+            let mut next = Some(start);
+            let mut failed = false;
+            while let Some(which) = next {
+                waiting.retain(|other| *other != which);
+                let part = &parts[which];
+                let before = lay.bounds();
+                let reach = before.unwrap_or([wide / 2, tall / 2, wide / 2, tall / 2]);
+                let mut found: Option<Found> = None;
+                for (turn, leads, first) in &part.turns {
+                    // Its room when its first lead is in hole 0, 0.
+                    let room = room_at(tried, part.index, *turn, [0, 0], *first);
+                    for r in (reach[1] - NEAR).max(0)..=(reach[3] + NEAR).min(tall - 1) {
+                        for c in (reach[0] - NEAR).max(0)..=(reach[2] + NEAR).min(wide - 1) {
+                            if leads.iter().any(|(hole, _)| {
+                                let (x, y) = (c + hole[0], r + hole[1]);
+                                !lay.inside(x, y) || lay.get(x, y) != In::Free
+                            }) {
+                                continue;
+                            }
+                            // Everything is on the parts' side, so two are
+                            // in each other's way where their boxes meet.
+                            if room.as_ref().is_some_and(|room| {
+                                let [l, t, rgt, b] = room.yard;
+                                let (dx, dy) = (c * PITCH, r * PITCH);
+                                let yard = [l + dx, t + dy, rgt + dx, b + dy];
+                                rooms.iter().any(|other| overlap(yard, other.yard))
+                            }) {
+                                continue;
+                            }
+                            // The holes its body is over: no link may end
+                            // there, now or later.
+                            let over = room.as_ref().map(|room| {
+                                let [l, t, rgt, b] = room.yard;
+                                let first = |low: i32| {
+                                    (low - PITCH / 2).div_euclid(PITCH)
+                                        + i32::from((low - PITCH / 2).rem_euclid(PITCH) != 0)
+                                };
+                                let last = |high: i32| (high - PITCH / 2).div_euclid(PITCH);
+                                [first(l) + c, first(t) + r, last(rgt) + c, last(b) + r]
+                            });
+                            if over.is_some_and(|[l, t, rgt, b]| {
+                                lay.links.iter().any(|[from, to]| {
+                                    (l..=rgt).contains(&from[0])
+                                        && t <= from[1].max(to[1])
+                                        && b >= from[1].min(to[1])
+                                })
+                            }) {
+                                continue;
+                            }
+                            let mark = lay.mark();
+                            let (links, cuts) = (lay.links.len(), lay.cuts);
+                            lay.under.extend(over);
+                            let mut fine = leads
+                                .iter()
+                                .all(|(hole, net)| lay.put(c + hole[0], r + hole[1], *net));
+                            if fine {
+                                let mut joined = BTreeSet::new();
+                                for (_, net) in leads {
+                                    if joined.insert(*net) && lay.join(*net).is_none() {
+                                        fine = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if fine {
+                                // A net that parts still to come are on
+                                // is not to be shut in.
+                                let shut = leads
+                                    .iter()
+                                    .map(|(_, net)| *net)
+                                    .collect::<BTreeSet<_>>()
+                                    .into_iter()
+                                    .filter(|net| {
+                                        waiting.iter().any(|other| {
+                                            parts[*other].turns[0]
+                                                .1
+                                                .iter()
+                                                .any(|(_, theirs)| theirs == net)
+                                        }) && !lay.open_to(*net)
+                                    })
+                                    .count() as i32;
+                                let cost = shut * SHUT
+                                    + (lay.links.len() - links) as i32 * LINK
+                                    + long(&lay.links[links..])
+                                    + (lay.cuts - cuts) as i32 * CUT
+                                    + area(lay.grown(before, mark))
+                                    - area(before);
+                                if found.is_none_or(|known| cost < known.0) {
+                                    found = Some((cost, *turn, [c, r], *first, over));
+                                }
+                            }
+                            lay.back(mark);
+                            if over.is_some() {
+                                lay.under.pop();
+                            }
+                        }
+                    }
+                }
+                let Some((_, turn, base, first, over)) = found else {
+                    failed = true;
+                    break;
+                };
+                lay.under.extend(over);
+                let leads = &part
+                    .turns
+                    .iter()
+                    .find(|(known, ..)| *known == turn)
+                    .expect("found among them")
+                    .1;
+                for (hole, net) in leads {
+                    lay.put(base[0] + hole[0], base[1] + hole[1], *net);
+                    on_board.insert(*net);
+                }
+                for net in leads.iter().map(|(_, net)| *net).collect::<BTreeSet<_>>() {
+                    lay.join(net);
+                }
+                lay.log.clear();
+                if let Some(room) = room_at(tried, part.index, turn, base, first) {
+                    rooms.push(room);
+                }
+                placed.push((part.index, turn, base, first));
+                // Next, what shares most nets with what is laid.
+                next = waiting.iter().copied().max_by_key(|other| {
+                    let shared = parts[*other].turns[0]
+                        .1
+                        .iter()
+                        .filter(|(_, net)| on_board.contains(net))
+                        .count();
+                    (shared, std::cmp::Reverse(*other))
+                });
+            }
+            if failed {
+                continue;
+            }
+            lay.used = lay.bounds();
+            let cost = lay.links.len() as i32 * LINK
+                + long(&lay.links)
+                + lay.cuts as i32 * CUT
+                + area(lay.used);
+            if best.as_ref().is_none_or(|known| cost < known.0) {
+                best = Some((cost, placed, lay));
+            }
+        }
+        best
+    }
+
     /// Lays the whole circuit out on stripboard: every part in holes,
     /// with the cuts and links that make it the circuit, on as small a
     /// board as it found. What it did.
@@ -796,160 +1007,44 @@ impl Board {
             return Err("nothing on the board has leads that fit a stripboard's holes".to_owned());
         }
 
-        // From each of the first parts in turn, the rest in the order
-        // they are joined to what is laid; the cheapest layout is kept.
-        let (wide, tall) = (64, 48);
-        let mut best: Option<(i32, Vec<Set>, Lay)> = None;
-        for start in 0..parts.len().min(12) {
-            let mut lay = Lay::new(wide, tall);
-            let mut placed: Vec<Set> = Vec::new();
-            let mut rooms: Vec<Room> = Vec::new();
-            let mut waiting: Vec<usize> = (0..parts.len()).collect();
-            let mut on_board: BTreeSet<usize> = BTreeSet::new();
-            let mut next = Some(start);
-            let mut failed = false;
-            while let Some(which) = next {
-                waiting.retain(|other| *other != which);
-                let part = &parts[which];
-                let before = lay.bounds();
-                let reach = before.unwrap_or([wide / 2, tall / 2, wide / 2, tall / 2]);
-                // A part reaches no farther than its leads from where it
-                // is tried, and nothing beyond that is looked through.
-                lay.window = [
-                    (reach[0] - 14).max(0),
-                    (reach[1] - 14).max(0),
-                    (reach[2] + 14).min(wide - 1),
-                    (reach[3] + 14).min(tall - 1),
-                ];
-                let mut found: Option<Found> = None;
-                for (turn, leads, first) in &part.turns {
-                    // Its room when its first lead is in hole 0, 0.
-                    let room = room_at(&tried, part.index, *turn, [0, 0], *first);
-                    for r in (reach[1] - 3).max(0)..=(reach[3] + 3).min(tall - 1) {
-                        for c in (reach[0] - 3).max(0)..=(reach[2] + 3).min(wide - 1) {
-                            if leads.iter().any(|(hole, _)| {
-                                let (x, y) = (c + hole[0], r + hole[1]);
-                                x < lay.window[0]
-                                    || y < lay.window[1]
-                                    || x > lay.window[2]
-                                    || y > lay.window[3]
-                                    || lay.get(x, y) != In::Free
-                            }) {
-                                continue;
-                            }
-                            // Everything is on the parts' side, so two are
-                            // in each other's way where their boxes meet.
-                            if room.as_ref().is_some_and(|room| {
-                                let [l, t, rgt, b] = room.yard;
-                                let (dx, dy) = (c * PITCH, r * PITCH);
-                                let yard = [l + dx, t + dy, rgt + dx, b + dy];
-                                rooms.iter().any(|other| overlap(yard, other.yard))
-                            }) {
-                                continue;
-                            }
-                            // The holes its body is over: no link may end
-                            // there, now or later.
-                            let over = room.as_ref().map(|room| {
-                                let [l, t, rgt, b] = room.yard;
-                                let first = |low: i32| {
-                                    (low - PITCH / 2).div_euclid(PITCH)
-                                        + i32::from((low - PITCH / 2).rem_euclid(PITCH) != 0)
-                                };
-                                let last = |high: i32| (high - PITCH / 2).div_euclid(PITCH);
-                                [first(l) + c, first(t) + r, last(rgt) + c, last(b) + r]
-                            });
-                            if over.is_some_and(|[l, t, rgt, b]| {
-                                lay.links.iter().any(|[from, to]| {
-                                    (l..=rgt).contains(&from[0])
-                                        && t <= from[1].max(to[1])
-                                        && b >= from[1].min(to[1])
-                                })
-                            }) {
-                                continue;
-                            }
-                            let mark = lay.mark();
-                            let (links, cuts) = (lay.links.len(), lay.cuts);
-                            lay.under.extend(over);
-                            let mut fine = leads
-                                .iter()
-                                .all(|(hole, net)| lay.put(c + hole[0], r + hole[1], *net));
-                            if fine {
-                                let mut joined = BTreeSet::new();
-                                for (_, net) in leads {
-                                    if joined.insert(*net) && lay.join(*net).is_none() {
-                                        fine = false;
-                                        break;
-                                    }
-                                }
-                            }
-                            if fine {
-                                let cost = (lay.links.len() - links) as i32 * LINK
-                                    + long(&lay.links[links..])
-                                    + (lay.cuts - cuts) as i32 * CUT
-                                    + area(lay.grown(before, mark))
-                                    - area(before);
-                                if found.is_none_or(|known| cost < known.0) {
-                                    found = Some((cost, *turn, [c, r], *first, over));
-                                }
-                            }
-                            lay.back(mark);
-                            if over.is_some() {
-                                lay.under.pop();
-                            }
-                        }
-                    }
-                }
-                let Some((_, turn, base, first, over)) = found else {
-                    failed = true;
-                    break;
-                };
-                lay.under.extend(over);
-                let leads = &part
-                    .turns
+        // Where to start from: each part in turn, or, of a circuit with
+        // more than `STARTS` of them, the ones joined to most others;
+        // fewer the larger it is, so that the work stays what `STARTS`
+        // layouts of `STARTS` parts are.
+        let mut starts: Vec<usize> = (0..parts.len()).collect();
+        let most = (STARTS * STARTS / parts.len().max(1)).clamp(1, STARTS);
+        if starts.len() > most {
+            let joined = |which: usize| -> usize {
+                let nets: BTreeSet<usize> = parts[which].turns[0]
+                    .1
                     .iter()
-                    .find(|(known, ..)| *known == turn)
-                    .expect("found among them")
-                    .1;
-                for (hole, net) in leads {
-                    lay.put(base[0] + hole[0], base[1] + hole[1], *net);
-                    on_board.insert(*net);
-                }
-                for net in leads.iter().map(|(_, net)| *net).collect::<BTreeSet<_>>() {
-                    lay.join(net);
-                }
-                lay.log.clear();
-                if let Some(room) = room_at(&tried, part.index, turn, base, first) {
-                    rooms.push(room);
-                }
-                placed.push((part.index, turn, base, first));
-                // Next, what shares most nets with what is laid.
-                next = waiting.iter().copied().max_by_key(|other| {
-                    let shared = parts[*other].turns[0]
-                        .1
-                        .iter()
-                        .filter(|(_, net)| on_board.contains(net))
-                        .count();
-                    (shared, std::cmp::Reverse(*other))
-                });
-            }
-            if failed {
-                continue;
-            }
-            lay.window = [0, 0, wide - 1, tall - 1];
-            lay.used = lay.bounds();
-            let cost = lay.links.len() as i32 * LINK
-                + long(&lay.links)
-                + lay.cuts as i32 * CUT
-                + area(lay.used);
-            if best.as_ref().is_none_or(|known| cost < known.0) {
-                best = Some((cost, placed, lay));
-            }
+                    .map(|(_, net)| *net)
+                    .collect();
+                parts
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, part)| {
+                        *other != which && part.turns[0].1.iter().any(|(_, net)| nets.contains(net))
+                    })
+                    .count()
+            };
+            let mut by_joined: Vec<(usize, usize)> = starts
+                .iter()
+                .map(|which| (joined(*which), *which))
+                .collect();
+            by_joined.sort_by_key(|(joined, which)| (std::cmp::Reverse(*joined), *which));
+            starts = by_joined[..most].iter().map(|(_, which)| *which).collect();
+            starts.sort_unstable();
         }
-        let Some((_, placed, lay)) = best else {
-            return Err(
-                "no layout on strips was found: the circuit is too large to lay out this way"
-                    .to_owned(),
-            );
+        // It is worked out on the largest board a stripboard may be,
+        // from its middle: nothing but that limit is in a layout's way.
+        let Some((_, placed, lay)) = Self::strips_laid(&tried, &parts, &starts, MOST, MOST) else {
+            return Err(format!(
+                "no layout on strips was found: something of the circuit found no holes where \
+                 its leads could be joined to the rest by strips and upright links, within \
+                 {MOST} holes by {MOST}, the largest a stripboard is here. Lay it out by hand \
+                 (`strips`, `place` with a hole, `cut`, `link`), or on a printed board"
+            ));
         };
 
         // Onto a board no larger than what is used.
@@ -996,6 +1091,15 @@ impl Board {
             strips.links.len(),
             if strips.links.len() == 1 { "" } else { "s" }
         ));
+        if starts.len() < parts.len() {
+            changes.push(format!(
+                "the layout was started from {} of its {} things, the ones joined to most \
+                 others, and the cheapest kept: a budget of ours, so another start might give \
+                 a smaller board",
+                starts.len(),
+                parts.len()
+            ));
+        }
         if !cannot.is_empty() {
             changes.push(format!(
                 "{} {} leads that fit no holes and no place: give {} a footprint that does",

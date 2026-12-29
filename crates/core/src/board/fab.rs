@@ -475,50 +475,26 @@ impl Board {
             ("back", "B_Silk", "Legend,Bot"),
         ] {
             let mut gerber = Gerber::new(frame);
-            for placed in self.parts.iter().filter(|placed| placed.side == side) {
-                let Some(footprint) = self.footprint(&placed.footprint) else {
+            let on = |p: Point| [f64::from(p[0]), f64::from(p[1])];
+            for (of, placed) in self.parts.iter().enumerate() {
+                if placed.side != side {
                     continue;
-                };
-                let on = |local: Point| {
-                    placed
-                        .point(local)
-                        .map(|at| [f64::from(at[0]), f64::from(at[1])])
-                };
-                for line in &footprint.lines {
-                    if let (Some(a), Some(b)) = (on([line[0], line[1]]), on([line[2], line[3]])) {
-                        gerber.stroke(a, b, f64::from(PRINT_LINE));
-                    }
                 }
-                for circle in &footprint.circles {
-                    let Some(middle) = on([circle[0], circle[1]]) else {
-                        continue;
-                    };
-                    // A circle as a run of short strokes.
-                    let around: Vec<P> = (0..=32)
-                        .map(|step| {
-                            let turn = f64::from(step) * std::f64::consts::TAU / 32.0;
-                            [
-                                middle[0] + f64::from(circle[2]) * turn.cos(),
-                                middle[1] + f64::from(circle[2]) * turn.sin(),
-                            ]
-                        })
-                        .collect();
-                    for pair in around.windows(2) {
-                        gerber.stroke(pair[0], pair[1], f64::from(PRINT_LINE));
-                    }
+                for [a, b] in self.outline_strokes(of) {
+                    gerber.stroke(a, b, f64::from(PRINT_LINE));
                 }
-                if let (Some(key), Some(at)) = (placed.key(), self.name_at(placed)) {
-                    let label = match key {
-                        Key::Part(name) | Key::Port(name) | Key::Pad(name) => name,
-                    };
-                    gerber.words(
-                        label,
-                        [f64::from(at[0]), f64::from(at[1])],
-                        f64::from(PRINT_TALL),
-                        0,
-                        side == "back",
-                    );
-                }
+            }
+            // Each name where it is clear of everything else; one with
+            // no clear room is left out, and said with the files.
+            let print = self.print(side);
+            for printed in &print.names {
+                gerber.words(
+                    &printed.name,
+                    on(printed.at),
+                    f64::from(PRINT_TALL),
+                    0,
+                    side == "back",
+                );
             }
             for text in self.texts.iter().filter(|text| text.side == side) {
                 gerber.words(
@@ -531,7 +507,15 @@ impl Board {
             }
             files.push(FabFile {
                 ending: format!("-{name}.gbr"),
-                about: format!("what is printed on the {side}"),
+                about: if print.unplaced.is_empty() {
+                    format!("what is printed on the {side}")
+                } else {
+                    format!(
+                        "what is printed on the {side}; not printed, for want of room clear of \
+                         pads, holes, outlines and other names: {}",
+                        print.unplaced.join(", ")
+                    )
+                },
                 text: gerber.finished(function),
             });
         }
@@ -564,6 +548,11 @@ impl Board {
         ] {
             let of_kind: Vec<&Drilled> =
                 holes.iter().filter(|hole| hole.plated == plated).collect();
+            // A drill file with no hole in it is a file a maker's reader
+            // warns of: it is not written, and that is said.
+            if of_kind.is_empty() {
+                continue;
+            }
             let sizes: BTreeSet<i32> = of_kind.iter().map(|hole| hole.drill).collect();
             let mut text = format!(
                 "M48\n; DRILL file, dreamer-audio\n; #@! TF.FileFunction,{function}\nFMAT,2\n\
@@ -595,28 +584,24 @@ impl Board {
         Ok(files)
     }
 
-    /// Where a thing's name is printed: the middle of the room it takes,
-    /// or above that where a pad is in the way.
-    fn name_at(&self, placed: &Placed) -> Option<Point> {
-        let footprint = self.footprint(&placed.footprint)?;
-        let [l, t, r, b] = footprint.courtyard;
-        let middle = placed.point([(l + r) / 2, (t + b) / 2])?;
-        let covered = footprint.pads.iter().any(|pad| {
-            placed.point(pad.at).is_some_and(|at| {
-                let reach = pad.size[0].max(pad.size[1]) / 2 + PRINT_TALL;
-                (at[0] - middle[0]).abs() < reach && (at[1] - middle[1]).abs() < reach
-            })
-        });
-        if !covered {
-            return Some(middle);
+    /// What is to be said with the files: which was not written, and why.
+    pub fn fabrication_said(&self, circuit: &Circuit, catalogue: &[Part]) -> Vec<String> {
+        let mut said = Vec::new();
+        if self.unmakeable().is_some() {
+            return said;
         }
-        // Above the room, whichever way it is turned.
-        let top = [[l, t], [r, t], [r, b], [l, b]]
-            .into_iter()
-            .filter_map(|corner| placed.point(corner))
-            .map(|corner| corner[1])
-            .min()?;
-        Some([middle[0], top - PRINT_TALL])
+        let holes = self.drilled(circuit, catalogue);
+        for (plated, name, what) in [
+            (true, "PTH", "with copper walls"),
+            (false, "NPTH", "without copper"),
+        ] {
+            if !holes.iter().any(|hole| hole.plated == plated) {
+                said.push(format!(
+                    "no -{name}.drl is written: the board has no holes {what}"
+                ));
+            }
+        }
+        said
     }
 
     /// Where each part goes: its name, value, footprint, middle, turn
@@ -740,7 +725,8 @@ impl Board {
                 (device.reference, value)
             })
             .collect();
-        for placed in &self.parts {
+        let prints = [self.print("front"), self.print("back")];
+        for (of, placed) in self.parts.iter().enumerate() {
             let (Some(key), Some(at), Some(footprint)) =
                 (placed.key(), placed.at, self.footprint(&placed.footprint))
             else {
@@ -748,7 +734,6 @@ impl Board {
             };
             let back = placed.side == "back";
             let (side, other) = if back { ("B", "F") } else { ("F", "B") };
-            let _ = other;
             let label = match key {
                 Key::Part(name) | Key::Port(name) | Key::Pad(name) => name,
             };
@@ -767,18 +752,39 @@ impl Board {
                 k(at[0]),
                 k(at[1])
             );
-            let named = self
-                .name_at(placed)
-                .map_or([0, 0], |on| [on[0] - at[0], on[1] - at[1]]);
+            // The name where the print has it, on each side the thing
+            // has pads on; one that found no room is there, hidden.
+            let printed = |side: usize| {
+                prints[side]
+                    .names
+                    .iter()
+                    .find(|printed| printed.of == of)
+                    .map(|printed| [printed.at[0] - at[0], printed.at[1] - at[1]])
+            };
+            let own = printed(usize::from(back));
+            let named = own.unwrap_or([0, 0]);
             let _ = writeln!(
                 text,
-                "    (fp_text reference {} (at {} {}) (layer \"{side}.SilkS\")\n      (effects \
+                "    (fp_text reference {} (at {} {}) (layer \"{side}.SilkS\"){}\n      (effects \
                  (font (size 1 1) (thickness 0.15)){mirror}) {})",
                 quoted(label),
                 k(named[0]),
                 k(named[1]),
+                if own.is_some() { "" } else { " hide" },
                 stamp()
             );
+            if let Some(beyond) = printed(usize::from(!back)) {
+                let _ = writeln!(
+                    text,
+                    "    (fp_text user {} (at {} {}) (layer \"{other}.SilkS\")\n      (effects \
+                     (font (size 1 1) (thickness 0.15)){}) {})",
+                    quoted(label),
+                    k(beyond[0]),
+                    k(beyond[1]),
+                    if back { "" } else { " (justify mirror)" },
+                    stamp()
+                );
+            }
             let value = match key {
                 Key::Part(name) => values.get(name).cloned().unwrap_or_default(),
                 Key::Port(_) | Key::Pad(_) => placed.footprint.clone(),
