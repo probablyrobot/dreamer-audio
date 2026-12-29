@@ -458,8 +458,13 @@ async fn the_live_models_bend_a_sine_as_ngspice_does_at_three_levels_and_each_kn
                 "{name}: {one:?}"
             );
             // It meets the limit wherever its bound leaves no doubt of
-            // it.
-            assert!(one.meets || harmonics > live::BENT_LIMIT, "{name}: {one:?}");
+            // it and ngspice has settled on every harmonic, which is
+            // the build of ngspice's doing.
+            assert!(
+                one.meets || one.unsettled > 0 || harmonics > live::BENT_LIMIT,
+                "{name}: {one:?}"
+            );
+            assert_eq!(one.meets, one.why.is_empty(), "{name}: {one:?}");
         }
         // Each of them clips at the hottest level: there is something
         // to compare.
@@ -769,6 +774,13 @@ fn an_ideal_op_amp_is_a_model_that_is_chosen_and_said() {
 /// most the engine takes at 48 kHz, and this circuit is not playable
 /// in real time at that.
 ///
+/// These are the harmonics ngspice's two answers agree on, which for
+/// this circuit is not all of them: 5 of the 19 of the 100 mV sine are
+/// not settled here, and 7 on the build of ngspice this repository's
+/// checks run, where the model is within 0.416 dB at the other 12. A
+/// sine with a harmonic that is not settled is not said to meet the
+/// limit, so on either build it is not.
+///
 /// The bounds below are those figures with room for another build of
 /// ngspice, and hold only that it is no further off than was found;
 /// that it does not meet the limit from 100 mV is held as found too,
@@ -796,7 +808,8 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     for one in &found {
         eprintln!(
             "the tube amplifier, {} V {} {}: the fundamental {:.3} dB, the harmonics {:.3} dB \
-             (harmonic {}, at {:.1} dB), ngspice from itself {:.4} dB, {} of {} judged, {}",
+             (harmonic {}, at {:.1} dB), ngspice from itself {:.4} dB, {} of {} judged and {} \
+             not settled, {}",
             one.level,
             one.control,
             one.position,
@@ -807,6 +820,7 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
             one.own,
             one.judged.iter().filter(|judged| **judged).count(),
             one.judged.len(),
+            one.unsettled,
             if one.meets { "meets" } else { "does not meet" }
         );
     }
@@ -829,7 +843,14 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
             one.fundamental <= fundamental && one.harmonics <= harmonics,
             "{one:?}"
         );
-        assert_eq!(one.meets, one.level < 0.05, "{one:?}");
+        // At 10 mV it meets the limit, where ngspice has settled on
+        // every harmonic; from 100 mV it does not, for what was judged
+        // or for what ngspice did not settle on.
+        if one.level < 0.05 {
+            assert_eq!(one.meets, one.unsettled == 0, "{one:?}");
+        } else {
+            assert!(!one.meets, "{one:?}");
+        }
     }
     // With a knob at an end, at 100 mV.
     assert!(

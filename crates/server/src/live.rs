@@ -1898,11 +1898,15 @@ pub struct Bent {
     /// How large the difference of the two waveforms is against
     /// ngspice's own, in decibels.
     pub wave: f64,
-    /// Whether the fundamental and the harmonics that are judged are
-    /// within [`BENT_LIMIT`], and ngspice's two answers for the
-    /// fundamental within [`AGREES`]: a sine whose fundamental ngspice
-    /// has not settled holds a model to nothing, and does not meet.
+    /// Whether the fundamental and the harmonics are within
+    /// [`BENT_LIMIT`] and ngspice's two answers within [`AGREES`] for
+    /// the fundamental and for every harmonic above the floor: where
+    /// ngspice has not settled the model is held to nothing, and a sine
+    /// with such a harmonic is not said to meet the limit for the ones
+    /// that were judged.
     pub meets: bool,
+    /// Why it does not meet, in a few words; nothing where it does.
+    pub why: String,
 }
 
 /// Holds what a live model does to a sine to what ngspice does to it:
@@ -2104,6 +2108,28 @@ pub async fn bent_with<'a>(
             differ += (a - b) * (a - b);
             whole += (b - mean) * (b - mean);
         }
+        let unsettled = above
+            .iter()
+            .zip(&judged)
+            .filter(|(above, judged)| **above && !**judged)
+            .count();
+        let within = fundamental.is_finite()
+            && harmonics.is_finite()
+            && fundamental <= BENT_LIMIT
+            && harmonics <= BENT_LIMIT;
+        let settled = own <= AGREES && unsettled == 0;
+        let why = if !within {
+            "over the limit".to_owned()
+        } else if own.is_nan() || own > AGREES {
+            "ngspice has not settled on its fundamental".to_owned()
+        } else if unsettled > 0 {
+            format!(
+                "ngspice has not settled on {unsettled} of its harmonics, and what was judged \
+                 is within the limit"
+            )
+        } else {
+            String::new()
+        };
         found.push(Bent {
             level,
             control: reference,
@@ -2123,22 +2149,15 @@ pub async fn bent_with<'a>(
                 .map(|one| decibels(*one, of_ours.fundamental))
                 .collect(),
             own,
-            unsettled: above
-                .iter()
-                .zip(&judged)
-                .filter(|(above, judged)| **above && !**judged)
-                .count(),
+            unsettled,
             apart,
             judged,
             floor,
             thd_ngspice: of_theirs.thd(),
             thd_live: of_ours.thd(),
             wave: 10.0 * (differ / whole).log10(),
-            meets: fundamental.is_finite()
-                && harmonics.is_finite()
-                && fundamental <= BENT_LIMIT
-                && harmonics <= BENT_LIMIT
-                && own <= AGREES,
+            meets: within && settled,
+            why,
         });
     }
     Ok(found)
@@ -2539,7 +2558,9 @@ pub fn bent_said(bent: &[Bent], tone: f64) -> String {
             .fold(0.0, larger);
         said.push_str(&format!(
             " {unsettled} harmonic{} above that floor {} given and not judged: ngspice's two \
-             answers for {} are more than {AGREES} dB apart, as much as {most:.2} dB.",
+             answers for {} are more than {AGREES} dB apart, as much as {most:.2} dB, so the \
+             model is held to nothing there, and a sine with such a harmonic is not said to \
+             meet the limit.",
             if unsettled == 1 { "" } else { "s" },
             if unsettled == 1 { "is" } else { "are" },
             if unsettled == 1 { "it" } else { "them" },
@@ -2558,13 +2579,23 @@ pub fn bent_said(bent: &[Bent], tone: f64) -> String {
             " It meets the limit of {BENT_LIMIT} dB, which is ours, everywhere."
         ));
     } else {
+        let beyond = bent.iter().any(|one| one.why == "over the limit");
         said.push_str(&format!(
-            " It does not meet the limit of {BENT_LIMIT} dB, which is ours, with {}. What a \
-             part that bends a signal makes above half the rate folds back less the more often \
-             the model steps: hold it again stepping more often (`--over 4`, `--over 8`) \
-             before taking the difference for the model's.",
+            " It {} the limit of {BENT_LIMIT} dB, which is ours, with {}.",
+            if beyond {
+                "does not meet"
+            } else {
+                "is not said to meet"
+            },
             over.join(", ")
         ));
+        if beyond {
+            said.push_str(
+                " What a part that bends a signal makes above half the rate folds back less \
+                 the more often the model steps: hold it again stepping more often (`--over \
+                 4`, `--over 8`) before taking the difference for the model's.",
+            );
+        }
     }
     said
 }

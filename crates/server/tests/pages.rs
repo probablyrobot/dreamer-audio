@@ -7895,7 +7895,7 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
 
     // The model's sine is held to ngspice's: three levels, and the
     // other ends of the knob and the switch.
-    page.wait_for(&format!("Array.isArray({state}.held?.bent)"))
+    page.wait_for_within(&format!("Array.isArray({state}.held?.bent)"), HELD_WITHIN)
         .await;
     let held = page.eval(&format!("{state}.held")).await;
     assert_eq!(held["over"], 8, "{held}");
@@ -7973,6 +7973,10 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
     page.wait_for(&format!("{state}.state === 'stopped'")).await;
     assert_eq!(page.eval(&format!("{over}.disabled")).await, true);
 }
+
+/// How long a page test waits for the pane to show a model held to
+/// ngspice: what the circuit and the computer take, not the page.
+const HELD_WITHIN: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Three triodes and a tone stack in the page: the WebAssembly engine
 /// plays the preamp stepping four times a sample in the test browser's
@@ -8107,7 +8111,7 @@ async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes(
     // forgets a split.
     page.click("[data-play-live]").await;
     page.wait_for(&format!("{state}.state === 'playing'")).await;
-    page.wait_for(&format!("Array.isArray({state}.held?.held)"))
+    page.wait_for_within(&format!("Array.isArray({state}.held?.held)"), HELD_WITHIN)
         .await;
     page.click("[data-source-stop]").await;
     page.wait_for(&format!("{state}.state === 'stopped'")).await;
@@ -8326,7 +8330,7 @@ async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_wit
 
     // And how near ngspice the model is: three knobs at five positions.
     if ngspice() {
-        page.wait_for(&format!("Array.isArray({state}.held?.held)"))
+        page.wait_for_within(&format!("Array.isArray({state}.held?.held)"), HELD_WITHIN)
             .await;
         let held = page.eval(&format!("{state}.held")).await;
         assert_eq!(held["held"].as_array().map(Vec::len), Some(15), "{held}");

@@ -755,10 +755,9 @@ pub(crate) fn check_said(answer: &Value) -> String {
              judged in brackets: {} and ngspice's {}\n",
             one["fundamental"].as_f64().unwrap_or(f64::NAN),
             one["harmonics"].as_f64().unwrap_or(f64::NAN),
-            if one["meets"] == json!(true) {
-                ""
-            } else {
-                ", over the limit"
+            match one["why"].as_str() {
+                Some(why) if !why.is_empty() => format!(", {why}"),
+                _ => String::new(),
             },
             100.0 * one["thd_live"].as_f64().unwrap_or(f64::NAN),
             100.0 * one["thd_ngspice"].as_f64().unwrap_or(f64::NAN),

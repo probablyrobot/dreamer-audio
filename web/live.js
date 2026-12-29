@@ -236,7 +236,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
           const row = document.createElement("li");
           row.dataset.bent = "yes";
           const where = one.control === "" ? `${one.level} V` : `${one.level} V, ${one.control} at ${one.position}`;
-          row.textContent = `${where}: fundamental ${one.fundamental.toFixed(3)} dB, harmonics ${one.harmonics.toFixed(3)} dB${one.meets ? "" : ", over the limit"}; distortion ${(100 * one.thd_live).toFixed(3)} % and ngspice's ${(100 * one.thd_ngspice).toFixed(3)} %; harmonics from the second, dB from the fundamental, those not judged in brackets: ${levels(one.live, one.judged)} and ngspice's ${levels(one.ngspice, one.judged)}`;
+          row.textContent = `${where}: fundamental ${one.fundamental.toFixed(3)} dB, harmonics ${one.harmonics.toFixed(3)} dB${one.why ? `, ${one.why}` : ""}; distortion ${(100 * one.thd_live).toFixed(3)} % and ngspice's ${(100 * one.thd_ngspice).toFixed(3)} %; harmonics from the second, dB from the fundamental, those not judged in brackets: ${levels(one.live, one.judged)} and ngspice's ${levels(one.ngspice, one.judged)}`;
           if (!one.meets) row.dataset.over = "yes";
           return row;
         }),

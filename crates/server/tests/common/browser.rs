@@ -233,6 +233,14 @@ impl Page<'_> {
 
     /// Waits until the expression is true.
     pub async fn wait_for(&mut self, expression: &str) {
+        self.wait_for_within(expression, Duration::from_secs(15))
+            .await;
+    }
+
+    /// Waits so long for the expression to be true: for what the page
+    /// shows of something whose time is not the page's, as a model held
+    /// to ngspice, which takes what the circuit and the computer take.
+    pub async fn wait_for_within(&mut self, expression: &str, within: Duration) {
         let started = Instant::now();
         loop {
             // The page may be between documents; that is not yet a failure.
@@ -245,7 +253,7 @@ impl Page<'_> {
             if result["result"]["value"] == json!(true) {
                 return;
             }
-            if started.elapsed() > Duration::from_secs(15) {
+            if started.elapsed() > within {
                 let seen = self
                     .eval("document.body ? document.body.innerText.slice(0, 600) : ''")
                     .await;
