@@ -153,7 +153,24 @@ async fn a_backend_starts_while_others_ask_whether_one_runs() {
     // question does not look like a backend to another question.
     let first = bench.start().await;
     let before = first.info().clone();
+    // Other threads start processes all the while, as a backend's own
+    // runs of git and ngspice do: a process being started has every
+    // open file of this one until it becomes its program, the lock's
+    // too, and the lock must not last as long as that.
+    let starting = Arc::new(AtomicBool::new(true));
+    let starters: Vec<_> = (0..4)
+        .map(|_| {
+            let starting = Arc::clone(&starting);
+            std::thread::spawn(move || {
+                while starting.load(Ordering::Relaxed) {
+                    let _ = std::process::Command::new("true").status();
+                }
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(100));
     first.shutdown().await.unwrap();
+    starting.store(false, Ordering::Relaxed);
     let saw = Arc::new(AtomicU64::new(0));
     let asking: Vec<_> = (0..8)
         .map(|_| {
@@ -168,6 +185,9 @@ async fn a_backend_starts_while_others_ask_whether_one_runs() {
         })
         .collect();
     for thread in asking {
+        thread.join().unwrap();
+    }
+    for thread in starters {
         thread.join().unwrap();
     }
     assert_eq!(
