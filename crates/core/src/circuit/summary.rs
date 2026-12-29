@@ -61,6 +61,9 @@ fn port_line(port: &Port) -> String {
     if let Some(resistance) = &port.resistance {
         let _ = write!(line, ", R={resistance}");
     }
+    if let Some(level) = &port.level {
+        let _ = write!(line, ", at most {level} V peak");
+    }
     line
 }
 

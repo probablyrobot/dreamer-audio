@@ -509,6 +509,10 @@
           "type": "string",
           "description": "A supply's own resistance."
         },
+        "level": {
+          "type": "string",
+          "description": "An input's: the largest its source gives, as a peak voltage, 100m. A live model is held to ngspice at it, a tenth and a hundredth of it; with none stated a guitar's levels are assumed and moved to where the circuit starts to bend."
+        },
         "at": {
           "type": "array",
           "items": {

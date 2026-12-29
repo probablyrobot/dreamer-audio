@@ -329,6 +329,10 @@
           "description": "A supply's internal resistance: none, or at most 100 GΩ.",
           "type": "string"
         },
+        "level": {
+          "description": "An input's: the largest its source gives, as a peak voltage: 100m, 2. More than 0, at most 10 kV.",
+          "type": "string"
+        },
         "at": { "$ref": "#/$defs/point" },
         "rot": { "$ref": "#/$defs/rotation" }
       }

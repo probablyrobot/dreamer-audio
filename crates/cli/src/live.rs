@@ -161,9 +161,11 @@ pub enum LiveCommand {
         whole: bool,
         /// The three peak voltages of the sine a circuit that clips is
         /// held with, with commas between: `5mV,50mV,500mV`. Not given,
-        /// they are a guitar's 10 mV, 100 mV and 1 V, moved tenfold at
-        /// a time to where the circuit starts to bend, and the answer
-        /// says which and why.
+        /// they are the largest the circuit's input says its source
+        /// gives (the port's `level`), a tenth and a hundredth of it;
+        /// and where it says none, a guitar's 10 mV, 100 mV and 1 V,
+        /// moved tenfold at a time to where the circuit starts to bend.
+        /// The answer says which, and whether stated or assumed.
         #[arg(long, value_name = "VOLTS")]
         levels: Option<String>,
         /// The sine's frequency in hertz: 1000 unless said. Its

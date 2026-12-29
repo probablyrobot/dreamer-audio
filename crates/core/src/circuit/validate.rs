@@ -787,6 +787,7 @@ impl Check<'_> {
                 ("load", port.load.is_some(), load, "what it drives"),
                 ("voltage", port.voltage.is_some(), voltage, "its voltage"),
                 ("resistance", port.resistance.is_some(), voltage, ""),
+                ("level", port.level.is_some(), source, ""),
             ];
             for (field, there, belongs, what) in fields {
                 if there && !belongs {
@@ -819,6 +820,20 @@ impl Check<'_> {
                 self.report(
                     format!("{at}.voltage"),
                     format!("{text} is out of range for a supply's voltage (-10 kV to 10 kV)"),
+                );
+            }
+            // The largest an input's source gives, as a peak: more than
+            // nothing, and no more than a supply's voltage may be.
+            if let (true, Some(text)) = (source, &port.level)
+                && let Some(volts) = self.quantity(&format!("{at}.level"), text, Unit::Volt)
+                && !(volts > 0.0 && volts <= 1e4)
+            {
+                self.report(
+                    format!("{at}.level"),
+                    format!(
+                        "{text} is out of range for the largest an input's source gives, as a \
+                         peak voltage (more than 0, at most 10 kV)"
+                    ),
                 );
             }
             // No resistance is said by leaving it out, or by 0.

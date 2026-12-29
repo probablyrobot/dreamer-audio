@@ -120,6 +120,7 @@ fn port(port: &Port) -> String {
         port.load.as_ref().map(|load| ("load", termination(load))),
         optional("voltage", port.voltage.as_ref()),
         optional("resistance", port.resistance.as_ref()),
+        optional("level", port.level.as_ref()),
         port.at.map(|at| ("at", point(at))),
         rotation(port.rot),
     ])

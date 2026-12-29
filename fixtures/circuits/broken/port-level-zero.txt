@@ -1,0 +1,1 @@
+ports.in.level: 0 is out of range for the largest an input's source gives, as a peak voltage (more than 0, at most 10 kV)
