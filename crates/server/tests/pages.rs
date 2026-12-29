@@ -7926,10 +7926,18 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
          one.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
     ))
     .await;
-    page.wait_for(&format!(
-        "{state}.live?.asked?.over === 4 && {state}.made?.over === 4 && {state}.state === 'playing' \
-         && {state}.told.includes('the model steps 4 times a sample')"
-    ))
+    // The model that steps eight times goes on playing meanwhile, and
+    // in a browser on a computer with two cores and other tests on
+    // them it takes most of what a block lasts (68 % was said there,
+    // with blocks late): the change is waited for as long as that
+    // leaves it, and what is held is that it comes.
+    page.wait_for_within(
+        &format!(
+            "{state}.live?.asked?.over === 4 && {state}.made?.over === 4 && {state}.state === 'playing' \
+             && {state}.told.includes('the model steps 4 times a sample')"
+        ),
+        STEPPED_WITHIN,
+    )
     .await;
     let advice = page
         .eval("document.querySelector('[data-live-advice]').textContent")
@@ -7949,9 +7957,12 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
          one.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
     ))
     .await;
-    page.wait_for(&format!(
-        "{state}.live?.asked?.over === undefined && {state}.made?.over === 8 && {state}.state === 'playing'"
-    ))
+    page.wait_for_within(
+        &format!(
+            "{state}.live?.asked?.over === undefined && {state}.made?.over === 8 && {state}.state === 'playing'"
+        ),
+        STEPPED_WITHIN,
+    )
     .await;
 
     // A number of steps no model takes is refused in words.
@@ -7973,6 +7984,10 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
     page.wait_for(&format!("{state}.state === 'stopped'")).await;
     assert_eq!(page.eval(&format!("{over}.disabled")).await, true);
 }
+
+/// How long a page test waits for a model that plays to be changed for
+/// one that steps another number of times.
+const STEPPED_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// How long a page test waits for the pane to show a model held to
 /// ngspice: what the circuit and the computer take, not the page.
