@@ -14,8 +14,21 @@ use daudio_core::parts::{Part, key};
 use daudio_live::{Compiled, Cut, Deck, Hints, Knob, Split, Wanted};
 use serde::Serialize;
 
-/// The rates a model is compiled for: what a sound card runs at.
-pub const RATES: [f64; 4] = [44_100.0, 48_000.0, 88_200.0, 96_000.0];
+/// The rates a model is compiled for: the ones a sound card runs at
+/// whose half is above the 20 kHz a model is judged to. Ours; there
+/// were four, up to 96 kHz, and an interface set to 192 kHz was
+/// refused.
+pub const RATES: [f64; 6] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0];
+
+/// The rates in words: `44100, 48000, ... or 192000`.
+pub fn rates() -> String {
+    let all = RATES.map(|rate| format!("{rate}"));
+    format!(
+        "{} or {}",
+        all[..all.len() - 1].join(", "),
+        all[all.len() - 1]
+    )
+}
 
 /// What the live model leaves out of each kind of part at this stage,
 /// said wherever a model is shown.
@@ -1040,8 +1053,10 @@ fn compiled(
     let mut advised = 8;
     let (mut differs, mut bends) = (0.0_f64, 0.0_f64);
     // Why a stepping less often was not enough: the small signal, or
-    // the sine.
+    // the sine. And how far each was, for whoever would rather step
+    // less often and know what it costs.
     let mut by_sine = false;
+    let mut short: Vec<String> = Vec::new();
     for over in [1, 2, 4] {
         if over < least {
             continue;
@@ -1055,6 +1070,7 @@ fn compiled(
         // What is no number is not within anything.
         if worst.is_nan() || worst > STEPPED_WITHIN {
             by_sine = false;
+            short.push(format!("{} its gain is {worst:.2} dB from it", times(over)));
             continue;
         }
         let mut bent = 0.0_f64;
@@ -1075,6 +1091,10 @@ fn compiled(
             break;
         }
         by_sine = true;
+        short.push(format!(
+            "{} a sine is more than {STEPPED_WITHIN} dB from it",
+            times(over)
+        ));
     }
     let advice = format!(
         "{} a sample is advised: {}{}",
@@ -1088,13 +1108,15 @@ fn compiled(
         if advised == 8 && by_sine {
             format!(
                 "; stepping less often, the fundamental or a harmonic of a {TONE} Hz sine of \
-                 up to {} V peak is more than {STEPPED_WITHIN} dB from this",
-                levels[2]
+                 up to {} V peak is more than {STEPPED_WITHIN} dB from this (stepping {})",
+                levels[2],
+                short.join(", ")
             )
         } else if advised == 8 {
             format!(
                 "; stepping less often, its gain for a small signal from 20 Hz to 20 kHz is more \
-                 than {STEPPED_WITHIN} dB from this"
+                 than {STEPPED_WITHIN} dB from this (stepping {})",
+                short.join(", ")
             )
         } else if settings.is_empty() {
             format!(
@@ -1788,7 +1810,8 @@ pub fn source(
         if !RATES.contains(&rate) {
             return Err(one(format!(
                 "the sound input would be played at {rate} samples a second; live play is at \
-                 44100, 48000, 88200 or 96000"
+                 {}",
+                rates()
             )));
         }
         let mut said = asked.said();
@@ -1894,7 +1917,8 @@ pub fn source(
     };
     if !RATES.contains(&rate) {
         return Err(one(format!(
-            "{said} is at {rate} samples a second; live play is at 44100, 48000, 88200 or 96000"
+            "{said} is at {rate} samples a second; live play is at {}",
+            rates()
         )));
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

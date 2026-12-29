@@ -596,5 +596,20 @@ fn the_native_engine_plays_three_triodes_and_a_tone_stack_four_times_a_sample() 
         assert!(after.contains("none of them without an answer"), "{after}");
         assert!(!after.contains("the native engine stopped"), "{after}");
         home.run(&["live", "stop", "--project", "preamp"]).unwrap();
+
+        // As advised it steps eight times, since its gain is judged to
+        // 20 kHz with each knob at each end: twice the work, printed
+        // with whether it kept time and held to neither.
+        home.run(&["live", "start", "--native", "--project", "preamp"])
+            .unwrap();
+        let advised = home.status_with("preamp", "the devices' equations take");
+        eprintln!("the native engine on this computer, the preamp as advised:\n{advised}");
+        assert!(advised.contains("the model steps 8 times a sample"), "{advised}");
+        assert!(
+            advised.contains("  the model steps as advised: 8 times a sample is advised"),
+            "{advised}"
+        );
+        assert!(advised.contains("none of them without an answer"), "{advised}");
+        home.run(&["live", "stop", "--project", "preamp"]).unwrap();
     });
 }

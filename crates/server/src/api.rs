@@ -1466,7 +1466,8 @@ async fn live_change(
     Ok(Json(json!({ "project": project, "live": next })))
 }
 
-/// The most a pane may send of what it recorded: two minutes at 96 kHz.
+/// The most a pane may send of what it recorded: two minutes at
+/// 96 kHz, which is one at 192 kHz.
 const KEPT_LIMIT: usize = 96_000 * 120 * 8 + 1024;
 
 /// What is done to a playing that goes on: a round trip timed, a
@@ -1861,7 +1862,8 @@ fn live_rate(asked: Option<f64>) -> Result<f64, Response> {
             StatusCode::UNPROCESSABLE_ENTITY,
             "refused",
             &format!(
-                "a live model is made at 44100, 48000, 88200 or 96000 samples a second, not {rate}"
+                "a live model is made at {} samples a second, not {rate}",
+                crate::live::rates()
             ),
         )),
     }

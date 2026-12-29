@@ -140,7 +140,7 @@ pub enum LiveCommand {
     /// Hold the live model to ngspice: a small signal at five positions
     /// of each knob, and a sine at three levels.
     Check {
-        /// Samples a second: 44100, 48000, 88200 or 96000.
+        /// Samples a second: 44100, 48000, 88200, 96000, 176400 or 192000.
         #[arg(long, value_name = "HZ", default_value_t = 48_000.0)]
         rate: f64,
         /// How many times a sample the model steps: 1, 2, 4 or 8. What
@@ -184,7 +184,7 @@ pub enum LiveCommand {
         /// live model's.
         #[arg(long)]
         ngspice: bool,
-        /// Samples a second: 44100, 48000, 88200 or 96000.
+        /// Samples a second: 44100, 48000, 88200, 96000, 176400 or 192000.
         #[arg(long, value_name = "HZ")]
         rate: Option<f64>,
         /// How many times a sample the model steps: 1, 2, 4 or 8.
