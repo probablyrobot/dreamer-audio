@@ -664,10 +664,34 @@ fn a_projects_repository_carries_the_instructions_and_keeps_what_the_user_wrote(
     // A new repository has them all, committed with the rest.
     assert!(read("AGENTS.md").contains("| change it, several changes as one | `circuit_edit` |"));
     assert_eq!(read("CLAUDE.md"), "@AGENTS.md\n");
-    assert!(
-        read(".claude/skills/circuit-design/SKILL.md")
-            .starts_with("---\nname: circuit-design\ndescription: ")
-    );
+    let skills = [
+        "circuit-design",
+        "parts-and-buying",
+        "simulation",
+        "live-play",
+        "heat",
+        "board",
+        "chassis",
+        "production",
+        "circuit-import",
+    ];
+    let skill = |name: &str| format!(".claude/skills/{name}/SKILL.md");
+    for name in skills {
+        let text = read(&skill(name));
+        assert!(
+            text.starts_with(&format!("---\nname: {name}\ndescription: ")),
+            "{name}"
+        );
+        assert!(
+            text.contains("\n<!-- daudio skill, sha256 of the rest "),
+            "{name}"
+        );
+        // The block of AGENTS.md names each.
+        assert!(
+            read("AGENTS.md").contains(&format!("| `{name}` | ")),
+            "{name}"
+        );
+    }
     assert!(read(".mcp.json").contains("\"daudio\""));
     assert_eq!(
         home.run(&["projects", "status"])
@@ -694,7 +718,7 @@ fn a_projects_repository_carries_the_instructions_and_keeps_what_the_user_wrote(
     fs::remove_file(root.join(".claude/skills/circuit-design/SKILL.md")).unwrap();
     assert_eq!(
         home.run(&["projects", "update-instructions"]).unwrap(),
-        "wrote AGENTS.md\nwrote .claude/skills/circuit-design/SKILL.md\nwrote .mcp.json"
+        "wrote AGENTS.md\nwrote .mcp.json\nwrote .claude/skills/circuit-design/SKILL.md"
     );
     let updated = read("AGENTS.md");
     assert!(updated.contains("## The workbench") && !updated.contains("## An older heading"));
@@ -708,5 +732,72 @@ fn a_projects_repository_carries_the_instructions_and_keeps_what_the_user_wrote(
     assert_eq!(
         home.run(&["projects", "update-instructions"]).unwrap(),
         "the instructions are current"
+    );
+
+    // A repository from before there were several skills: the one it
+    // has is an earlier build's text, with no stamp, and the rest are
+    // not there. It gets them all, and the old one is replaced.
+    let earlier = "# Designing a circuit\n\nAn earlier build's text.\n";
+    for name in &skills[1..] {
+        fs::remove_dir_all(root.join(format!(".claude/skills/{name}"))).unwrap();
+    }
+    // Not one a build came with: somebody's own, with no stamp.
+    fs::write(root.join(skill("circuit-design")), earlier).unwrap();
+    let said = home.run(&["projects", "update-instructions"]).unwrap();
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        [
+            "kept .claude/skills/circuit-design/SKILL.md, which was changed here; this build's \
+             is beside it as .claude/skills/circuit-design/SKILL.md.daudio, and `daudio \
+             projects update-instructions --replace circuit-design` puts it in place of yours",
+            "wrote .claude/skills/parts-and-buying/SKILL.md",
+            "wrote .claude/skills/simulation/SKILL.md",
+            "wrote .claude/skills/live-play/SKILL.md",
+            "wrote .claude/skills/heat/SKILL.md",
+            "wrote .claude/skills/board/SKILL.md",
+            "wrote .claude/skills/chassis/SKILL.md",
+            "wrote .claude/skills/production/SKILL.md",
+            "wrote .claude/skills/circuit-import/SKILL.md",
+        ]
+    );
+    assert_eq!(read(&skill("circuit-design")), earlier);
+    let beside = read(".claude/skills/circuit-design/SKILL.md.daudio");
+    assert!(beside.starts_with("---\nname: circuit-design\n"));
+
+    // A skill the user changed is theirs, and is said each time.
+    let mine = read(&skill("board")) + "\nWe order from the shop in town.\n";
+    fs::write(root.join(skill("board")), &mine).unwrap();
+    let said = home.run(&["projects", "update-instructions"]).unwrap();
+    assert_eq!(said.lines().count(), 2, "{said}");
+    assert!(said.contains("kept .claude/skills/board/SKILL.md, which was changed here"));
+    assert_eq!(read(&skill("board")), mine);
+
+    // Asked to, this build's goes in place of one, and only that one.
+    assert_eq!(
+        home.run(&[
+            "projects",
+            "update-instructions",
+            "--replace",
+            "circuit-design"
+        ])
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap(),
+        "wrote .claude/skills/circuit-design/SKILL.md"
+    );
+    assert_eq!(read(&skill("circuit-design")), beside);
+    assert!(
+        !root
+            .join(".claude/skills/circuit-design/SKILL.md.daudio")
+            .exists()
+    );
+    assert_eq!(read(&skill("board")), mine);
+    let refused = home
+        .run(&["projects", "update-instructions", "--replace", "soldering"])
+        .unwrap_err();
+    assert!(
+        refused.contains("`soldering` is no skill of this build's; they are circuit-design, "),
+        "{refused}"
     );
 }

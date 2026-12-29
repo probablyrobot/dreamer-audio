@@ -28,9 +28,15 @@ pub enum Projects {
         directory: Option<PathBuf>,
     },
     /// Bring the instructions for agents in the projects repository up to
-    /// this build's: `AGENTS.md`, the skill and `.mcp.json`. What you
-    /// wrote in them is kept.
-    UpdateInstructions,
+    /// this build's: `AGENTS.md`, the skills and `.mcp.json`. What you
+    /// wrote in them is kept: a skill you changed is left as it is, and
+    /// this build's is written beside it as `SKILL.md.daudio`.
+    UpdateInstructions {
+        /// Put this build's text of a skill in place of yours, by the
+        /// skill's name. May be given more than once.
+        #[arg(long, value_name = "SKILL")]
+        replace: Vec<String>,
+    },
     /// Show the projects as a tree. The selected one is marked `*`.
     List {
         /// Print the tree as JSON.
@@ -133,7 +139,7 @@ impl std::str::FromStr for Folder {
 pub async fn run(command: Projects, projects: &Path) -> Result<(), Failure> {
     let op = match command {
         Projects::Init { directory } => return init(directory),
-        Projects::UpdateInstructions => {
+        Projects::UpdateInstructions { replace } => {
             let Some(repository) = Repository::open(projects)? else {
                 return Err(format!(
                     "{0} is not a projects repository; make one with `daudio projects init {0}`",
@@ -141,12 +147,12 @@ pub async fn run(command: Projects, projects: &Path) -> Result<(), Failure> {
                 )
                 .into());
             };
-            let written = repository.update_instructions()?;
-            if written.is_empty() {
+            let done = repository.update_instructions(&replace)?;
+            if done.is_empty() {
                 println!("the instructions are current");
             }
-            for name in written {
-                println!("wrote {name}");
+            for one in done {
+                println!("{}", one.said());
             }
             return Ok(());
         }

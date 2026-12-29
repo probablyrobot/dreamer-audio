@@ -798,7 +798,7 @@ fn buying_web_tools() -> Value {
 }
 
 /// The tools that ask a search provider.
-fn web_tools() -> Value {
+pub(crate) fn web_tools() -> Value {
     json!([
         {
             "name": "web_search",
