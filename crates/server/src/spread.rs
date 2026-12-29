@@ -9,7 +9,7 @@ use daudio_core::results::eng;
 use daudio_core::spread::{MOST, Plan, RULE, USUAL, drawn, matched_problems, plan};
 use serde::{Deserialize, Serialize};
 
-use crate::live::{Both, HARMONICS, TONE, compile_at, compile_stepping, response};
+use crate::live::{Both, TONE, compile_at, compile_stepping, harmonics, response};
 
 /// What a spread is asked.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -125,7 +125,8 @@ fn played(
     if window == 0 {
         return Err(vec!["the rate is too low to measure a sine at".to_owned()]);
     }
-    let of = daudio_dsp::tone::harmonics(&sound[sound.len() - window..], rate, TONE, HARMONICS);
+    let of =
+        daudio_dsp::tone::harmonics(&sound[sound.len() - window..], rate, TONE, harmonics(TONE));
     Ok((gains, of.fundamental, of.thd(), out.model.over))
 }
 
@@ -193,7 +194,8 @@ async fn run(
     if window == 0 {
         return Err(vec!["the run is too short to measure".to_owned()]);
     }
-    let of = daudio_dsp::tone::harmonics(&sound[sound.len() - window..], rate, TONE, HARMONICS);
+    let of =
+        daudio_dsp::tone::harmonics(&sound[sound.len() - window..], rate, TONE, harmonics(TONE));
     Ok((frequency, gain, of.fundamental, of.thd()))
 }
 
@@ -276,13 +278,8 @@ pub async fn spread<'a>(
         ..
     } = library.into();
     let rate = asked.rate.unwrap_or(crate::live::RATES[1]);
-    if !crate::live::RATES.contains(&rate) {
-        return Err(vec![format!(
-            "the live model is made for {}",
-            crate::live::RATES
-                .map(|rate| format!("{rate} Hz"))
-                .join(", ")
-        )]);
+    if let Some(problem) = crate::live::rate_problem(rate) {
+        return Err(vec![problem]);
     }
     if let Some(over) = asked.over
         && !daudio_core::live::OVER.contains(&over)

@@ -14,21 +14,12 @@ use daudio_core::parts::{Part, key};
 use daudio_live::{Compiled, Cut, Deck, Hints, Knob, Split, Wanted};
 use serde::Serialize;
 
-/// The rates a model is compiled for: the ones a sound card runs at
-/// whose half is above the 20 kHz a model is judged to. Ours; there
-/// were four, up to 96 kHz, and an interface set to 192 kHz was
-/// refused.
-pub const RATES: [f64; 6] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0];
-
-/// The rates in words: `44100, 48000, ... or 192000`.
-pub fn rates() -> String {
-    let all = RATES.map(|rate| format!("{rate}"));
-    format!(
-        "{} or {}",
-        all[..all.len() - 1].join(", "),
-        all[all.len() - 1]
-    )
-}
+/// The rates a sound card usually gives (`daudio_core::live::RATES`):
+/// what is played at where nobody says is the second. A model is
+/// compiled for any rate [`rate_problem`] has nothing to say of: there
+/// was a list, of four and then of six, and an output running at any
+/// other was refused.
+pub use daudio_core::live::{JUDGED_TO, RATES, rate_problem};
 
 /// What the live model leaves out of each kind of part at this stage,
 /// said wherever a model is shown.
@@ -311,6 +302,11 @@ pub fn told(live: &mut Live, ready: &Ready, parts: &[Part]) {
                     if !record.note.is_empty() {
                         more.push(record.note.trim_end_matches('.').to_owned());
                     }
+                    if let Some(swing) =
+                        component.and_then(|one| swing_said(&ready.circuit, one, part, record))
+                    {
+                        more.push(swing);
+                    }
                 }
                 (Some(part), Some(record), Some(model)) => more.push(format!(
                     "the live figures kept for {} are of {}, not of {model}, and are not what \
@@ -359,6 +355,87 @@ pub fn told(live: &mut Live, ready: &Ready, parts: &[Part]) {
     }
 }
 
+/// What an op-amp's swing leaves its output in this circuit, where the
+/// swing is ours and not the part's: an op-amp written from a record
+/// that states none is given one (`reduce::OURS`), a usual audio
+/// op-amp's, which is said in its record; here it is said what that
+/// does between the supplies this circuit gives it. On a few volts it
+/// leaves next to nothing, or less than nothing, and what plays, in
+/// ngspice too, is then our figure and not the part.
+fn swing_said(
+    circuit: &Circuit,
+    component: &daudio_core::circuit::Component,
+    part: &Part,
+    record: &daudio_core::reduced::Reduced,
+) -> Option<String> {
+    use daudio_core::circuit::{Unit, parse_quantity};
+    use daudio_core::results::eng;
+    if record.device != "opamp" || record.how != "stated" || part.number("swing").is_some() {
+        return None;
+    }
+    let swing = record.number("swing")?;
+    // The voltage a supply pin is at, where the circuit says it: the
+    // ground, or a supply port's.
+    let volts = |pin: &str| -> Option<f64> {
+        let net = component.pins.get(pin)?.as_ref()?;
+        if circuit
+            .nets
+            .iter()
+            .any(|one| one.name == *net && one.class == "ground")
+        {
+            return Some(0.0);
+        }
+        circuit
+            .ports
+            .iter()
+            .find(|port| port.kind == "supply" && port.net == *net)
+            .and_then(|port| parse_quantity(port.voltage.as_deref()?, Unit::Volt))
+    };
+    let ours = format!(
+        "how far its output stops short of each supply, {}, is ours and not {}'s, whose record \
+         states no `swing`",
+        eng(swing, "V"),
+        part.id
+    );
+    let state = format!(
+        "state the part's own (`daudio parts edit {} --set swing=...`, then `daudio parts live \
+         {} --stated`)",
+        part.id, part.id
+    );
+    Some(match (volts("v+"), volts("v-")) {
+        (Some(up), Some(down)) => {
+            let between = up - down;
+            let room = between - 2.0 * swing;
+            if room <= 0.0 {
+                format!(
+                    "{ours}: between the {} of its supplies here that leaves its output no room \
+                     at all, its two limits cross, and what comes out is our figure's doing and \
+                     not the part's; {state}",
+                    eng(between, "V")
+                )
+            } else if room < between / 2.0 {
+                format!(
+                    "{ours}: between the {} of its supplies here that leaves its output {}, \
+                     less than half of them, and where it stops is our figure's doing and not \
+                     the part's; {state}",
+                    eng(between, "V"),
+                    eng(room, "V")
+                )
+            } else {
+                format!(
+                    "{ours}: between the {} of its supplies here that leaves its output {}",
+                    eng(between, "V"),
+                    eng(room, "V")
+                )
+            }
+        }
+        _ => format!(
+            "{ours}: what that leaves its output here is not worked out, its supply pins not \
+             both being on a supply port or the ground"
+        ),
+    })
+}
+
 /// A circuit compiled for the live engine.
 #[derive(Debug, Clone)]
 pub struct Live {
@@ -383,8 +460,9 @@ pub struct Live {
     /// as it is.
     pub cut: Vec<String>,
     /// The peak voltages of the sine it is judged and held to ngspice
-    /// with ([`levels`]).
+    /// with ([`levels`]), and why they are those.
     pub levels: [f64; 3],
+    pub levels_said: String,
 }
 
 /// The position of a control as the live model counts it.
@@ -1040,8 +1118,15 @@ fn compiled_anew(
         output: node.clone(),
         knobs: knobs.clone(),
     };
-    // The levels of the sine it is judged with, from the circuit whole.
-    let levels = levels(&daudio_live::compile(&deck, &wanted(8))?);
+    // The levels of the sine it is judged with, from the circuit whole
+    // and from what its input is said to be.
+    let guitar = circuit
+        .ports
+        .iter()
+        .find(|port| port.name == *input)
+        .and_then(|port| port.source.as_ref())
+        .is_some_and(|source| source.kind == "pickup");
+    let (levels, levels_said) = levels(&daudio_live::compile(&deck, &wanted(8))?, guitar);
     // The cuts, given or looked for; an element of one is said as the
     // component it is of.
     let mut deck = deck;
@@ -1234,6 +1319,7 @@ fn compiled_anew(
         Live {
             cut,
             levels,
+            levels_said,
             model,
             advised,
             advice,
@@ -1307,7 +1393,12 @@ fn sine_through(
     runtime.process(&input, &mut output);
     let output = &output[delay..];
     let window = daudio_dsp::tone::whole_cycles(rate, TONE, output.len() / 2);
-    daudio_dsp::tone::harmonics(&output[output.len() - window..], rate, TONE, HARMONICS)
+    daudio_dsp::tone::harmonics(
+        &output[output.len() - window..],
+        rate,
+        TONE,
+        harmonics(TONE),
+    )
 }
 
 /// How far the fundamental and the harmonics of one sine are from
@@ -1375,6 +1466,37 @@ pub async fn check<'a>(
     rate: f64,
     over: Option<usize>,
 ) -> Result<Vec<Held>, Vec<String>> {
+    check_with(
+        runner,
+        library,
+        sounds,
+        circuit,
+        directory,
+        project,
+        rate,
+        over,
+        Asked::default(),
+    )
+    .await
+}
+
+/// As [`check`], with the time a run may take as it is asked.
+#[allow(clippy::too_many_arguments)]
+pub async fn check_with<'a>(
+    runner: &crate::sim::Runner,
+    library: impl Into<Both<'a>>,
+    sounds: &crate::sounds::Library,
+    circuit: &Circuit,
+    directory: &std::path::Path,
+    project: &daudio_core::ProjectPath,
+    rate: f64,
+    over: Option<usize>,
+    asked: Asked,
+) -> Result<Vec<Held>, Vec<String>> {
+    if let Some(problem) = asked.problem() {
+        return Err(vec![problem]);
+    }
+    let within = asked.within.unwrap_or(HELD_WITHIN);
     let Both {
         whole: library,
         playing,
@@ -1397,7 +1519,8 @@ pub async fn check<'a>(
         cuts,
     )?;
     let analysis: daudio_core::analysis::Analysis = serde_json::from_value(serde_json::json!({
-        "name": "live-check", "kind": "ac", "start": "20Hz", "stop": "20kHz", "points": 20,
+        "name": "live-check", "kind": "ac", "start": "20Hz", "stop": format!("{JUDGED_TO}Hz"),
+        "points": 20, "limit": format!("{within}s"),
     }))
     .map_err(|error| vec![error.to_string()])?;
     let mut places: Vec<(usize, String, f64)> = Vec::new();
@@ -1486,46 +1609,254 @@ fn larger(one: f64, other: f64) -> f64 {
 }
 
 /// The peak voltages of the sine a live model is held to ngspice with
-/// where the circuit bends the largest of them: small, as a guitar
-/// gives, and hot. Ours.
+/// unless the circuit moves them or whoever asks states others: small,
+/// as a guitar gives, and hot. Ours, and a default: a guitar's because
+/// nothing in a circuit says how large what goes into it is, unless its
+/// input is said to be a pickup.
 pub const LEVELS: [f64; 3] = [0.01, 0.1, 1.0];
 /// A circuit bends a sine when this share of what comes out is
 /// harmonics. Ours.
 pub const BENDS: f64 = 0.01;
 /// The most the levels are raised by for a circuit that does not bend
-/// the largest. Ours.
+/// the largest, and lowered by for one that bends the smallest. Ours.
 pub const RAISED: f64 = 100.0;
+pub const LOWERED: f64 = 100.0;
 
-/// The levels a circuit's model is judged and held to ngspice with:
-/// [`LEVELS`], raised tenfold at a time, all three, until the circuit
-/// bends a [`TONE`] sine of the largest ([`BENDS`]) or they are
-/// [`RAISED`] times what they were. A volt is hot for a pedal and
-/// nothing to a line stage or a power amplifier, whose clipping would
-/// be held to nothing at it. A circuit with nothing that bends is left
-/// at [`LEVELS`].
-pub fn levels(model: &Compiled) -> [f64; 3] {
-    let mut by = 1.0;
+/// The levels a circuit's model is judged and held to ngspice with, and
+/// why they are those, in words. They are [`LEVELS`], moved tenfold at
+/// a time, all three, to where the circuit starts to bend a [`TONE`]
+/// sine ([`BENDS`]):
+///
+/// - raised until it bends the largest, [`RAISED`] times at most: a
+///   volt is hot for a pedal and nothing to a line stage or a power
+///   amplifier, whose clipping would be held to nothing at it;
+/// - lowered until it does not bend the smallest, to a [`LOWERED`]th
+///   at least: ten millivolts are already past what a stage with a
+///   gain of some thousands gives cleanly, and it would be held
+///   nowhere that it is clean. Not where the input is said to be a
+///   pickup (`guitar`): a guitar gives what a guitar gives, and a pedal
+///   that bends all of it is meant to.
+///
+/// A circuit with nothing that bends is left at [`LEVELS`].
+pub fn levels(model: &Compiled, guitar: bool) -> ([f64; 3], String) {
+    // The usual levels times a power of ten, as they are written: a
+    // hundredth of a volt times a tenth is not 0.001 in a computer's
+    // arithmetic, and a level is said in every answer.
+    let moved = |by: f64| {
+        LEVELS.map(|level| {
+            format!("{:.6e}", level * by)
+                .parse::<f64>()
+                .unwrap_or(level * by)
+        })
+    };
+    let volts = |levels: [f64; 3]| {
+        levels
+            .map(|level| daudio_core::results::eng(level, "V"))
+            .join(", ")
+    };
     if model.devices.is_empty() {
-        return LEVELS;
+        return (
+            LEVELS,
+            format!(
+                "Nothing in it bends a signal, and the levels are the usual {}, a guitar's.",
+                volts(LEVELS)
+            ),
+        );
     }
-    while by < RAISED && sine_through(model, (LEVELS[2] * by, None), model.rate).thd() < BENDS {
-        by *= 10.0;
+    let bends = |level: f64| sine_through(model, (level, None), model.rate).thd() >= BENDS;
+    let percent = 100.0 * BENDS;
+    let mut by = 1.0;
+    if !bends(LEVELS[2]) {
+        while by < RAISED {
+            by *= 10.0;
+            if bends(LEVELS[2] * by) {
+                let at = moved(by);
+                return (
+                    at,
+                    format!(
+                        "The levels are {}, the usual ones (a guitar's, {}) raised to where \
+                         the circuit bends the largest: less than {percent} % of what comes out \
+                         of it for {} is harmonics.",
+                        volts(at),
+                        volts(LEVELS),
+                        daudio_core::results::eng(at[2] / 10.0, "V"),
+                    ),
+                );
+            }
+        }
+        let at = moved(by);
+        return (
+            at,
+            format!(
+                "The levels are {}, the usual ones (a guitar's, {}) raised {RAISED} times, the \
+                 most they are raised, which is a limit of ours: the circuit does not bend the \
+                 largest of them either (less than {percent} % of what comes out is harmonics), \
+                 so what it does when it clips is held to nothing. `--levels` states others.",
+                volts(at),
+                volts(LEVELS),
+            ),
+        );
     }
-    LEVELS.map(|level| level * by)
+    if guitar || !bends(LEVELS[0]) {
+        return (
+            LEVELS,
+            format!(
+                "The levels are the usual {}, a guitar's{}: the circuit bends the largest of \
+                 them. `--levels` states others.",
+                volts(LEVELS),
+                if guitar {
+                    ", which its input is said to be"
+                } else {
+                    ""
+                },
+            ),
+        );
+    }
+    // Counted up and turned over, so that it stops where it is said
+    // to: a tenth of a tenth is not a hundredth to a computer.
+    let mut lowered = 1.0;
+    while lowered < LOWERED {
+        lowered *= 10.0;
+        by = 1.0 / lowered;
+        if !bends(LEVELS[0] * by) {
+            let at = moved(by);
+            return (
+                at,
+                format!(
+                    "The levels are {}, the usual ones (a guitar's, {}) lowered to where the \
+                     circuit does not bend the smallest: it bends {} already, and its input is \
+                     not said to be a guitar's pickup. `--levels` states others.",
+                    volts(at),
+                    volts(LEVELS),
+                    daudio_core::results::eng(at[0] * 10.0, "V"),
+                ),
+            );
+        }
+    }
+    let at = moved(by);
+    (
+        at,
+        format!(
+            "The levels are {}, the usual ones (a guitar's, {}) lowered to a {LOWERED}th, the \
+             most they are lowered, which is a limit of ours: the circuit bends the smallest \
+             of them too. `--levels` states others.",
+            volts(at),
+            volts(LEVELS),
+        ),
+    )
 }
-/// The sine's frequency, in hertz.
+/// The sine's frequency, in hertz, unless another is asked.
 pub const TONE: f64 = 1000.0;
-/// The harmonics compared, the second to this one, and how far below
-/// the fundamental one may be and still be compared, in decibels. The
-/// two waveforms of a reference circuit are some 50 dB apart, which is
-/// where ngspice's own answer stops with its usual tolerances: a
-/// harmonic within 10 dB of that is as much the two programs'
-/// arithmetic as the circuit, and its level is given and not judged.
-pub const HARMONICS: usize = 5;
+
+/// The order of the last harmonic of a sine that is compared: every one
+/// from the second that lies in the band a model is judged in, up to
+/// [`JUDGED_TO`]. It was the fifth whatever the sine, so that nothing a
+/// circuit did to a 1 kHz sine above 5 kHz was held to anything, which
+/// is where what folds back from above half the rate lands first.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+pub fn harmonics(tone: f64) -> usize {
+    ((JUDGED_TO / tone).floor() as usize).max(2)
+}
+
+/// How far below the fundamental a harmonic may be and still be
+/// compared, in decibels, unless another is asked. Ours, and no
+/// circuit's: a hundredth of the fundamental, the share of harmonics at
+/// which a circuit is said to bend a sine at all ([`BENDS`]). A
+/// harmonic under it is given and not judged.
 pub const FLOOR: f64 = -40.0;
 /// The most the fundamental and a harmonic of a live model may differ
 /// from ngspice's, in decibels, before it is said not to meet it.
+/// Ours: the same figure as [`LIMIT`].
 pub const BENT_LIMIT: f64 = 0.5;
+
+/// ngspice's relative tolerance (`reltol`) for the run a model's
+/// bending is held to, and for the run that is made beside it to see
+/// how far ngspice is from itself. Ours. At its usual thousandth
+/// ngspice chooses steps under which a harmonic 22 dB below the
+/// fundamental of a circuit with eight valves and an output transformer
+/// was 1.0 dB from what it settles to as the tolerance is tightened
+/// (and 0.05 dB at this one): a model was held to an answer that was
+/// further out than the limit it was held by.
+pub const HELD_AT: f64 = 1e-5;
+pub const ASKED_AGAIN_AT: f64 = 1e-4;
+/// How near each other ngspice's two answers for the fundamental or a
+/// harmonic are to be, in decibels, for a model to be judged by it. A
+/// harmonic they differ more on is one ngspice has not settled: it is
+/// given, with how far apart they are, and not judged. Ours: a fifth of
+/// [`BENT_LIMIT`].
+pub const AGREES: f64 = 0.1;
+
+/// How long a holding to ngspice, and each run of ngspice in it, may
+/// take unless another time is asked, in seconds. Ours, and no
+/// circuit's: how long a run takes is the circuit's and the
+/// computer's, and whoever asks may give it longer.
+pub const HELD_WITHIN: f64 = 1800.0;
+
+/// What a holding to ngspice is asked otherwise than as usual: nothing,
+/// for the usual.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Asked {
+    /// The sine's frequency, in hertz: [`TONE`] unless said.
+    pub tone: Option<f64>,
+    /// The sine's three peak voltages: the ones the circuit is compiled
+    /// with ([`levels`]) unless said.
+    pub levels: Option<[f64; 3]>,
+    /// How far below the fundamental a harmonic is still compared, in
+    /// decibels and negative: [`FLOOR`] unless said.
+    pub floor: Option<f64>,
+    /// How long each run of ngspice may take, in seconds:
+    /// [`HELD_WITHIN`] unless said.
+    pub within: Option<f64>,
+}
+
+impl Asked {
+    /// What is wrong with what is asked, if anything.
+    pub fn problem(&self) -> Option<String> {
+        if let Some(tone) = self.tone
+            && !(tone.is_finite() && tone >= 20.0 && 2.0 * tone <= JUDGED_TO)
+        {
+            return Some(format!(
+                "a model is held with a sine from 20 Hz to {} Hz, whose second harmonic is \
+                 in the band it is judged in, not one of {tone} Hz",
+                JUDGED_TO / 2.0
+            ));
+        }
+        if let Some(levels) = self.levels
+            && !levels.iter().all(|level| level.is_finite() && *level > 0.0)
+        {
+            return Some(
+                "the levels a model is held at are three voltages above nothing".to_owned(),
+            );
+        }
+        if let Some(levels) = self.levels
+            && !(levels[0] < levels[1] && levels[1] < levels[2])
+        {
+            return Some(
+                "the levels a model is held at are three, from the smallest to the largest"
+                    .to_owned(),
+            );
+        }
+        if let Some(floor) = self.floor
+            && !(floor.is_finite() && (-200.0..0.0).contains(&floor))
+        {
+            return Some(format!(
+                "the floor is how many decibels below the fundamental a harmonic is still \
+                 compared, from 0 to 200, and {} is not that",
+                -floor
+            ));
+        }
+        if let Some(within) = self.within
+            && !(within.is_finite() && within > 0.0)
+        {
+            return Some("the time a holding may take is more than nothing".to_owned());
+        }
+        None
+    }
+}
 
 /// A live model's bending of a sine against ngspice's, at one level.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1538,9 +1869,8 @@ pub struct Bent {
     pub position: f64,
     /// How far the fundamental is from ngspice's, in decibels.
     pub fundamental: f64,
-    /// The largest difference of a harmonic from the second to the
-    /// fifth, in decibels, of those ngspice has above the floor; nothing
-    /// where it has none.
+    /// The largest difference of a harmonic that is judged, in
+    /// decibels; nothing where none is.
     pub harmonics: f64,
     /// The fundamental that comes out, in volts peak: ngspice's, and
     /// the live model's.
@@ -1550,6 +1880,18 @@ pub struct Bent {
     /// fundamental: ngspice's, and the live model's.
     pub ngspice: Vec<f64>,
     pub live: Vec<f64>,
+    /// How far ngspice's two answers are from each other, in decibels:
+    /// for the fundamental, and for each harmonic.
+    pub own: f64,
+    pub apart: Vec<f64>,
+    /// Whether each harmonic is judged: it is above the floor, and
+    /// ngspice's two answers for it are within [`AGREES`].
+    pub judged: Vec<bool>,
+    /// How many harmonics above the floor are not judged because
+    /// ngspice's two answers for them are further apart than that.
+    pub unsettled: usize,
+    /// The floor that was used, in decibels.
+    pub floor: f64,
     /// The distortion ngspice finds, and the live model, as shares.
     pub thd_ngspice: f64,
     pub thd_live: f64,
@@ -1557,15 +1899,23 @@ pub struct Bent {
     /// ngspice's own, in decibels.
     pub wave: f64,
     /// Whether the fundamental and the harmonics are within
-    /// [`BENT_LIMIT`].
+    /// [`BENT_LIMIT`] and ngspice's two answers within [`AGREES`] for
+    /// the fundamental and for every harmonic above the floor: where
+    /// ngspice has not settled the model is held to nothing, and a sine
+    /// with such a harmonic is not said to meet the limit for the ones
+    /// that were judged.
     pub meets: bool,
+    /// Why it does not meet, in a few words; nothing where it does.
+    pub why: String,
 }
 
 /// Holds what a live model does to a sine to what ngspice does to it:
 /// a 1 kHz sine at three levels with the circuit as it stands, and at
 /// the middle level with each control at each end. ngspice is run at
 /// eight times the rate and brought down to it, so that both are
-/// without what lies above half the rate.
+/// without what lies above half the rate; and it is run twice, at two
+/// tolerances ([`HELD_AT`], [`ASKED_AGAIN_AT`]), so that the model is
+/// judged only by what ngspice agrees with itself on.
 #[allow(clippy::too_many_arguments)]
 pub async fn bent<'a>(
     runner: &crate::sim::Runner,
@@ -1577,16 +1927,24 @@ pub async fn bent<'a>(
     rate: f64,
     over: Option<usize>,
 ) -> Result<Vec<Bent>, Vec<String>> {
-    bent_at(
-        runner, library, sounds, circuit, directory, project, rate, over, TONE,
+    bent_with(
+        runner,
+        library,
+        sounds,
+        circuit,
+        directory,
+        project,
+        rate,
+        over,
+        Asked::default(),
     )
     .await
 }
 
-/// As [`bent`], with a sine of another frequency: one whose fifth
-/// harmonic is under half the rate.
-#[allow(clippy::too_many_arguments)]
-pub async fn bent_at<'a>(
+/// As [`bent`], with what is asked otherwise than as usual: the sine's
+/// frequency, its levels, the floor, the time a run may take.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub async fn bent_with<'a>(
     runner: &crate::sim::Runner,
     library: impl Into<Both<'a>>,
     sounds: &crate::sounds::Library,
@@ -1595,16 +1953,22 @@ pub async fn bent_at<'a>(
     project: &daudio_core::ProjectPath,
     rate: f64,
     over: Option<usize>,
-    tone: f64,
+    asked: Asked,
 ) -> Result<Vec<Bent>, Vec<String>> {
+    if let Some(problem) = asked.problem() {
+        return Err(vec![problem]);
+    }
+    let tone = asked.tone.unwrap_or(TONE);
+    let floor = asked.floor.unwrap_or(FLOOR);
+    let within = asked.within.unwrap_or(HELD_WITHIN);
     let Both {
         whole: library,
         playing,
         cuts,
     } = library.into();
     let out = compile_cut(circuit, playing, rate, over, cuts)?;
-    let mut places: Vec<(f64, usize, String, f64)> = out
-        .levels
+    let levels = asked.levels.unwrap_or(out.levels);
+    let mut places: Vec<(f64, usize, String, f64)> = levels
         .iter()
         .map(|level| (*level, usize::MAX, String::new(), 0.0))
         .collect();
@@ -1617,11 +1981,14 @@ pub async fn bent_at<'a>(
         };
         for end in ends {
             if (end - control.at).abs() > 1e-9 {
-                places.push((out.levels[1], index, control.reference.clone(), end));
+                places.push((levels[1], index, control.reference.clone(), end));
             }
         }
     }
-    let seconds = 0.06;
+    // Sixty cycles of the sine, and 60 ms at least: the last third is
+    // measured, so a low sine is given as many cycles as a high one.
+    let seconds = (60.0 / tone).max(0.06);
+    let orders = harmonics(tone);
     let mut found = Vec::new();
     for (level, index, reference, position) in places {
         let mut turned = circuit.clone();
@@ -1645,22 +2012,40 @@ pub async fn bent_at<'a>(
             runtime.set(index, position);
             runtime.settle();
         }
-        let analysis: daudio_core::analysis::Analysis = serde_json::from_value(serde_json::json!({
-            "name": "live-bent", "kind": "tran", "output": out.output,
-            "signal": { "kind": "sine", "frequency": format!("{tone}Hz"), "amplitude": format!("{level}V") },
-            "time": format!("{seconds}s"), "rate": format!("{}Hz", rate * 8.0),
-        }))
-        .map_err(|error| vec![error.to_string()])?;
-        let report = crate::sim::analyses::run_on(
-            runner, library, sounds, turned, directory, project, &analysis,
-        )
-        .await
-        .map_err(|error| vec![error.to_string()])?;
-        let theirs = report
-            .table("waveforms")
-            .and_then(|table| table.columns.get(2))
-            .map(|column| daudio_dsp::resample::to_rate(&column.values, rate * 8.0, rate))
-            .ok_or_else(|| vec!["the run gave no waveform".to_owned()])?;
+        // ngspice's answer at a tolerance, brought down to the rate.
+        let ngspice = |reltol: f64, turned: Circuit| {
+            let output = out.output.clone();
+            async move {
+                let analysis: daudio_core::analysis::Analysis =
+                    serde_json::from_value(serde_json::json!({
+                        "name": "live-bent", "kind": "tran", "output": output,
+                        "signal": {
+                            "kind": "sine", "frequency": format!("{tone}Hz"),
+                            "amplitude": format!("{level}V"),
+                        },
+                        "time": format!("{seconds}s"), "rate": format!("{}Hz", rate * 8.0),
+                        "reltol": reltol, "limit": format!("{within}s"),
+                    }))
+                    .map_err(|error| vec![error.to_string()])?;
+                let report = crate::sim::analyses::run_on(
+                    runner, library, sounds, turned, directory, project, &analysis,
+                )
+                .await
+                .map_err(|error| vec![error.to_string()])?;
+                report
+                    .table("waveforms")
+                    .and_then(|table| table.columns.get(2))
+                    .map(|column| daudio_dsp::resample::to_rate(&column.values, rate * 8.0, rate))
+                    .ok_or_else(|| vec!["the run gave no waveform".to_owned()])
+            }
+        };
+        // The two at once: each is a process of its own, and the
+        // runner lets no more run together than it has room for.
+        let (theirs, again) = tokio::join!(
+            ngspice(HELD_AT, turned.clone()),
+            ngspice(ASKED_AGAIN_AT, turned)
+        );
+        let (theirs, again) = (theirs?, again?);
         // The same sine through the live model, and what its filters
         // hold it back by taken off.
         let delay = runtime.delay();
@@ -1675,30 +2060,76 @@ pub async fn bent_at<'a>(
         let mut ours = vec![0.0; input.len()];
         runtime.process(&input, &mut ours);
         let ours = &ours[delay..];
-        let count = ours.len().min(theirs.len());
+        let count = ours.len().min(theirs.len()).min(again.len());
         let window = daudio_dsp::tone::whole_cycles(rate, tone, count / 3);
         if window == 0 {
             return Err(vec!["the run is too short to measure".to_owned()]);
         }
-        let (ours, theirs) = (&ours[count - window..count], &theirs[count - window..count]);
-        let of_ours = daudio_dsp::tone::harmonics(ours, rate, tone, HARMONICS);
-        let of_theirs = daudio_dsp::tone::harmonics(theirs, rate, tone, HARMONICS);
+        let (ours, theirs, again) = (
+            &ours[count - window..count],
+            &theirs[count - window..count],
+            &again[count - window..count],
+        );
+        let of_ours = daudio_dsp::tone::harmonics(ours, rate, tone, orders);
+        let of_theirs = daudio_dsp::tone::harmonics(theirs, rate, tone, orders);
+        let of_again = daudio_dsp::tone::harmonics(again, rate, tone, orders);
         let decibels = |a: f64, b: f64| 20.0 * (a / b).log10();
         let fundamental = decibels(of_ours.fundamental, of_theirs.fundamental).abs();
+        let own = decibels(of_again.fundamental, of_theirs.fundamental).abs();
+        let apart: Vec<f64> = of_again
+            .harmonics
+            .iter()
+            .zip(&of_theirs.harmonics)
+            .map(|(again, theirs)| decibels(*again, *theirs).abs())
+            .collect();
+        let above: Vec<bool> = of_theirs
+            .harmonics
+            .iter()
+            .map(|theirs| decibels(*theirs, of_theirs.fundamental) > floor)
+            .collect();
+        // What is no number agrees with nothing.
+        let judged: Vec<bool> = above
+            .iter()
+            .zip(&apart)
+            .map(|(above, apart)| *above && *apart <= AGREES)
+            .collect();
         let harmonics = of_ours
             .harmonics
             .iter()
             .zip(&of_theirs.harmonics)
-            .filter(|(_, theirs)| decibels(**theirs, of_theirs.fundamental) > FLOOR)
-            .map(|(ours, theirs)| decibels(*ours, *theirs).abs())
+            .zip(&judged)
+            .filter(|(_, judged)| **judged)
+            .map(|((ours, theirs), _)| decibels(*ours, *theirs).abs())
             .fold(0.0_f64, larger);
         #[allow(clippy::cast_precision_loss)]
         let mean = theirs.iter().sum::<f64>() / window as f64;
-        let (mut apart, mut whole) = (0.0, 0.0);
+        let (mut differ, mut whole) = (0.0, 0.0);
         for (a, b) in ours.iter().zip(theirs) {
-            apart += (a - b) * (a - b);
+            differ += (a - b) * (a - b);
             whole += (b - mean) * (b - mean);
         }
+        let unsettled = above
+            .iter()
+            .zip(&judged)
+            .filter(|(above, judged)| **above && !**judged)
+            .count();
+        let within = fundamental.is_finite()
+            && harmonics.is_finite()
+            && fundamental <= BENT_LIMIT
+            && harmonics <= BENT_LIMIT;
+        let settled = own <= AGREES && unsettled == 0;
+        let why = if !within {
+            "over the limit".to_owned()
+        } else if own.is_nan() || own > AGREES {
+            "ngspice has not settled on its fundamental".to_owned()
+        } else if unsettled > 0 {
+            format!(
+                "ngspice has not settled on {unsettled} of its harmonics, and what was judged \
+                 is within the limit"
+            )
+        } else {
+            String::new()
+        };
         found.push(Bent {
             level,
             control: reference,
@@ -1717,13 +2148,16 @@ pub async fn bent_at<'a>(
                 .iter()
                 .map(|one| decibels(*one, of_ours.fundamental))
                 .collect(),
+            own,
+            unsettled,
+            apart,
+            judged,
+            floor,
             thd_ngspice: of_theirs.thd(),
             thd_live: of_ours.thd(),
-            wave: 10.0 * (apart / whole).log10(),
-            meets: fundamental.is_finite()
-                && harmonics.is_finite()
-                && fundamental <= BENT_LIMIT
-                && harmonics <= BENT_LIMIT,
+            wave: 10.0 * (differ / whole).log10(),
+            meets: within && settled,
+            why,
         });
     }
     Ok(found)
@@ -1904,12 +2338,8 @@ pub fn source(
             }
         }
         let full_scale = volts_of(&input.full_scale, daudio_core::live::ASSUMED)?;
-        if !RATES.contains(&rate) {
-            return Err(one(format!(
-                "the sound input would be played at {rate} samples a second; live play is at \
-                 {}",
-                rates()
-            )));
+        if let Some(problem) = rate_problem(rate) {
+            return Err(one(format!("the sound input: {problem}")));
         }
         let mut said = asked.said();
         if input.full_scale.is_none() {
@@ -2012,11 +2442,8 @@ pub fn source(
     } else {
         (volts, own)
     };
-    if !RATES.contains(&rate) {
-        return Err(one(format!(
-            "{said} is at {rate} samples a second; live play is at {}",
-            rates()
-        )));
+    if let Some(problem) = rate_problem(rate) {
+        return Err(one(format!("{said}: {problem}")));
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let most = (seconds.unwrap_or(MOST).min(MOST) * rate).ceil() as usize;
@@ -2062,11 +2489,11 @@ pub fn held_said(held: &[Held], rate: f64) -> String {
     );
     if over.is_empty() {
         said.push_str(&format!(
-            " It meets the limit of {LIMIT} dB to 20 kHz everywhere."
+            " It meets the limit of {LIMIT} dB to 20 kHz, which is ours, everywhere."
         ));
     } else {
         said.push_str(&format!(
-            " It does not meet the limit of {LIMIT} dB to 20 kHz with {}.",
+            " It does not meet the limit of {LIMIT} dB to 20 kHz, which is ours, with {}.",
             over.join(", ")
         ));
     }
@@ -2082,8 +2509,9 @@ pub fn times(over: usize) -> String {
     }
 }
 
-/// What the model does to a sine against ngspice, in a sentence.
-pub fn bent_said(bent: &[Bent]) -> String {
+/// What the model does to a sine against ngspice, in a sentence or
+/// two: `tone` is the sine's frequency.
+pub fn bent_said(bent: &[Bent], tone: f64) -> String {
     let worst = |of: fn(&Bent) -> f64| bent.iter().map(of).fold(0.0, larger);
     let over: Vec<String> = bent
         .iter()
@@ -2103,30 +2531,71 @@ pub fn bent_said(bent: &[Bent]) -> String {
         .map(|one| format!("{} V", one.level))
         .collect::<Vec<_>>()
         .join(", ");
+    let floor = bent.first().map_or(FLOOR, |one| one.floor);
     let mut said = format!(
-        "A {TONE} Hz sine of {levels} peak comes out with its fundamental within {:.2} dB of \
-         ngspice's and its harmonics to the {HARMONICS}th within {:.2} dB, of those less than \
-         {} dB below the fundamental, over {} setting{}.",
+        "A {tone} Hz sine of {levels} peak comes out with its fundamental within {:.2} dB of \
+         ngspice's and its harmonics up to {JUDGED_TO} Hz within {:.2} dB, of those less than \
+         {} dB below the fundamental, over {} setting{}. ngspice was run with `reltol` at \
+         {HELD_AT:e}, and again at {ASKED_AGAIN_AT:e} to see how far it is from itself.",
         worst(|one| one.fundamental),
         worst(|one| one.harmonics),
-        -FLOOR,
+        -floor,
         bent.len(),
         if bent.len() == 1 { "" } else { "s" },
     );
+    let unsettled: usize = bent.iter().map(|one| one.unsettled).sum();
+    if unsettled > 0 {
+        let most = bent
+            .iter()
+            .flat_map(|one| {
+                one.apart
+                    .iter()
+                    .zip(&one.ngspice)
+                    .zip(&one.judged)
+                    .filter(|((_, level), judged)| !**judged && **level > one.floor)
+                    .map(|((apart, _), _)| *apart)
+            })
+            .fold(0.0, larger);
+        said.push_str(&format!(
+            " {unsettled} harmonic{} above that floor {} given and not judged: ngspice's two \
+             answers for {} are more than {AGREES} dB apart, as much as {most:.2} dB, so the \
+             model is held to nothing there, and a sine with such a harmonic is not said to \
+             meet the limit.",
+            if unsettled == 1 { "" } else { "s" },
+            if unsettled == 1 { "is" } else { "are" },
+            if unsettled == 1 { "it" } else { "them" },
+        ));
+    }
+    let own = worst(|one| one.own);
+    if own.is_nan() || own > AGREES {
+        said.push_str(&format!(
+            " ngspice's two answers for the fundamental are {own:.2} dB apart, more than the \
+             {AGREES} dB within which it is taken to have settled: a sine it has not settled \
+             holds the model to nothing, and is said not to meet the limit."
+        ));
+    }
     if over.is_empty() {
         said.push_str(&format!(
-            " It meets the limit of {BENT_LIMIT} dB everywhere."
+            " It meets the limit of {BENT_LIMIT} dB, which is ours, everywhere."
         ));
     } else {
-        // How often to step is advised from what the model does to a
-        // small signal, which says nothing of how hard it clips.
+        let beyond = bent.iter().any(|one| one.why == "over the limit");
         said.push_str(&format!(
-            " It does not meet the limit of {BENT_LIMIT} dB with {}. What a part that bends a \
-             signal makes above half the rate folds back less the more often the model steps, \
-             and the advice on stepping is from a small signal: hold it again stepping more \
-             often (`--over 4`, `--over 8`) before taking the difference for the model's.",
+            " It {} the limit of {BENT_LIMIT} dB, which is ours, with {}.",
+            if beyond {
+                "does not meet"
+            } else {
+                "is not said to meet"
+            },
             over.join(", ")
         ));
+        if beyond {
+            said.push_str(
+                " What a part that bends a signal makes above half the rate folds back less \
+                 the more often the model steps: hold it again stepping more often (`--over \
+                 4`, `--over 8`) before taking the difference for the model's.",
+            );
+        }
     }
     said
 }

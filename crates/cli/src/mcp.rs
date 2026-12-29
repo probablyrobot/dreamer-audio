@@ -1522,9 +1522,11 @@ fn sound_tools(project: &Value) -> Value {
             "description": "Hold the circuit's live model to ngspice: at five positions of \
                 each knob, the largest difference of the frequency response from 20 Hz to \
                 10 kHz and from there to 20 kHz; for a circuit with parts that clip, a 1 kHz \
-                sine at 10 mV, 100 mV and 1 V and with each knob at its ends, the difference \
-                of its fundamental and of its harmonics, with each harmonic's level and the \
-                distortion beside ngspice's; and whether the circuit meets the limits. \
+                sine at three levels (a guitar's 10 mV, 100 mV and 1 V, moved to where the \
+                circuit starts to bend, or the `levels` given) and with each knob at its \
+                ends, the difference of its fundamental and of its harmonics up to 20 kHz, \
+                with each harmonic's level and the distortion beside ngspice's; and whether \
+                the circuit meets the limits, which are ours. \
                 Say the result to the user before they trust what they hear. Needs the \
                 running window and ngspice.",
             "inputSchema": {
@@ -1532,10 +1534,25 @@ fn sound_tools(project: &Value) -> Value {
                 "properties": {
                     "project": project,
                     "rate": { "type": "number", "description":
-                        "Samples a second: 44100, 48000, 88200, 96000, 176400 or 192000; 48000 if not given." },
+                        "Samples a second: any rate from 44100 to 768000; 48000 if not given." },
                     "over": { "type": "integer", "enum": [1, 2, 4, 8], "description":
                         "How many times a sample the model steps; what is advised for the \
                          circuit if not given." },
+                    "levels": { "type": "string", "description":
+                        "The sine's three peak voltages with commas between, like \
+                         5mV,50mV,500mV: what goes into this circuit, where it is not a \
+                         guitar. Not given, they are 10 mV, 100 mV and 1 V moved tenfold at a \
+                         time to where the circuit starts to bend, and the answer says which \
+                         and why." },
+                    "tone": { "type": "number", "description":
+                        "The sine's frequency in hertz; 1000 if not given. Its harmonics are \
+                         compared up to 20 kHz." },
+                    "floor": { "type": "number", "description":
+                        "How many decibels below the fundamental a harmonic is still \
+                         compared; 40 if not given." },
+                    "within": { "type": "string", "description":
+                        "How long the check and each run of ngspice in it may take, like \
+                         45min or 2h; 30min if not given." },
                     "split": { "type": "boolean", "description":
                         "Look first for cuts that let the circuit's devices be solved in \
                          smaller groups, each letting one side of a node see the other a \
@@ -3690,8 +3707,15 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let project = project_of(arguments)?;
                 let rate = arguments["rate"].as_f64().unwrap_or(48_000.0);
                 let over = over_of(arguments)?;
-                let split = arguments["split"].as_bool();
-                live::check_said(&live::check(projects, project.as_ref(), rate, over, split).await?)
+                let asked = live::Checked {
+                    over,
+                    split: arguments["split"].as_bool(),
+                    levels: arguments["levels"].as_str().map(str::to_owned),
+                    tone: arguments["tone"].as_f64(),
+                    floor: arguments["floor"].as_f64(),
+                    within: arguments["within"].as_str().map(str::to_owned),
+                };
+                live::check_said(&live::check(projects, project.as_ref(), rate, &asked).await?)
             }
             "live_spread" => {
                 let project = project_of(arguments)?;

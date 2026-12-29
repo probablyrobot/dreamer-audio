@@ -792,13 +792,23 @@ body.pane {
 }
 
 /* The analysis pane: views of what the runs found, then what the last
-   one said. */
+   one said. It is as tall as its pane and scrolls in itself, since the
+   body of a pane does not: all the views at once are taller than most
+   panes. The room of the scroll bar is kept, so that nothing moves
+   sideways when what is shown grows past the pane. */
 .analysis-pane {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  min-height: 100vh;
+  height: 100vh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 0 0 0.6rem;
+}
+
+/* Nothing in it is squeezed to make the rest fit: it is scrolled to. */
+.analysis-pane > * {
+  flex-shrink: 0;
 }
 
 .analysis-pane > :not(.bar) {
@@ -1451,6 +1461,8 @@ body.pane {
 }
 
 .analysis-pane .source [data-source-cancel][hidden],
+.analysis-pane .generator [data-run-cancel][hidden],
+.analysis-pane .library [data-sound-cancel][hidden],
 .analysis-pane .controls [data-controls-cancel][hidden],
 .analysis-pane .controls .knob .reset[hidden] {
   display: inline-block;

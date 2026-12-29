@@ -337,30 +337,73 @@ async fn bent(runner: &Runner, directory: &TempDir, circuit: &Circuit) -> Vec<li
 }
 
 /// What is stated of each circuit that clips, at 48 kHz and stepping as
-/// advised: the largest difference from ngspice of the fundamental of a
-/// 1 kHz sine and of its harmonics to the fifth, in decibels, at 10 mV,
-/// 100 mV and 1 V and, at 100 mV, with each control at each end. Found
-/// on 27 December 2026 and rounded up: the clipper nothing to three
-/// places; the booster 0.002 and 0.233 dB (on 28 December: with its
-/// bias resistor from the collector it rests in the middle of its swing
-/// and clips at both ends, 55 % of distortion at 1 V where it had sat
-/// saturated); the overdrive 0.002 and
-/// 0.021 dB; the fuzz 0.014 and 0.139 dB; the preamp 0.001 and
-/// 0.010 dB, with 46.468 % of distortion at 1 V where ngspice has
-/// 46.482 %; the distortion 0.002 and 0.062 dB.
+/// advised: the levels of the 1 kHz sine it is held at, as so many
+/// times a guitar's 10 mV, 100 mV and 1 V, and the largest difference
+/// from ngspice of the fundamental and of a harmonic, in decibels, at
+/// those three and, at the middle one, with each control at each end.
+/// Found on 29 December 2026 and rounded up: the clipper nothing to
+/// three places; the booster 0.001 and 0.057 dB; the overdrive 0.001
+/// and 0.027 dB; the preamp 0.001 and 0.138 dB (its fifteenth harmonic
+/// at 1 V, 39 dB under the fundamental), with 47.951 % of distortion
+/// there where ngspice has 47.963 %; the distortion 0.000 and
+/// 0.074 dB; the fuzz 0.013 and 0.446 dB.
 ///
-/// What is left is the two programs' arithmetic: ngspice chooses its
-/// own steps and stops at its usual tolerances, and the two waveforms
-/// are 35 to 75 dB apart. A harmonic more than 40 dB below the
-/// fundamental is given and not judged (`live::FLOOR`).
-const BENT: [(&str, f64, f64); 6] = [
-    ("preamp", 0.01, 0.02),
-    ("distortion", 0.01, 0.1),
-    ("clipper", 0.01, 0.01),
-    ("booster", 0.01, 0.3),
-    ("overdrive", 0.01, 0.05),
-    ("fuzz", 0.03, 0.2),
+/// The fuzz's 0.446 dB is its eleventh harmonic with the fuzz full up,
+/// stepping the four times it is advised; as it stands it is within
+/// 0.225 dB. That is 0.054 dB inside the limit, which is less than a
+/// harmonic moves from one build of ngspice to another, so whether it
+/// meets the limit there is said by the check and not held here: what
+/// is held is that it is within 0.6 dB.
+///
+/// These are not the figures of 27 December, and the reason is the
+/// rule and not the models. Until now the harmonics from the second to
+/// the fifth were judged, a number that was nobody's; now every one up
+/// to 20 kHz is, the band a model is judged in, which for 1 kHz is
+/// nineteen of them, and the high ones are where stepping shows. And
+/// ngspice was run at its usual tolerance, where its own answer moves
+/// by as much as some of these differences; it is run twice now, with
+/// `reltol` at 1e-5 and at 1e-4, and a harmonic is judged where the two
+/// agree within 0.1 dB (`live::AGREES`).
+///
+/// The distortion is held at a tenth of a guitar's levels: its
+/// fixture says nothing of what feeds it, and with a gain of up to two
+/// thousand it bends 10 mV already.
+///
+/// A harmonic more than 40 dB below the fundamental is given and not
+/// judged (`live::FLOOR`).
+const BENT: [(&str, f64, f64, f64); 6] = [
+    ("preamp", 1.0, 0.01, 0.25),
+    ("distortion", 0.1, 0.01, 0.15),
+    ("clipper", 1.0, 0.01, 0.01),
+    ("booster", 1.0, 0.01, 0.12),
+    ("overdrive", 1.0, 0.01, 0.06),
+    ("fuzz", 1.0, 0.03, 0.6),
 ];
+
+/// The harmonic of those judged that is furthest from ngspice's: which
+/// it is, and how far under the fundamental ngspice has it.
+fn furthest(one: &live::Bent) -> (usize, f64) {
+    one.live
+        .iter()
+        .zip(&one.ngspice)
+        .zip(&one.judged)
+        .enumerate()
+        .filter(|(_, (_, judged))| **judged)
+        .map(|(at, ((live, ngspice), _))| (at + 2, (live - ngspice).abs(), *ngspice))
+        .fold(
+            (0, 0.0, 0.0),
+            |most, one| if one.1 > most.1 { one } else { most },
+        )
+        .pipe(|(at, _, level)| (at, level))
+}
+
+trait Pipe: Sized {
+    fn pipe<T>(self, with: impl FnOnce(Self) -> T) -> T {
+        with(self)
+    }
+}
+
+impl<T> Pipe for T {}
 
 #[tokio::test]
 async fn the_live_models_bend_a_sine_as_ngspice_does_at_three_levels_and_each_knobs_ends() {
@@ -369,20 +412,19 @@ async fn the_live_models_bend_a_sine_as_ngspice_does_at_three_levels_and_each_kn
     }
     let directory = TempDir::new().unwrap();
     let runner = runner(&directory);
-    for (name, fundamental, harmonics) in BENT {
+    for (name, by, fundamental, harmonics) in BENT {
         let circuit = fixture(name);
         let found = bent(&runner, &directory, &circuit).await;
         // Three levels, and two ends of each knob or a switch's other
         // positions.
         assert!(found.len() >= 3 + circuit.controls.len(), "{name}");
-        assert_eq!(
-            found
-                .iter()
-                .map(|one| one.level)
-                .take(3)
-                .collect::<Vec<_>>(),
-            live::LEVELS
-        );
+        for (one, usual) in found.iter().zip(live::LEVELS) {
+            assert!(
+                (one.level / (usual * by) - 1.0).abs() < 1e-9,
+                "{name}: {}",
+                one.level
+            );
+        }
         let worst = |of: fn(&live::Bent) -> f64| found.iter().map(of).fold(0.0, f64::max);
         eprintln!(
             "{name}: fundamental {:.3} dB, harmonics {:.3} dB",
@@ -390,9 +432,11 @@ async fn the_live_models_bend_a_sine_as_ngspice_does_at_three_levels_and_each_kn
             worst(|one| one.harmonics)
         );
         for one in &found {
+            let (which, under) = furthest(one);
             eprintln!(
-                "  {} V {} at {}: {:.3} dB, {:.3} dB, distortion {:.3} % and ngspice's {:.3} %, \
-                 the waveforms {:.1} dB apart",
+                "  {} V {} at {}: {:.3} dB, {:.3} dB (harmonic {which}, at {under:.1} dB), \
+                 distortion {:.3} % and ngspice's {:.3} %, the waveforms {:.1} dB apart; \
+                 ngspice from itself {:.4} dB at the fundamental, {} of {} harmonics judged",
                 one.level,
                 one.control,
                 one.position,
@@ -400,12 +444,27 @@ async fn the_live_models_bend_a_sine_as_ngspice_does_at_three_levels_and_each_kn
                 one.harmonics,
                 100.0 * one.thd_live,
                 100.0 * one.thd_ngspice,
-                one.wave
+                one.wave,
+                one.own,
+                one.judged.iter().filter(|judged| **judged).count(),
+                one.judged.len()
             );
+            // Every harmonic up to 20 kHz is there, and ngspice agrees
+            // with itself on the fundamental.
+            assert_eq!(one.ngspice.len(), 19, "{name}");
+            assert!(one.own <= live::AGREES, "{name}: {one:?}");
             assert!(
-                one.fundamental <= fundamental && one.harmonics <= harmonics && one.meets,
+                one.fundamental <= fundamental && one.harmonics <= harmonics,
                 "{name}: {one:?}"
             );
+            // It meets the limit wherever its bound leaves no doubt of
+            // it and ngspice has settled on every harmonic, which is
+            // the build of ngspice's doing.
+            assert!(
+                one.meets || one.unsettled > 0 || harmonics > live::BENT_LIMIT,
+                "{name}: {one:?}"
+            );
+            assert_eq!(one.meets, one.why.is_empty(), "{name}: {one:?}");
         }
         // Each of them clips at the hottest level: there is something
         // to compare.
@@ -581,7 +640,10 @@ async fn two_real_op_amps_in_the_same_distortion_differ_in_the_live_model_as_in_
     let mut found = Vec::new();
     for circuit in [&fast, &slow] {
         found.push(
-            live::bent_at(
+            // At 10 mV, 100 mV and 1 V, which are asked for: left to
+            // itself this circuit, whose input is not said to be a
+            // guitar, is held a tenth as loud.
+            live::bent_with(
                 &runner,
                 &library,
                 &daudio_server::sounds::Library::starter_only(),
@@ -590,7 +652,11 @@ async fn two_real_op_amps_in_the_same_distortion_differ_in_the_live_model_as_in_
                 &ProjectPath::root(),
                 48_000.0,
                 Some(4),
-                3000.0,
+                live::Asked {
+                    tone: Some(3000.0),
+                    levels: Some(live::LEVELS),
+                    ..live::Asked::default()
+                },
             )
             .await
             .unwrap_or_else(|said| panic!("{said:?}")),
@@ -676,34 +742,49 @@ fn an_ideal_op_amp_is_a_model_that_is_chosen_and_said() {
     assert_eq!(real.model.devices.len(), 3);
 }
 
-/// The tube amplifier whole against ngspice with a sine, found on
-/// 29 December 2026 stepping eight times a sample, which is what is
-/// advised for it now that the advice is judged by a sine too. At 10 mV
-/// and at 100 mV, its knobs as they stand, it meets the limit: the
-/// fundamental within 0.001 and 0.023 dB, the harmonics within 0.010
-/// and 0.323 dB. At 1 V, with its output stage driven far past what it
-/// gives, the fundamental is 0.420 dB off and a harmonic 1.455 dB, and
-/// with a knob at an end at 100 mV as much as 0.106 and 0.819 dB (the
-/// presence full up): it does not meet the limit there. The solver has
-/// an answer for every step of these.
+/// The tube amplifier whole against ngspice with a sine, stepping the
+/// eight times a sample it is advised, found on 29 December 2026. At
+/// 10 mV it meets the limit: the fundamental within 0.001 dB and the
+/// harmonics within 0.036 dB. **From 100 mV on it does not**: as its
+/// knobs stand the fundamental is 0.096 dB off and a harmonic
+/// 0.727 dB, at 1 V 0.432 and 6.483 dB, and at 100 mV with a knob at
+/// an end as much as 0.350 and 4.863 dB (the last knob full up). Of
+/// the twelve knob ends two meet it. The solver has an answer for
+/// every step of these.
 ///
-/// Most of what it was found to differ by on 27 December, stepping
-/// four times as a small signal alone advised, was the stepping: 4.924
-/// dB of a harmonic at 1 V and 2.968 dB with the presence full up, and
-/// stepping twice 5.902 and 3.851 dB. What is left at eight is the
-/// model's and its reason is not found: its fifth harmonic is under
-/// ngspice's, by 1.03 dB at 1 V and by 0.30 dB at 100 mV. At four
-/// steps the 100 mV figure was 0.098 dB, what folded back there making
-/// up for it.
+/// On the same day, before, it was said to meet the limit at 100 mV:
+/// 0.023 and 0.323 dB, on another computer 0.375, with a bound of 0.45
+/// put here because ngspice's own fifth harmonic of that sine moved
+/// 0.9 dB with its tolerance. That was the reference's doing, twice
+/// over. ngspice at its usual `reltol` of 1e-3 had not settled: its
+/// fundamental for this sine is 39.145 V there, 39.409 V at 1e-4,
+/// 39.475 V at 1e-5, 39.488 V at 1e-6 and 39.486 V at 1e-7, and its
+/// fifth harmonic -22.82, -22.03, -21.85, -21.80 and -21.81 dB. The
+/// model, at 39.04 V and -23.12 dB, was near the unsettled answer and
+/// is 0.1 and 1.3 dB from the settled one. And only the harmonics to
+/// the fifth were judged, where now all up to 20 kHz are. So ngspice
+/// is run at 1e-5 and again at 1e-4, a harmonic is judged where the
+/// two agree within 0.1 dB, and the special bound is gone.
 ///
-/// The 100 mV figure is 0.30 dB on one computer and 0.375 dB on
-/// another with the same ngspice 47, and neither is the better: at
-/// its usual tolerance ngspice's own fifth harmonic of this sine,
-/// 22 dB under the fundamental, is 0.9 dB from what it gives with
-/// `reltol` at 1e-6 (-22.53 dB and -21.63 dB, measured on 29 December),
-/// and 0.4 dB from what it gives at four times the rate. So the
-/// bound there is 0.45, where 0.2 stood, and what it holds is that the
-/// model is as near ngspice as ngspice is to itself.
+/// What is left is mostly the stepping still, and is open: played at
+/// 96 kHz and at 192 kHz stepping eight times, which is sixteen and
+/// thirty-two steps of this sine's sample, the model's fundamental is
+/// 39.33 and 39.43 V and its fifth harmonic -22.28 and -21.97 dB,
+/// towards ngspice's settled 39.48 V and -21.81 dB. Eight steps is the
+/// most the engine takes at 48 kHz, and this circuit is not playable
+/// in real time at that.
+///
+/// These are the harmonics ngspice's two answers agree on, which for
+/// this circuit is not all of them: 5 of the 19 of the 100 mV sine are
+/// not settled here, and 7 on the build of ngspice this repository's
+/// checks run, where the model is within 0.416 dB at the other 12. A
+/// sine with a harmonic that is not settled is not said to meet the
+/// limit, so on either build it is not.
+///
+/// The bounds below are those figures with room for another build of
+/// ngspice, and hold only that it is no further off than was found;
+/// that it does not meet the limit from 100 mV is held as found too,
+/// so that a change that brings it inside is seen.
 ///
 /// And no cut parts its stages. Tried one at a time, 105 of 362 cuts
 /// keep what it does to a small signal within 0.1 dB; put together they
@@ -726,32 +807,57 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     let found = bent(&runner, &directory, &amp).await;
     for one in &found {
         eprintln!(
-            "the tube amplifier, {} V {} {}: the fundamental {:.3} dB, the harmonics {:.3} dB, {}",
+            "the tube amplifier, {} V {} {}: the fundamental {:.3} dB, the harmonics {:.3} dB \
+             (harmonic {}, at {:.1} dB), ngspice from itself {:.4} dB, {} of {} judged and {} \
+             not settled, {}",
             one.level,
             one.control,
             one.position,
             one.fundamental,
             one.harmonics,
+            furthest(one).0,
+            furthest(one).1,
+            one.own,
+            one.judged.iter().filter(|judged| **judged).count(),
+            one.judged.len(),
+            one.unsettled,
             if one.meets { "meets" } else { "does not meet" }
         );
     }
     assert_eq!(found.len(), 15);
+    for one in &found {
+        // ngspice agrees with itself on the fundamental of each,
+        // within what it is taken to have settled.
+        assert!(one.own <= live::AGREES, "{one:?}");
+        assert_eq!(one.ngspice.len(), 19);
+    }
     for one in found.iter().filter(|one| one.control.is_empty()) {
-        let (fundamental, harmonics) = if one.level < 0.5 {
-            (0.05, 0.45)
+        let (fundamental, harmonics) = if one.level < 0.05 {
+            (0.01, 0.1)
+        } else if one.level < 0.5 {
+            (0.2, 1.1)
         } else {
-            (0.5, 1.6)
+            (0.6, 8.0)
         };
         assert!(
             one.fundamental <= fundamental && one.harmonics <= harmonics,
             "{one:?}"
         );
-        assert_eq!(one.meets, one.level < 0.5, "{one:?}");
+        // At 10 mV it meets the limit, where ngspice has settled on
+        // every harmonic; from 100 mV it does not, for what was judged
+        // or for what ngspice did not settle on.
+        if one.level < 0.05 {
+            assert_eq!(one.meets, one.unsettled == 0, "{one:?}");
+        } else {
+            assert!(!one.meets, "{one:?}");
+        }
     }
+    // With a knob at an end, at 100 mV.
     assert!(
         found
             .iter()
-            .all(|one| one.fundamental <= 0.15 && one.harmonics <= 0.9 || one.level > 0.5),
+            .filter(|one| !one.control.is_empty())
+            .all(|one| one.fundamental <= 0.5 && one.harmonics <= 6.0),
         "{found:?}"
     );
     let (split, proposed) = live::proposed(&amp, Library::generic(), 48_000.0, 4).unwrap();
@@ -765,16 +871,34 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
 }
 
 /// A split is the circuit only as far as ngspice says, with the knobs
-/// turned. The preamp's three triodes part into two groups, of 6 and 3
+/// turned and with every harmonic it judges. Found on 29 December 2026.
+///
+/// The preamp's three triodes part into two groups, of 6 and 3
 /// voltages, with two cuts at its second valve; held to ngspice as the
 /// whole model is, the split one is within 0.245 dB at five positions
-/// of each knob (the whole 0.064) and bends a sine within 0.138 and
-/// 0.401 dB (the whole 0.001 and 0.010): inside the limits, and a good
-/// deal further from the circuit than the whole. The overdrive parts
-/// into 2, 4, 2 and 2 with four cuts found where its knobs stand,
-/// 0.001 dB from the whole there; with the knobs turned it is 0.599 dB
-/// from ngspice where the whole is 0.113, over the limit, and so it is
-/// not a split that is played. Found on 27 December 2026.
+/// of each knob (the whole 0.064) and its fundamental of a sine within
+/// 0.138 dB. Its harmonics are not: the eleventh of a 1 V sine, 36 dB
+/// under the fundamental, is 2.367 dB from ngspice's, and the ninth
+/// with its first knob full up 1.757 dB, where the whole model is
+/// within 0.138 dB. So it is not a split that is played. It was one until
+/// that day, when a harmonic was judged only to the fifth and those
+/// were within 0.401 dB: what a cut does wrong, letting one side see
+/// the other a step late, is in the high harmonics. At eight steps it
+/// parts into 3, 3 and 3 and is 1.024 dB off.
+///
+/// The overdrive parts into 2, 4, 2 and 2 with four cuts found where
+/// its knobs stand, 0.001 dB from the whole there; with the knobs
+/// turned it is 0.599 dB from ngspice where the whole is 0.113, over
+/// the limit, and is not played either.
+///
+/// A circuit whose stages hardly load each other is parted cleanly:
+/// two JFET stages and two diode clippers in a row
+/// (`fixtures/live/stages.json`, a circuit that the generator of
+/// `any_circuit.rs` drew, kept as a file so that the command's and the
+/// page's tests have a split that is played). Its ten voltages part
+/// into groups of 1, 1, 3, 1, 2 and 2 stepping four times, and the
+/// split model bends a sine within 0.001 dB at the fundamental and
+/// 0.027 dB at a harmonic, where the whole one is within 0.046 dB.
 #[tokio::test]
 async fn a_split_is_held_to_ngspice_with_the_knobs_turned() {
     if !ngspice() {
@@ -840,7 +964,28 @@ async fn a_split_is_held_to_ngspice_with_the_knobs_turned() {
     assert_eq!(split.model.blocks.len(), 2);
     let (small, fundamental, harmonics) = held(preamp, 4, proposed.cuts.clone()).await;
     eprintln!("the preamp split: {small:.3} dB, and bent {fundamental:.3} and {harmonics:.3} dB");
-    assert!(small <= 0.3 && fundamental <= 0.2 && harmonics <= live::BENT_LIMIT);
+    assert!(small <= 0.3 && fundamental <= 0.2, "{small} {fundamental}");
+    assert!(
+        harmonics > 2.0 * live::BENT_LIMIT,
+        "the preamp's split meets the limit now: {harmonics}"
+    );
+
+    let stages = fixture("stages");
+    let (split, proposed) = live::proposed(&stages, Library::generic(), 48_000.0, 4).unwrap();
+    eprintln!("the stages' cuts: {:?} {proposed:?}", split.cut);
+    assert_eq!(proposed.before, [10]);
+    assert_eq!(proposed.after, [1, 1, 3, 1, 2, 2]);
+    let whole = held(stages.clone(), 4, Vec::new()).await;
+    eprintln!(
+        "the stages whole: {:.3} dB, and bent {:.3} and {:.3} dB",
+        whole.0, whole.1, whole.2
+    );
+    let (small, fundamental, harmonics) = held(stages, 4, proposed.cuts.clone()).await;
+    eprintln!("the stages split: {small:.3} dB, and bent {fundamental:.3} and {harmonics:.3} dB");
+    assert!(
+        small <= 0.05 && fundamental <= 0.01 && harmonics <= 0.1,
+        "{small} {fundamental} {harmonics}"
+    );
 
     let overdrive = fixture("overdrive");
     let (split, proposed) = live::proposed(&overdrive, Library::generic(), 48_000.0, 4).unwrap();
