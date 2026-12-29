@@ -47,7 +47,7 @@ pub use compile::{Knob, Wanted, compile};
 pub use deck::{Card, Cut, Deck, Element, Hints};
 pub use device::{Device, Part};
 pub use ends::{CEILING, Ends, Seen};
-pub use model::{Compiled, Control, Law, OVER, Taper};
+pub use model::{Compiled, Control, KNOBS, LARGEST, Law, OVER, Taper};
 pub use runtime::{CAP, Runtime, Solved, WITHIN};
 pub use split::{Split, propose};
 pub use written::{Term, Written};

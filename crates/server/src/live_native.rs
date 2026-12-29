@@ -139,9 +139,10 @@ impl Started {
             .collect();
         let gone = |error: std::io::Error| format!("the native engine went: {error}");
         let head = format!(
-            "load {} {} {} {}{}\n",
+            "load {} {} {} {} {}{}\n",
             source.rate,
             source.scale,
+            source.into,
             model.len(),
             signal.len(),
             positions(live)

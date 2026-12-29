@@ -309,7 +309,7 @@ export class Player {
   // the engine's WebAssembly module as bytes. What was playing stops.
   // With `listen: { fullScale }` this computer's sound input goes in, in
   // the signal's place, `fullScale` the volts its full scale stands for.
-  async live({ model, positions, input, scale, rate, module, listen = null }) {
+  async live({ model, positions, input, scale, into, rate, module, listen = null }) {
     try {
       await this.ready(rate);
       if (!this.engine?.live) {
@@ -323,7 +323,7 @@ export class Player {
       this.engine.stats = null;
       this.engine.tell({ playing: false });
       this.engine.tell({ model, positions });
-      this.engine.tell({ input, scale });
+      this.engine.tell({ input, scale, into });
       this.engine.tell({ measure: true });
       if (listen) await this.engine.listen();
       else this.engine.deaf();

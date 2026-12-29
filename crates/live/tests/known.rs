@@ -298,6 +298,60 @@ fn a_diode_takes_the_current_its_equation_gives() {
     assert!(solved.iterations < solved.steps, "{solved:?}");
 }
 
+/// Two diodes in series, of different kinds, and one the other way
+/// across both: a clipper that clips at two junctions one way and at
+/// one the other. The node between the two is held by diodes only, and
+/// the engine holds it by splitting each junction (`device::HELD`): the
+/// circuit is the same. The one current goes through both, so the
+/// output is where the resistor's current is each diode's own at its
+/// share of the voltage, and the node between them is where the two
+/// currents are one.
+#[test]
+fn two_diodes_in_series_share_one_current() {
+    let text = "V_in in 0 DC 0 AC 1\nR1 in out 1e4\nD1 out mid DA\nD2 mid 0 DB\nD3 0 out DA\n\
+                .model DA D(IS=2.5n N=1.75)\n.model DB D(IS=200n N=1.3 RS=7)\n";
+    let model = compile(&deck(text, &[]), &wanted(vec![])).unwrap();
+    assert_eq!((model.states, model.ports()), (0, 3));
+    let mut runtime = Runtime::new(model);
+    assert!(runtime.rested());
+    let diode = |is: f64, n: f64, v: f64| is * ((v / (n * VT)).exp() - 1.0) + 1e-12 * v;
+    // The voltage across each of the two at a current: DA's junction,
+    // and DB's with its 7 ohms.
+    let across_a = |amps: f64| root(|v| diode(2.5e-9, 1.75, v) - amps, -20.0, 2.0);
+    let across_b = |amps: f64| root(|v| diode(200e-9, 1.3, v) - amps, -20.0, 2.0) + 7.0 * amps;
+    for volts in [-5.0, -0.3, 0.0, 0.2, 0.9, 2.0, 9.0] {
+        // At an output of `out` the two in series carry the one current
+        // at which their voltages add up to it (backwards, no more than
+        // DA lets through), and D3 has the whole of it the other way.
+        let through = |out: f64| {
+            let amps = root(
+                |amps| across_a(amps) + across_b(amps) - out,
+                -2.5e-9 - 1.9e-11,
+                0.1,
+            );
+            amps - diode(2.5e-9, 1.75, -out)
+        };
+        let expected = root(|out| out + 1e4 * through(out) - volts, -1.0, 1.8);
+        let got = held(&mut runtime, volts);
+        assert!(
+            (got - expected).abs() < 5e-6,
+            "{volts} V in: {got} and not {expected}"
+        );
+    }
+    let solved = runtime.solved();
+    assert_eq!(solved.held, 0);
+    assert!(solved.worst < CAP, "{solved:?}");
+    // What only a transistor's junctions hold is still refused, by the
+    // part's name.
+    let stacked = "V_in in 0 DC 0 AC 1\nV_cc vcc 0 DC 9\nR1 vcc out 1e3\nR2 in b 1e4\n\
+                   Q1 out b mid QA\nQ2 mid b 0 QA\n.model QA NPN(IS=20f BF=200)\n";
+    let said = compile(&deck(stacked, &[]), &wanted(vec![])).unwrap_err();
+    assert!(
+        said[0].contains("is held by nothing the live engine can solve for"),
+        "{said:?}"
+    );
+}
+
 /// The same diode with its series resistance and its capacitance: at
 /// rest the resistance is one more in series, and a fast edge is held
 /// back by the capacitance, as a resistor and a capacitor hold one.

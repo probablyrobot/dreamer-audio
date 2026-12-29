@@ -34,7 +34,23 @@ pub struct Diode {
     pub vj: f64,
     pub m: f64,
     pub tt: f64,
+    /// A conductance taken out of its current, in siemens, because the
+    /// circuit's linear part has it across the junction instead
+    /// ([`HELD`]): the two together are the diode and nothing more.
+    /// Nothing where the linear part holds its nodes without.
+    pub shunt: f64,
 }
+
+/// The conductance a diode's junction is split by where a node is held
+/// by diodes only, as between two in series: the engine solves the
+/// linear part of a circuit by itself, and such a node has nothing
+/// linear on it. This much is written across each diode's junction
+/// there and taken out of the diode's own current, so that the circuit
+/// is the same circuit and the linear part can be solved. The figure is
+/// ours and changes no answer but by rounding: a megohm, which is
+/// neither lost beside a junction that conducts nor so slight that the
+/// node is all but free.
+pub const HELD: f64 = 1e-6;
 
 /// A bipolar transistor's two junctions, as Gummel and Poon have them.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -220,7 +236,13 @@ fn depletion(zero: f64, v: f64, potential: f64, grading: f64, memo: &mut [f64]) 
 }
 
 impl Diode {
+    /// Its current without what the linear part carries for it.
     fn current(&self, v: f64) -> (f64, f64) {
+        let (amps, slope) = self.whole(v);
+        (amps - self.shunt * v, slope - self.shunt)
+    }
+
+    fn whole(&self, v: f64) -> (f64, f64) {
         if v >= -3.0 * self.nvt {
             junction(self.is, self.nvt, v)
         } else if self.bv <= 0.0 || v >= -self.bv {
@@ -481,7 +503,7 @@ impl Device {
     /// Its numbers, in the order [`Self::of_numbers`] reads them.
     pub fn numbers(&self) -> (u8, Vec<f64>) {
         match self {
-            Self::Diode(d) => (0, vec![d.is, d.nvt, d.bv, d.cjo, d.vj, d.m, d.tt]),
+            Self::Diode(d) => (0, vec![d.is, d.nvt, d.bv, d.cjo, d.vj, d.m, d.tt, d.shunt]),
             Self::Bipolar(q) => (
                 1,
                 vec![
@@ -500,7 +522,7 @@ impl Device {
     /// How many numbers a device of a kind is written as.
     pub fn count(kind: u8) -> Option<usize> {
         match kind {
-            0 => Some(7),
+            0 => Some(8),
             1 => Some(22),
             2 => Some(8),
             3 => Some(Written::COUNT),
@@ -517,8 +539,13 @@ impl Device {
         // A junction's capacitance, potential and grading.
         let held = |c: f64, v: f64, m: f64| c >= 0.0 && v > 0.0 && (0.0..1.0).contains(&m);
         match (kind, n) {
-            (0, &[is, nvt, bv, cjo, vj, m, tt])
-                if positive(is) && positive(nvt) && bv >= 0.0 && held(cjo, vj, m) && tt >= 0.0 =>
+            (0, &[is, nvt, bv, cjo, vj, m, tt, shunt])
+                if positive(is)
+                    && positive(nvt)
+                    && bv >= 0.0
+                    && held(cjo, vj, m)
+                    && tt >= 0.0
+                    && shunt >= 0.0 =>
             {
                 Some(Self::Diode(Diode {
                     is,
@@ -528,6 +555,7 @@ impl Device {
                     vj,
                     m,
                     tt,
+                    shunt,
                 }))
             }
             (1, n) if n.len() == 22 => {
@@ -646,6 +674,7 @@ impl Part {
                         vj: get("vj", 1.0),
                         m: get("m", 0.5),
                         tt: get("tt", 0.0),
+                        shunt: 0.0,
                     }),
                     [get("rs", 0.0), 0.0, 0.0],
                 )

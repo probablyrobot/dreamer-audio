@@ -231,9 +231,9 @@ fn generated(seed: u64) -> (Circuit, Vec<&'static str>) {
             }
             "clipper" => {
                 making.two("R", "resistor", &drawn.e12(1e3, 22e3), &from, &to);
-                // One each way, and not always the same kind up as
-                // down. Two in series one way is a circuit the engine
-                // refuses, by name (`two_diodes_in_series_are_refused...`).
+                // One or two in series each way, and not always the same
+                // kind or as many up as down: the node between two in
+                // series is held by diodes only.
                 for way in [true, false] {
                     let (diode, model) = [
                         ("diode", "D_SIGNAL"),
@@ -241,17 +241,23 @@ fn generated(seed: u64) -> (Circuit, Vec<&'static str>) {
                         ("diode", "D_SCHOTTKY"),
                         ("led", "D_LED"),
                     ][drawn.below(4)];
-                    let (anode, cathode) = if way {
-                        (to.as_str(), "com")
-                    } else {
-                        ("com", to.as_str())
-                    };
-                    making.add(
-                        "D",
-                        diode,
-                        json!({ "model": model }),
-                        json!({"a": anode, "k": cathode}),
-                    );
+                    let count = 1 + drawn.below(2);
+                    let mut at = to.clone();
+                    for nth in 0..count {
+                        let next = if nth + 1 == count {
+                            "com".to_owned()
+                        } else {
+                            format!("{to}_{}{nth}", if way { "u" } else { "d" })
+                        };
+                        let (anode, cathode) = if way { (&at, &next) } else { (&next, &at) };
+                        making.add(
+                            "D",
+                            diode,
+                            json!({ "model": model }),
+                            json!({"a": anode, "k": cathode}),
+                        );
+                        at = next;
+                    }
                 }
             }
             "transistor" => {
@@ -438,6 +444,318 @@ fn a_seed_gives_one_circuit_and_the_seeds_give_every_kind_of_stage() {
 /// reference circuits are: what it does to a small signal at five
 /// positions of each of its knobs, and to a sine at three levels where
 /// it has parts that bend one. Each meets the limit the product states.
+/// A chain of so many stages of one passive kind, by hand: a divider
+/// is a control each, a low-pass a capacitor each.
+fn chain(kind: &str, count: usize) -> Circuit {
+    let mut making = Making::new();
+    making.net("n0", "signal");
+    for stage in 0..count {
+        let (from, to) = (format!("n{stage}"), format!("n{}", stage + 1));
+        if kind == "divider" {
+            let reference = making.add(
+                "RV",
+                "potentiometer",
+                json!({ "value": "10k" }),
+                json!({"1": "com", "2": to, "3": from}),
+            );
+            making.controls.push(
+                json!({"ref": reference, "name": format!("Turn {reference}"), "setting": 0.9}),
+            );
+        } else {
+            making.two("R", "resistor", "100", &from, &to);
+            making.two("C", "capacitor", "1n", &to, "com");
+        }
+    }
+    let text = json!({
+        "format": 1,
+        "name": format!("{count} in a row"),
+        "components": making.components,
+        "nets": making.nets,
+        "controls": making.controls,
+        "ports": [
+            {"name": "desk", "kind": "input", "net": "n0", "at": [-12, 0],
+             "source": {"kind": "line", "resistance": "600"}},
+            {"name": "next", "kind": "output", "net": format!("n{count}"), "at": [-12, 12],
+             "load": {"kind": "resistive", "resistance": "1Meg"}},
+        ],
+    })
+    .to_string();
+    Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"))
+}
+
+/// A circuit too large for a live model is told so when it is compiled,
+/// with the limit, which is ours. It was told nothing until an engine
+/// was handed the model and would not take its bytes: with more than 64
+/// controls in words about positions, and past some five hundred
+/// capacitors as "the model says it is larger than a model is".
+#[test]
+fn a_circuit_past_a_models_size_is_told_so_when_it_is_compiled() {
+    let compile =
+        |circuit: &Circuit| live::compile_stepping(circuit, Library::generic(), 48_000.0, Some(1));
+    let most = compile(&chain("divider", 64)).unwrap_or_else(|said| panic!("{said:?}"));
+    assert_eq!(most.controls.len(), 64);
+    // What is compiled is what an engine takes.
+    daudio_live::Compiled::from_bytes(&most.model.to_bytes()).unwrap();
+    let said = compile(&chain("divider", 65)).unwrap_err();
+    assert_eq!(
+        said,
+        [
+            "the circuit has 65 controls, and a live model is turned by 64 at most, which is a \
+          limit of ours"
+        ]
+    );
+    let said = compile(&chain("lowpass", 520)).unwrap_err().join("\n");
+    assert!(
+        said.starts_with("the circuit is larger than a live model may be: its 520 capacitors")
+            && said.contains("matrices of 521 by 522 numbers")
+            && said.ends_with("262144 at most, which is a limit of ours"),
+        "{said}"
+    );
+    compile(&chain("lowpass", 200)).unwrap_or_else(|said| panic!("{said:?}"));
+}
+
+/// A line stage: an op-amp between supplies of so many volts either
+/// side of the ground, with a gain of two. Made by hand: at 15 V it is
+/// a circuit that a volt does nothing to, and at 1.65 V one whose
+/// op-amp has next to no room.
+fn line_stage(volts: &str) -> Circuit {
+    let mut making = Making::new();
+    making.net("n0", "signal");
+    making.two("R", "resistor", "100k", "n0", "com");
+    making.two("R", "resistor", "10k", "n1", "fb");
+    making.two("R", "resistor", "10k", "fb", "com");
+    making.add(
+        "U",
+        "opamp",
+        json!({ "model": "OPAMP_AUDIO" }),
+        json!({"+": "n0", "-": "fb", "out": "n1", "v+": "plus", "v-": "minus"}),
+    );
+    let mut nets = making.nets;
+    for net in &mut nets {
+        if net["name"] == "plus" || net["name"] == "minus" {
+            net["class"] = json!("supply");
+        }
+    }
+    let text = json!({
+        "format": 1,
+        "name": "Line stage",
+        "components": making.components,
+        "nets": nets,
+        "controls": [],
+        "ports": [
+            {"name": "desk", "kind": "input", "net": "n0", "at": [-12, 0],
+             "source": {"kind": "line", "resistance": "600"}},
+            {"name": "next", "kind": "output", "net": "n1", "at": [-12, 12],
+             "load": {"kind": "resistive", "resistance": "10k"}},
+            {"name": "up", "kind": "supply", "net": "plus", "voltage": volts, "at": [-12, 24]},
+            {"name": "down", "kind": "supply", "net": "minus", "voltage": format!("-{volts}"),
+             "at": [-12, 36]},
+        ],
+    })
+    .to_string();
+    Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"))
+}
+
+/// The levels a model is held at follow the circuit. They were 10 mV,
+/// 100 mV and 1 V for every circuit, a guitar's: a line stage on 15 V
+/// either side gives two volts of one, as clean as it gives twenty
+/// millivolts, so that its clipping was held to nothing. They are
+/// raised until the circuit bends the largest, and what it does at its
+/// supplies is ngspice's too.
+#[tokio::test]
+async fn a_circuit_that_a_volt_does_not_bend_is_held_where_it_does() {
+    let circuit = line_stage("15");
+    let compiled = live::compile_stepping(&circuit, Library::generic(), 48_000.0, None)
+        .unwrap_or_else(|said| panic!("{said:?}"));
+    assert_eq!(compiled.levels, live::LEVELS.map(|level| level * 10.0));
+    assert!(
+        compiled.advice.contains("of up to 10 V peak"),
+        "{}",
+        compiled.advice
+    );
+    // The generated ones with a pedal's supply bend a volt, and are
+    // held at the levels they were.
+    let (pedal, _) = generated(5);
+    let pedal = live::compile_stepping(&pedal, Library::generic(), 48_000.0, None).unwrap();
+    assert_eq!(pedal.levels, live::LEVELS);
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let sounds = daudio_server::sounds::Library::starter_only();
+    let bent = live::bent(
+        &runner,
+        Library::generic(),
+        &sounds,
+        &circuit,
+        Path::new(directory.path()),
+        &ProjectPath::root(),
+        48_000.0,
+        None,
+    )
+    .await
+    .unwrap_or_else(|said| panic!("{said:?}"));
+    for one in &bent {
+        eprintln!(
+            "the line stage at {} V: {:.3} dB of the fundamental, {:.3} dB of the harmonics, \
+             {:.2} % of distortion in ngspice",
+            one.level,
+            one.fundamental,
+            one.harmonics,
+            100.0 * one.thd_ngspice
+        );
+    }
+    assert_eq!(
+        bent.iter().map(|one| one.level).collect::<Vec<_>>(),
+        [0.1, 1.0, 10.0]
+    );
+    // At a volt ngspice finds it clean, and at ten it is into its
+    // supplies: 20 V asked of 15.
+    assert!(
+        bent[1].thd_ngspice < 0.001 && bent[2].thd_ngspice > 0.05,
+        "{bent:?}"
+    );
+    assert!(bent.iter().all(|one| one.meets), "{bent:?}");
+    assert!(live::bent_said(&bent).contains("sine of 0.1 V, 1 V, 10 V peak"));
+}
+
+/// An op-amp on 3.3 V in all. The op-amp that comes with the app stops
+/// 1.3 V short of each supply, a figure of its kind (a 4558, which
+/// wants four volts either side at least) and not of a circuit. On
+/// 1.65 V either side that leaves it 0.35 V each way, and its two
+/// clamps, which are diodes and give way softly, both conduct a little
+/// at rest: its gain of two is 0.57, and a volt comes out as an eighth
+/// of one. The audit read the figure as one that might be ours for our
+/// circuits' supplies. It is the part's, said in the library's line
+/// for it, and what it does below the supply its kind runs on is the
+/// same in ngspice and in the live model: nothing is tuned here, and a
+/// part that goes to its supplies states its own swing in its record.
+#[tokio::test]
+async fn an_op_amp_with_next_to_no_room_is_ngspices_too() {
+    if !ngspice() {
+        return;
+    }
+    let circuit = line_stage("1.65");
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let sounds = daudio_server::sounds::Library::starter_only();
+    let compiled = live::compile_stepping(&circuit, Library::generic(), 48_000.0, None).unwrap();
+    assert_eq!(compiled.levels, live::LEVELS);
+    let held = live::check(
+        &runner,
+        Library::generic(),
+        &sounds,
+        &circuit,
+        Path::new(directory.path()),
+        &ProjectPath::root(),
+        48_000.0,
+        None,
+    )
+    .await
+    .unwrap_or_else(|said| panic!("{said:?}"));
+    assert!(held.iter().all(|one| one.meets), "{held:?}");
+    let bent = live::bent(
+        &runner,
+        Library::generic(),
+        &sounds,
+        &circuit,
+        Path::new(directory.path()),
+        &ProjectPath::root(),
+        48_000.0,
+        None,
+    )
+    .await
+    .unwrap_or_else(|said| panic!("{said:?}"));
+    for one in &bent {
+        eprintln!(
+            "the op-amp on 3.3 V at {} V: {:.3} V out in ngspice and {:.3} V live, {:.3} dB of \
+             the harmonics, {:.2} % of distortion in ngspice",
+            one.level,
+            one.out_ngspice,
+            one.out_live,
+            one.harmonics,
+            100.0 * one.thd_ngspice
+        );
+    }
+    assert!(bent.iter().all(|one| one.meets), "{bent:?}");
+    // In ngspice it has less than its gain of two at ten millivolts,
+    // and at a volt no more than the room it has.
+    assert!(
+        bent[0].out_ngspice < 0.01 && bent[2].out_ngspice < 0.35,
+        "{bent:?}"
+    );
+    assert!(bent[2].thd_ngspice > 0.2, "{bent:?}");
+}
+
+/// Full scale going out follows what the circuit gives. It was four
+/// times the largest that goes in whatever the circuit, and the limiter
+/// takes nothing to be more than sixteen times full scale
+/// (`ends::LOUDEST`): a circuit with more than 36 dB of gain was cut
+/// flat by that, not by itself. Some of these are such circuits, two
+/// op-amps in a row, and the test says which; with full scale taken
+/// from the circuit, a sine as large as the one it was taken with goes
+/// out of every one of them untouched by the limiter, and none is
+/// quieter than it was for it.
+#[test]
+fn full_scale_going_out_follows_what_a_generated_circuit_gives() {
+    let into = 0.1;
+    let mut cut_flat = Vec::new();
+    for seed in seeds() {
+        let (circuit, kinds) = generated(seed);
+        let rate = live::RATES[usize::try_from(seed).unwrap() % live::RATES.len()];
+        let compiled = live::compile_stepping(&circuit, Library::generic(), rate, None)
+            .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
+        let scale = live::full_scale(&compiled.model, &compiled.controls, into);
+        assert!(scale >= live::ROOM * into, "seed {seed}: {scale}");
+        let mut runtime = daudio_live::Runtime::new(compiled.model.clone());
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let input: Vec<f64> = (0..(0.01 * rate) as usize + runtime.delay())
+            .map(|n| into * (std::f64::consts::TAU * live::TONE * n as f64 / rate).sin())
+            .collect();
+        let mut output = vec![0.0; input.len()];
+        runtime.process(&input, &mut output);
+        let peak = output
+            .iter()
+            .fold(0.0_f64, |peak, volt| peak.max(volt.abs()));
+        // As it was: of four times what goes in.
+        if peak / (live::ROOM * into) > daudio_live::ends::LOUDEST {
+            cut_flat.push(format!(
+                "seed {seed} {kinds:?}: {peak:.2} V out, {:.0} times the full scale it had",
+                peak / (live::ROOM * into)
+            ));
+        }
+        let mut ends = daudio_live::Ends::new(rate);
+        ends.give(&mut output, scale);
+        let seen = ends.read();
+        assert_eq!(
+            seen.limited, 0,
+            "seed {seed} ({kinds:?}): {peak} V out of a full scale of {scale} V"
+        );
+        // And where the circuit gives more than it had room for, it is
+        // as loud as can be and no louder.
+        if peak > live::ROOM * into {
+            assert!(
+                (seen.out_peak - daudio_live::CEILING).abs() < 1e-6,
+                "seed {seed}: {}",
+                seen.out_peak
+            );
+        }
+    }
+    eprintln!(
+        "cut flat by the limiter's clamp as it was:\n{}",
+        cut_flat.join("\n")
+    );
+    assert!(
+        !cut_flat.is_empty(),
+        "none of these seeds is a circuit with more than 36 dB of gain any more"
+    );
+}
+
 #[tokio::test]
 async fn the_generated_circuits_are_held_to_ngspice_as_the_references_are() {
     if !ngspice() {
@@ -486,64 +804,48 @@ async fn the_generated_circuits_are_held_to_ngspice_as_the_references_are() {
         if compiled.model.devices.is_empty() {
             continue;
         }
-        // Stepping as advised; and where that is said not to meet the
-        // limit, stepping eight times a sample, which must: the advice
-        // is from a small signal (`Live::advised`), so a circuit that
-        // clips hard may be advised fewer steps than its harmonics
-        // need, and the product says so. A difference that more steps
-        // do not take away would be the model's, and a failure here.
-        let mut over = None;
-        loop {
-            let bent = live::bent(
-                &runner,
-                Library::generic(),
-                &sounds,
-                &circuit,
-                Path::new(directory.path()),
-                &ProjectPath::root(),
-                rate,
-                over,
-            )
-            .await
-            .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
-            let worst = |of: fn(&live::Bent) -> f64| bent.iter().map(of).fold(0.0, f64::max);
-            eprintln!(
-                "  bent, stepping {} times a sample: {:.3} dB of the fundamental, {:.3} dB of \
-                 the harmonics over {} sines",
-                over.unwrap_or(compiled.model.over),
-                worst(|one| one.fundamental),
-                worst(|one| one.harmonics),
-                bent.len()
-            );
-            assert!(bent.len() >= 3, "seed {seed}");
-            let missed: Vec<String> = bent
-                .iter()
-                .filter(|one| !one.meets)
-                .map(|one| {
-                    format!(
-                        "seed {seed} {kinds:?}, {} V with {} at {}: {} dB of the fundamental, \
-                         {} dB of the harmonics, stepping {} times",
-                        one.level,
-                        one.control,
-                        one.position,
-                        one.fundamental,
-                        one.harmonics,
-                        over.unwrap_or(compiled.model.over)
-                    )
-                })
-                .collect();
-            if missed.is_empty() {
-                break;
-            }
-            // Said in words too, with what to do about it.
-            assert!(live::bent_said(&bent).contains("hold it again stepping more often"));
-            if over.is_some() || compiled.model.over == 8 {
-                failed.extend(missed);
-                break;
-            }
-            eprintln!("  not met as advised; held again stepping 8 times a sample");
-            over = Some(8);
-        }
+        // Stepping as advised, which is judged by a sine at these same
+        // settings against stepping eight times: a circuit that clips
+        // hard is advised the steps its harmonics need.
+        let bent = live::bent(
+            &runner,
+            Library::generic(),
+            &sounds,
+            &circuit,
+            Path::new(directory.path()),
+            &ProjectPath::root(),
+            rate,
+            None,
+        )
+        .await
+        .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
+        let worst = |of: fn(&live::Bent) -> f64| bent.iter().map(of).fold(0.0, f64::max);
+        eprintln!(
+            "  bent, stepping {} times a sample: {:.3} dB of the fundamental, {:.3} dB of \
+             the harmonics over {} sines",
+            compiled.model.over,
+            worst(|one| one.fundamental),
+            worst(|one| one.harmonics),
+            bent.len()
+        );
+        assert!(bent.len() >= 3, "seed {seed}");
+        let missed: Vec<String> = bent
+            .iter()
+            .filter(|one| !one.meets)
+            .map(|one| {
+                format!(
+                    "seed {seed} {kinds:?}, {} V with {} at {}: {} dB of the fundamental, \
+                     {} dB of the harmonics, stepping {} times",
+                    one.level,
+                    one.control,
+                    one.position,
+                    one.fundamental,
+                    one.harmonics,
+                    compiled.model.over
+                )
+            })
+            .collect();
+        failed.extend(missed);
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

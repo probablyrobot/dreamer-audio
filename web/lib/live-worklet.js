@@ -7,9 +7,10 @@
 //   { model: Uint8Array, positions: [..] }      a compiled circuit, put in
 //                                               the place of the one that
 //                                               plays, between two blocks
-//   { input: Float32Array, scale }              the source's volts, gone
+//   { input: Float32Array, scale, into }        the source's volts, gone
 //                                               round; the volts that are
-//                                               full scale going out
+//                                               full scale going out, and
+//                                               going in
 //   { set: [[control, position], ..] }          knobs turned
 //   { listen: { fullScale } | null }            the sound input that is
 //                                               connected to it goes in, in
@@ -58,6 +59,7 @@ class Live extends AudioWorkletProcessor {
     this.out = null;
     this.input = null;
     this.scale = 1;
+    this.fullIn = 1;
     this.at = 0;
     this.playing = false;
     this.loaded = false;
@@ -132,6 +134,8 @@ class Live extends AudioWorkletProcessor {
     if (asked.input) {
       this.input = asked.input;
       this.scale = asked.scale > 0 ? asked.scale : 1;
+      // The volts that are full scale going in, as the backend says.
+      this.fullIn = asked.into > 0 ? asked.into : this.scale / 4;
       this.at = 0;
     }
     if (asked.set && this.loaded) {
@@ -210,9 +214,8 @@ class Live extends AudioWorkletProcessor {
       }
       this.at = at;
       if (tape) {
-        // Of a signal gone round, full scale going in is its largest:
-        // a quarter of what is full scale going out.
-        const gain = 4 / this.scale;
+        // Of a signal gone round, full scale going in is its largest.
+        const gain = 1 / this.fullIn;
         for (let i = 0; i < frames && this.taped + i < tape.length / 2; i += 1) tape[2 * (this.taped + i)] = into[i] * gain;
       }
     }
