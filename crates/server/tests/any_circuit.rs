@@ -714,7 +714,8 @@ async fn the_levels_follow_where_a_circuit_starts_to_bend_and_say_why() {
         power.levels_said,
         "The levels are 100 mV, 1.00 V, 10.0 V, the usual ones (a guitar's, 10.0 mV, 100 mV, \
          1.00 V) raised to where the circuit bends the largest: less than 1 % of what comes \
-         out of it for 1.00 V is harmonics."
+         out of it for 1.00 V is harmonics. They are assumed: its input states no level \
+         (`level`, the largest its source gives)."
     );
     let head = gain_stage("15", ("47k", "10"), &line, straight);
     let lowered = compiled(&head);
@@ -723,7 +724,8 @@ async fn the_levels_follow_where_a_circuit_starts_to_bend_and_say_why() {
         lowered.levels_said,
         "The levels are 1.00 mV, 10.0 mV, 100 mV, the usual ones (a guitar's, 10.0 mV, 100 mV, \
          1.00 V) lowered to where the circuit does not bend the smallest: it bends 10.0 mV \
-         already, and its input is not said to be a guitar's pickup. `--levels` states others."
+         already, and its input is not said to be a guitar's pickup. `--levels` states others. \
+         They are assumed: its input states no level (`level`, the largest its source gives)."
     );
     assert!(
         lowered.advice.contains("of up to 0.1 V peak"),
@@ -735,7 +737,8 @@ async fn the_levels_follow_where_a_circuit_starts_to_bend_and_say_why() {
     assert_eq!(
         guitar.levels_said,
         "The levels are the usual 10.0 mV, 100 mV, 1.00 V, a guitar's, which its input is said \
-         to be: the circuit bends the largest of them. `--levels` states others."
+         to be: the circuit bends the largest of them. `--levels` states others. They are \
+         assumed: its input states no level (`level`, the largest its source gives)."
     );
     let phono = gain_stage("15", ("100k", "100"), &line, straight);
     let as_usual = compiled(&phono);
@@ -743,7 +746,8 @@ async fn the_levels_follow_where_a_circuit_starts_to_bend_and_say_why() {
     assert_eq!(
         as_usual.levels_said,
         "The levels are the usual 10.0 mV, 100 mV, 1.00 V, a guitar's: the circuit bends the \
-         largest of them. `--levels` states others."
+         largest of them. `--levels` states others. They are assumed: its input states no \
+         level (`level`, the largest its source gives)."
     );
     let behind = compiled(&gain_stage("15", ("10k", "10k"), &line, |making| {
         making.two("R", "resistor", "99k", "n0", "low");
@@ -760,6 +764,60 @@ async fn the_levels_follow_where_a_circuit_starts_to_bend_and_say_why() {
             .contains("so what it does when it clips is held to nothing"),
         "{}",
         behind.levels_said
+    );
+    // An input that states the largest its source gives is held at
+    // that, a tenth and a hundredth of it, and nothing is moved: the
+    // stage a volt does not bend is held at a volt if that is the most
+    // it is given, and the one that ten millivolts bend at a volt if a
+    // volt is what goes into it. Each says that it was stated, and what
+    // that leaves unheld.
+    let stating = |circuit: &Circuit, level: &str| {
+        let mut circuit = circuit.clone();
+        let input = circuit
+            .ports
+            .iter_mut()
+            .find(|port| port.kind == "input")
+            .unwrap();
+        input.level = Some(level.to_owned());
+        assert_eq!(circuit.problems(), []);
+        compiled(&circuit)
+    };
+    let quiet = stating(&gain_stage("60", ("22k", "1k"), &line, straight), "1");
+    assert_eq!(quiet.levels, [0.01, 0.1, 1.0]);
+    assert!(
+        quiet.levels_said.starts_with(
+            "The levels are 10.0 mV, 100 mV, 1.00 V, as stated: the largest the source of its \
+             input "
+        ) && quiet
+            .levels_said
+            .contains("gives (its `level`), a tenth and a hundredth of it.")
+            && quiet.levels_said.contains(
+                "The circuit does not bend the largest of them (less than 1 % of what comes \
+                 out is harmonics), so what it does when it clips is held to nothing, which is \
+                 as its input is stated."
+            )
+            && !quiet.levels_said.contains("assumed"),
+        "{}",
+        quiet.levels_said
+    );
+    let driven = stating(&head, "1");
+    assert_eq!(driven.levels, [0.01, 0.1, 1.0]);
+    assert!(
+        driven.levels_said.contains("as stated")
+            && driven
+                .levels_said
+                .contains("The circuit bends the smallest of them too"),
+        "{}",
+        driven.levels_said
+    );
+    let cartridge = stating(&head, "300u");
+    assert_eq!(cartridge.levels, [0.000_003, 0.000_03, 0.0003]);
+    assert!(
+        cartridge
+            .levels_said
+            .starts_with("The levels are 3.00 µV, 30.0 µV, 300 µV, as stated"),
+        "{}",
+        cartridge.levels_said
     );
     // What is asked that is no three levels is refused in words.
     for (levels, said) in [
@@ -782,7 +840,21 @@ async fn the_levels_follow_where_a_circuit_starts_to_bend_and_say_why() {
     let directory = TempDir::new().unwrap();
     let runner = runner(&directory);
     let sounds = daudio_server::sounds::Library::starter_only();
+    // And the phono stage that states those levels itself, held at
+    // them with nothing asked.
+    let mut states = phono.clone();
+    for port in &mut states.ports {
+        if port.kind == "input" {
+            port.level = Some("50m".to_owned());
+        }
+    }
     for (name, circuit, asked, levels) in [
+        (
+            "the phono stage that states its level",
+            &states,
+            live::Asked::default(),
+            [0.0005, 0.005, 0.05],
+        ),
         (
             "the phono stage",
             &phono,
