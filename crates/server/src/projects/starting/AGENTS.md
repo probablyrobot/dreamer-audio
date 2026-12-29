@@ -43,7 +43,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | read back what was measured before, each with the circuit's hash and the commit | `measure_history` | `daudio measure history [QUANTITY...]` |
 | see what a change did: two measurements side by side (a commit, the circuit now, an entry of the history), or two settings of a control | `measure_compare` | `daudio measure compare HEAD now`, `daudio measure compare '#1' '#3'`, `daudio measure compare --against RV1=0.8` |
 | say what the circuit should be, and see whether it is | `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check` | `daudio measure targets`, `daudio measure target gain gain --is 20dB --within 1dB`, `daudio measure untarget gain`, `daudio measure check` |
-| see the sound library every project shares (guitar, bass, piano and others, each with its level, source and licence), or one sound of it | `sounds_list`, `sounds_show` | `daudio sounds [WORDS] [--instrument guitar]`, `daudio sounds show NAME` |
+| see the sound library every project shares (guitar, bass, piano and others, each with its level, source and licence), or one sound of it | `sounds_list`, `sounds_show` | `daudio sounds`, `daudio sounds list [WORDS] [--instrument guitar]`, `daudio sounds show NAME` |
 | play a sound of the library through the circuit | `sim_run` with a `tran` or a `render` whose `signal` is of kind `sound` | `daudio sim run --settings '{"name": "riff", "kind": "render", "signal": {"kind": "sound", "name": "guitar-single-chords"}}'` |
 | add a sound to the library from a file, or from an address, with its licence | `sounds_add`, `sounds_fetch` | `daudio sounds add FILE --instrument guitar --capture di --licence own`, `daudio sounds fetch https://… --instrument piano --capture line --licence CC-BY-4.0 --by WHO` |
 | put back a sound's file that is not here | `sounds_get` | `daudio sounds get NAME [--file FILE]` |
@@ -125,5 +125,19 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 
 Everything acts on the selected project unless you name one, and says which project it acted on. A change that cannot be carried out changes nothing and says why. One that leaves the circuit unfinished is made, and the answer lists each `problem`.
 
-How to design a circuit with these is in the skill `circuit-design` (`.claude/skills/circuit-design/SKILL.md`). Read it before building or reworking a circuit.
+How to do each kind of work with these is in a skill, `.claude/skills/NAME/SKILL.md`. Read the one for the work before starting it:
+
+| Skill | For |
+| --- | --- |
+| `circuit-design` | designing or reworking a circuit and its drawing |
+| `parts-and-buying` | the parts catalogue, searching the web for parts, datasheets and models, references, the bill of materials and where to buy |
+| `simulation` | running analyses, measuring, targets, the signal generator, sounds, listening to a render |
+| `live-play` | playing the circuit live, holding the live model to ngspice, an instrument through it |
+| `heat` | what each part dissipates, heatsinks, how warm the box gets |
+| `board` | a printed board or a stripboard: footprints, placing, routing, the rules, the files for a maker |
+| `chassis` | the enclosure: the box, what goes through its panels, knobs, artwork, its files |
+| `production` | the production plan, its gates, the design package, logging built units |
+| `circuit-import` | bringing a circuit in from a SPICE netlist, LTspice, KiCad or a published schematic |
+
+`daudio projects update-instructions` brings this block and the skills up to the installed build's. A skill you changed is left as it is, with the build's text beside it as `SKILL.md.daudio`.
 <!-- daudio:end -->

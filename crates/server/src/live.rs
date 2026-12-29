@@ -2573,7 +2573,8 @@ pub fn times(over: usize) -> String {
 
 /// What the model does to a sine against ngspice, in a sentence or
 /// two: `tone` is the sine's frequency.
-pub fn bent_said(bent: &[Bent], tone: f64) -> String {
+pub fn bent_said(bent: &[Bent], tone: f64, over: usize, rate: f64) -> String {
+    let stepping = over;
     let worst = |of: fn(&Bent) -> f64| bent.iter().map(of).fold(0.0, larger);
     let over: Vec<String> = bent
         .iter()
@@ -2651,12 +2652,29 @@ pub fn bent_said(bent: &[Bent], tone: f64) -> String {
             },
             over.join(", ")
         ));
-        if beyond {
-            said.push_str(
+        // What is left to try is said, and where nothing is, that.
+        let more: Vec<String> = daudio_live::OVER
+            .iter()
+            .filter(|more| **more > stepping)
+            .map(|more| format!("`--over {more}`"))
+            .collect();
+        if beyond && !more.is_empty() {
+            said.push_str(&format!(
                 " What a part that bends a signal makes above half the rate folds back less \
-                 the more often the model steps: hold it again stepping more often (`--over \
-                 4`, `--over 8`) before taking the difference for the model's.",
-            );
+                 the more often the model steps: hold it again stepping more often ({}) before \
+                 taking the difference for the model's.",
+                more.join(", ")
+            ));
+        } else if beyond {
+            said.push_str(&format!(
+                " It steps {} a sample, the most there is, so the limit is not met at {rate} samples a \
+                 second with these sines, and no stepping that is offered meets it there. What \
+                 a part that bends a signal makes above half the rate folds back less the more \
+                 often the model steps, and it steps more often only at a higher rate \
+                 (`--rate`): hold it again there, and until one meets it take the figures \
+                 above for how far the model is.",
+                times(stepping)
+            ));
         }
     }
     said
