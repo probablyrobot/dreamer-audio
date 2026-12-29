@@ -344,7 +344,7 @@ fn a_boards_controls_come_through_where_the_board_has_them() {
     let check = tall.check(&circuit, Some(&board), &catalogue);
     assert_eq!(
         check.faults,
-        ["the board's parts reach 42.6 mm under the top, and the box is 35.3 mm deep inside"]
+        ["the board's parts reach 42.3 mm under the top, and the box is 35.3 mm deep inside"]
     );
     let aside = made(
         &circuit,
@@ -360,10 +360,25 @@ fn a_boards_controls_come_through_where_the_board_has_them() {
             .iter()
             .any(|fault| fault.starts_with("the board, ")
                 && fault.contains("fits the box but not where it is put")
-                && fault.contains("2.366 mm too near the left wall")),
+                && fault.contains("2.374 mm too near the left wall")),
         "{:?}",
         check.faults
     );
+    // And the holes, which are where the board was, are no longer over
+    // its controls: each is said, with how far off it is.
+    for name in ["RV1", "RV2", "RV3"] {
+        assert!(
+            check.faults.iter().any(|fault| {
+                fault
+                .starts_with(&format!("the hole for {name} is "))
+                && fault.ends_with(
+                    "18.795 mm away: move the part on the board, or `refit` puts the hole over it"
+                )
+            }),
+            "{:?}",
+            check.faults
+        );
+    }
 }
 
 /// A DXF's entities, read by a reader that shares nothing with what
@@ -2170,15 +2185,15 @@ fn a_board_in_the_wrong_place_is_said_to_be_so_and_refit_puts_it_right() {
         ]),
     );
     let faults = old.check(&circuit, Some(&board), &catalogue).faults;
-    // Where the board's near face is, 2.9 mm of floor and 11 mm down, the
-    // maker's box is 60.21 + (62 - 60.21) * 11 / 35.3 = 60.767 mm wide:
-    // its left wall is (65.5 - 60.767) / 2 = 2.366 mm in, and the board
-    // is to be 1 mm from it, so 2.75 mm is 0.616 mm too near.
+    // Where the board's near face is, 2.9 mm of floor and 10.7 mm down,
+    // the maker's box is 60.21 + (62 - 60.21) * 10.7 / 35.3 = 60.753 mm
+    // wide: its left wall is (65.5 - 60.753) / 2 = 2.374 mm in, and the
+    // board is to be 1 mm from it, so 2.75 mm is 0.624 mm too near.
     assert!(
         faults.contains(
             &"the board, 58 mm by 62 mm, fits the box but not where it is put, 2.75 mm from the \
-              left and 26 mm from the back: it is 0.616 mm too near the left wall, with 1 mm to \
-              spare. It fits at 3.366 mm and 26 mm; `refit` puts it and what place all placed \
+              left and 26 mm from the back: it is 0.624 mm too near the left wall, with 1 mm to \
+              spare. It fits at 3.374 mm and 26 mm; `refit` puts it and what place all placed \
               where they go in this box"
                 .to_owned()
         ),

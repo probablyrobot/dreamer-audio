@@ -175,6 +175,16 @@ impl Board {
                 hole.at[1] + half,
             ]);
         }
+        // A via is a hole too, whatever covers its copper.
+        for via in &self.vias {
+            let half = via.size.max(via.drill) / 2;
+            taken.areas.push([
+                via.at[0] - half,
+                via.at[1] - half,
+                via.at[0] + half,
+                via.at[1] + half,
+            ]);
+        }
         // What is to be named here: the thing, the room it takes on
         // this side, and whether it stands on it.
         let mut wanted: Vec<(usize, &str, Area, bool)> = Vec::new();

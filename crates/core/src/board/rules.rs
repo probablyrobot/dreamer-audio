@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::enclosure::controls_across_before;
 use super::footprint::By;
 use super::left::devices;
 use super::{Board, Key, Point, said};
@@ -184,7 +185,7 @@ impl Rules {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fault {
     /// `unrouted`, `short`, `clearance`, `creepage`, `width`, `hole`,
-    /// `ring`, `edge`, `courtyard`, `rating`, `star_ground`,
+    /// `ring`, `edge`, `courtyard`, `rating`, `panel`, `star_ground`,
     /// `separation`.
     pub rule: &'static str,
     /// What it is about: a net, a part, a footprint.
@@ -568,6 +569,65 @@ impl Board {
     /// Everything about the board that breaks a rule, with the place.
     /// The run at rest, when there is one, gives the current a track
     /// must carry and the voltage two nets are apart.
+    /// The controls that are where they were put while `POT-16` had its
+    /// shaft 7.5 mm from its pins: each was put with that point under a
+    /// hole of the box's face, in rows 21 mm apart, and the part's shaft
+    /// is 16 mm from its pins.
+    fn placed_for_the_figure_before(&self) -> Vec<Fault> {
+        const BEFORE: i32 = 7_500;
+        let (Some([left, top, right, _]), Some(_)) = (self.extent(), &self.enclosure) else {
+            return Vec::new();
+        };
+        let Some(now) = self
+            .footprint("POT-16")
+            .and_then(|footprint| footprint.panel)
+            .filter(|panel| panel[1] != -BEFORE)
+        else {
+            return Vec::new();
+        };
+        let controls = self
+            .parts
+            .iter()
+            .filter(|placed| {
+                !placed.footprint.starts_with("LED-")
+                    && self
+                        .footprint(&placed.footprint)
+                        .is_some_and(|footprint| footprint.panel.is_some())
+            })
+            .count();
+        let holes = controls_across_before(right - left, controls);
+        let mut faults = Vec::new();
+        for placed in &self.parts {
+            let (Some(Key::Part(name)), Some(before)) =
+                (placed.key(), placed.point([now[0], -BEFORE]))
+            else {
+                continue;
+            };
+            if placed.footprint != "POT-16"
+                || !holes
+                    .iter()
+                    .any(|hole| [left + hole[0], top + hole[1]] == before)
+            {
+                continue;
+            }
+            faults.push(Fault::new(
+                "panel",
+                name,
+                placed.point([now[0], now[1]]),
+                format!(
+                    "{name} is where it was put while POT-16 had its shaft {} from its pins, \
+                     which no such part has: its shaft is {} from them (Taiwan Alpha, \
+                     RV16AF-41), {} from the hole it was put under. Move it and route it \
+                     again, or the enclosure's `refit` drills where its shaft is",
+                    said(BEFORE),
+                    said(-now[1]),
+                    said(-now[1] - BEFORE)
+                ),
+            ));
+        }
+        faults
+    }
+
     pub fn faults(
         &self,
         circuit: &Circuit,
@@ -579,6 +639,7 @@ impl Board {
         }
         let set = self.rules.set();
         let mut faults = Vec::new();
+        faults.extend(self.placed_for_the_figure_before());
 
         // Connections not made.
         let mut unrouted: BTreeMap<String, (usize, Point)> = BTreeMap::new();

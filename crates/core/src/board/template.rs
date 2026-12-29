@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use serde::Serialize;
 
 use super::enclosure::enclosure_named;
-use super::{Board, Key, said};
+use super::{Board, Key, Point, said};
 use crate::circuit::Circuit;
 use crate::enclosure::{Enclosure, EnclosureOp};
 use crate::parts::Part;
@@ -106,6 +106,32 @@ impl Board {
             });
         }
         Ok(holes)
+    }
+
+    /// Where each control and lamp that is placed on the board comes
+    /// through the face, for a board whose outline's rectangle has its
+    /// corner at `corner` of the face as the face is seen from outside:
+    /// what it is, where, and the hole it asks. The board's back is
+    /// towards the face, so it is seen from its back.
+    pub fn through_face(&self, corner: Point) -> Vec<(String, Point, i32)> {
+        let Some([_, top, right, _]) = self.extent() else {
+            return Vec::new();
+        };
+        self.parts
+            .iter()
+            .filter_map(|placed| {
+                let Key::Part(name) = placed.key()? else {
+                    return None;
+                };
+                let panel = self.footprint(&placed.footprint)?.panel?;
+                let on = placed.point([panel[0], panel[1]])?;
+                Some((
+                    name.to_owned(),
+                    [corner[0] + (right - on[0]), corner[1] + (on[1] - top)],
+                    panel[2],
+                ))
+            })
+            .collect()
     }
 
     /// The holes of the board's enclosure, for the circuit it is of: the

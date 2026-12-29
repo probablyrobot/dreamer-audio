@@ -545,12 +545,20 @@ pub(crate) async fn faults(
         Err("it was asked not to be".to_owned())
     };
     let found = board.faults(&circuit, &catalogue, point.as_ref().ok());
-    let note = point.err().map(|why| {
-        format!(
-            "the circuit was not run at rest ({why}): widths are not held to their currents, \
-             nor spacing to the voltage between nets"
-        )
-    });
+    let mut notes: Vec<String> = point
+        .err()
+        .map(|why| {
+            format!(
+                "the circuit was not run at rest ({why}): widths are not held to their \
+                 currents, nor spacing to the voltage between nets"
+            )
+        })
+        .into_iter()
+        .collect();
+    // A footprint that is held to no maker's sheet breaks no rule, and
+    // is said.
+    notes.extend(board.unverified());
+    let note = (!notes.is_empty()).then(|| notes.join("\nnote: "));
     Ok((project, found, note))
 }
 
@@ -870,11 +878,41 @@ pub(crate) fn footprints_text(own: &[Footprint], words: &[String]) -> Result<Str
                 }
             ));
         }
+        for hole in &footprint.holes {
+            text.push_str(&format!(
+                "  a hole of {} with no copper at {}, {}\n",
+                board::said(hole[2]),
+                board::said(hole[0]).trim_end_matches(" mm"),
+                board::said(hole[1])
+            ));
+        }
+        if let Some(panel) = footprint.panel {
+            text.push_str(&format!(
+                "  comes through a panel at {}, {}, in a hole of {}{}\n",
+                board::said(panel[0]).trim_end_matches(" mm"),
+                board::said(panel[1]),
+                board::said(panel[2]),
+                if footprint.through_board() {
+                    ", through the board, behind which it is"
+                } else {
+                    ""
+                }
+            ));
+        }
         if !footprint.source.is_empty() || !footprint.licence.is_empty() {
             text.push_str(&format!(
                 "  from {}, {}\n",
                 footprint.source, footprint.licence
             ));
+        } else if let Some(held) = board::sheet_of(&footprint.name) {
+            text.push_str(&format!(
+                "  held to {}'s sheet for {}, read {}: {}\n  {}\n",
+                held.whose, held.part, held.day, held.page, held.said
+            ));
+        } else if let Some(why) = board::unverified(&footprint.name) {
+            text.push_str(&format!("  ours and not verified: {why}\n"));
+        } else {
+            text.push_str("  ours: pads for wires are no part's, and are held to no sheet\n");
         }
         return Ok(text);
     }
@@ -1368,8 +1406,35 @@ mod tests {
         let one = footprints_text(&[], &["to-92".to_owned()]).unwrap();
         assert!(one.starts_with("TO-92: 3 pads, "), "{one}");
         assert!(
-            one.contains("  pad 2: round 1.5 by 1.5 mm at 0, 0 mm, a hole of 0.8 mm\n"),
+            one.contains("  pad 2: round 1.6 by 1.6 mm at 0, 0 mm, a hole of 0.9 mm\n"),
             "{one}"
+        );
+        // The sheet it is held to, or that it has none.
+        assert!(
+            one.contains(
+                "  held to onsemi's sheet for TO-92 (TO-226), case 29-11, with its leads bent, \
+                 read 2026-12-29: https://www.onsemi.com/pdf/datasheet/2n3903-d.pdf\n"
+            ),
+            "{one}"
+        );
+        let none = footprints_text(&[], &["do-7".to_owned()]).unwrap();
+        assert!(none.contains("  ours and not verified: "), "{none}");
+        let wire = footprints_text(&[], &["wire-1".to_owned()]).unwrap();
+        assert!(
+            wire.contains("  ours: pads for wires are no part's"),
+            "{wire}"
+        );
+        // A part behind the board: its holes in the board, and where it
+        // comes through a panel.
+        let behind = footprints_text(&[], &["pot-16-30".to_owned()]).unwrap();
+        assert!(
+            behind.contains(
+                "  a hole of 7.5 mm with no copper at 0, -10.9 mm\n  \
+                 a hole of 3 mm with no copper at 7.5, -10.9 mm\n  \
+                 comes through a panel at 0, -10.9 mm, in a hole of 7.5 mm, through the board, \
+                 behind which it is\n"
+            ),
+            "{behind}"
         );
         assert_eq!(
             footprints_text(&[], &["flux".to_owned()])

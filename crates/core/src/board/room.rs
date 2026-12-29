@@ -5,13 +5,19 @@
 //! things on one side may not share room. Two on opposite sides may lie
 //! over each other, as a potentiometer on the back lies over resistors on
 //! the front, except where one's pads go through the board into the
-//! other's room.
+//! other's room: a lead stands out of the far side of the board, and
+//! what is there has to stand clear of it.
 
 use super::{Board, Footprint, Key, Placed, Point};
 
 /// How much nearer than its courtyard a part may stand on a stripboard,
 /// on each side.
 const CLOSER: i32 = 400;
+
+/// How far a lead that is soldered and cut is taken to stand out of the
+/// board, ours: a body on the other side that stands off the board by
+/// this much may lie over it.
+pub const LEAD_OUT: i32 = 1_500;
 
 /// A thing with a place, as the room it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +29,8 @@ pub struct Room {
     pub yard: [i32; 4],
     /// The boxes of its pads that have a hole, which are on both sides.
     pub through: Vec<[i32; 4]>,
+    /// How far its body stands off the board.
+    pub clear: i32,
 }
 
 /// Whether two boxes share more than an edge.
@@ -67,6 +75,7 @@ impl Room {
             side: placed.side.clone(),
             yard,
             through,
+            clear: footprint.clear,
         })
     }
 
@@ -77,8 +86,19 @@ impl Room {
             let [l, t, r, b] = self.yard;
             return overlap([l - gap, t - gap, r + gap, b + gap], other.yard);
         }
-        self.through.iter().any(|pad| overlap(*pad, other.yard))
-            || other.through.iter().any(|pad| overlap(*pad, self.yard))
+        // A pad's copper is on both sides, and so in the way of another
+        // pad wherever the two bodies are; a lead is in the way of a
+        // body only where the body does not stand clear of it.
+        let meets = |a: &Self, b: &Self| {
+            a.through.iter().any(|pad| {
+                if b.clear >= LEAD_OUT {
+                    b.through.iter().any(|other| overlap(*pad, *other))
+                } else {
+                    overlap(*pad, b.yard)
+                }
+            })
+        };
+        meets(self, other) || meets(other, self)
     }
 }
 
@@ -168,7 +188,34 @@ mod tests {
             side: side.to_owned(),
             yard,
             through: through.to_vec(),
+            clear: 0,
         }
+    }
+
+    #[test]
+    fn a_body_that_stands_off_the_board_lies_over_the_other_sides_leads_and_not_its_pads() {
+        // A potentiometer on the back whose body is held off the board
+        // by its pins, and a resistor on the front under it.
+        let mut body = room("back", [0, 0, 100, 100], &[[40, 90, 60, 100]]);
+        let under = room(
+            "front",
+            [10, 10, 50, 30],
+            &[[10, 10, 20, 30], [40, 10, 50, 30]],
+        );
+        assert!(body.clashes(&under, 0));
+        body.clear = LEAD_OUT;
+        assert!(!body.clashes(&under, 0) && !under.clashes(&body, 0));
+        // Just short of a lead, it is in the way again.
+        body.clear = LEAD_OUT - 1;
+        assert!(body.clashes(&under, 0));
+        // And a pad over one of its own pads is in the way however far
+        // off the body stands.
+        body.clear = LEAD_OUT;
+        let on_pin = room("front", [30, 80, 70, 110], &[[45, 85, 55, 95]]);
+        assert!(body.clashes(&on_pin, 0) && on_pin.clashes(&body, 0));
+        // Its own pins are in the way of a body that lies on the board.
+        let lying = room("front", [30, 80, 70, 110], &[]);
+        assert!(body.clashes(&lying, 0));
     }
 
     #[test]

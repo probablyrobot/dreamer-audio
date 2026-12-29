@@ -86,6 +86,7 @@ An item is `what` it is for, its `kind`, its `panel` and the place of its middle
 - **Screws beside a part** (a tube's socket, the inlet) are holes of their own in every drawing and file, on a line across the panel as it is seen; a socket cannot yet be turned.
 - **What a drill does not make**: a keyway, a flat in a hole. The template shows the round hole, and the kind says what the sheet draws.
 - **The part in hand may be another.** Measure it before drilling, and give its item its own `drill`, `size`, `body` (how wide behind the panel) and `behind` (how far it reaches in): it is then checked as that, with no screws beside it and nothing taken for what lies outside. A `control` that says its own `drill` gets no tab's hole.
+- **Read again on 2026-12-29**, each hole against its sheet: the potentiometer's 7.5 mm with its tab 7.8 mm beside (the sheet's hole of 3 mm for the tab is the one it gives for a board), the toggle's 6.35 mm for a 1/4 inch bush, the jack's 9.2 mm, the supply socket's 12.8 mm with flats 11.8 mm apart, the lamp holder's 0.315 inch (8 mm), and the footswitch's body of 19.6 by 17 mm, whose sheet still gives no hole. None differed.
 - Also read, and not what a kind is: Switchcraft's 11, an open jack with a body of 19.1 mm that reaches 25.4 mm in. Two of them and a supply socket do not go across the end of a 125B between its bosses (49 mm); the slimmer KLB 3 does, with 1 mm between.
 
 What a circuit brings: each potentiometer is a `control`, each switch a `switch`, each LED a `lamp`, each input and output a `jack`, each tube a socket (`tube_noval` for a triode, `tube_octal` for a pentode or a rectifier, unless the chosen part's record states a `package` of `noval` or `octal`), and, where the box is not fed from the mains, its first supply a `socket`. In what is fed from the mains each transformer of the circuit is a `transformer`, bolted to the chassis: place all does not place it, because where its bolts go is its maker's drawing's to say, and it is left to do until it is placed with them.
@@ -94,7 +95,9 @@ What a circuit brings: each potentiometer is a `control`, each switch a `switch`
 
 On a chassis that is sized, the front has the input, the controls and switches and the lamp, the back the mains, its fuse, the earth, the supplies and the outputs, the top the tubes. Each is one row where the panel is wide enough for them all, by the widest of them and the millimetre between two, and as many rows as that takes where it is not, each row with its share of the panel's height: forty controls on a front of 430 mm are two rows of twenty. Whether the rows have room down the panel is the check's to say, and it names what is in the way of what.
 
-Where place all sets the board in a box, it is taken to hang 11 mm under the top and its parts to stand 12 mm from it. Those are ours, for a board hung by 16 mm potentiometers: a footprint has no height and nothing of a board says how it is held, so neither follows from the project. The answer says both, and `board` with `under` and `tall` says what yours does.
+Where place all sets the board in a box, it is taken to hang 10.7 mm under the top and its parts to stand 12 mm from it. The first is where a board stands on the long pins of 16 mm potentiometers, whose shoulders are 10.7 mm behind the face the part sits against (Taiwan Alpha, RV16AF-41); the second is ours. A footprint has no height and nothing of a board says how it is held, so neither follows from the project. The answer says both, and `board` with `under` and `tall` says what yours does.
+
+**A hole is over its part.** A control, a switch or a lamp that is soldered to the board comes through the top where the board has it: the part's place on the board, through the board's place in the box, seen from outside (the board is seen from its back, so left and right change places). Place all takes each such hole from there. The check faults a hole that is more than 0.1 mm from its part, with both places and how far apart they are, as after the part or the board was moved; `refit` puts the hole over it, or the part is moved on the board.
 
 **Refit** (`refit`, `daudio enclosure refit`) is for an enclosure whose places were made for other figures of its box, as one made before the standard boxes were their makers': it puts the board and everything place all places back where place all puts them now, says which it moved, and leaves what is the enclosure's own (a vent, a hole, a legend) where it is. A board that is small enough for the box and only in the wrong place is said to be so, with the wall it is too near, where it would fit, and this operation.
 
@@ -400,7 +403,7 @@ While there is a box, the bill of materials ([bom](bom.md)) has a line for it an
   "material": "AL-DIECAST",
   "finish": "powder",
   "gloss": "satin",
-  "board": { "at": [3000, 22000], "under": 11000, "tall": 12000 },
+  "board": { "at": [3000, 22000], "under": 10700, "tall": 12000 },
   "items": [
     { "what": "RV1", "kind": "control", "panel": "top", "at": [53000, 33000],
       "finish": { "colour": "#f2e8c9", "made_of": "plastic", "gloss": "satin" } },
