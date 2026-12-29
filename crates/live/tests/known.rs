@@ -240,6 +240,36 @@ fn a_switch_is_thrown_while_it_plays() {
     assert_eq!(runtime.refused(), 0);
 }
 
+/// A model that compiles is one whoever plays takes. The limits an
+/// engine holds a model's bytes to were said when a circuit was
+/// compiled only for its matrices and the number of its controls; a
+/// control whose name is longer than a count in a model goes to
+/// compiled, and was refused by the engine it was handed to, as "larger
+/// than a model is".
+#[test]
+fn a_model_that_compiles_is_one_an_engine_takes() {
+    let divider = |name: &str| {
+        let text = format!(
+            "* divider\nV_in in 0 DC 0 AC 1\n{name}_lo 0 out 5e4\n{name}_hi out in 5e4\nC1 out 0 1e-9\n"
+        );
+        compile(
+            &deck(&text, &[]),
+            &wanted(vec![pot(name, 1e5, Taper::Linear, 0.5)]),
+        )
+    };
+    let long = format!("RV{}", "1".repeat(4094));
+    let model = divider(&long).unwrap();
+    assert_eq!(Compiled::from_bytes(&model.to_bytes()).as_ref(), Ok(&model));
+    let longer = format!("RV{}", "1".repeat(4095));
+    assert_eq!(
+        divider(&longer).unwrap_err(),
+        [
+            "the circuit makes a live model that nothing would play: a count in it is over \
+             the 4096 a model's goes to, which is a limit of ours"
+        ]
+    );
+}
+
 /// A knob that is turned is followed, not jumped to: no step in the
 /// output larger than the turn spread over its time constant allows.
 #[test]

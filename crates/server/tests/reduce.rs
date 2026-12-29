@@ -494,6 +494,96 @@ async fn live_figures_are_kept_taken_and_forgotten_through_the_backend() {
     drop(server);
 }
 
+/// How far back the fit of a diode looks for its breakdown follows from
+/// the part's record. It looked 100 V back whatever the part and kept
+/// a breakdown only under 95 V: a zener of 150 V was given a card that
+/// never breaks down, and played as a plain diode. With what it holds
+/// stated the fit looks twice as far and finds it; with nothing stated
+/// a zener that does not break down within what the fit looks at is
+/// refused, with what to state; and a diode's is still said not to be
+/// in the card.
+#[tokio::test]
+async fn a_fit_looks_as_far_back_as_the_parts_record_says() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let root = format!("{}/../../fixtures", env!("CARGO_MANIFEST_DIR"));
+    let import = Import {
+        text: std::fs::read_to_string(format!("{root}/models/zener-macro.lib")).unwrap(),
+        kind: Some("diode".to_owned()),
+        pins: Some(["a", "k"].map(str::to_owned).to_vec()),
+        trust: Trust::Generic,
+        source: "fixtures/models/zener-macro.lib".to_owned(),
+        license: "Apache-2.0".to_owned(),
+        ..Import::default()
+    };
+    let (models, _) = prepare(&runner, Library::generic(), &import, TODAY)
+        .await
+        .unwrap();
+    let library = Library::generic().with(models).unwrap();
+    let part = |kind: &str, states: &[(&str, &str)]| Part {
+        id: "Z-MACRO".to_owned(),
+        kind: kind.to_owned(),
+        model: "Z_MACRO_CLASS".to_owned(),
+        params: states
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        ..Part::default()
+    };
+    // Nothing stated: the fit looks 100 V back, which is ours, and a
+    // zener that holds all of that is not fitted as a diode.
+    let refused = reduce::fit(&runner, &library, &part("zener", &[]), TODAY)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "Z_MACRO_CLASS does not break down up to the 95.0 V backwards the fit looks to, and a \
+         zener with no breakdown is no zener: the fit looks 100 V back where a part's record \
+         states no voltage, which is ours; say what it holds (`daudio parts edit Z-MACRO --set \
+         zener_voltage=...`) and it looks twice as far as that"
+    );
+    // A diode's is said not to be in the card, with why the fit looked
+    // no further.
+    let plain = reduce::fit(&runner, &library, &part("diode", &[]), TODAY)
+        .await
+        .unwrap();
+    assert!(plain.number("bv").is_none());
+    assert!(
+        plain.error.contains(
+            "It does not break down up to the 95.0 V backwards the fit looks to (ours, where \
+             its record states no `voltage`; with one it looks twice as far as that)"
+        ),
+        "{}",
+        plain.error
+    );
+    // What it holds stated, as a zener's and as a diode's rating: the
+    // fit looks 300 V back and finds the 150 V.
+    for (kind, states) in [
+        ("zener", ("zener_voltage", "150")),
+        ("diode", ("voltage", "150")),
+    ] {
+        let record = reduce::fit(&runner, &library, &part(kind, &[states]), TODAY)
+            .await
+            .unwrap_or_else(|said| panic!("{kind}: {said}"));
+        assert_eq!(record.problems(), Vec::<String>::new());
+        let found = record.number("bv").unwrap();
+        eprintln!(
+            "the {kind} of 150 V: {}; {}",
+            record.figures(),
+            record.error
+        );
+        assert!((found / 150.0 - 1.0).abs() < 0.01, "{kind}: {found}");
+        assert!(
+            record.error.contains(" of where it breaks down"),
+            "{}",
+            record.error
+        );
+    }
+}
+
 /// A diode whose model is a subcircuit the engine cannot play is fitted
 /// by running it; the fit says how far it is from the model, a card
 /// stands in for it live, and the circuit is held to ngspice with the
@@ -555,7 +645,7 @@ async fn a_subcircuit_diode_is_fitted_and_the_fit_is_held_to_the_model() {
     assert!(
         record
             .error
-            .contains("It does not break down up to the 95 V backwards the fit looks to"),
+            .contains("It does not break down up to the 95.0 V backwards the fit looks to"),
         "{}",
         record.error
     );

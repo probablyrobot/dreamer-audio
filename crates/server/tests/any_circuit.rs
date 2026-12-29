@@ -385,7 +385,19 @@ fn generated(seed: u64) -> (Circuit, Vec<&'static str>) {
     (circuit, kinds)
 }
 
-/// How many seeds: the first twenty-four, which take about a minute;
+/// The rates the generated circuits are made at, one by each seed: the
+/// six a sound card usually gives, and three that were on no list and
+/// were refused for it: live play takes any rate whose half is above
+/// the band a model is judged in.
+const DRAWN_AT: [f64; 9] = [
+    44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0, 50_000.0, 64_000.0, 352_800.0,
+];
+
+fn rate_of(seed: u64) -> f64 {
+    DRAWN_AT[usize::try_from(seed).unwrap() % DRAWN_AT.len()]
+}
+
+/// How many seeds: the first twenty-four, which take some four minutes;
 /// `DAUDIO_ANY_SEEDS=N` asks for the first N, and `DAUDIO_ANY_SEED=S`
 /// for one, with each sine's figures printed.
 fn seeds() -> Vec<u64> {
@@ -617,7 +629,212 @@ async fn a_circuit_that_a_volt_does_not_bend_is_held_where_it_does() {
         "{bent:?}"
     );
     assert!(bent.iter().all(|one| one.meets), "{bent:?}");
-    assert!(live::bent_said(&bent).contains("sine of 0.1 V, 1 V, 10 V peak"));
+    assert!(live::bent_said(&bent, live::TONE).contains("sine of 0.1 V, 1 V, 10 V peak"));
+}
+
+/// A stage round an op-amp between supplies of so many volts either
+/// side of the ground, with a gain of one more than `feedback` over
+/// `foot`, from a source of a kind, and anything between the input and
+/// the op-amp that `before` adds (it is given the input's net and
+/// gives the one the op-amp's input is on).
+fn gain_stage(
+    volts: &str,
+    (feedback, foot): (&str, &str),
+    source: &Value,
+    before: impl FnOnce(&mut Making) -> &'static str,
+) -> Circuit {
+    let mut making = Making::new();
+    making.net("n0", "signal");
+    making.two("R", "resistor", "100k", "n0", "com");
+    let plus = before(&mut making);
+    making.two("R", "resistor", feedback, "n1", "fb");
+    making.two("R", "resistor", foot, "fb", "com");
+    making.add(
+        "U",
+        "opamp",
+        json!({ "model": "OPAMP_LOWNOISE" }),
+        json!({"+": plus, "-": "fb", "out": "n1", "v+": "plus", "v-": "minus"}),
+    );
+    let mut nets = making.nets;
+    for net in &mut nets {
+        if net["name"] == "plus" || net["name"] == "minus" {
+            net["class"] = json!("supply");
+        }
+    }
+    let text = json!({
+        "format": 1,
+        "name": "A stage with gain",
+        "components": making.components,
+        "nets": nets,
+        "controls": [],
+        "ports": [
+            {"name": "from", "kind": "input", "net": "n0", "at": [-12, 0], "source": source},
+            {"name": "next", "kind": "output", "net": "n1", "at": [-12, 12],
+             "load": {"kind": "resistive", "resistance": "10k"}},
+            {"name": "up", "kind": "supply", "net": "plus", "voltage": volts, "at": [-12, 24]},
+            {"name": "down", "kind": "supply", "net": "minus", "voltage": format!("-{volts}"),
+             "at": [-12, 36]},
+        ],
+    })
+    .to_string();
+    Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"))
+}
+
+/// The levels a model is held at follow where the circuit starts to
+/// bend, both ways, from a guitar's as the default, and the answer
+/// says which they are and why. They were only ever raised:
+///
+/// - a stage as a power amplifier's, a gain of 23 between 60 V either
+///   side, does not bend a volt: raised, as a line stage's are;
+/// - a head amplifier's, a gain of 4700 on 15 V, bends ten millivolts
+///   already, and was held nowhere that it is clean: lowered until the
+///   smallest is not bent, unless its input is said to be a guitar's
+///   pickup, which gives what a guitar gives;
+/// - a phono stage's, a gain of 1000, is clean at 10 mV and is asked a
+///   thousand volts at 1 V. Nothing in a circuit says how large its
+///   input is, so the levels stay a guitar's, said to be that, and the
+///   check takes the levels its input does give;
+/// - a stage behind a divider of a hundred does not bend a hundred
+///   volts: the levels stop where they are raised to at most, and the
+///   answer says that its clipping is held to nothing.
+#[tokio::test]
+async fn the_levels_follow_where_a_circuit_starts_to_bend_and_say_why() {
+    let line = json!({"kind": "line", "resistance": "600"});
+    let pickup = json!({
+        "kind": "pickup", "resistance": "6k", "inductance": "2.5", "capacitance": "500p",
+    });
+    let straight = |_: &mut Making| "n0";
+    let compiled = |circuit: &Circuit| {
+        live::compile_stepping(circuit, Library::generic(), 48_000.0, None)
+            .unwrap_or_else(|said| panic!("{said:?}"))
+    };
+    let power = compiled(&gain_stage("60", ("22k", "1k"), &line, straight));
+    assert_eq!(power.levels, [0.1, 1.0, 10.0]);
+    assert_eq!(
+        power.levels_said,
+        "The levels are 100 mV, 1.00 V, 10.0 V, the usual ones (a guitar's, 10.0 mV, 100 mV, \
+         1.00 V) raised to where the circuit bends the largest: less than 1 % of what comes \
+         out of it for 1.00 V is harmonics."
+    );
+    let head = gain_stage("15", ("47k", "10"), &line, straight);
+    let lowered = compiled(&head);
+    assert_eq!(lowered.levels, [0.001, 0.01, 0.1]);
+    assert_eq!(
+        lowered.levels_said,
+        "The levels are 1.00 mV, 10.0 mV, 100 mV, the usual ones (a guitar's, 10.0 mV, 100 mV, \
+         1.00 V) lowered to where the circuit does not bend the smallest: it bends 10.0 mV \
+         already, and its input is not said to be a guitar's pickup. `--levels` states others."
+    );
+    assert!(
+        lowered.advice.contains("of up to 0.1 V peak"),
+        "{}",
+        lowered.advice
+    );
+    let guitar = compiled(&gain_stage("15", ("47k", "10"), &pickup, straight));
+    assert_eq!(guitar.levels, live::LEVELS);
+    assert_eq!(
+        guitar.levels_said,
+        "The levels are the usual 10.0 mV, 100 mV, 1.00 V, a guitar's, which its input is said \
+         to be: the circuit bends the largest of them. `--levels` states others."
+    );
+    let phono = gain_stage("15", ("100k", "100"), &line, straight);
+    let as_usual = compiled(&phono);
+    assert_eq!(as_usual.levels, live::LEVELS);
+    assert_eq!(
+        as_usual.levels_said,
+        "The levels are the usual 10.0 mV, 100 mV, 1.00 V, a guitar's: the circuit bends the \
+         largest of them. `--levels` states others."
+    );
+    let behind = compiled(&gain_stage("15", ("10k", "10k"), &line, |making| {
+        making.two("R", "resistor", "99k", "n0", "low");
+        making.two("R", "resistor", "1k", "low", "com");
+        "low"
+    }));
+    assert_eq!(behind.levels, [1.0, 10.0, 100.0]);
+    assert!(
+        behind.levels_said.contains(
+            "raised 100 times, the most they are raised, which is a limit of ours: the circuit \
+             does not bend the largest of them either"
+        ) && behind
+            .levels_said
+            .contains("so what it does when it clips is held to nothing"),
+        "{}",
+        behind.levels_said
+    );
+    // What is asked that is no three levels is refused in words.
+    for (levels, said) in [
+        ([0.1, 0.1, 1.0], "from the smallest to the largest"),
+        ([0.0, 0.1, 1.0], "three voltages above nothing"),
+    ] {
+        let asked = live::Asked {
+            levels: Some(levels),
+            ..live::Asked::default()
+        };
+        assert!(asked.problem().unwrap().contains(said));
+    }
+    if !ngspice() {
+        return;
+    }
+    // The phono stage at the levels a cartridge gives, which whoever
+    // asks states: half a millivolt, five and fifty, the last past
+    // where its 13.7 V of swing end. And the head amplifier at the
+    // levels it was lowered to.
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let sounds = daudio_server::sounds::Library::starter_only();
+    for (name, circuit, asked, levels) in [
+        (
+            "the phono stage",
+            &phono,
+            live::Asked {
+                levels: Some([0.0005, 0.005, 0.05]),
+                ..live::Asked::default()
+            },
+            [0.0005, 0.005, 0.05],
+        ),
+        (
+            "the head amplifier",
+            &head,
+            live::Asked::default(),
+            [0.001, 0.01, 0.1],
+        ),
+    ] {
+        let bent = live::bent_with(
+            &runner,
+            Library::generic(),
+            &sounds,
+            circuit,
+            Path::new(directory.path()),
+            &ProjectPath::root(),
+            48_000.0,
+            None,
+            asked,
+        )
+        .await
+        .unwrap_or_else(|said| panic!("{name}: {said:?}"));
+        for one in &bent {
+            eprintln!(
+                "{name} at {} V: {:.3} dB of the fundamental, {:.3} dB of the harmonics, \
+                 {:.2} % of distortion in ngspice",
+                one.level,
+                one.fundamental,
+                one.harmonics,
+                100.0 * one.thd_ngspice
+            );
+        }
+        assert_eq!(
+            bent.iter().map(|one| one.level).collect::<Vec<_>>(),
+            levels,
+            "{name}"
+        );
+        // Clean at the smallest, bent at the largest, and the model's
+        // within the limit at each.
+        assert!(
+            bent[0].thd_ngspice < live::BENDS && bent[2].thd_ngspice > live::BENDS,
+            "{name}: {bent:?}"
+        );
+        assert!(bent.iter().all(|one| one.meets), "{name}: {bent:?}");
+    }
 }
 
 /// An op-amp on 3.3 V in all. The op-amp that comes with the app stops
@@ -688,6 +905,176 @@ async fn an_op_amp_with_next_to_no_room_is_ngspices_too() {
     assert!(bent[2].thd_ngspice > 0.2, "{bent:?}");
 }
 
+/// A stage with a gain of two round an op-amp on one supply of so many
+/// volts, biased half way: the op-amp is a part of the catalogue, with
+/// the model written from what its record states.
+fn single_supply_stage(volts: &str, part: &str) -> Circuit {
+    let mut making = Making::new();
+    making.net("n0", "signal");
+    making.two("C", "capacitor", "100n", "n0", "half");
+    making.two("R", "resistor", "100k", "rail", "half");
+    making.two("R", "resistor", "100k", "half", "com");
+    making.two("R", "resistor", "10k", "n1", "fb");
+    making.two("R", "resistor", "10k", "fb", "foot");
+    making.two("C", "capacitor", "10u", "foot", "com");
+    making.add(
+        "U",
+        "opamp",
+        json!({ "part": part }),
+        json!({"+": "half", "-": "fb", "out": "n1", "v+": "rail", "v-": "com"}),
+    );
+    making.two("C", "capacitor", "1u", "n1", "n2");
+    making.two("R", "resistor", "100k", "n2", "com");
+    let mut nets = making.nets;
+    for net in &mut nets {
+        if net["name"] == "rail" {
+            net["class"] = json!("supply");
+        }
+    }
+    let text = json!({
+        "format": 1,
+        "name": "One supply",
+        "components": making.components,
+        "nets": nets,
+        "controls": [],
+        "ports": [
+            {"name": "sensor", "kind": "input", "net": "n0", "at": [-12, 0],
+             "source": {"kind": "line", "resistance": "600"}},
+            {"name": "next", "kind": "output", "net": "n2", "at": [-12, 12],
+             "load": {"kind": "resistive", "resistance": "100k"}},
+            {"name": "cell", "kind": "supply", "net": "rail", "voltage": volts, "at": [-12, 24]},
+        ],
+    })
+    .to_string();
+    Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"))
+}
+
+/// An op-amp of the catalogue whose record states its speed and
+/// nothing of how near its supplies its output goes, as most records
+/// do, with the model written from it; `swing` adds that figure.
+fn op_amp_stated(swing: Option<&str>) -> (daudio_core::parts::Part, Library) {
+    let mut part = daudio_core::parts::Part {
+        id: "RAIL-TO-RAIL".to_owned(),
+        kind: "opamp".to_owned(),
+        model: "RAIL_TO_RAIL_LIVE".to_owned(),
+        ..daudio_core::parts::Part::default()
+    };
+    part.params.insert("gbw".to_owned(), "1Meg".to_owned());
+    part.params.insert("slew".to_owned(), "0.6".to_owned());
+    if let Some(swing) = swing {
+        part.params.insert("swing".to_owned(), swing.to_owned());
+    }
+    let mut record = daudio_server::reduce::stated(&part, "2026-12-29").unwrap();
+    record.of.clone_from(&part.model);
+    let ours = Library::parse(&format!(
+        "*> for: opamp; what: an op-amp as its record states it\n{}\n",
+        record.card(&part.model)
+    ))
+    .unwrap();
+    let library = Library::default()
+        .with(
+            Library::generic()
+                .models()
+                .cloned()
+                .chain(ours.models().cloned()),
+        )
+        .unwrap();
+    part.live = Some(record);
+    (part, library)
+}
+
+/// How many times larger a 1 kHz sine of 10 mV comes out of a model.
+fn gain_at_ten_millivolts(model: &daudio_live::Compiled) -> f64 {
+    let rate = model.rate;
+    let mut runtime = daudio_live::Runtime::new(model.clone());
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let input: Vec<f64> = (0..(0.2 * rate) as usize)
+        .map(|n| 0.01 * (std::f64::consts::TAU * live::TONE * n as f64 / rate).sin())
+        .collect();
+    let mut output = vec![0.0; input.len()];
+    runtime.process(&input, &mut output);
+    let tail = &output[output.len() - 4800..];
+    daudio_dsp::tone::harmonics(tail, rate, live::TONE, 2).fundamental / 0.01
+}
+
+/// An op-amp whose record states no swing is written with ours, a
+/// usual audio op-amp's 1.5 V short of each supply
+/// (`reduce::OURS`), and its record says so. What nothing said is what
+/// that does in the circuit it is put in: on one supply of 3.3 V it
+/// leaves the output 0.3 V, and the stage's gain of two is next to
+/// nothing, in ngspice too since both run the one model; on 2.7 V the
+/// two limits cross. Wherever the part is used that is now said with
+/// the supplies the circuit gives it, and with what to state; with the
+/// part's own swing in its record the stage has its gain, and nothing
+/// of ours is in it to say.
+#[test]
+fn an_op_amp_given_our_swing_says_what_that_leaves_it_between_its_supplies() {
+    let said_of = |volts: &str, swing: Option<&str>| {
+        let (part, library) = op_amp_stated(swing);
+        let circuit = single_supply_stage(volts, &part.id);
+        let parts = [part];
+        let ready = live::ready(&circuit, &library, &parts);
+        let mut compiled = live::compile_stepping(&ready.circuit, &ready.playing, 48_000.0, None)
+            .unwrap_or_else(|said| panic!("{said:?}"));
+        live::told(&mut compiled, &ready, &parts);
+        let from = compiled
+            .taken
+            .iter()
+            .find(|taken| taken.kind == "opamp")
+            .unwrap()
+            .from
+            .clone();
+        (gain_at_ten_millivolts(&compiled.model), from)
+    };
+    // Ours on 3.3 V: the stage that is to double gives a small part of
+    // what goes in.
+    let (gain, said) = said_of("3.3", None);
+    eprintln!("our swing on 3.3 V: a gain of {gain:.3} where 2 is asked");
+    assert!(gain < 1.0, "{gain}");
+    assert!(
+        said.contains(
+            "how far its output stops short of each supply, 1.50 V, is ours and not \
+             RAIL-TO-RAIL's, whose record states no `swing`: between the 3.30 V of its \
+             supplies here that leaves its output 300 mV, less than half of them, and where it \
+             stops is our figure's doing and not the part's; state the part's own (`daudio \
+             parts edit RAIL-TO-RAIL --set swing=...`, then `daudio parts live RAIL-TO-RAIL \
+             --stated`)"
+        ),
+        "{said}"
+    );
+    // On 2.7 V the limits cross.
+    let (gain, said) = said_of("2.7", None);
+    eprintln!("our swing on 2.7 V: a gain of {gain:.3}");
+    assert!(gain < 0.5, "{gain}");
+    assert!(
+        said.contains(
+            "between the 2.70 V of its supplies here that leaves its output no room at all, \
+             its two limits cross"
+        ),
+        "{said}"
+    );
+    // On 30 V it has most of them, and that is said without alarm. The
+    // gain is two less what the source's 600 ohms lose into the 50 k of
+    // the two resistors that bias the input.
+    let doubled = 2.0 * 50e3 / 50.6e3;
+    let (gain, said) = said_of("30", None);
+    assert!((gain - doubled).abs() < 0.01, "{gain}");
+    assert!(
+        said.ends_with("between the 30.0 V of its supplies here that leaves its output 27.0 V"),
+        "{said}"
+    );
+    // The part's own swing stated, 50 mV: the stage doubles on 3.3 V,
+    // and there is nothing of ours to say.
+    let (gain, said) = said_of("3.3", Some("50m"));
+    eprintln!("the part's own swing on 3.3 V: a gain of {gain:.3}");
+    assert!((gain - doubled).abs() < 0.01, "{gain}");
+    assert!(!said.contains("is ours and not"), "{said}");
+}
+
 /// Full scale going out follows what the circuit gives. It was four
 /// times the largest that goes in whatever the circuit, and the limiter
 /// takes nothing to be more than sixteen times full scale
@@ -703,7 +1090,7 @@ fn full_scale_going_out_follows_what_a_generated_circuit_gives() {
     let mut cut_flat = Vec::new();
     for seed in seeds() {
         let (circuit, kinds) = generated(seed);
-        let rate = live::RATES[usize::try_from(seed).unwrap() % live::RATES.len()];
+        let rate = rate_of(seed);
         let compiled = live::compile_stepping(&circuit, Library::generic(), rate, None)
             .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
         let scale = live::full_scale(&compiled.model, &compiled.controls, into);
@@ -767,9 +1154,10 @@ async fn the_generated_circuits_are_held_to_ngspice_as_the_references_are() {
     let mut failed = Vec::new();
     for seed in seeds() {
         let (circuit, kinds) = generated(seed);
-        // Each at one of the rates live play has, by its seed: no
-        // figure of the model is a figure of 48 kHz.
-        let rate = live::RATES[usize::try_from(seed).unwrap() % live::RATES.len()];
+        // Each at a rate of its own, by its seed, of the usual ones
+        // and of ones that are not: no figure of the model is a figure
+        // of 48 kHz, or of a list of rates.
+        let rate = rate_of(seed);
         let compiled = live::compile(&circuit, Library::generic(), rate, None, None)
             .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}) does not compile: {said:?}"));
         let held = live::check(

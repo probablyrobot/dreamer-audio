@@ -177,6 +177,15 @@ impl Compiled {
                 self.controls.len()
             ));
         }
+        // And whatever else whoever plays would not take of its bytes
+        // (a control's name longer than a model's count goes to, a
+        // figure that is no number) is said now, as it would be then:
+        // a model that compiles is one an engine takes.
+        if let Err(why) = Self::from_bytes(&self.to_bytes()) {
+            return Err(format!(
+                "the circuit makes a live model that nothing would play: {why}"
+            ));
+        }
         Ok(())
     }
 
@@ -305,7 +314,10 @@ impl Compiled {
                 let bytes: [u8; 4] = self.take(4)?.try_into().map_err(|_| "a count")?;
                 let n = u32::from_le_bytes(bytes) as usize;
                 if n > MOST {
-                    return Err("the model says it is larger than a model is");
+                    return Err(
+                        "a count in it is over the 4096 a model's goes to, which is a limit of \
+                         ours",
+                    );
                 }
                 Ok(n)
             }
