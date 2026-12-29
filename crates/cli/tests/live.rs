@@ -210,7 +210,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             .unwrap();
         let said = home.status_with("tube", "the devices' equations take");
         eprintln!("the native engine on this computer, the tube amplifier:\n{said}");
-        assert!(said.contains("the model steps 4 times a sample"), "{said}");
+        assert!(said.contains("the model steps 8 times a sample"), "{said}");
         assert!(said.contains("  T1, 3.4k:8, as coupled windings: "), "{said}");
         assert!(said.contains("left out of every transformer: "), "{said}");
         home.run(&["live", "stop", "--project", "tube"]).unwrap();

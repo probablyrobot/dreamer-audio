@@ -492,64 +492,48 @@ async fn the_generated_circuits_are_held_to_ngspice_as_the_references_are() {
         if compiled.model.devices.is_empty() {
             continue;
         }
-        // Stepping as advised; and where that is said not to meet the
-        // limit, stepping eight times a sample, which must: the advice
-        // is from a small signal (`Live::advised`), so a circuit that
-        // clips hard may be advised fewer steps than its harmonics
-        // need, and the product says so. A difference that more steps
-        // do not take away would be the model's, and a failure here.
-        let mut over = None;
-        loop {
-            let bent = live::bent(
-                &runner,
-                Library::generic(),
-                &sounds,
-                &circuit,
-                Path::new(directory.path()),
-                &ProjectPath::root(),
-                rate,
-                over,
-            )
-            .await
-            .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
-            let worst = |of: fn(&live::Bent) -> f64| bent.iter().map(of).fold(0.0, f64::max);
-            eprintln!(
-                "  bent, stepping {} times a sample: {:.3} dB of the fundamental, {:.3} dB of \
-                 the harmonics over {} sines",
-                over.unwrap_or(compiled.model.over),
-                worst(|one| one.fundamental),
-                worst(|one| one.harmonics),
-                bent.len()
-            );
-            assert!(bent.len() >= 3, "seed {seed}");
-            let missed: Vec<String> = bent
-                .iter()
-                .filter(|one| !one.meets)
-                .map(|one| {
-                    format!(
-                        "seed {seed} {kinds:?}, {} V with {} at {}: {} dB of the fundamental, \
-                         {} dB of the harmonics, stepping {} times",
-                        one.level,
-                        one.control,
-                        one.position,
-                        one.fundamental,
-                        one.harmonics,
-                        over.unwrap_or(compiled.model.over)
-                    )
-                })
-                .collect();
-            if missed.is_empty() {
-                break;
-            }
-            // Said in words too, with what to do about it.
-            assert!(live::bent_said(&bent).contains("hold it again stepping more often"));
-            if over.is_some() || compiled.model.over == 8 {
-                failed.extend(missed);
-                break;
-            }
-            eprintln!("  not met as advised; held again stepping 8 times a sample");
-            over = Some(8);
-        }
+        // Stepping as advised, which is judged by a sine at these same
+        // settings against stepping eight times: a circuit that clips
+        // hard is advised the steps its harmonics need.
+        let bent = live::bent(
+            &runner,
+            Library::generic(),
+            &sounds,
+            &circuit,
+            Path::new(directory.path()),
+            &ProjectPath::root(),
+            rate,
+            None,
+        )
+        .await
+        .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
+        let worst = |of: fn(&live::Bent) -> f64| bent.iter().map(of).fold(0.0, f64::max);
+        eprintln!(
+            "  bent, stepping {} times a sample: {:.3} dB of the fundamental, {:.3} dB of \
+             the harmonics over {} sines",
+            compiled.model.over,
+            worst(|one| one.fundamental),
+            worst(|one| one.harmonics),
+            bent.len()
+        );
+        assert!(bent.len() >= 3, "seed {seed}");
+        let missed: Vec<String> = bent
+            .iter()
+            .filter(|one| !one.meets)
+            .map(|one| {
+                format!(
+                    "seed {seed} {kinds:?}, {} V with {} at {}: {} dB of the fundamental, \
+                     {} dB of the harmonics, stepping {} times",
+                    one.level,
+                    one.control,
+                    one.position,
+                    one.fundamental,
+                    one.harmonics,
+                    compiled.model.over
+                )
+            })
+            .collect();
+        failed.extend(missed);
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

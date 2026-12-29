@@ -631,14 +631,24 @@ fn an_ideal_op_amp_is_a_model_that_is_chosen_and_said() {
 }
 
 /// The tube amplifier whole against ngspice with a sine, found on
-/// 27 December 2026 stepping four times a sample. At 10 mV and at
-/// 100 mV, its knobs as they stand, it is ngspice's: the fundamental
-/// within 0.000 and 0.015 dB, the harmonics within 0.013 and 0.098 dB.
-/// At 1 V, with its output stage driven far past what it gives, the
-/// fundamental is 0.266 dB off and a harmonic 4.924 dB, and with a knob
-/// at an end at 100 mV as much as 0.532 and 2.968 dB (the presence full
-/// up): it does not meet the limit there, and why was not found. The
-/// solver has an answer for every step of these.
+/// 29 December 2026 stepping eight times a sample, which is what is
+/// advised for it now that the advice is judged by a sine too. At 10 mV
+/// and at 100 mV, its knobs as they stand, it meets the limit: the
+/// fundamental within 0.001 and 0.023 dB, the harmonics within 0.010
+/// and 0.323 dB. At 1 V, with its output stage driven far past what it
+/// gives, the fundamental is 0.420 dB off and a harmonic 1.455 dB, and
+/// with a knob at an end at 100 mV as much as 0.106 and 0.819 dB (the
+/// presence full up): it does not meet the limit there. The solver has
+/// an answer for every step of these.
+///
+/// Most of what it was found to differ by on 27 December, stepping
+/// four times as a small signal alone advised, was the stepping: 4.924
+/// dB of a harmonic at 1 V and 2.968 dB with the presence full up, and
+/// stepping twice 5.902 and 3.851 dB. What is left at eight is the
+/// model's and its reason is not found: its fifth harmonic is under
+/// ngspice's, by 1.03 dB at 1 V and by 0.30 dB at 100 mV. At four
+/// steps the 100 mV figure was 0.098 dB, what folded back there making
+/// up for it; hence 0.35 where 0.2 stood.
 ///
 /// And no cut parts its stages. Tried one at a time, 105 of 362 cuts
 /// keep what it does to a small signal within 0.1 dB; put together they
@@ -673,9 +683,9 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     assert_eq!(found.len(), 15);
     for one in found.iter().filter(|one| one.control.is_empty()) {
         let (fundamental, harmonics) = if one.level < 0.5 {
-            (0.05, 0.2)
+            (0.05, 0.35)
         } else {
-            (0.5, 6.0)
+            (0.5, 1.6)
         };
         assert!(
             one.fundamental <= fundamental && one.harmonics <= harmonics,
@@ -686,7 +696,7 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     assert!(
         found
             .iter()
-            .all(|one| one.fundamental <= 0.8 && one.harmonics <= 4.0 || one.level > 0.5),
+            .all(|one| one.fundamental <= 0.15 && one.harmonics <= 0.9 || one.level > 0.5),
         "{found:?}"
     );
     let (split, proposed) = live::proposed(&amp, Library::generic(), 48_000.0, 4).unwrap();

@@ -970,13 +970,28 @@ fn compiled(
     // How often to step. A circuit with nothing that bends a signal
     // may step once a sample; one with devices steps at least twice.
     // Either steps as often as it takes for what it does to a small
-    // signal to be what stepping eight times gives.
+    // signal to be what stepping eight times gives, and one with
+    // devices for what it does to a sine as well, at every setting it
+    // is held to ngspice at: how hard a circuit clips is what decides
+    // how much folds back, and no small signal says it.
     let most = daudio_live::compile(&deck, &wanted(8))?;
     let frequencies = judged_at();
     let reference = response(&most, &[], &frequencies);
     let least = if most.devices.is_empty() { 1 } else { 2 };
+    let settings = if most.devices.is_empty() {
+        Vec::new()
+    } else {
+        settings(&controls)
+    };
+    // What stepping eight times gives at a setting, asked for when a
+    // stepping gets as far as that setting: a model that is slow is
+    // not played more than the question takes.
+    let mut sines: Vec<Option<daudio_dsp::tone::Harmonics>> = vec![None; settings.len()];
     let mut advised = 8;
-    let mut differs = 0.0_f64;
+    let (mut differs, mut bends) = (0.0_f64, 0.0_f64);
+    // Why a stepping less often was not enough: the small signal, or
+    // the sine.
+    let mut by_sine = false;
     for over in [1, 2, 4] {
         if over < least {
             continue;
@@ -987,11 +1002,29 @@ fn compiled(
             .zip(&reference)
             .map(|(ours, theirs)| (20.0 * (ours / theirs).log10()).abs())
             .fold(0.0_f64, larger);
-        if worst <= STEPPED_WITHIN {
+        // What is no number is not within anything.
+        if worst.is_nan() || worst > STEPPED_WITHIN {
+            by_sine = false;
+            continue;
+        }
+        let mut bent = 0.0_f64;
+        for (setting, theirs) in settings.iter().zip(&mut sines) {
+            let theirs = theirs.get_or_insert_with(|| sine_through(&most, *setting, rate));
+            bent = larger(
+                bent,
+                sines_apart(&sine_through(&model, *setting, rate), theirs),
+            );
+            if bent.is_nan() || bent > STEPPED_WITHIN {
+                break;
+            }
+        }
+        if bent <= STEPPED_WITHIN {
             advised = over;
             differs = worst;
+            bends = bent;
             break;
         }
+        by_sine = true;
     }
     let advice = format!(
         "{} a sample is advised: {}{}",
@@ -1002,15 +1035,30 @@ fn compiled(
             "it has parts that bend a signal, and what they make above half the rate folds \
              back less the more often it steps"
         },
-        if advised == 8 {
+        if advised == 8 && by_sine {
+            format!(
+                "; stepping less often, the fundamental or a harmonic of a {TONE} Hz sine of \
+                 up to {} V peak is more than {STEPPED_WITHIN} dB from this",
+                LEVELS[LEVELS.len() - 1]
+            )
+        } else if advised == 8 {
             format!(
                 "; stepping less often, what it does to a small signal up to 10 kHz is more \
                  than {STEPPED_WITHIN} dB from this"
             )
-        } else {
+        } else if settings.is_empty() {
             format!(
                 ", and what it does to a small signal up to 10 kHz is within {differs:.2} dB \
                  of stepping 8 times"
+            )
+        } else {
+            format!(
+                ", and what it does to a small signal up to 10 kHz is within {differs:.2} dB \
+                 of stepping 8 times, and to a {TONE} Hz sine of up to {} V peak within \
+                 {bends:.2} dB, over {} setting{}",
+                LEVELS[LEVELS.len() - 1],
+                settings.len(),
+                if settings.len() == 1 { "" } else { "s" },
             )
         }
     );
@@ -1050,6 +1098,76 @@ fn compiled(
         },
         split,
     ))
+}
+
+/// The settings a model's bending of a sine is judged at: each level
+/// with the circuit as it stands, the largest first since it is the
+/// likeliest to say no, and the middle one with each control at each
+/// end. A level, and the control turned with where to, or none.
+fn settings(controls: &[Turned]) -> Vec<(f64, Option<(usize, f64)>)> {
+    let mut settings: Vec<(f64, Option<(usize, f64)>)> =
+        LEVELS.iter().rev().map(|level| (*level, None)).collect();
+    for (index, control) in controls.iter().enumerate() {
+        let ends: Vec<f64> = if control.positions == ["rotation"] {
+            vec![0.0, 1.0]
+        } else {
+            #[allow(clippy::cast_precision_loss)]
+            (0..control.positions.len()).map(|at| at as f64).collect()
+        };
+        for end in ends {
+            if (end - control.at).abs() > 1e-9 {
+                settings.push((LEVELS[1], Some((index, end))));
+            }
+        }
+    }
+    settings
+}
+
+/// How long a sine is played to judge a stepping, in seconds. The two
+/// that are compared are the same circuit from the same rest, so
+/// neither needs to have settled: twenty cycles, of which the last ten
+/// are measured.
+const JUDGED_FOR: f64 = 0.02;
+
+/// The fundamental and the harmonics of a [`TONE`] sine through a live
+/// model at one setting.
+fn sine_through(
+    model: &Compiled,
+    (level, turned): (f64, Option<(usize, f64)>),
+    rate: f64,
+) -> daudio_dsp::tone::Harmonics {
+    let mut runtime = daudio_live::Runtime::new(model.clone());
+    if let Some((control, position)) = turned {
+        runtime.set(control, position);
+        runtime.settle();
+    }
+    let delay = runtime.delay();
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let input: Vec<f64> = (0..(JUDGED_FOR * rate) as usize + delay)
+        .map(|n| level * (std::f64::consts::TAU * TONE * n as f64 / rate).sin())
+        .collect();
+    let mut output = vec![0.0; input.len()];
+    runtime.process(&input, &mut output);
+    let output = &output[delay..];
+    let window = daudio_dsp::tone::whole_cycles(rate, TONE, output.len() / 2);
+    daudio_dsp::tone::harmonics(&output[output.len() - window..], rate, TONE, HARMONICS)
+}
+
+/// How far the fundamental and the harmonics of one sine are from
+/// another's, in decibels: the largest, of the harmonics the other has
+/// above [`FLOOR`].
+fn sines_apart(ours: &daudio_dsp::tone::Harmonics, theirs: &daudio_dsp::tone::Harmonics) -> f64 {
+    let decibels = |a: f64, b: f64| 20.0 * (a / b).log10();
+    ours.harmonics
+        .iter()
+        .zip(&theirs.harmonics)
+        .filter(|(_, theirs_one)| decibels(**theirs_one, theirs.fundamental) > FLOOR)
+        .map(|(ours, theirs)| decibels(*ours, *theirs).abs())
+        .fold(decibels(ours.fundamental, theirs.fundamental).abs(), larger)
 }
 
 /// What a live model does to a sine of each of some frequencies, as its
