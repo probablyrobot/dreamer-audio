@@ -369,6 +369,9 @@ pub struct Live {
     /// The cuts it was made with, each in words: none for the circuit
     /// as it is.
     pub cut: Vec<String>,
+    /// The peak voltages of the sine it is judged and held to ngspice
+    /// with ([`levels`]).
+    pub levels: [f64; 3],
 }
 
 /// The position of a control as the live model counts it.
@@ -944,6 +947,8 @@ fn compiled(
         output: node.clone(),
         knobs: knobs.clone(),
     };
+    // The levels of the sine it is judged with, from the circuit whole.
+    let levels = levels(&daudio_live::compile(&deck, &wanted(8))?);
     // The cuts, given or looked for; an element of one is said as the
     // component it is of.
     let mut deck = deck;
@@ -951,7 +956,7 @@ fn compiled(
         Cuts::These(cuts) => (cuts.to_vec(), None),
         Cuts::Proposed => {
             let split =
-                daudio_live::propose(&deck, &wanted(over.unwrap_or(1)), SPLIT_WITHIN, &LEVELS)?;
+                daudio_live::propose(&deck, &wanted(over.unwrap_or(1)), SPLIT_WITHIN, &levels)?;
             (split.cuts.clone(), Some(split))
         }
     };
@@ -982,7 +987,7 @@ fn compiled(
     // can make a response steep where it was flat.
     let mut turns: Vec<Vec<(usize, f64)>> = vec![Vec::new()];
     turns.extend(
-        settings(&controls)
+        settings(&controls, levels)
             .into_iter()
             .filter_map(|(_, turned)| turned.map(|turned| vec![turned])),
     );
@@ -1026,7 +1031,7 @@ fn compiled(
     let settings = if most.devices.is_empty() {
         Vec::new()
     } else {
-        settings(&controls)
+        settings(&controls, levels)
     };
     // What stepping eight times gives at a setting, asked for when a
     // stepping gets as far as that setting: a model that is slow is
@@ -1084,7 +1089,7 @@ fn compiled(
             format!(
                 "; stepping less often, the fundamental or a harmonic of a {TONE} Hz sine of \
                  up to {} V peak is more than {STEPPED_WITHIN} dB from this",
-                LEVELS[LEVELS.len() - 1]
+                levels[2]
             )
         } else if advised == 8 {
             format!(
@@ -1101,7 +1106,7 @@ fn compiled(
                 ", and its gain for a small signal from 20 Hz to 20 kHz is within {differs:.2} dB \
                  of stepping 8 times, and what it does to a {TONE} Hz sine of up to {} V peak within \
                  {bends:.2} dB, over {} setting{}",
-                LEVELS[LEVELS.len() - 1],
+                levels[2],
                 settings.len(),
                 if settings.len() == 1 { "" } else { "s" },
             )
@@ -1126,6 +1131,7 @@ fn compiled(
     Ok((
         Live {
             cut,
+            levels,
             model,
             advised,
             advice,
@@ -1149,9 +1155,9 @@ fn compiled(
 /// with the circuit as it stands, the largest first since it is the
 /// likeliest to say no, and the middle one with each control at each
 /// end. A level, and the control turned with where to, or none.
-fn settings(controls: &[Turned]) -> Vec<(f64, Option<(usize, f64)>)> {
+fn settings(controls: &[Turned], levels: [f64; 3]) -> Vec<(f64, Option<(usize, f64)>)> {
     let mut settings: Vec<(f64, Option<(usize, f64)>)> =
-        LEVELS.iter().rev().map(|level| (*level, None)).collect();
+        levels.iter().rev().map(|level| (*level, None)).collect();
     for (index, control) in controls.iter().enumerate() {
         let ends: Vec<f64> = if control.positions == ["rotation"] {
             vec![0.0, 1.0]
@@ -1161,7 +1167,7 @@ fn settings(controls: &[Turned]) -> Vec<(f64, Option<(usize, f64)>)> {
         };
         for end in ends {
             if (end - control.at).abs() > 1e-9 {
-                settings.push((LEVELS[1], Some((index, end))));
+                settings.push((levels[1], Some((index, end))));
             }
         }
     }
@@ -1377,9 +1383,34 @@ fn larger(one: f64, other: f64) -> f64 {
     }
 }
 
-/// The peak voltages of the sine a live model is held to ngspice with:
-/// small, as a guitar gives, and hot.
+/// The peak voltages of the sine a live model is held to ngspice with
+/// where the circuit bends the largest of them: small, as a guitar
+/// gives, and hot. Ours.
 pub const LEVELS: [f64; 3] = [0.01, 0.1, 1.0];
+/// A circuit bends a sine when this share of what comes out is
+/// harmonics. Ours.
+pub const BENDS: f64 = 0.01;
+/// The most the levels are raised by for a circuit that does not bend
+/// the largest. Ours.
+pub const RAISED: f64 = 100.0;
+
+/// The levels a circuit's model is judged and held to ngspice with:
+/// [`LEVELS`], raised tenfold at a time, all three, until the circuit
+/// bends a [`TONE`] sine of the largest ([`BENDS`]) or they are
+/// [`RAISED`] times what they were. A volt is hot for a pedal and
+/// nothing to a line stage or a power amplifier, whose clipping would
+/// be held to nothing at it. A circuit with nothing that bends is left
+/// at [`LEVELS`].
+pub fn levels(model: &Compiled) -> [f64; 3] {
+    let mut by = 1.0;
+    if model.devices.is_empty() {
+        return LEVELS;
+    }
+    while by < RAISED && sine_through(model, (LEVELS[2] * by, None), model.rate).thd() < BENDS {
+        by *= 10.0;
+    }
+    LEVELS.map(|level| level * by)
+}
 /// The sine's frequency, in hertz.
 pub const TONE: f64 = 1000.0;
 /// The harmonics compared, the second to this one, and how far below
@@ -1470,7 +1501,8 @@ pub async fn bent_at<'a>(
         cuts,
     } = library.into();
     let out = compile_cut(circuit, playing, rate, over, cuts)?;
-    let mut places: Vec<(f64, usize, String, f64)> = LEVELS
+    let mut places: Vec<(f64, usize, String, f64)> = out
+        .levels
         .iter()
         .map(|level| (*level, usize::MAX, String::new(), 0.0))
         .collect();
@@ -1483,7 +1515,7 @@ pub async fn bent_at<'a>(
         };
         for end in ends {
             if (end - control.at).abs() > 1e-9 {
-                places.push((LEVELS[1], index, control.reference.clone(), end));
+                places.push((out.levels[1], index, control.reference.clone(), end));
             }
         }
     }
@@ -1647,7 +1679,7 @@ pub const ROOM: f64 = 4.0;
 pub fn full_scale(model: &Compiled, controls: &[Turned], into: f64) -> f64 {
     let least = ROOM * into;
     let mut most = 0.0_f64;
-    let ends = settings(controls)
+    let ends = settings(controls, LEVELS)
         .into_iter()
         .filter_map(|(_, turned)| turned);
     for turned in std::iter::once(None).chain(ends.map(Some)) {
@@ -1943,7 +1975,13 @@ pub fn bent_said(bent: &[Bent]) -> String {
             }
         })
         .collect();
-    let levels = LEVELS.map(|level| format!("{level} V")).join(", ");
+    // The levels it was held at, as the circuit stands.
+    let levels = bent
+        .iter()
+        .filter(|one| one.control.is_empty())
+        .map(|one| format!("{} V", one.level))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut said = format!(
         "A {TONE} Hz sine of {levels} peak comes out with its fundamental within {:.2} dB of \
          ngspice's and its harmonics to the {HARMONICS}th within {:.2} dB, of those less than \

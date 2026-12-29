@@ -444,6 +444,110 @@ fn a_seed_gives_one_circuit_and_the_seeds_give_every_kind_of_stage() {
 /// reference circuits are: what it does to a small signal at five
 /// positions of each of its knobs, and to a sine at three levels where
 /// it has parts that bend one. Each meets the limit the product states.
+/// A line stage: an op-amp between supplies of 15 V either side of the
+/// ground, with a gain of two. Made by hand, to be a circuit that a
+/// volt does nothing to.
+fn line_stage() -> Circuit {
+    let mut making = Making::new();
+    making.net("n0", "signal");
+    making.two("R", "resistor", "100k", "n0", "com");
+    making.two("R", "resistor", "10k", "n1", "fb");
+    making.two("R", "resistor", "10k", "fb", "com");
+    making.add(
+        "U",
+        "opamp",
+        json!({ "model": "OPAMP_AUDIO" }),
+        json!({"+": "n0", "-": "fb", "out": "n1", "v+": "plus", "v-": "minus"}),
+    );
+    let mut nets = making.nets;
+    for net in &mut nets {
+        if net["name"] == "plus" || net["name"] == "minus" {
+            net["class"] = json!("supply");
+        }
+    }
+    let text = json!({
+        "format": 1,
+        "name": "Line stage",
+        "components": making.components,
+        "nets": nets,
+        "controls": [],
+        "ports": [
+            {"name": "desk", "kind": "input", "net": "n0", "at": [-12, 0],
+             "source": {"kind": "line", "resistance": "600"}},
+            {"name": "next", "kind": "output", "net": "n1", "at": [-12, 12],
+             "load": {"kind": "resistive", "resistance": "10k"}},
+            {"name": "up", "kind": "supply", "net": "plus", "voltage": "15", "at": [-12, 24]},
+            {"name": "down", "kind": "supply", "net": "minus", "voltage": "-15", "at": [-12, 36]},
+        ],
+    })
+    .to_string();
+    Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"))
+}
+
+/// The levels a model is held at follow the circuit. They were 10 mV,
+/// 100 mV and 1 V for every circuit, a guitar's: a line stage on 15 V
+/// either side gives two volts of one, as clean as it gives twenty
+/// millivolts, so that its clipping was held to nothing. They are
+/// raised until the circuit bends the largest, and what it does at its
+/// supplies is ngspice's too.
+#[tokio::test]
+async fn a_circuit_that_a_volt_does_not_bend_is_held_where_it_does() {
+    let circuit = line_stage();
+    let compiled = live::compile_stepping(&circuit, Library::generic(), 48_000.0, None)
+        .unwrap_or_else(|said| panic!("{said:?}"));
+    assert_eq!(compiled.levels, live::LEVELS.map(|level| level * 10.0));
+    assert!(
+        compiled.advice.contains("of up to 10 V peak"),
+        "{}",
+        compiled.advice
+    );
+    // The generated ones with a pedal's supply bend a volt, and are
+    // held at the levels they were.
+    let (pedal, _) = generated(5);
+    let pedal = live::compile_stepping(&pedal, Library::generic(), 48_000.0, None).unwrap();
+    assert_eq!(pedal.levels, live::LEVELS);
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let sounds = daudio_server::sounds::Library::starter_only();
+    let bent = live::bent(
+        &runner,
+        Library::generic(),
+        &sounds,
+        &circuit,
+        Path::new(directory.path()),
+        &ProjectPath::root(),
+        48_000.0,
+        None,
+    )
+    .await
+    .unwrap_or_else(|said| panic!("{said:?}"));
+    for one in &bent {
+        eprintln!(
+            "the line stage at {} V: {:.3} dB of the fundamental, {:.3} dB of the harmonics, \
+             {:.2} % of distortion in ngspice",
+            one.level,
+            one.fundamental,
+            one.harmonics,
+            100.0 * one.thd_ngspice
+        );
+    }
+    assert_eq!(
+        bent.iter().map(|one| one.level).collect::<Vec<_>>(),
+        [0.1, 1.0, 10.0]
+    );
+    // At a volt ngspice finds it clean, and at ten it is into its
+    // supplies: 20 V asked of 15.
+    assert!(
+        bent[1].thd_ngspice < 0.001 && bent[2].thd_ngspice > 0.05,
+        "{bent:?}"
+    );
+    assert!(bent.iter().all(|one| one.meets), "{bent:?}");
+    assert!(live::bent_said(&bent).contains("sine of 0.1 V, 1 V, 10 V peak"));
+}
+
 /// Full scale going out follows what the circuit gives. It was four
 /// times the largest that goes in whatever the circuit, and the limiter
 /// takes nothing to be more than sixteen times full scale
