@@ -7640,7 +7640,7 @@ async fn the_plan_page_shows_the_gates_the_steps_with_their_pictures_and_the_wir
                [...row.children].map((cell) => cell.textContent))"
         )
         .await,
-        json!([["R1", "10k", "47.6, 55.2 mm"]])
+        json!([["R1", "10k", "34.3, 51.4 mm"]])
     );
     // The picture is drawn, and as wide as its frame.
     assert_eq!(

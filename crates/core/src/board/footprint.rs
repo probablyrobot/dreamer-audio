@@ -83,6 +83,11 @@ pub struct Footprint {
     /// of the hole it needs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<[i32; 3]>,
+    /// How far its body stands off the board, for one that stands on its
+    /// pins: what is on the other side of the board may have its leads
+    /// under a body that stands clear of them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub clear: i32,
     /// Where it came from, for one that did not come with the app.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
@@ -200,6 +205,18 @@ impl Footprint {
         problems
     }
 
+    /// Whether what comes through a panel comes through the board first:
+    /// its place on the panel is at a hole of its own in the board, as a
+    /// potentiometer's is whose pins are bent to the front. Such a part
+    /// is on the side of the board that is away from the panel.
+    pub fn through_board(&self) -> bool {
+        self.panel.is_some_and(|panel| {
+            self.holes
+                .iter()
+                .any(|hole| hole[0] == panel[0] && hole[1] == panel[1] && hole[2] >= panel[2])
+        })
+    }
+
     /// The pads called `name`: a package may have several joined inside.
     pub fn pads_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Pad> {
         self.pads.iter().filter(move |pad| pad.name == name)
@@ -260,6 +277,7 @@ impl Make {
                 circles: Vec::new(),
                 holes: Vec::new(),
                 panel: None,
+                clear: 0,
                 source: String::new(),
                 licence: String::new(),
             },
@@ -309,6 +327,12 @@ impl Make {
         self
     }
 
+    /// How far its body stands off the board.
+    fn clear(mut self, height: f64) -> Self {
+        self.footprint.clear = mm(height);
+        self
+    }
+
     /// A rectangle about the middle, shifted by `x`, `y`.
     fn body(self, x: f64, y: f64, width: f64, height: f64) -> Self {
         let (l, t, r, b) = (
@@ -321,6 +345,19 @@ impl Make {
             .line(r, t, r, b)
             .line(r, b, l, b)
             .line(l, b, l, t)
+    }
+
+    /// A hole with no copper, and the room it takes.
+    fn hole(mut self, x: f64, y: f64, diameter: f64) -> Self {
+        let (x, y, diameter) = (mm(x), mm(y), mm(diameter));
+        self.footprint.holes.push([x, y, diameter]);
+        self.takes(
+            x - diameter / 2,
+            y - diameter / 2,
+            x + diameter / 2,
+            y + diameter / 2,
+        );
+        self
     }
 
     fn circle(mut self, x: f64, y: f64, radius: f64) -> Self {
@@ -384,7 +421,10 @@ fn can(name: &str, about: &str, diameter: f64, pitch: f64) -> Footprint {
     } else {
         0.8
     };
-    let radius = diameter / 2.0;
+    // A can is as much wider than its name as its maker's sheet lets it
+    // be: half a millimetre, and a millimetre and a half for one that
+    // snaps in.
+    let radius = (diameter + if diameter >= 20.0 { 1.5 } else { 0.5 }) / 2.0;
     Make::new(name, about)
         .pad("1", -pitch / 2.0, 0.0, drill * 2.0 + 0.2, drill)
         .pad("2", pitch / 2.0, 0.0, drill * 2.0 + 0.2, drill)
@@ -430,7 +470,14 @@ fn dip(pins: usize) -> Footprint {
         };
         made = made.pad(&(index + 1).to_string(), x, y, 1.6, 0.8);
     }
-    let (half, tall) = (across / 2.0 - 1.3, pitch * each as f64 / 2.0);
+    // The body as the sheet has it at its largest: 6.6 mm across, and
+    // 19.69 mm long for fourteen pins as for sixteen.
+    let long: f64 = if pins == 14 {
+        19.7
+    } else {
+        pitch * each as f64
+    };
+    let (half, tall) = (3.3, long / 2.0);
     made.line(-half, -tall, half, -tall)
         .line(half, -tall, half, tall)
         .line(half, tall, -half, tall)
@@ -443,7 +490,8 @@ fn dip(pins: usize) -> Footprint {
 }
 
 /// A tube's socket: pins on a circle, numbered counter-clockwise seen
-/// from above, starting after the gap, which is at the bottom.
+/// from above, starting after the gap, which is at the bottom. `hole`
+/// is a pad's width and its drill.
 fn socket(
     name: &str,
     about: &str,
@@ -451,7 +499,9 @@ fn socket(
     places: usize,
     circle: f64,
     body: f64,
+    hole: [f64; 2],
 ) -> Footprint {
+    let [pad, drill] = hole;
     let step = 2.0 * PI / places as f64;
     // With as many places as pins the gap is no place of its own: the key
     // lies between the last pin and the first.
@@ -464,8 +514,8 @@ fn socket(
             &(index + 1).to_string(),
             radius * angle.sin(),
             radius * angle.cos(),
-            2.4,
-            1.3,
+            pad,
+            drill,
         );
     }
     made.circle(0.0, 0.0, body / 2.0)
@@ -477,9 +527,9 @@ fn made() -> Vec<Footprint> {
     let mut all = Vec::new();
     for (pitch, about, length, width, drill) in [
         (7.62, "an eighth-watt resistor", 3.6, 1.8, 0.7),
-        (10.16, "a quarter-watt resistor", 6.3, 2.5, 0.8),
+        (10.16, "a quarter-watt resistor", 6.5, 2.5, 0.8),
         (12.7, "a half-watt resistor", 9.0, 3.2, 0.8),
-        (15.24, "a one-watt resistor", 11.0, 4.5, 1.0),
+        (15.24, "a one-watt resistor", 11.9, 4.5, 1.0),
         (20.32, "a two-watt resistor", 15.0, 5.0, 1.0),
         (25.4, "a three-watt resistor", 17.0, 6.0, 1.0),
         (30.48, "a five-watt resistor", 24.0, 8.0, 1.2),
@@ -508,7 +558,7 @@ fn made() -> Vec<Footprint> {
             10.16,
             5.2,
             2.7,
-            0.9,
+            1.0,
         ),
         (
             "DO-7",
@@ -524,12 +574,14 @@ fn made() -> Vec<Footprint> {
             15.24,
             9.5,
             5.3,
-            1.3,
+            1.5,
         ),
     ] {
         all.push(diode(name, about, pitch, length, width, drill));
     }
-    for diameter in [3.0, 5.0] {
+    // The lens and the flange under it, as Kingbright's sheets have them.
+    for (diameter, flange) in [(3.0, 3.2), (5.0, 5.9)] {
+        let flange: f64 = flange;
         all.push(
             Make::new(
                 &format!("LED-{diameter}"),
@@ -537,11 +589,11 @@ fn made() -> Vec<Footprint> {
             )
             .pad("1", -1.27, 0.0, 1.7, 0.9)
             .pad("2", 1.27, 0.0, 1.7, 0.9)
-            .circle(0.0, 0.0, diameter / 2.0 + 0.4)
+            .circle(0.0, 0.0, flange / 2.0)
             .line(
-                -diameter / 2.0 - 0.4,
+                -flange / 2.0,
                 -diameter / 4.0,
-                -diameter / 2.0 - 0.4,
+                -flange / 2.0,
                 diameter / 4.0,
             )
             .panel(0.0, 0.0, diameter + 0.2)
@@ -549,12 +601,12 @@ fn made() -> Vec<Footprint> {
         );
     }
     for (name, about, pitch, length, width) in [
-        ("DISC-2.5", "a small ceramic capacitor", 2.54, 4.5, 2.5),
-        ("DISC-5", "a ceramic disc capacitor", 5.08, 7.5, 3.0),
+        ("DISC-2.5", "a small ceramic capacitor", 2.54, 4.5, 2.6),
+        ("DISC-5", "a ceramic disc capacitor", 5.08, 7.5, 3.2),
         (
             "BOX-5",
             "a film capacitor in a box, 5 mm between its leads",
-            5.08,
+            5.0,
             7.2,
             3.5,
         ),
@@ -562,7 +614,7 @@ fn made() -> Vec<Footprint> {
             "BOX-7.5",
             "a film capacitor in a box, 7.5 mm between its leads",
             7.5,
-            10.0,
+            10.3,
             4.5,
         ),
         (
@@ -625,15 +677,15 @@ fn made() -> Vec<Footprint> {
              flat facing you",
             3,
             2.54,
-            1.5,
-            0.8,
+            1.6,
+            0.9,
         )
-        .line(-2.4, 1.6, 2.4, 1.6)
-        .line(-2.4, 1.6, -2.4, -0.6)
-        .line(2.4, 1.6, 2.4, -0.6)
-        .line(-2.4, -0.6, -1.2, -2.0)
-        .line(2.4, -0.6, 1.2, -2.0)
-        .line(-1.2, -2.0, 1.2, -2.0)
+        .line(-2.6, 1.6, 2.6, 1.6)
+        .line(-2.6, 1.6, -2.6, -1.2)
+        .line(2.6, 1.6, 2.6, -1.2)
+        .line(-2.6, -1.2, -1.3, -2.6)
+        .line(2.6, -1.2, 1.3, -2.6)
+        .line(-1.3, -2.6, 1.3, -2.6)
         .done(),
     );
     all.push(
@@ -643,8 +695,8 @@ fn made() -> Vec<Footprint> {
              facing you",
             3,
             2.54,
-            1.7,
-            0.9,
+            1.9,
+            1.2,
         )
         .body(0.0, -0.4, 8.0, 3.3)
         .done(),
@@ -657,10 +709,10 @@ fn made() -> Vec<Footprint> {
             3,
             2.54,
             1.9,
-            1.1,
+            1.3,
         )
-        .body(0.0, -1.0, 10.4, 4.6)
-        .line(-5.2, -2.1, 5.2, -2.1)
+        .body(0.0, -1.0, 10.6, 4.9)
+        .line(-5.3, -2.1, 5.3, -2.1)
         .done(),
     );
     all.push(
@@ -669,11 +721,11 @@ fn made() -> Vec<Footprint> {
             "a large power transistor standing up; pads 1 to 3 from the left, the label facing \
              you",
             3,
-            5.45,
-            2.8,
-            1.5,
+            5.46,
+            3.0,
+            1.8,
         )
-        .body(0.0, -0.6, 16.0, 5.2)
+        .body(0.0, -0.6, 16.0, 5.4)
         .line(-8.0, -2.2, 8.0, -2.2)
         .done(),
     );
@@ -690,56 +742,100 @@ fn made() -> Vec<Footprint> {
         .pad("2", -1.815, 5.46, 2.6, 1.3)
         .pad("3", -15.075, 0.0, 7.0, 4.2)
         .pad("3", 15.075, 0.0, 7.0, 4.2)
-        .circle(0.0, 0.0, 12.9)
-        .line(-19.5, 0.0, -12.9, 0.0)
-        .line(12.9, 0.0, 19.5, 0.0)
+        .circle(0.0, 0.0, 13.4)
+        .line(-19.7, 0.0, -13.4, 0.0)
+        .line(13.4, 0.0, 19.7, 0.0)
         .done(),
     );
     all.extend([dip(8), dip(14), dip(16)]);
     all.push(socket(
         "NOVAL",
-        "a nine-pin tube socket (B9A); pins counter-clockwise from the gap, seen from above",
+        "a nine-pin tube socket for a board (B9A), its pins on a circle of 21 mm; pins \
+         counter-clockwise from the gap, seen from above",
         9,
         10,
-        11.9,
-        22.0,
+        21.0,
+        22.8,
+        [3.0, 1.8],
     ));
     all.push(socket(
         "OCTAL",
-        "an eight-pin tube socket; pins counter-clockwise from the key, seen from above",
+        "an eight-pin tube socket for a board, its pins on a circle of 17.2 mm; pins \
+         counter-clockwise from the key, seen from above",
         8,
         8,
-        17.45,
-        32.0,
+        17.2,
+        30.0,
+        [2.8, 1.6],
     ));
-    all.push(
-        row(
+    // Taiwan Alpha's 16 mm potentiometer, by the terminal it has: how far
+    // its shaft is from the row of its three pins, which are 5 mm apart
+    // in holes of 1.2 mm. Its body is 17 mm across, round the shaft.
+    // The long pins hold the body off the board: their shoulder is
+    // 10.7 mm behind the face the body sits against and the body is
+    // 9.1 mm deep, which leaves 1.6 mm. The short ones' shoulder is
+    // 7.9 mm behind it, so that body reaches past the board's face.
+    for (name, about, away, clear) in [
+        (
             "POT-16",
-            "a 16 mm potentiometer with pins for the board; pads 1 to 3 from the left, the \
-             shaft towards you",
-            3,
-            5.0,
-            2.4,
-            1.3,
+            "a 16 mm potentiometer standing on its pins, bent back and long (Alpha RV16AF-41): \
+             its shaft 16 mm from the pins; pads 1 to 3 from the left, the shaft towards you",
+            16.0,
+            1.6,
+        ),
+        (
+            "POT-16-40",
+            "a 16 mm potentiometer standing on its pins, bent back and short (Alpha RV16AF-40): \
+             its shaft 13.6 mm from the pins; pads 1 to 3 from the left, the shaft towards you",
+            13.6,
+            0.0,
+        ),
+    ] {
+        all.push(
+            row(name, about, 3, 5.0, 2.4, 1.2)
+                .circle(0.0, -away, 8.5)
+                .line(-6.2, -away + 5.8, -6.2, 0.0)
+                .line(6.2, -away + 5.8, 6.2, 0.0)
+                .panel(0.0, -away, 7.5)
+                .clear(clear)
+                .done(),
+        );
+    }
+    all.push(
+        // Its pins are bent to the front, so it is behind the board and
+        // its bush comes through it, with the tab beside: seen from
+        // behind, as it is put on, its pins run from the right.
+        Make::new(
+            "POT-16-30",
+            "a 16 mm potentiometer behind the board, its pins bent to the front (Alpha \
+             RV16AF-30): its bush through a hole 10.9 mm from the pins; pads 1 to 3 from the \
+             right, the shaft away from you",
         )
-        .body(0.0, -7.5, 17.0, 12.0)
-        .panel(0.0, -7.5, 7.5)
+        .pad("1", 5.0, 0.0, 2.4, 1.2)
+        .pad("2", 0.0, 0.0, 2.4, 1.2)
+        .pad("3", -5.0, 0.0, 2.4, 1.2)
+        .circle(0.0, -10.9, 8.5)
+        .line(-6.2, -5.1, -6.2, 0.0)
+        .line(6.2, -5.1, 6.2, 0.0)
+        .hole(0.0, -10.9, 7.5)
+        .hole(7.5, -10.9, 3.0)
+        .panel(0.0, -10.9, 7.5)
         .done(),
     );
     all.push(
         row(
             "POT-9",
-            "a 9 mm potentiometer standing on the board; pads 1 to 3 from the left, and its \
-             two lugs",
+            "a 9 mm potentiometer standing on the board (Alpha RD901F-40): its shaft 7.5 mm \
+             from the pins; pads 1 to 3 from the left, and its two lugs",
             3,
             2.5,
             1.7,
             1.0,
         )
-        .pad("M", -4.4, -7.0, 2.8, 1.8)
-        .pad("M", 4.4, -7.0, 2.8, 1.8)
-        .body(0.0, -6.5, 9.8, 11.0)
-        .panel(0.0, -6.5, 7.2)
+        .pad("M", -4.8, -7.5, 2.8, 1.8)
+        .pad("M", 4.8, -7.5, 2.8, 1.8)
+        .body(0.0, -6.675, 9.5, 11.35)
+        .panel(0.0, -7.5, 7.2)
         .done(),
     );
     all.push(
@@ -759,11 +855,11 @@ fn made() -> Vec<Footprint> {
             "a miniature toggle switch; pad 2 is the common",
             3,
             4.7,
-            2.6,
-            1.6,
+            3.0,
+            1.85,
         )
         .body(0.0, 0.0, 13.2, 8.0)
-        .panel(0.0, 0.0, 6.2)
+        .panel(0.0, 0.0, 6.35)
         .done(),
     );
     all.push(
@@ -773,7 +869,7 @@ fn made() -> Vec<Footprint> {
         )
         .pad("1", -2.5, 0.0, 1.8, 0.9)
         .pad("2", 2.5, 0.0, 1.8, 0.9)
-        .circle(0.0, 0.0, 4.2)
+        .circle(0.0, 0.0, 4.6)
         .done(),
     );
     for pads in 1..=6 {
@@ -809,6 +905,492 @@ pub fn shipped_named(name: &str) -> Option<&'static Footprint> {
         .find(|footprint| footprint.name.eq_ignore_ascii_case(name))
 }
 
+/// The sheet a footprint that comes with the app is held to: a maker's
+/// or a standard's, read on the day it says. The figures are the
+/// sheet's; the footprint is made here and is no one's file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Held {
+    pub whose: &'static str,
+    pub part: &'static str,
+    pub page: &'static str,
+    pub day: &'static str,
+    /// The thickest its lead is, across the corners of one that is not
+    /// round; nothing where the sheet gives the board's hole itself.
+    pub lead: Option<i32>,
+    /// Which of the footprint's figures are the sheet's, and which ours.
+    pub said: &'static str,
+}
+
+/// The day the sheets were read.
+const READ: &str = "2026-12-29";
+
+const fn sheet(
+    whose: &'static str,
+    part: &'static str,
+    page: &'static str,
+    lead: Option<i32>,
+    said: &'static str,
+) -> Held {
+    Held {
+        whose,
+        part,
+        page,
+        day: READ,
+        lead,
+        said,
+    }
+}
+
+const ALPHA_16: &str = "https://www.taiwanalpha.com/downloads?id=94&target=products";
+const WIMA_MKP: &str = "https://www.wima.de/wp-content/uploads/media/e_WIMA_MKP_10.pdf";
+const UVR: &str = "https://www.nichicon.co.jp/english/series_items/catalog_pdf/e-uvr.pdf";
+const LGU: &str = "https://www.nichicon.co.jp/english/series_items/catalog_pdf/e-lgu.pdf";
+const PR: &str = "https://www.vishay.com/docs/28729/pr010203.pdf";
+const MB: &str = "https://www.vishay.com/docs/28766/mbxsma.pdf";
+const K: &str = "https://www.vishay.com/docs/45171/kseries.pdf";
+const CAN: &str = "the sheet's: the distance between its leads, their diameter, the can at its \
+                   widest (0.5 mm over its name); ours: the hole";
+const SNAP: &str = "the sheet's: the board's two holes of 2 mm, 10 mm apart, the can at its \
+                    widest (1.5 mm over its name)";
+const BOX: &str = "the sheet's: the distance between its pins, their diameter, the box's \
+                   length; ours: the hole, and the box's width, which is one of the several \
+                   the sheet has for this pitch (a wider one overhangs the outline)";
+
+/// The footprints that are held to a sheet, each with its sheet.
+const HELD: &[(&[&str], Held)] = &[
+    (
+        &["AXIAL-7.62"],
+        sheet(
+            "Vishay",
+            "MBA/SMA 0204, a metal film resistor",
+            MB,
+            Some(500),
+            "the sheet's: the body (3.6 by 1.6 mm at most), the lead, and that its leads may \
+             be 5 mm apart or more; ours: the distance between the pads, the hole, and calling \
+             it an eighth of a watt",
+        ),
+    ),
+    (
+        &["AXIAL-10.16"],
+        sheet(
+            "Vishay",
+            "MBB/SMA 0207, a metal film resistor",
+            MB,
+            Some(600),
+            "the sheet's: the body (6.5 by 2.5 mm at most), the lead, and that its leads may \
+             be 10 mm apart or more; ours: the distance between the pads, the hole, and \
+             calling it a quarter of a watt",
+        ),
+    ),
+    (
+        &["AXIAL-15.24"],
+        sheet(
+            "Vishay",
+            "MBE/SMA 0414, a metal film resistor",
+            MB,
+            Some(800),
+            "the sheet's: the body (11.9 by 4.2 mm at most), the lead, and that its leads may \
+             be 15 mm apart or more; ours: the distance between the pads, the hole",
+        ),
+    ),
+    (
+        &["AXIAL-20.32"],
+        sheet(
+            "Vishay",
+            "PR02, a power metal film resistor",
+            PR,
+            Some(830),
+            "the sheet's: the body (10 by 3.9 mm at most, 12 mm with the lacquer on its \
+             leads), the lead; ours: the distance between the pads, the outline, which is \
+             larger, the hole",
+        ),
+    ),
+    (
+        &["AXIAL-25.4"],
+        sheet(
+            "Vishay",
+            "PR03, a power metal film resistor",
+            PR,
+            Some(830),
+            "the sheet's: the body (16.7 by 5.2 mm at most, 19.5 mm with the lacquer on its \
+             leads), the lead; ours: the distance between the pads, the outline, which is \
+             larger, the hole",
+        ),
+    ),
+    (
+        &["DO-35"],
+        sheet(
+            "Vishay",
+            "1N4148, DO-35 (DO-204AH)",
+            "https://www.vishay.com/docs/81857/1n4148.pdf",
+            Some(550),
+            "the sheet's: the body (3.4 by 1.75 mm at most), the lead; ours: the distance \
+             between the pads, the outline, which is larger, the hole",
+        ),
+    ),
+    (
+        &["DO-41"],
+        sheet(
+            "Vishay",
+            "1N4001 to 1N4007, DO-41 (DO-204AL)",
+            "https://www.vishay.com/docs/88503/1n4001.pdf",
+            Some(860),
+            "the sheet's: the body (5.2 by 2.7 mm at most), the lead; ours: the distance \
+             between the pads, the hole",
+        ),
+    ),
+    (
+        &["DO-201"],
+        sheet(
+            "Vishay",
+            "1N5400 to 1N5408, DO-201AD",
+            "https://www.vishay.com/docs/88516/1n5400.pdf",
+            Some(1_320),
+            "the sheet's: the body (9.5 by 5.3 mm at most), the lead; ours: the distance \
+             between the pads, the hole",
+        ),
+    ),
+    (
+        &["LED-3"],
+        sheet(
+            "Kingbright",
+            "WP710A10ID, a 3 mm (T-1) lamp",
+            "https://www.kingbrightusa.com/images/catalog/SPEC/WP710A10ID.pdf",
+            None,
+            "the sheet's: the board's two holes of 0.9 mm, 2.54 mm apart, the flange of \
+             3.2 mm, and that the shorter lead is the cathode; ours: the hole in the panel, \
+             and that the cathode is drawn at the flat",
+        ),
+    ),
+    (
+        &["LED-5"],
+        sheet(
+            "Kingbright",
+            "WP7113ID, a 5 mm (T-1 3/4) lamp",
+            "https://www.kingbrightusa.com/images/catalog/SPEC/WP7113ID.pdf",
+            None,
+            "the sheet's: the board's two holes of 0.9 mm, 2.54 mm apart, the flange of \
+             5.9 mm, and that the shorter lead is the cathode; ours: the hole in the panel, \
+             and that the cathode is drawn at the flat",
+        ),
+    ),
+    (
+        &["DISC-2.5"],
+        sheet(
+            "Vishay",
+            "K series, a ceramic capacitor on two leads, sizes 10 and 15",
+            K,
+            Some(550),
+            "the sheet's: its leads 2.5 mm apart, give or take 0.8, their diameter, how \
+             thick it is (2.6 mm at most); ours: the distance between the pads, which is \
+             2.54 mm, the outline's length, which is larger, the hole",
+        ),
+    ),
+    (
+        &["DISC-5"],
+        sheet(
+            "Vishay",
+            "K series, a ceramic capacitor on two leads, size 20",
+            K,
+            Some(550),
+            "the sheet's: its leads 5 mm apart, give or take 0.8, their diameter, how thick \
+             it is (3.2 mm at most); ours: the distance between the pads, which is 5.08 mm, \
+             the outline's length, which is larger, the hole",
+        ),
+    ),
+    (
+        &["BOX-5"],
+        sheet(
+            "WIMA",
+            "MKS 2, a film capacitor with its pins 5 mm apart",
+            "https://www.wima.de/wp-content/uploads/media/e_WIMA_MKS_2.pdf",
+            Some(500),
+            "the sheet's: the distance between its pins, their diameter, the box's length \
+             (7.2 mm); ours: the hole, and the box's width, which is one of the sheet's, from \
+             2.5 to 11 mm (a wider one overhangs the outline)",
+        ),
+    ),
+    (
+        &["BOX-7.5", "BOX-10"],
+        sheet("WIMA", "MKP 10, a film capacitor", WIMA_MKP, Some(600), BOX),
+    ),
+    (
+        &["BOX-15", "BOX-22.5", "BOX-27.5"],
+        sheet("WIMA", "MKP 10, a film capacitor", WIMA_MKP, Some(800), BOX),
+    ),
+    (
+        &["RADIAL-5", "RADIAL-6.3"],
+        sheet(
+            "Panasonic",
+            "FC-A, an electrolytic capacitor",
+            "https://industrial.panasonic.com/cdbs/www-data/pdf/RDF0000/ABA0000C1209.pdf",
+            Some(550),
+            CAN,
+        ),
+    ),
+    (
+        &["RADIAL-8", "RADIAL-10", "RADIAL-12.5"],
+        sheet(
+            "Nichicon",
+            "UVR, an electrolytic capacitor",
+            UVR,
+            Some(600),
+            CAN,
+        ),
+    ),
+    (
+        &["RADIAL-16", "RADIAL-18"],
+        sheet(
+            "Nichicon",
+            "UVR, an electrolytic capacitor",
+            UVR,
+            Some(800),
+            CAN,
+        ),
+    ),
+    (
+        &["RADIAL-22", "RADIAL-30", "RADIAL-35"],
+        sheet(
+            "Nichicon",
+            "LGU, an electrolytic capacitor that snaps in",
+            LGU,
+            None,
+            SNAP,
+        ),
+    ),
+    (
+        &["TO-92"],
+        sheet(
+            "onsemi",
+            "TO-92 (TO-226), case 29-11, with its leads bent",
+            "https://www.onsemi.com/pdf/datasheet/2n3903-d.pdf",
+            Some(740),
+            "the sheet's: its bent leads 2.4 to 2.8 mm apart, the lead (0.54 by 0.5 mm at \
+             most), the body (5.2 mm across, 4.19 mm from its flat to its back); ours: the \
+             hole, and where the leads are between the flat and the back",
+        ),
+    ),
+    (
+        &["TO-126"],
+        sheet(
+            "onsemi",
+            "TO-225 (TO-126), case 77-09",
+            "https://www.onsemi.com/pdf/datasheet/bd135-d.pdf",
+            Some(1_100),
+            "the sheet's: its leads 2.04 to 2.54 mm apart, the lead (0.9 by 0.63 mm at \
+             most), the body (7.8 by 3 mm at most); ours: the pads at the most the sheet \
+             lets the leads be apart, the outline, which is larger, the hole",
+        ),
+    ),
+    (
+        &["TO-220"],
+        sheet(
+            "onsemi",
+            "TO-220, case 221A",
+            "https://www.onsemi.com/pdf/datasheet/tip41a-d.pdf",
+            Some(1_140),
+            "the sheet's: its leads 2.54 mm apart, the lead (0.96 by 0.61 mm at most), the \
+             body (10.53 by 4.83 mm at most); ours: the hole, and where the leads are between \
+             its front and its tab",
+        ),
+    ),
+    (
+        &["TO-247"],
+        sheet(
+            "Vishay",
+            "IRFP240, TO-247AC",
+            "https://www.vishay.com/docs/91210/irfp240.pdf",
+            Some(1_660),
+            "the sheet's: its leads 5.46 mm apart, the lead (1.4 by 0.89 mm at most), the \
+             body (15.87 by 5.31 mm at most); ours: the hole, and where the leads are between \
+             its front and its back",
+        ),
+    ),
+    (
+        &["TO-3"],
+        sheet(
+            "onsemi",
+            "TO-204 (TO-3), case 1-07",
+            "https://www.onsemi.com/pdf/datasheet/2n3055-d.pdf",
+            Some(1_090),
+            "the sheet's: the two leads 10.92 mm apart and 16.89 mm from a screw, the screws \
+             30.15 mm apart in holes of 4.19 mm at most, the lead, the case (26.67 mm across \
+             at most, 39.37 mm long); ours: the holes for the leads and for the screws",
+        ),
+    ),
+    (
+        &["DIP-8"],
+        sheet(
+            "Texas Instruments",
+            "P (R-PDIP-T8), which falls within JEDEC MS-001",
+            "https://www.ti.com/lit/ml/mpdi001a/mpdi001a.pdf",
+            Some(590),
+            "the sheet's: its pins 2.54 mm apart in rows 7.62 mm apart, the pin (0.53 by \
+             0.25 mm), the body (10.16 by 6.6 mm at most); ours: the hole",
+        ),
+    ),
+    (
+        &["DIP-14", "DIP-16"],
+        sheet(
+            "Texas Instruments",
+            "N (R-PDIP-T), which falls within JEDEC MS-001",
+            "https://www.ti.com/lit/ml/mpdi002c/mpdi002c.pdf",
+            Some(590),
+            "the sheet's: its pins 2.54 mm apart in rows 7.62 mm apart, the pin (0.53 by \
+             0.25 mm), the body (19.69 by 6.6 mm at most); ours: the hole",
+        ),
+    ),
+    (
+        &["NOVAL"],
+        sheet(
+            "Belton",
+            "VT9-PT, a nine-pin socket for a board",
+            "https://partsconnexion.com/product_images/downloads/BELTON-75293.pdf",
+            None,
+            "the sheet's: the board's nine holes of 1.8 mm on a circle of 21 mm, 36 degrees \
+             apart with twice that between the last and the first, the body of 22.8 mm. A \
+             socket of another maker has its pins on another circle: the tube's own, which \
+             the sheet does not give, is not the board's",
+        ),
+    ),
+    (
+        &["OCTAL"],
+        sheet(
+            "Belton",
+            "VT8-PT, an eight-pin socket for a board",
+            "https://partsconnexion.com/product_images/downloads/BELTON-54795.pdf",
+            None,
+            "the sheet's: the board's eight holes of 1.6 mm on a circle of 17.2 mm, 45 \
+             degrees apart, the body of 30 mm. Not in the footprint: its saddle of 50 by \
+             34 mm with two screws 40 mm apart, which the sheet draws 2.5 degrees off the \
+             pins and does not say towards which pin",
+        ),
+    ),
+    (
+        &["POT-16"],
+        sheet(
+            "Taiwan Alpha",
+            "RV16AF-41, the 16 mm metal shaft series",
+            ALPHA_16,
+            None,
+            "the sheet's: the board's three holes of 1.2 mm, 5 mm apart, the shaft 16 mm \
+             from them, the body of 17 mm, the hole of 7.5 mm for its bush",
+        ),
+    ),
+    (
+        &["POT-16-40"],
+        sheet(
+            "Taiwan Alpha",
+            "RV16AF-40, the 16 mm metal shaft series",
+            ALPHA_16,
+            None,
+            "the sheet's: the board's three holes of 1.2 mm, 5 mm apart, the shaft 13.6 mm \
+             from them, the body of 17 mm, the hole of 7.5 mm for its bush",
+        ),
+    ),
+    (
+        &["POT-16-30"],
+        sheet(
+            "Taiwan Alpha",
+            "RV16AF-30, the 16 mm metal shaft series",
+            ALPHA_16,
+            None,
+            "the sheet's: the board's three holes of 1.2 mm, 5 mm apart, the hole of 7.5 mm \
+             for its bush 10.9 mm from them and the hole of 3 mm for its tab 7.5 mm beside \
+             that, the body of 17 mm",
+        ),
+    ),
+    (
+        &["POT-9"],
+        sheet(
+            "Taiwan Alpha",
+            "RD901F-40-00D, the 9 mm metal shaft series",
+            "https://static.chipdip.ru/lib/057/DOC027057353.pdf",
+            None,
+            "the sheet's: the board's three holes of 1 mm over 5 mm, the shaft and the two \
+             lugs 7.5 mm from them, the body (9.5 mm across, 4.85 mm beyond the shaft and \
+             6.5 mm before it); worked out: the lugs 4.8 mm either side, from slots of 1.8 by \
+             1.1 mm that are 11.4 mm over both; ours: a round hole of 1.8 mm for each slot, \
+             and the hole of 7.2 mm in the panel for its M7 bush",
+        ),
+    ),
+    (
+        &["TRIM-3362"],
+        sheet(
+            "Bourns",
+            "3362P, a square trimmer adjusted from the top",
+            "https://www.bourns.com/docs/Product-Datasheets/3362.pdf",
+            Some(490),
+            "the sheet's: its pins 2.54 mm apart with the wiper 2.54 mm out of their row, \
+             the pin, the body (6.6 by 6.99 mm); ours: the hole, and where the pins are \
+             under the body",
+        ),
+    ),
+    (
+        &["TOGGLE-3"],
+        sheet(
+            "E-Switch",
+            "100 series miniature toggle, one pole, for a board (M2)",
+            "https://configured-product-images.s3.amazonaws.com/Datasheets/100.pdf",
+            None,
+            "the sheet's: the board's three holes of 1.85 mm, 4.7 mm apart, the bush of \
+             1/4 inch over the middle one; ours: the outline, which was not read from the \
+             sheet for one pole",
+        ),
+    ),
+    (
+        &["CHOKE-8"],
+        sheet(
+            "Bourns",
+            "RLB1014, an inductor standing on two leads",
+            "https://www.bourns.com/docs/Product-Datasheets/RLB.pdf",
+            Some(650),
+            "the sheet's: its leads 5 mm apart, give or take 0.8, their diameter, the body \
+             (8.7 mm across, give or take 0.5); ours: the hole",
+        ),
+    ),
+];
+
+/// The footprints that are held to no sheet yet, with what was looked
+/// for: ours, as they commonly are, and not verified.
+const NOT_HELD: &[(&[&str], &str)] = &[
+    (
+        &["AXIAL-12.7"],
+        "no sheet was read for a half-watt resistor of 9 by 3.2 mm",
+    ),
+    (
+        &["AXIAL-30.48"],
+        "no sheet was read for a five-watt resistor of 24 by 8 mm (Vishay's for its AC \
+         series could not be fetched)",
+    ),
+    (
+        &["DO-7"],
+        "no sheet was read for a DO-7 diode (a seller's for a germanium diode could not be \
+         fetched)",
+    ),
+];
+
+/// The sheet the footprint called `name` is held to, if it comes with
+/// the app and is held to one.
+pub fn sheet_of(name: &str) -> Option<&'static Held> {
+    HELD.iter()
+        .find(|(names, _)| names.contains(&name))
+        .map(|(_, sheet)| sheet)
+}
+
+/// Why the footprint called `name` is not verified, if it comes with
+/// the app and is a part's: what was looked for and not found. Pads for
+/// wires are no part's, and have nothing to be held to.
+pub fn unverified(name: &str) -> Option<&'static str> {
+    NOT_HELD
+        .iter()
+        .find(|(names, _)| names.contains(&name))
+        .map(|(_, why)| *why)
+}
+
+/// How much wider than the thickest lead a hole is at the least, ours.
+pub const OVER_LEAD: i32 = 100;
+
 /// The footprint a package's name means, as a part's record writes it
 /// (`TO-92`, `noval B9A`, `DIP-8`, `16 mm, solder lugs or PCB`), where
 /// that says enough. `axial` and `radial` do not: the rating decides.
@@ -824,6 +1406,11 @@ pub fn of_package(kind: &str, package: &str) -> Option<&'static str> {
     match (kind, first) {
         (_, "noval") => Some("NOVAL"),
         (_, "octal") => Some("OCTAL"),
+        // The terminal a 16 mm one states, as Alpha's order code has it
+        // (`16 mm, RV16AF-30`): the long pins bent back where it states
+        // none.
+        ("potentiometer", "16") if words.contains("-30") => Some("POT-16-30"),
+        ("potentiometer", "16") if words.contains("-40") => Some("POT-16-40"),
         ("potentiometer", "16") => Some("POT-16"),
         ("potentiometer", "9") => Some("POT-9"),
         ("led", "5") => Some("LED-5"),
@@ -1334,6 +1921,195 @@ pub fn pads_of(
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_footprint_is_held_to_a_sheet_or_said_not_to_be() {
+        for footprint in shipped() {
+            let name = footprint.name.as_str();
+            let wires = name.starts_with("WIRE-");
+            assert_eq!(
+                usize::from(sheet_of(name).is_some())
+                    + usize::from(unverified(name).is_some())
+                    + usize::from(wires),
+                1,
+                "{name} has a sheet, or is said to have none, and not both"
+            );
+        }
+        for name in HELD
+            .iter()
+            .flat_map(|(names, _)| names.iter())
+            .chain(NOT_HELD.iter().flat_map(|(names, _)| names.iter()))
+        {
+            assert!(shipped_named(name).is_some(), "{name} is no footprint");
+        }
+    }
+
+    #[test]
+    fn every_hole_takes_the_thickest_lead_its_sheet_has() {
+        for footprint in shipped() {
+            let Some(lead) = sheet_of(&footprint.name).and_then(|sheet| sheet.lead) else {
+                continue;
+            };
+            for pad in &footprint.pads {
+                // A TO-3's case is on its screws, which are no leads.
+                if footprint.name == "TO-3" && pad.name == "3" {
+                    continue;
+                }
+                assert!(
+                    pad.drill >= lead + OVER_LEAD,
+                    "{} pad {}: a hole of {} for a lead of {}",
+                    footprint.name,
+                    pad.name,
+                    said(pad.drill),
+                    said(lead)
+                );
+            }
+        }
+    }
+
+    /// The figures a board is drilled by, as each sheet has them: read
+    /// from the sheets, and written here apart from the footprints.
+    #[test]
+    fn the_holes_are_where_the_sheets_have_them() {
+        let at = |name: &str, pad: &str| {
+            let footprint = shipped_named(name).unwrap();
+            let found: Vec<[i32; 2]> = footprint.pads_named(pad).map(|pad| pad.at).collect();
+            assert_eq!(found.len(), 1, "{name} pad {pad}");
+            found[0]
+        };
+        let drill = |name: &str, pad: &str| {
+            shipped_named(name)
+                .unwrap()
+                .pads_named(pad)
+                .next()
+                .unwrap()
+                .drill
+        };
+        let away = |a: [i32; 2], b: [i32; 2]| {
+            f64::from(a[0] - b[0]).hypot(f64::from(a[1] - b[1])).round() as i32
+        };
+        // Taiwan Alpha, RV16AF: the shaft from the row of pins, by the
+        // terminal; pins 5 mm apart in holes of 1.2 mm.
+        for (name, shaft) in [
+            ("POT-16", 16_000),
+            ("POT-16-40", 13_600),
+            ("POT-16-30", 10_900),
+        ] {
+            let footprint = shipped_named(name).unwrap();
+            let panel = footprint.panel.unwrap();
+            assert_eq!(panel[2], 7_500, "{name}");
+            assert_eq!(at(name, "2")[1] - panel[1], shaft, "{name}");
+            assert_eq!(at(name, "2")[0], panel[0], "{name}");
+            assert_eq!(away(at(name, "1"), at(name, "2")), 5_000, "{name}");
+            assert_eq!(away(at(name, "3"), at(name, "2")), 5_000, "{name}");
+            assert_eq!(drill(name, "1"), 1_200, "{name}");
+            // Seen with the shaft towards you the pins run 1 to 3 from
+            // the left; one that is behind the board is seen from
+            // behind, and they run from the right.
+            let behind = footprint.through_board();
+            assert_eq!(behind, name == "POT-16-30");
+            assert_eq!(at(name, "1")[0] < at(name, "3")[0], !behind, "{name}");
+        }
+        // The one behind the board: a hole for the bush, and one of 3 mm
+        // for the tab 7.5 mm beside it, to the left seen from the front.
+        let front = shipped_named("POT-16-30").unwrap();
+        assert_eq!(front.holes, [[0, -10_900, 7_500], [7_500, -10_900, 3_000]]);
+        // Taiwan Alpha, RD901F-40: the shaft and the lugs 7.5 mm from
+        // pins that are 2.5 mm apart in holes of 1 mm.
+        let small = shipped_named("POT-9").unwrap();
+        assert_eq!(small.panel.unwrap()[..2], [0, -7_500]);
+        assert_eq!(away(at("POT-9", "1"), at("POT-9", "3")), 5_000);
+        assert_eq!(drill("POT-9", "2"), 1_000);
+        let lugs: Vec<[i32; 2]> = small.pads_named("M").map(|pad| pad.at).collect();
+        assert_eq!(lugs, [[-4_800, -7_500], [4_800, -7_500]]);
+        // Belton's sockets for a board: the circle the holes are on.
+        for (name, pins, circle, hole, step) in [
+            ("NOVAL", 9, 21_000, 1_800, 36.0_f64),
+            ("OCTAL", 8, 17_200, 1_600, 45.0),
+        ] {
+            let footprint = shipped_named(name).unwrap();
+            assert_eq!(footprint.pads.len(), pins);
+            for pad in &footprint.pads {
+                assert!((away(pad.at, [0, 0]) - circle / 2).abs() <= 1, "{name}");
+                assert_eq!(pad.drill, hole, "{name}");
+            }
+            let chord = (f64::from(circle) * (step.to_radians() / 2.0).sin()).round() as i32;
+            for pair in footprint.pads.windows(2) {
+                assert!((away(pair[0].at, pair[1].at) - chord).abs() <= 2, "{name}");
+            }
+        }
+        // The gap of a noval socket is two steps wide.
+        let noval = shipped_named("NOVAL").unwrap();
+        let wide = (21_000.0 * 36.0_f64.to_radians().sin()).round() as i32;
+        assert!((away(noval.pads[0].at, noval.pads[8].at) - wide).abs() <= 2);
+        // E-Switch, 100 series: holes of 1.85 mm, 4.7 mm apart, and a
+        // bush of a quarter of an inch.
+        assert_eq!(drill("TOGGLE-3", "2"), 1_850);
+        assert_eq!(away(at("TOGGLE-3", "1"), at("TOGGLE-3", "2")), 4_700);
+        assert_eq!(
+            shipped_named("TOGGLE-3").unwrap().panel.unwrap(),
+            [0, 0, 6_350]
+        );
+        // Kingbright's lamps: holes of 0.9 mm, 2.54 mm apart.
+        for name in ["LED-3", "LED-5"] {
+            assert_eq!(drill(name, "1"), 900);
+            assert_eq!(away(at(name, "1"), at(name, "2")), 2_540);
+        }
+        // Between two leads, as each sheet has it.
+        for (name, apart) in [
+            ("TO-92", 2_540),
+            ("TO-220", 2_540),
+            ("TO-247", 5_460),
+            ("DIP-8", 2_540),
+            ("BOX-5", 5_000),
+            ("BOX-7.5", 7_500),
+            ("BOX-27.5", 27_500),
+            ("RADIAL-5", 2_000),
+            ("RADIAL-6.3", 2_500),
+            ("RADIAL-8", 3_500),
+            ("RADIAL-10", 5_000),
+            ("RADIAL-12.5", 5_000),
+            ("RADIAL-16", 7_500),
+            ("RADIAL-18", 7_500),
+            ("RADIAL-22", 10_000),
+            ("RADIAL-35", 10_000),
+            ("CHOKE-8", 5_000),
+        ] {
+            assert_eq!(away(at(name, "1"), at(name, "2")), apart, "{name}");
+        }
+        assert_eq!(drill("RADIAL-22", "1"), 2_000);
+        // A package's two rows are 7.62 mm apart.
+        assert_eq!(away(at("DIP-8", "1"), at("DIP-8", "8")), 7_620);
+        // A TO-3: its leads 10.92 mm apart, 16.89 mm from a screw as the
+        // sheet measures it, along the line of the two screws, which are
+        // 30.15 mm apart.
+        let can = shipped_named("TO-3").unwrap();
+        let screws: Vec<[i32; 2]> = can.pads_named("3").map(|pad| pad.at).collect();
+        assert_eq!(away(screws[0], screws[1]), 30_150);
+        assert_eq!(away(at("TO-3", "1"), at("TO-3", "2")), 10_920);
+        assert_eq!(screws[1][0] - at("TO-3", "1")[0], 16_890);
+    }
+
+    #[test]
+    fn a_potentiometer_s_package_says_its_terminal() {
+        assert_eq!(
+            of_package("potentiometer", "16 mm, solder lugs or PCB"),
+            Some("POT-16")
+        );
+        assert_eq!(
+            of_package("potentiometer", "16 mm, RV16AF-41"),
+            Some("POT-16")
+        );
+        assert_eq!(
+            of_package("potentiometer", "16 mm, RV16AF-40"),
+            Some("POT-16-40")
+        );
+        assert_eq!(
+            of_package("potentiometer", "16 mm, RV16AF-30"),
+            Some("POT-16-30")
+        );
+        assert_eq!(of_package("potentiometer", "POT-16-30"), Some("POT-16-30"));
+    }
+
     fn part(kind: &str, params: &[(&str, &str)]) -> Part {
         serde_json::from_value(serde_json::json!({
             "id": "X1",
@@ -1398,14 +2174,14 @@ mod tests {
         let dip = shipped_named("dip-8").unwrap();
         assert_eq!(dip.pads[0].at[1], dip.pads[7].at[1]);
         assert_eq!(dip.pads[3].at[1], dip.pads[4].at[1]);
-        // Nine pins on a circle of 11.9 mm, a tenth of a turn apart:
-        // neighbours are 11.9 sin 18 degrees = 3.677 mm apart, and the
-        // gap leaves the first and the last twice as many degrees.
-        let chord = |degrees: f64| 11.9 * (degrees / 2.0).to_radians().sin();
+        // Nine pins on a circle of 21 mm, a tenth of a turn apart:
+        // neighbours are 21 sin 18 degrees = 6.489 mm apart, and the gap
+        // leaves the first and the last twice as many degrees.
+        let chord = |degrees: f64| 21.0 * (degrees / 2.0).to_radians().sin();
         assert!((apart("NOVAL", 0, 1) - chord(36.0)).abs() < 0.002);
         assert!((apart("NOVAL", 0, 8) - chord(72.0)).abs() < 0.002);
-        // Eight on 17.45 mm, an eighth of a turn apart all the way round.
-        let chord = |degrees: f64| 17.45 * (degrees / 2.0).to_radians().sin();
+        // Eight on 17.2 mm, an eighth of a turn apart all the way round.
+        let chord = |degrees: f64| 17.2 * (degrees / 2.0).to_radians().sin();
         assert!((apart("OCTAL", 0, 1) - chord(45.0)).abs() < 0.002);
         assert!((apart("OCTAL", 0, 7) - chord(45.0)).abs() < 0.002);
         // Seen from above with the gap at the bottom, pin 1 is to the

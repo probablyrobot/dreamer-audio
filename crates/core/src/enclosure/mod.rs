@@ -60,6 +60,9 @@ pub const HAZARDOUS: f64 = 60.0;
 /// the terminals towards the panel's lower edge.
 pub const TAB_AWAY: i32 = 7_800;
 pub const TAB_HOLE: i32 = 3_000;
+/// How far a hole may be from where the part on the board comes through
+/// it: a tenth of a millimetre, which is what a place is rounded to.
+pub const OVER_ITS_PART: i32 = 100;
 /// How near a wall or another thing the board may come.
 pub const CLEARANCE: i32 = 1_000;
 /// What a finish is called. All but `bare` cover the surface with
@@ -1074,11 +1077,14 @@ pub struct BoardPlace {
 }
 
 /// How far under the face a board hangs, and how tall the parts on it
-/// are taken to be, until `board` says: ours, for a board hung by 16 mm
-/// potentiometers with a can of 11 mm on it. A footprint has no height
-/// and a board no way to say how it is held, so neither follows from
-/// the project; `place_all` says both where it sets them.
-pub const BOARD_UNDER: i32 = 11_000;
+/// are taken to be, until `board` says. The first is a maker's figure
+/// for one part: the shoulders of a 16 mm potentiometer's long pins are
+/// 10.7 mm behind the face it sits against (Taiwan Alpha, RV16AF-41),
+/// and a board hung by such stands on them. The second is ours, for a
+/// can of 11 mm. A footprint has no height and a board no way to say
+/// how it is held, so neither follows from the project; `place_all`
+/// says both where it sets them.
+pub const BOARD_UNDER: i32 = 10_700;
 pub const BOARD_TALL: i32 = 12_000;
 const BOARD_THICK: i32 = 1_600;
 
@@ -2110,9 +2116,9 @@ impl Enclosure {
                 if let (None, Some(place)) = (had, next.board) {
                     let _ = write!(
                         text,
-                        "; the board is taken to hang {} under the top and its parts to stand {} \
-                         from it, ours for one hung by 16 mm potentiometers: `board` with `under` \
-                         and `tall` says what yours does",
+                        "; the board is taken to hang {} under the top, as one does that stands \
+                         on the long pins of 16 mm potentiometers, and its parts to stand {} from \
+                         it, which is ours: `board` with `under` and `tall` says what yours does",
                         said(place.under),
                         said(place.tall)
                     );
@@ -3072,7 +3078,9 @@ impl Enclosure {
         let mut places: Vec<(String, &'static str, &'static str, [i32; 2])> = Vec::new();
         if let Shape::Box { name } = &shape {
             let known = enclosure_named(name).ok_or("there is no such box")?;
-            // The board's own holes, where it is laid out for this box.
+            // The board's own holes, where it is laid out for this box:
+            // through its place in the box, where that is said.
+            let corner = self.board.map_or(known.board_at, |place| place.at);
             let on_board: BTreeMap<String, ([i32; 2], i32)> = board
                 .filter(|board| {
                     board
@@ -3080,11 +3088,10 @@ impl Enclosure {
                         .as_deref()
                         .is_some_and(|its| its.eq_ignore_ascii_case(name))
                 })
-                .and_then(|board| board.face_holes().ok())
+                .map(|board| board.through_face(corner))
                 .into_iter()
                 .flatten()
-                .filter(|hole| hole.panel == "face")
-                .map(|hole| (hole.what, (hole.at, hole.drill)))
+                .map(|(what, at, drill)| (what, (at, drill)))
                 .collect();
             let through_top: Vec<&Wanted> = want
                 .iter()
@@ -3670,6 +3677,31 @@ impl Enclosure {
             (Some([left, top, right, bottom]), Some(place)) => {
                 let board = board.expect("it has an extent");
                 let (wide, long) = (right - left, bottom - top);
+                // What is soldered to the board comes through the top
+                // where the board has it, and nowhere else.
+                for (what, at, _) in board.through_face(place.at) {
+                    let Some(item) = self
+                        .items
+                        .iter()
+                        .find(|item| item.what == what && item.panel == "top")
+                    else {
+                        continue;
+                    };
+                    let off = f64::from(item.at[0] - at[0]).hypot(f64::from(item.at[1] - at[1]));
+                    if off.round() as i32 > OVER_ITS_PART {
+                        check.faults.push(format!(
+                            "the hole for {what} is {} from the left and {} from the back of \
+                             the top, and {what} on the board comes through {} from the left \
+                             and {} from the back, {} away: move the part on the board, or \
+                             `refit` puts the hole over it",
+                            said(item.at[0]),
+                            said(item.at[1]),
+                            said(at[0]),
+                            said(at[1]),
+                            said(off.round() as i32)
+                        ));
+                    }
+                }
                 let solid: Solid = [
                     [place.at[0], place.at[0] + wide],
                     [place.at[1], place.at[1] + long],

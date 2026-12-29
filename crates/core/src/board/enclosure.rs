@@ -30,12 +30,17 @@ pub struct Enclosure {
 /// potentiometer and room for a knob's skirt.
 const CONTROL_PITCH: i32 = 19_000;
 /// How far the first row of shafts is from the board's top, and a row
-/// from the next.
+/// from the next: a 16 mm potentiometer's pins are 16 mm under its
+/// shaft and the next one's body 8.5 mm over its own, as their sheet
+/// has them, and what is left is room between the two.
 const FIRST_ROW: i32 = 11_000;
-const ROW_PITCH: i32 = 21_000;
-/// How far under a row of controls a lamp is: a row's pitch, so that it
-/// is clear of a control's outline and of the name under it.
-const LAMP_UNDER: i32 = ROW_PITCH;
+const ROW_PITCH: i32 = 27_000;
+/// What a row was from the next while `POT-16` had its shaft 7.5 mm from
+/// its pins, which no terminal of the part has.
+const ROW_PITCH_BEFORE: i32 = 21_000;
+/// How far under a row of controls a lamp is: clear of a control's
+/// pins, which are 16 mm under its shaft, and of the name under it.
+const LAMP_UNDER: i32 = 21_000;
 /// How near the board's lower edge a lamp may be.
 const LAMP_EDGE: i32 = 4_000;
 
@@ -43,6 +48,16 @@ const LAMP_EDGE: i32 = 4_000;
 /// rows from the top, as many across as there is room for, each row
 /// spread evenly. In board coordinates, seen from the front.
 pub fn controls_across(width: i32, count: usize) -> Vec<Point> {
+    rows_across(width, count, ROW_PITCH)
+}
+
+/// Where they came through while a row was 21 mm from the next: where a
+/// board laid out then has them.
+pub(crate) fn controls_across_before(width: i32, count: usize) -> Vec<Point> {
+    rows_across(width, count, ROW_PITCH_BEFORE)
+}
+
+fn rows_across(width: i32, count: usize, pitch: i32) -> Vec<Point> {
     // Half a millimetre of board outside the outermost bodies.
     let across = usize::try_from((width - 1_000) / CONTROL_PITCH)
         .unwrap_or(0)
@@ -55,7 +70,7 @@ pub fn controls_across(width: i32, count: usize) -> Vec<Point> {
         for index in 0..here {
             // Whole tenths of a millimetre, so a drill can be set to it.
             let x = (2 * index as i32 + 1) * width / (2 * here as i32);
-            places.push([x / 100 * 100, FIRST_ROW + row * ROW_PITCH]);
+            places.push([x / 100 * 100, FIRST_ROW + row * pitch]);
         }
         left -= here;
         row += 1;
@@ -223,13 +238,13 @@ mod tests {
         // width.
         assert_eq!(
             box_125b.controls(5)[3..],
-            [[14_500, 32_000], [43_500, 32_000]]
+            [[14_500, 38_000], [43_500, 38_000]]
         );
         assert_eq!(box_125b.controls(1), [[29_000, 11_000]]);
         assert!(box_125b.controls(0).is_empty());
         // One across in the narrow box, whatever number there is.
         let narrow = enclosure_named("1590A").unwrap();
-        assert_eq!(narrow.controls(2), [[16_000, 11_000], [16_000, 32_000]]);
+        assert_eq!(narrow.controls(2), [[16_000, 11_000], [16_000, 38_000]]);
         // Two shafts in a row are never nearer than a knob allows.
         for known in enclosures() {
             for count in 1..=8 {
@@ -251,7 +266,7 @@ mod tests {
         }
         // A lamp is under the last row, in the middle.
         assert_eq!(lamps_across(60_000, 62_000, 3, 1), [[30_000, 32_000]]);
-        assert_eq!(lamps_across(60_000, 62_000, 5, 1), [[30_000, 53_000]]);
+        assert_eq!(lamps_across(60_000, 66_000, 5, 1), [[30_000, 59_000]]);
         // On a board too short for that, as low as the board lets it be.
         assert_eq!(lamps_across(54_000, 50_000, 3, 1), [[27_000, 46_000]]);
         assert_eq!(
