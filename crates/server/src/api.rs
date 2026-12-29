@@ -2035,7 +2035,7 @@ async fn live_check(
     if !bent.is_empty() {
         said.push(' ');
         said.push_str(&crate::live::bent_said(&bent, tone, live.model.over, rate));
-        // Why it is held at these levels, where nobody asked for them.
+        // Why it is held at these levels where nobody asked for them,
         // or that they were asked for.
         said.push(' ');
         if asked.levels.is_none() {
