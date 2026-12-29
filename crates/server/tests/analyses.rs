@@ -115,7 +115,14 @@ async fn the_operating_point_accounts_for_every_watt() {
             (given - spent).abs() < 0.01 * given,
             "{circuit}: the supplies give {given} W and the parts dissipate {spent} W"
         );
-        assert_eq!(report.notes, Vec::<String>::new(), "{circuit}");
+        // The one thing a run at rest may say of these is which of their
+        // parts it did not judge.
+        let others: Vec<&String> = report
+            .notes
+            .iter()
+            .filter(|note| !note.contains("are judged, by rules that are ours"))
+            .collect();
+        assert_eq!(others, Vec::<&String>::new(), "{circuit}");
     }
 
     let overdrive = Bench::of("overdrive");

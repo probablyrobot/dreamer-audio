@@ -77,14 +77,52 @@ pub struct Warning {
     pub message: String,
 }
 
-/// A transistor with less than this from collector to emitter, and its
-/// base driven, is saturated.
-const SATURATED: f64 = 0.2;
-/// One that carries less than this is cut off.
-const CUT_OFF: f64 = 1e-6;
+/// A transistor whose collector is nearer its emitter than this share
+/// of what its base is forward of it is saturated: both its junctions
+/// conduct. It is a share of the transistor's own drive and not a
+/// voltage, so that it is the same rule for silicon at 0.65 V and for
+/// germanium at 0.15 V. It is ours.
+pub const SATURATED: f64 = 0.5;
+/// One that carries less than this is taken to be cut off. It is ours,
+/// and a current, since nothing in a circuit says how little a stage is
+/// meant to carry: one meant to carry less is said to be cut off and is
+/// not at fault, which the warning says.
+pub const CUT_OFF: f64 = 1e-6;
 /// An op-amp whose inputs are further apart than this is not holding
-/// them together: its output is as far as it goes.
-const APART: f64 = 0.02;
+/// them together: its output is as far as it goes. It is ours.
+pub const APART: f64 = 0.02;
+
+/// The kinds that are judged at rest.
+pub const JUDGED: [&str; 3] = ["npn", "pnp", "opamp"];
+/// The kinds that have a state at rest that can be a mistake and are
+/// not judged: there is no rule for them yet.
+pub const NOT_JUDGED: [&str; 10] = [
+    "jfet_n",
+    "jfet_p",
+    "mosfet_n",
+    "mosfet_p",
+    "triode",
+    "pentode",
+    "rectifier_tube",
+    "diode",
+    "led",
+    "zener",
+];
+
+/// The parts of a circuit that nothing is said of at rest, each with
+/// what it is: `J1 (an N-channel JFET)`.
+pub fn not_judged(circuit: &Circuit) -> Vec<String> {
+    circuit
+        .components
+        .iter()
+        .filter(|component| NOT_JUDGED.contains(&component.kind.as_str()))
+        .map(|component| {
+            let what = crate::circuit::kind_named(&component.kind)
+                .map_or(component.kind.as_str(), |kind| kind.phrase);
+            format!("{} ({what})", component.reference)
+        })
+        .collect()
+}
 
 /// What deserves a warning in a circuit at rest: a transistor that is
 /// saturated or cut off, an op-amp whose output is at a rail.
@@ -126,16 +164,24 @@ pub fn warnings(circuit: &Circuit, point: &OperatingPoint) -> Vec<Warning> {
                     .get(reference)
                     .and_then(|reading| reading.current)
                     .map(f64::abs);
-                if across < SATURATED && drive > 0.1 {
+                // Saturated only if it carries something: one with
+                // nothing across it and nothing through it is cut off.
+                let on = carries.is_none_or(|carries| carries >= CUT_OFF);
+                if drive > 0.0 && across < SATURATED * drive && on {
                     warn(format!(
-                        "{reference} is saturated: {} from collector to emitter",
-                        eng(across, "V")
+                        "{reference} is saturated: {} from collector to emitter, under half \
+                         the {} from base to emitter",
+                        eng(across, "V"),
+                        eng(drive, "V")
                     ));
                 } else if let Some(carries) = carries.filter(|carries| *carries < CUT_OFF) {
                     warn(format!(
-                        "{reference} is cut off: it carries {} with {} from base to emitter",
+                        "{reference} is cut off: it carries {} with {} from base to emitter, \
+                         under the {} one is taken to be cut off below, which is a limit of \
+                         ours; a stage meant to carry less is not at fault",
                         eng(carries, "A"),
-                        eng(drive, "V")
+                        eng(drive, "V"),
+                        eng(CUT_OFF, "A")
                     ));
                 }
             }
@@ -235,18 +281,40 @@ mod tests {
         let saturated = point(&[("c", 0.08), ("b", 0.7)], &[("Q1", 2e-3)]);
         assert_eq!(
             said(&q("npn"), &saturated),
-            ["Q1 is saturated: 80.0 mV from collector to emitter"]
+            [
+                "Q1 is saturated: 80.0 mV from collector to emitter, under half the 700 mV from \
+                 base to emitter"
+            ]
         );
         let off = point(&[("c", 9.0), ("b", 0.2)], &[("Q1", 3e-10)]);
         assert_eq!(
             said(&q("npn"), &off),
-            ["Q1 is cut off: it carries 300 pA with 200 mV from base to emitter"]
+            [
+                "Q1 is cut off: it carries 300 pA with 200 mV from base to emitter, under the \
+                 1.00 µA one is taken to be cut off below, which is a limit of ours; a stage \
+                 meant to carry less is not at fault"
+            ]
         );
+        // Germanium, with 150 mV from base to emitter, works with 180 mV
+        // across it: its collector junction is not forward. A voltage
+        // for every transistor called that saturated.
+        let germanium = point(&[("c", -0.18), ("b", -0.15)], &[("Q1", -2e-4)]);
+        assert!(said(&q("pnp"), &germanium).is_empty());
+        // And is saturated with 50 mV across it.
+        let germanium = point(&[("c", -0.05), ("b", -0.15)], &[("Q1", -2e-4)]);
+        assert_eq!(said(&q("pnp"), &germanium).len(), 1);
+        // One with nothing across it and nothing through it is cut off,
+        // not saturated.
+        let dead = point(&[("c", 0.001), ("b", 0.01)], &[("Q1", 1e-12)]);
+        assert!(said(&q("npn"), &dead)[0].starts_with("Q1 is cut off"));
         // A PNP is the same upside down.
         let saturated = point(&[("c", -0.05), ("b", -0.7)], &[("Q1", -2e-3)]);
         assert_eq!(
             said(&q("pnp"), &saturated),
-            ["Q1 is saturated: 50.0 mV from collector to emitter"]
+            [
+                "Q1 is saturated: 50.0 mV from collector to emitter, under half the 700 mV from \
+                 base to emitter"
+            ]
         );
         assert!(
             said(
