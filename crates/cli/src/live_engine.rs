@@ -36,11 +36,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use daudio_dsp::delay;
-use daudio_live::{Compiled, Ends, Runtime};
+use daudio_live::{Compiled, Ends, KNOBS, Runtime};
 use serde_json::json;
 
-/// The most controls a circuit's knobs are passed for.
-const KNOBS: usize = 64;
 /// The most samples the runtime is given at once.
 const MOST: usize = 4096;
 /// A block of the engine that plays into nothing.

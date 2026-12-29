@@ -1025,6 +1025,7 @@ fn compile_held(deck: &Deck, wanted: &Wanted, held: bool) -> Result<Compiled, (V
             false,
         ));
     }
+    model.fits().map_err(|why| (vec![why], false))?;
     Ok(model)
 }
 

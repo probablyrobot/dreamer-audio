@@ -550,6 +550,15 @@ async fn a_subcircuit_diode_is_fitted_and_the_fit_is_held_to_the_model() {
         "{}",
         record.error
     );
+    // It has no breakdown within what the fit looks at, and the record
+    // says that one further back would not be in the card.
+    assert!(
+        record
+            .error
+            .contains("It does not break down up to the 95 V backwards the fit looks to"),
+        "{}",
+        record.error
+    );
     assert!(record.note.contains("Its charge is not fitted"));
     assert!(record.source.contains("a fit to runs of it in ngspice"));
     eprintln!("the fit: {}; {}", record.figures(), record.error);
@@ -680,7 +689,7 @@ async fn a_spread_of_the_overdrive_gives_a_range_for_its_gain_and_its_clipping()
     assert!(none.contains("C1: no part is chosen for it"), "{none}");
 
     let found = ask(spread::Asked::default(), chosen.clone()).await.unwrap();
-    assert_eq!((found.live.len(), found.seed, found.over), (8, 1, 4));
+    assert_eq!((found.live.len(), found.seed, found.over), (8, 1, 8));
     assert_eq!(found.plan.varied.len(), 30);
     assert!(found.plan.fixed.is_empty());
     let range = |of: &dyn Fn(&spread::Figures) -> f64| {

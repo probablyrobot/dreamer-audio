@@ -2132,6 +2132,58 @@ pub fn keep(
 mod tests {
     use super::larger;
 
+    /// A zener that names no model is given none: it was played as one
+    /// of 9.1 V, the usual of its kind, whatever the circuit was for.
+    /// Its neighbour, a diode, plays the usual diode and says so.
+    #[test]
+    fn a_zener_with_no_model_is_not_given_a_voltage() {
+        let circuit = daudio_core::circuit::Circuit::from_json(
+            &serde_json::json!({
+                "format": 1,
+                "name": "A shunt regulator's reference",
+                "components": [
+                    {"ref": "R1", "kind": "resistor", "value": "1k",
+                     "pins": {"1": "feed", "2": "held"}, "at": [0, 0]},
+                    {"ref": "D1", "kind": "zener", "pins": {"a": "com", "k": "held"}, "at": [0, 12]},
+                    {"ref": "D2", "kind": "diode", "pins": {"a": "held", "k": "feed"}, "at": [0, 24]},
+                ],
+                "nets": [
+                    {"name": "com", "class": "ground"},
+                    {"name": "feed", "class": "signal"},
+                    {"name": "held", "class": "signal"},
+                ],
+                "controls": [],
+                "ports": [
+                    {"name": "from", "kind": "input", "net": "feed", "at": [-12, 0],
+                     "source": {"kind": "line", "resistance": "600"}},
+                    {"name": "to", "kind": "output", "net": "held", "at": [-12, 12],
+                     "load": {"kind": "resistive", "resistance": "100k"}},
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let library = daudio_core::models::Library::generic();
+        let ready = super::ready(&circuit, library, &[]);
+        let model = |reference: &str| {
+            ready
+                .circuit
+                .components
+                .iter()
+                .find(|one| one.reference == reference)
+                .and_then(|one| one.model.clone())
+        };
+        assert_eq!(model("D1"), None);
+        assert_eq!(model("D2").as_deref(), Some("D_SIGNAL"));
+        assert!(ready.said["D2"].contains("the usual one of its kind"));
+        let refused =
+            super::compile_stepping(&ready.circuit, &ready.playing, 48_000.0, None).unwrap_err();
+        assert_eq!(
+            refused,
+            ["D1.model: missing; a zener diode needs the model it is simulated with"]
+        );
+    }
+
     /// A difference that is no number stays none through a fold, where
     /// `f64::max` would let the comparison pass as if nothing differed.
     #[test]

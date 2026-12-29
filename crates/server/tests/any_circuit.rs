@@ -444,6 +444,76 @@ fn a_seed_gives_one_circuit_and_the_seeds_give_every_kind_of_stage() {
 /// reference circuits are: what it does to a small signal at five
 /// positions of each of its knobs, and to a sine at three levels where
 /// it has parts that bend one. Each meets the limit the product states.
+/// A chain of so many stages of one passive kind, by hand: a divider
+/// is a control each, a low-pass a capacitor each.
+fn chain(kind: &str, count: usize) -> Circuit {
+    let mut making = Making::new();
+    making.net("n0", "signal");
+    for stage in 0..count {
+        let (from, to) = (format!("n{stage}"), format!("n{}", stage + 1));
+        if kind == "divider" {
+            let reference = making.add(
+                "RV",
+                "potentiometer",
+                json!({ "value": "10k" }),
+                json!({"1": "com", "2": to, "3": from}),
+            );
+            making.controls.push(
+                json!({"ref": reference, "name": format!("Turn {reference}"), "setting": 0.9}),
+            );
+        } else {
+            making.two("R", "resistor", "100", &from, &to);
+            making.two("C", "capacitor", "1n", &to, "com");
+        }
+    }
+    let text = json!({
+        "format": 1,
+        "name": format!("{count} in a row"),
+        "components": making.components,
+        "nets": making.nets,
+        "controls": making.controls,
+        "ports": [
+            {"name": "desk", "kind": "input", "net": "n0", "at": [-12, 0],
+             "source": {"kind": "line", "resistance": "600"}},
+            {"name": "next", "kind": "output", "net": format!("n{count}"), "at": [-12, 12],
+             "load": {"kind": "resistive", "resistance": "1Meg"}},
+        ],
+    })
+    .to_string();
+    Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"))
+}
+
+/// A circuit too large for a live model is told so when it is compiled,
+/// with the limit, which is ours. It was told nothing until an engine
+/// was handed the model and would not take its bytes: with more than 64
+/// controls in words about positions, and past some five hundred
+/// capacitors as "the model says it is larger than a model is".
+#[test]
+fn a_circuit_past_a_models_size_is_told_so_when_it_is_compiled() {
+    let compile =
+        |circuit: &Circuit| live::compile_stepping(circuit, Library::generic(), 48_000.0, Some(1));
+    let most = compile(&chain("divider", 64)).unwrap_or_else(|said| panic!("{said:?}"));
+    assert_eq!(most.controls.len(), 64);
+    // What is compiled is what an engine takes.
+    daudio_live::Compiled::from_bytes(&most.model.to_bytes()).unwrap();
+    let said = compile(&chain("divider", 65)).unwrap_err();
+    assert_eq!(
+        said,
+        [
+            "the circuit has 65 controls, and a live model is turned by 64 at most, which is a \
+          limit of ours"
+        ]
+    );
+    let said = compile(&chain("lowpass", 520)).unwrap_err().join("\n");
+    assert!(
+        said.starts_with("the circuit is larger than a live model may be: its 520 capacitors")
+            && said.contains("matrices of 521 by 522 numbers")
+            && said.ends_with("262144 at most, which is a limit of ours"),
+        "{said}"
+    );
+    compile(&chain("lowpass", 200)).unwrap_or_else(|said| panic!("{said:?}"));
+}
+
 /// A line stage: an op-amp between supplies of so many volts either
 /// side of the ground, with a gain of two. Made by hand: at 15 V it is
 /// a circuit that a volt does nothing to, and at 1.65 V one whose
