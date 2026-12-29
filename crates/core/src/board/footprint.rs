@@ -952,9 +952,9 @@ const CAN: &str = "the sheet's: the distance between its leads, their diameter, 
                    widest (0.5 mm over its name); ours: the hole";
 const SNAP: &str = "the sheet's: the board's two holes of 2 mm, 10 mm apart, the can at its \
                     widest (1.5 mm over its name)";
-const BOX: &str = "the sheet's: the distance between its pins, the box's length; not read: \
-                   the pins' diameter; ours: the hole, and the box's width, which is one of the several the sheet has for \
-                   this pitch (a wider one overhangs the outline)";
+const BOX: &str = "the sheet's: the distance between its pins, their diameter, the box's \
+                   length; ours: the hole, and the box's width, which is one of the several \
+                   the sheet has for this pitch (a wider one overhangs the outline)";
 
 /// The footprints that are held to a sheet, each with its sheet.
 const HELD: &[(&[&str], Held)] = &[
@@ -1111,8 +1111,12 @@ const HELD: &[(&[&str], Held)] = &[
         ),
     ),
     (
-        &["BOX-7.5", "BOX-10", "BOX-15", "BOX-22.5", "BOX-27.5"],
-        sheet("WIMA", "MKP 10, a film capacitor", WIMA_MKP, None, BOX),
+        &["BOX-7.5", "BOX-10"],
+        sheet("WIMA", "MKP 10, a film capacitor", WIMA_MKP, Some(600), BOX),
+    ),
+    (
+        &["BOX-15", "BOX-22.5", "BOX-27.5"],
+        sheet("WIMA", "MKP 10, a film capacitor", WIMA_MKP, Some(800), BOX),
     ),
     (
         &["RADIAL-5", "RADIAL-6.3"],
