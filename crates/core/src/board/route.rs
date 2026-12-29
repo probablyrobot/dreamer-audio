@@ -16,10 +16,11 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use super::rules::{Copper, Kind};
+use super::rules::{Copper, Kind, spacing_for_voltage};
 use super::{Board, Point, Track, Via, said};
 use crate::circuit::Circuit;
 use crate::parts::Part;
+use crate::results::{OperatingPoint, eng};
 
 /// The fine grid, and how many of its cells a step of the routing grid
 /// is: 0.635 mm.
@@ -78,13 +79,28 @@ struct Router {
     poured: Vec<(usize, usize)>,
     tracks: Vec<Track>,
     vias: Vec<Via>,
+    /// What each net is at when the circuit is at rest, where a run of
+    /// it was given.
+    volts: BTreeMap<String, f64>,
+    /// For the net being routed: the cells of each side that are nearer
+    /// another net's copper than the voltage between the two allows,
+    /// where that asks more than the rule set's clearance.
+    barred: Option<[Vec<bool>; 2]>,
+    /// The most any net was kept from another for the voltage between
+    /// them, and that voltage.
+    kept: Option<(i32, f64)>,
 }
 
 /// A point of the routing grid on a side.
 type Node = (usize, i32, i32);
 
 impl Router {
-    fn new(board: &Board, circuit: &Circuit, catalogue: &[Part]) -> Option<Self> {
+    fn new(
+        board: &Board,
+        circuit: &Circuit,
+        catalogue: &[Part],
+        rest: Option<&OperatingPoint>,
+    ) -> Option<Self> {
         let [left, top, right, bottom] = board.extent()?;
         let set = board.rules.set();
         let layers = board.layer_names();
@@ -156,7 +172,7 @@ impl Router {
         let mut halves: BTreeSet<i32> = circuit
             .nets
             .iter()
-            .map(|net| board.width_of(circuit, &net.name))
+            .map(|net| board.width_at(circuit, &net.name, rest))
             .collect();
         halves.insert(set.via[1]);
         let mut router = Self {
@@ -183,7 +199,18 @@ impl Router {
             poured,
             tracks: Vec::new(),
             vias: Vec::new(),
+            volts: BTreeMap::new(),
+            barred: None,
+            kept: None,
         };
+        if let Some(rest) = rest {
+            let names: Vec<String> = router.ids.keys().cloned().collect();
+            for net in names {
+                if let Some(volts) = Board::volts_at(circuit, rest, &net) {
+                    router.volts.insert(net, volts);
+                }
+            }
+        }
         for claims in &mut router.claims {
             let keep = (router.edge + claims.half) as f32;
             for (cell, inside) in router.inside.iter().enumerate() {
@@ -266,8 +293,86 @@ impl Router {
         if i < 0 || j < 0 || i >= self.size[0] || j >= self.size[1] {
             return false;
         }
-        let known = self.claims[claims].cells[side][(j * self.size[0] + i) as usize];
+        let cell = (j * self.size[0] + i) as usize;
+        if self
+            .barred
+            .as_ref()
+            .is_some_and(|barred| barred[side][cell])
+        {
+            return false;
+        }
+        let known = self.claims[claims].cells[side][cell];
         known == FREE || known == id
+    }
+
+    /// Bars a net's copper from where the voltage between it and
+    /// another net at rest asks more room than the rule set's
+    /// clearance: the spacing the check holds the two to. A track and a
+    /// via of the net are kept by the wider of the two.
+    fn bar(&mut self, net: &str, width: i32) {
+        self.barred = None;
+        let Some(own) = self.volts.get(net).copied() else {
+            return;
+        };
+        let half = f64::from(width.max(self.via[1])) / 2.0;
+        let cells = (self.size[0] * self.size[1]) as usize;
+        let mut barred = [vec![false; cells], vec![false; cells]];
+        let mut any = false;
+        for piece in &self.copper {
+            let Some(other) = piece
+                .net
+                .as_deref()
+                .filter(|other| *other != net)
+                .and_then(|other| self.volts.get(other))
+            else {
+                continue;
+            };
+            let between = (own - other).abs();
+            // As the check has it: nothing more is asked up to 30 V.
+            if between.is_nan() || between <= 30.0 {
+                continue;
+            }
+            let creep = spacing_for_voltage(between);
+            if f64::from(creep) <= self.clearance {
+                continue;
+            }
+            any = true;
+            if self.kept.is_none_or(|known| creep > known.0) {
+                self.kept = Some((creep, between));
+            }
+            let reach = f64::from(creep) + half + MARGIN;
+            let bounds = piece.bounds();
+            let first = [
+                (((bounds[0] - reach) / f64::from(FINE)).floor() as i32 - self.origin[0]).max(0),
+                (((bounds[1] - reach) / f64::from(FINE)).floor() as i32 - self.origin[1]).max(0),
+            ];
+            let last = [
+                (((bounds[2] + reach) / f64::from(FINE)).ceil() as i32 - self.origin[0])
+                    .min(self.size[0] - 1),
+                (((bounds[3] + reach) / f64::from(FINE)).ceil() as i32 - self.origin[1])
+                    .min(self.size[1] - 1),
+            ];
+            for j in first[1]..=last[1] {
+                for i in first[0]..=last[0] {
+                    let p = [
+                        f64::from((self.origin[0] + i) * FINE),
+                        f64::from((self.origin[1] + j) * FINE),
+                    ];
+                    if piece.away(p) >= reach {
+                        continue;
+                    }
+                    let cell = (j * self.size[0] + i) as usize;
+                    for (side, cells) in barred.iter_mut().enumerate() {
+                        if piece.layers & self.sides[side] != 0 {
+                            cells[cell] = true;
+                        }
+                    }
+                }
+            }
+        }
+        if any {
+            self.barred = Some(barred);
+        }
     }
 
     /// The routing grid's points on a piece of copper of the net being
@@ -570,6 +675,7 @@ impl Router {
     /// Joins a net's pieces until it is one, or no way is found for
     /// what is left. How many ways were made.
     fn route(&mut self, net: &str, width: i32) -> usize {
+        self.bar(net, width);
         let mut made = 0;
         let mut given_up: BTreeSet<usize> = BTreeSet::new();
         loop {
@@ -636,6 +742,10 @@ fn ordered(board: &Board, circuit: &Circuit, catalogue: &[Part], order: usize) -
     nets.into_iter().map(|(net, _)| net).collect()
 }
 
+/// One order of nets tried: what it left unrouted, how long its copper
+/// is, the board, and the most it kept nets apart with the voltage.
+type Tried = (usize, i64, Board, Option<(i32, f64)>);
+
 impl Board {
     /// Routes every connection that is not made, on the front and the
     /// back, and says what it did. What has no way stays unrouted.
@@ -643,6 +753,7 @@ impl Board {
         &mut self,
         circuit: &Circuit,
         catalogue: &[Part],
+        rest: Option<&OperatingPoint>,
     ) -> Result<Vec<String>, String> {
         if self.extent().is_none() {
             return Err("the board has no edge yet: give it an outline first".to_owned());
@@ -652,14 +763,14 @@ impl Board {
             return Ok(Vec::new());
         }
         // Three orders are tried, and the one that leaves least is kept.
-        let mut best: Option<(usize, i64, Board)> = None;
+        let mut best: Option<Tried> = None;
         for order in 0..3 {
             let mut tried = self.clone();
-            let Some(mut router) = Router::new(&tried, circuit, catalogue) else {
+            let Some(mut router) = Router::new(&tried, circuit, catalogue, rest) else {
                 break;
             };
             for net in ordered(&tried, circuit, catalogue, order) {
-                let width = tried.width_of(circuit, &net);
+                let width = tried.width_at(circuit, &net, rest);
                 router.route(&net, width);
             }
             let long: i64 = router
@@ -679,13 +790,13 @@ impl Board {
                 .as_ref()
                 .is_none_or(|known| (left, long) < (known.0, known.1))
             {
-                best = Some((left, long, tried));
+                best = Some((left, long, tried, router.kept));
             }
             if left == 0 && order == 0 {
                 break;
             }
         }
-        let Some((left, _, routed)) = best else {
+        let Some((left, _, routed, kept)) = best else {
             return Ok(Vec::new());
         };
         let (tracks, vias) = (
@@ -702,6 +813,30 @@ impl Board {
                 if tracks == 1 { "" } else { "s" },
                 if vias == 1 { "" } else { "s" }
             ));
+        }
+        // What of it follows the run at rest, said by net.
+        if let Some(rest) = rest {
+            let mut wide: BTreeMap<String, i32> = BTreeMap::new();
+            for track in &self.tracks[self.tracks.len() - tracks..] {
+                if track.width > self.width_of(circuit, &track.net) {
+                    wide.insert(track.net.clone(), track.width);
+                }
+            }
+            for (net, width) in wide {
+                changes.push(format!(
+                    "{net} is {} wide for the {} it carries at rest",
+                    said(width),
+                    eng(Self::current_of(circuit, rest, &net), "A")
+                ));
+            }
+            if let Some((creep, between)) = kept {
+                changes.push(format!(
+                    "nets far apart in voltage at rest are kept apart by what that asks: up to \
+                     {} for {}",
+                    said(creep),
+                    eng(between, "V")
+                ));
+            }
         }
         if left > 0 {
             let mut nets: Vec<String> = self
@@ -729,6 +864,7 @@ impl Board {
         from: &str,
         to: &str,
         width: Option<i32>,
+        rest: Option<&OperatingPoint>,
     ) -> Result<String, String> {
         if self.extent().is_none() {
             return Err("the board has no edge yet: give it an outline first".to_owned());
@@ -750,8 +886,9 @@ impl Board {
                 "{from} is on {net} and {to} on {other}: a track joins pads of one net"
             ));
         }
-        let width = width.unwrap_or_else(|| self.width_of(circuit, &net));
-        let mut router = Router::new(self, circuit, catalogue).expect("it has an edge");
+        let width = width.unwrap_or_else(|| self.width_at(circuit, &net, rest));
+        let mut router = Router::new(self, circuit, catalogue, rest).expect("it has an edge");
+        router.bar(&net, width);
         // The pads come first in the copper, in the order of `pads`.
         let pieces = router.pieces_of(&net);
         let piece_of = |pad: usize| {
@@ -767,9 +904,16 @@ impl Board {
         }
         if !router.join(&net, width, &one, &two) {
             return Err(format!(
-                "no way was found from {from} to {to} that keeps {} from everything else: move \
-                 a part, or say the points",
-                said(router.clearance as i32)
+                "no way was found from {from} to {to} that keeps {} from everything else{}: \
+                 move a part, or say the points",
+                said(router.clearance as i32),
+                router
+                    .kept
+                    .map_or_else(String::new, |(creep, between)| format!(
+                        ", and up to {} from nets {} from it at rest",
+                        said(creep),
+                        eng(between, "V")
+                    ))
             ));
         }
         let (tracks, vias) = (router.tracks.len(), router.vias.len());

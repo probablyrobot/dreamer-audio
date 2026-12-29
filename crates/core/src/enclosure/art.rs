@@ -22,6 +22,7 @@ use super::draw::Sheet;
 use super::letters;
 use super::paint::{self, Shape as Painted};
 use super::{Enclosure, Item, Shape, said};
+use crate::circuit::Circuit;
 
 /// How far a potentiometer turns from one end to the other, in degrees.
 pub const SWEEP: i32 = 300;
@@ -497,6 +498,10 @@ pub fn least(process: Process) -> [i32; 2] {
         Process::Screen => [300, 2_000],
     }
 }
+
+/// What a first design prints at the ends of a control's scale: ours,
+/// since the circuit gives a control a name and no range.
+pub const SCALE_ENDS: [&str; 2] = ["0", "10"];
 
 /// How long a scale's ticks are, and its letters high.
 const TICK: i32 = 1_000;
@@ -2309,10 +2314,17 @@ impl Enclosure {
     }
 
     /// A first design from what is on the panels: a scale round each
-    /// control with 0 and 10 at its ends, its name over it, and a title
-    /// where there is room for one. Marks it made before are made again;
-    /// the others stay.
-    pub fn art_first(&self, title: Option<&str>, font: Option<&str>) -> Result<Vec<Mark>, String> {
+    /// control, the name the circuit gives the control over it (its
+    /// reference where the circuit names none), and a title where there
+    /// is room for one. A control has no range in the circuit, so a
+    /// scale's ends are `SCALE_ENDS`, ours, which the operation says.
+    /// Marks it made before are made again; the others stay.
+    pub fn art_first(
+        &self,
+        circuit: &Circuit,
+        title: Option<&str>,
+        font: Option<&str>,
+    ) -> Result<Vec<Mark>, String> {
         let shape = self.shape.as_ref().ok_or("there is no box yet")?;
         if let Some(font) = font
             && !letters::FONTS.iter().any(|(known, _)| *known == font)
@@ -2354,8 +2366,8 @@ impl Enclosure {
                     what: item.what.clone(),
                     radius,
                     ticks: 11,
-                    from: Some("0".to_owned()),
-                    to: Some("10".to_owned()),
+                    from: Some(SCALE_ENDS[0].to_owned()),
+                    to: Some(SCALE_ENDS[1].to_owned()),
                 },
             });
             made.push(Mark {
@@ -2364,7 +2376,14 @@ impl Enclosure {
                 colour: None,
                 mark: Drawn::Text {
                     at: [item.at[0], item.at[1] - radius - TICK - 1_200],
-                    text: item.what.clone(),
+                    text: circuit
+                        .controls
+                        .iter()
+                        .find(|control| control.reference == item.what)
+                        .map(|control| control.name.trim())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(&item.what)
+                        .to_owned(),
                     height: 2_500,
                     align: None,
                     turn: None,

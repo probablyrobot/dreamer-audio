@@ -19,6 +19,7 @@ mod kicad;
 mod left;
 mod op;
 mod place;
+mod print;
 mod room;
 mod route;
 mod rules;
@@ -36,12 +37,14 @@ pub use crate::circuit::Problem;
 pub use enclosure::{Enclosure, controls_across, enclosure_named, enclosures, lamps_across};
 pub use fab::{Drilled, EDGE_LINE, FabFile, MASK_BACK, PRINT_LINE, PRINT_TALL};
 pub use footprint::{
-    Footprint, PAD_SHAPES, Pad, PinPads, Section, Wanted, mm, name_problem, of_package, pads_of,
-    said, shipped, shipped_named, usual,
+    By, Footprint, PAD_SHAPES, Pad, PinPads, Section, Seen, USUAL_CAN_VOLTS, USUAL_FILM_VOLTS,
+    USUAL_WATTS, Wanted, chosen, mm, name_problem, of_package, on_wires, pads_of, said, shipped,
+    shipped_named, usual,
 };
 pub use kicad::from_kicad;
 pub use left::{Airwire, Device, Left, PadAt, devices};
 pub use op::{BoardOp, OP_NAMES, OpError, What};
+pub use print::{PRINT_CLEAR, Print, Printed};
 pub use room::Room;
 pub use rules::{
     Copper, Fault, Kind, OPTIONAL_RULES, RuleSet, Rules, SEPARATION, WidthOf, faults_text,
@@ -49,7 +52,7 @@ pub use rules::{
 };
 pub use strips::{Hole as StripHole, PITCH, Strips, hole_said};
 pub use summary::left_text;
-pub use template::{Drilling, FOOTSWITCH, JACK, PanelHole, RULER, SHEET, SOCKET};
+pub use template::{Drilling, PanelHole, RULER, SHEET};
 
 /// The name of a project's board file.
 pub const FILE: &str = "board.json";

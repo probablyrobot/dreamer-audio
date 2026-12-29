@@ -199,7 +199,9 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
     );
     assert_eq!(
         home.on(&["enclosure", "place-all"]).unwrap(),
-        "overdrive: placed RV1, RV2, RV3, lamp, footswitch, in, out, 9V"
+        "overdrive: placed RV1, RV2, RV3, lamp, footswitch, in, out, 9V; the board is taken to \
+         hang 11 mm under the top and its parts to stand 12 mm from it, ours for one hung by 16 \
+         mm potentiometers: `board` with `under` and `tall` says what yours does"
     );
     assert_eq!(
         home.on(&["enclosure", "legend", "top", "33,10", "OVERDRIVE"])
@@ -239,7 +241,8 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
         home.on(&["enclosure", "art", "first", "--title", "OVERDRIVE"])
             .unwrap(),
         "overdrive: a first design: scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, \
-         name-RV3, title"
+         name-RV3, title; each scale is marked 0 and 10 at its ends, ours: the circuit gives a \
+         control a name and no range; `art` with the scale's `from` and `to` says others"
     );
     let bolt = home.dir.path().join("bolt.svg");
     fs::write(
@@ -1060,7 +1063,8 @@ fn the_overdrive_gets_artwork_from_a_description_by_commands_alone() {
         ])
         .unwrap(),
         "overdrive: a first design: scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, \
-         name-RV3, title"
+         name-RV3, title; each scale is marked 0 and 10 at its ends, ours: the circuit gives a \
+         control a name and no range; `art` with the scale's `from` and `to` says others"
     );
     assert_eq!(
         home.on(&[

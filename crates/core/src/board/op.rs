@@ -10,13 +10,16 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::footprint::{By, USUAL_CAN_VOLTS, USUAL_FILM_VOLTS};
 use super::left::{devices, nets};
 use super::{
     Board, Footprint, Keepout, Key, OPTIONAL_RULES, Placed, Point, SIDES, Track, Via, WidthOf,
     Zone, enclosure_named, name_problem, rule_set_named, said, shipped_named,
 };
+use crate::bom::{POWER_MARGIN, VOLTAGE_MARGIN};
 use crate::circuit::{Circuit, is_name};
 use crate::parts::Part;
+use crate::results::{OperatingPoint, eng};
 
 /// What an operation is about: a part by its reference, a port, or a pad
 /// for a wire.
@@ -427,6 +430,7 @@ impl Board {
         op: &BoardOp,
         circuit: &Circuit,
         catalogue: &[Part],
+        rest: Option<&OperatingPoint>,
         changes: &mut Vec<String>,
     ) -> Result<(), String> {
         let in_circuit = |key: Key<'_>| match key {
@@ -438,16 +442,72 @@ impl Board {
         };
         match op {
             BoardOp::Fill {} => {
+                // What a size was chosen by where no record says: the
+                // run at rest, or with none a usual of ours.
+                let mut by_run: Vec<String> = Vec::new();
+                let mut by_usual: Vec<String> = Vec::new();
+                let mut capacitors = false;
+                let mut at_least = 0;
                 for device in devices(circuit) {
                     let key = Key::Part(&device.reference);
                     if self.placed(key).is_some() {
                         continue;
                     }
-                    let footprint = device.usual(circuit, catalogue).ok_or_else(|| {
-                        format!("{} is of a kind that has no footprint", device.said())
-                    })?;
+                    let (footprint, by) =
+                        device.chosen(circuit, catalogue, rest).ok_or_else(|| {
+                            format!("{} is of a kind that has no footprint", device.said())
+                        })?;
                     self.parts.push(new(key, None, footprint));
                     changes.push(format!("{} has the footprint {footprint}", device.said()));
+                    match by {
+                        By::Run(needs, unit) => {
+                            by_run.push(format!("{} for {}", device.reference, eng(needs, unit)));
+                        }
+                        By::Usual(takes, unit) => {
+                            capacitors |= unit == "V";
+                            by_usual.push(format!("{} for {}", device.reference, eng(takes, unit)));
+                        }
+                        By::Least(..) => at_least += 1,
+                        By::Record | By::Kind => {}
+                    }
+                }
+                if at_least > 0 {
+                    changes.push(format!(
+                        "{at_least} with no rating on record {} asked no more by the run at rest \
+                         than the least of {} kind, and {} that",
+                        if at_least == 1 { "is" } else { "are" },
+                        if at_least == 1 { "its" } else { "their" },
+                        if at_least == 1 { "has" } else { "have" },
+                    ));
+                }
+                if !by_run.is_empty() {
+                    changes.push(format!(
+                        "sized by the run at rest, with the bill of materials' room ({VOLTAGE_MARGIN} \
+                         times a voltage, {POWER_MARGIN} times a dissipation), where no part's \
+                         record says: {}",
+                        by_run.join(", ")
+                    ));
+                }
+                if !by_usual.is_empty() {
+                    changes.push(format!(
+                        "sized by the usual, ours, where no part's record says and {}: {}{}. \
+                         Choose a part, say a footprint, or see `faults` hold them to a run",
+                        if rest.is_some() {
+                            "the run at rest has nothing of it"
+                        } else {
+                            "no run at rest was given"
+                        },
+                        by_usual.join(", "),
+                        if capacitors {
+                            format!(
+                                "; a capacitor's is half again what the supplies give and at \
+                                 least {USUAL_CAN_VOLTS} V for a can, {USUAL_FILM_VOLTS} V for a \
+                                 film one"
+                            )
+                        } else {
+                            String::new()
+                        }
+                    ));
                 }
                 for port in &circuit.ports {
                     let key = Key::Port(&port.name);
@@ -1013,7 +1073,8 @@ impl Board {
                                     .to_owned(),
                             );
                         }
-                        changes.push(self.route_between(circuit, catalogue, from, to, *width)?);
+                        changes
+                            .push(self.route_between(circuit, catalogue, from, to, *width, rest)?);
                     }
                     (None, None, Some(points)) => {
                         let (Some(net), Some(layer)) = (net, layer) else {
@@ -1280,7 +1341,7 @@ impl Board {
                             .to_owned(),
                     );
                 }
-                changes.extend(self.route_all(circuit, catalogue)?);
+                changes.extend(self.route_all(circuit, catalogue, rest)?);
             }
             BoardOp::Strips { across, down, run } => match (across, down) {
                 (None, None) => {
@@ -1409,11 +1470,26 @@ impl Board {
         circuit: &Circuit,
         catalogue: &[Part],
     ) -> Result<(Self, Vec<String>), OpError> {
+        self.changed_by_at(ops, circuit, catalogue, None)
+    }
+
+    /// The board after `ops`, where the circuit's run at rest is known:
+    /// what is chosen for a part with no rating on record (`fill`) and
+    /// what the router keeps (`route_all`, `route` from pad to pad)
+    /// then follow what the run found, as the check holds them to it.
+    /// The run is given: nothing is run here.
+    pub fn changed_by_at(
+        &self,
+        ops: &[BoardOp],
+        circuit: &Circuit,
+        catalogue: &[Part],
+        rest: Option<&OperatingPoint>,
+    ) -> Result<(Self, Vec<String>), OpError> {
         let mut board = self.clone();
         let mut changes = Vec::new();
         for (index, op) in ops.iter().enumerate() {
             board
-                .apply(op, circuit, catalogue, &mut changes)
+                .apply(op, circuit, catalogue, rest, &mut changes)
                 .map_err(|message| OpError {
                     index: index + 1,
                     op: op.name(),
@@ -1427,6 +1503,16 @@ impl Board {
     /// A new board for a circuit: every part with its usual footprint, a
     /// pad for each port's wire and one for each ground.
     pub fn started(circuit: &Circuit, catalogue: &[Part]) -> Result<(Self, Vec<String>), OpError> {
+        Self::started_at(circuit, catalogue, None)
+    }
+
+    /// A new board for a circuit whose run at rest is known: a part
+    /// with no rating on record is sized by what the run found.
+    pub fn started_at(
+        circuit: &Circuit,
+        catalogue: &[Part],
+        rest: Option<&OperatingPoint>,
+    ) -> Result<(Self, Vec<String>), OpError> {
         let mut ops = vec![BoardOp::Fill {}];
         ops.extend(
             circuit
@@ -1439,6 +1525,23 @@ impl Board {
                     footprint: None,
                 }),
         );
-        Self::empty().changed_by(&ops, circuit, catalogue)
+        Self::empty().changed_by_at(&ops, circuit, catalogue, rest)
+    }
+
+    /// Whether any of these operations takes the circuit's run at rest
+    /// where there is one: what sizes a part or looks for a track's way.
+    pub fn takes_the_run(ops: &[BoardOp]) -> bool {
+        ops.iter().any(|op| {
+            matches!(
+                op,
+                BoardOp::Fill {}
+                    | BoardOp::RouteAll {}
+                    | BoardOp::Route {
+                        from: Some(_),
+                        to: Some(_),
+                        ..
+                    }
+            )
+        })
     }
 }

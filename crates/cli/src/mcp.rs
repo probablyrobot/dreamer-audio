@@ -884,6 +884,9 @@ fn board_tools(project: &Value) -> Value {
                     "project": project,
                     "size": { "type": "string", "description":
                         "A rectangle for its edge, across and down in millimetres: 60x40." },
+                    "run": { "type": "boolean", "description":
+                        "False to leave the circuit unrun: a part with no rating on record \
+                         then gets the usual footprint of its kind, whatever it must stand." },
                 },
                 "additionalProperties": false,
             },
@@ -901,6 +904,11 @@ fn board_tools(project: &Value) -> Value {
                         "description": op["description"],
                         "oneOf": op["oneOf"],
                     } },
+                    "run": { "type": "boolean", "description":
+                        "False to leave the circuit unrun where an operation would take its \
+                         run at rest: `fill` then sizes a part with no rating by its kind's \
+                         usual, and `route_all` and `route` between pads keep only the rule \
+                         set's widths and clearance." },
                 },
                 "required": ["ops"],
                 "additionalProperties": false,
@@ -3184,7 +3192,8 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                         _ => return Err("`size` is across and down in millimetres: 60x40".into()),
                     },
                 };
-                let (project, made) = board::start(projects, project.as_ref(), size).await?;
+                let run = arguments["run"].as_bool().unwrap_or(true);
+                let (project, made) = board::start(projects, project.as_ref(), size, run).await?;
                 board::edited_text(&project, &made)
             }
             "board_edit" => {
@@ -3195,7 +3204,8 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 if ops.is_empty() {
                     return Err("`ops` is empty; give at least one operation".into());
                 }
-                let (project, made) = board::edit(projects, project.as_ref(), &ops).await?;
+                let run = arguments["run"].as_bool().unwrap_or(true);
+                let (project, made) = board::edit(projects, project.as_ref(), &ops, run).await?;
                 board::edited_text(&project, &made)
             }
             "board_enclosures" => board::enclosures_text(),
@@ -3206,9 +3216,9 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 if directory.is_empty() {
                     return Err("`directory` is where the files go; give its whole path".into());
                 }
-                let (project, wrote) =
+                let (project, wrote, said) =
                     board::export(projects, project.as_ref(), Path::new(directory)).await?;
-                board::exported_text(&project, &wrote)
+                board::exported_text(&project, &wrote, &said)
             }
             "board_strips" => {
                 let project = project_of(arguments)?;
@@ -3248,7 +3258,7 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     text("licence"),
                 )?;
                 let op = daudio_core::board::BoardOp::Import { footprint };
-                let (project, made) = board::edit(projects, project.as_ref(), &[op]).await?;
+                let (project, made) = board::edit(projects, project.as_ref(), &[op], false).await?;
                 board::edited_text(&project, &made)
             }
             "measure_check" => {

@@ -16,6 +16,7 @@ use daudio_core::circuit::{
 };
 use daudio_core::models::Library;
 use daudio_core::netlist::{Netlist, Options, Origin, load_impedance, netlist};
+use daudio_dsp::generator::Wave;
 use daudio_dsp::level::level;
 use daudio_dsp::{decibels, resample, response, tone};
 
@@ -236,9 +237,29 @@ fn input_port<'a>(circuit: &'a Circuit, named: Option<&str>) -> Result<&'a Port,
     found.ok_or_else(|| {
         RunError::Settings(vec![match named {
             Some(name) => format!("there is no input port `{name}` with a source"),
-            None => "the circuit has no input port with a source to drive".to_owned(),
+            None => "the circuit has no input port with a source to drive: a `tran` with no \
+                     `signal` is of its supplies being switched on, and needs none"
+                .to_owned(),
         }])
     })
+}
+
+/// Whether the circuit has an input that a signal can be put into.
+fn has_input(circuit: &Circuit) -> bool {
+    circuit
+        .ports
+        .iter()
+        .any(|port| port.kind == "input" && port.source.is_some())
+}
+
+/// What is said where a transient has nothing to drive and nothing to
+/// switch on.
+fn nothing_starts() -> RunError {
+    RunError::Settings(vec![
+        "the circuit has no input port with a source to drive and no supply port to switch \
+         on: nothing starts a transient"
+            .to_owned(),
+    ])
 }
 
 /// The name of what is measured: the one given, or the first output port.
@@ -570,7 +591,29 @@ enum Driven {
     Written(String),
     /// Samples it follows, in volts, and how many there are a second.
     Samples { volts: Arc<Vec<f64>>, rate: f64 },
+    /// Nothing is driven: the supplies are switched on as the run
+    /// starts, each coming to its voltage over so many seconds.
+    Started(f64),
 }
+
+/// How many samples a second a transient run gives where none are asked
+/// for.
+const USUAL_RATE: f64 = 96e3;
+/// And how many times its signal's highest tone at least: forty, which
+/// leaves the harmonics a sine's distortion is read from, to the ninth,
+/// under a quarter of the rate. At the usual rate a tone above 2.4 kHz
+/// would lose them, and a 10 kHz one all but three. It is ours.
+const OVER_A_TONE: f64 = 40.0;
+
+/// How many steps to a sample ngspice takes at least in a run that the
+/// supplies start. What starts by itself mostly switches, and an edge
+/// taken in one step as long as a sample is not solved: an oscillator's
+/// wave came out with spikes of ten times its supply in it. It is ours.
+const STARTED_FINER: f64 = 16.0;
+
+/// How long a supply that is switched on takes to come to its voltage.
+/// It is ours: a switch closing, not a supply's own slow start.
+const SWITCHED_OVER: f64 = 1e-6;
 
 /// Evenly spaced samples of what a transient run was asked to keep.
 struct Waves {
@@ -613,6 +656,9 @@ impl Waves {
 
 /// What a sine came out as: its gain and its harmonics, over the second
 /// half of the run.
+/// The highest harmonic a sine's distortion is read to: the ninth.
+const HARMONICS: usize = 9;
+
 fn sine_report(part: &mut Part, waves: &Waves, frequency: f64) {
     let rate = waves.rate;
     let input = waves.input();
@@ -627,7 +673,7 @@ fn sine_report(part: &mut Part, waves: &Waves, frequency: f64) {
             eng(frequency, "Hz")
         ));
     } else {
-        let of_out = tone::harmonics(&out[count - window..], rate, frequency, 9);
+        let of_out = tone::harmonics(&out[count - window..], rate, frequency, HARMONICS);
         let of_in = tone::harmonics(&input[count - window..], rate, frequency, 1);
         let gain = decibels(of_out.fundamental / of_in.fundamental);
         part.summary.push(format!(
@@ -660,6 +706,25 @@ fn sine_report(part: &mut Part, waves: &Waves, frequency: f64) {
             eng(window as f64 / rate, "s"),
             window as f64 / rate * frequency
         ));
+        if of_out.harmonics.len() + 1 < HARMONICS {
+            part.note(format!(
+                "at a rate of {} only {} of {} is under half the rate: the distortion \
+                 is of {} alone and is more than it says if the circuit makes higher ones. A \
+                 higher `rate` reads them",
+                eng(rate, "Hz"),
+                match of_out.harmonics.len() {
+                    0 => "no harmonic".to_owned(),
+                    1 => "the second harmonic".to_owned(),
+                    more => format!("the second to the {} harmonic", ordinal(more + 1)),
+                },
+                eng(frequency, "Hz"),
+                if of_out.harmonics.len() < 2 {
+                    "that"
+                } else {
+                    "those"
+                },
+            ));
+        }
         part.headline = format!("THD {}, {}", percent(of_out.thd()), db(gain));
         let mut amplitudes = vec![of_out.fundamental];
         amplitudes.extend(&of_out.harmonics);
@@ -692,9 +757,12 @@ fn levels_report(part: &mut Part, waves: &Waves) {
     }
 }
 
+/// The most points a transient run is asked for.
+const MOST_POINTS: f64 = 4e6;
+
 /// Refuses a transient run of more points than one gives.
 fn too_many(time: f64, rate: f64) -> Result<(), RunError> {
-    if time * rate > 4e6 {
+    if time * rate > MOST_POINTS {
         return Err(RunError::Settings(vec![format!(
             "{} at {} is {:.0} points, and a run gives at most 4 million; shorten `time` \
              or lower `rate`",
@@ -913,6 +981,40 @@ impl Bench<'_> {
                         Some(b'q') => add(asked(element, "p"), asked(element, "ic")),
                         Some(b'j' | b'm') => add(asked(element, "p"), asked(element, "id")),
                         Some(b'l') => add(Some(0.0), value(&format!("i({element})"))),
+                        // A source that is a part gives as a supply
+                        // port's does, and is said with them.
+                        Some(letter @ (b'v' | b'i')) => {
+                            let at = |pin: &str| {
+                                let net = component.pins.get(pin)?.as_deref()?;
+                                of_net(net).or_else(|| {
+                                    circuit
+                                        .nets
+                                        .iter()
+                                        .any(|n| n.name == net && n.class == "ground")
+                                        .then_some(0.0)
+                                })
+                            };
+                            let (Some(plus), Some(minus)) = (at("+"), at("-")) else {
+                                continue;
+                            };
+                            // A voltage source's current is counted
+                            // into its positive end; a current source
+                            // sends what it is written to from its
+                            // positive end to its negative one inside.
+                            let given = if *letter == b'v' {
+                                value(&format!("i({element})")).map(|into| (plus - minus, -into))
+                            } else {
+                                component
+                                    .value
+                                    .as_deref()
+                                    .and_then(|text| parse_quantity(text, Unit::Ampere))
+                                    .map(|amperes| (minus - plus, amperes))
+                            };
+                            if let Some((across, current)) = given {
+                                supplies.push((reference, across, current));
+                                add(Some(0.0), Some(current));
+                            }
+                        }
                         Some(b'c') => add(Some(0.0), None),
                         _ => {}
                     }
@@ -1036,6 +1138,19 @@ impl Bench<'_> {
                 .collect(),
         };
         part.warnings = daudio_core::results::warnings(circuit, &point);
+        let unjudged = daudio_core::results::not_judged(circuit);
+        if !unjudged.is_empty() {
+            part.note(format!(
+                "at rest only bipolar transistors and op-amps are judged, by rules that are \
+                 ours: nothing is said of {}, whatever state {} in",
+                unjudged.join(", "),
+                if unjudged.len() == 1 {
+                    "it is"
+                } else {
+                    "they are"
+                }
+            ));
+        }
 
         part.tables.push(Table {
             name: "nets".to_owned(),
@@ -1515,7 +1630,39 @@ impl Bench<'_> {
 
     /// How many samples a second a transient run gives.
     fn rate(&self) -> Result<f64, RunError> {
-        self.quantity("rate", self.analysis.rate.as_ref(), Unit::Hertz, 96e3)
+        self.quantity("rate", self.analysis.rate.as_ref(), Unit::Hertz, USUAL_RATE)
+    }
+
+    /// The same for a run whose signal has a highest tone: where no
+    /// `rate` is given, enough for that tone's harmonics, and whether
+    /// that is more than the usual.
+    fn rate_for(&self, highest: f64) -> Result<(f64, bool), RunError> {
+        let rate = self.rate()?;
+        let wanted = OVER_A_TONE * highest;
+        Ok(if self.analysis.rate.is_none() && wanted > rate {
+            (wanted, true)
+        } else {
+            (rate, false)
+        })
+    }
+
+    /// The highest tone a signal is made of, where it is made of tones:
+    /// what the rate of its run has to leave room over.
+    fn highest(&self, signal: &Signal) -> Result<f64, RunError> {
+        let hertz = |written| self.quantity("f", Some(written), Unit::Hertz, 0.0);
+        Ok(match signal {
+            Signal::Sine { frequency, .. } | Signal::Burst { frequency, .. } => hertz(frequency)?,
+            Signal::TwoTone { frequencies, .. } => {
+                hertz(&frequencies[0])?.max(hertz(&frequencies[1])?)
+            }
+            Signal::Generator(generated) => {
+                match crate::generator::generator(generated).map(|made| made.wave) {
+                    Ok(Wave::Sine { frequency }) => frequency,
+                    _ => 0.0,
+                }
+            }
+            _ => 0.0,
+        })
     }
 
     /// What the source does for a signal, as SPICE writes it, and how
@@ -1636,15 +1783,31 @@ impl Bench<'_> {
         let stimulus = match driven {
             Driven::Written(written) => written.as_str(),
             Driven::Samples { .. } => "DC 0 PWL(0 0 1 0)",
+            Driven::Started(_) => "DC 0",
         };
         let analysis = self.analysis;
-        let port = input_port(circuit, analysis.input.as_deref())?;
+        // What the run is against: the input that is driven, or the
+        // first supply where the supplies are what start it.
+        let port = match driven {
+            Driven::Started(_) => circuit
+                .ports
+                .iter()
+                .find(|port| port.kind == "supply")
+                .ok_or_else(nothing_starts)?,
+            _ => input_port(circuit, analysis.input.as_deref())?,
+        };
         let made = self.netlist(
             circuit,
-            Options {
-                stimulus,
-                input: Some(&port.name),
-                ..Options::default()
+            match driven {
+                Driven::Started(over) => Options {
+                    switched_on: Some(*over),
+                    ..Options::default()
+                },
+                _ => Options {
+                    stimulus,
+                    input: Some(&port.name),
+                    ..Options::default()
+                },
             },
         )?;
         let output = point(circuit, &made, &output_name(circuit, analysis)?)?;
@@ -1683,11 +1846,14 @@ impl Bench<'_> {
                 step,
                 stop: time,
                 start: 0.0,
-                max_step: Some(step),
+                max_step: Some(match driven {
+                    Driven::Started(_) => step / STARTED_FINER,
+                    _ => step,
+                }),
             }),
             save,
             follow: match driven {
-                Driven::Written(_) => None,
+                Driven::Written(_) | Driven::Started(_) => None,
                 Driven::Samples { volts, rate } => Some(Follow {
                     source: made.map.inputs[&port.name].to_ascii_lowercase(),
                     rate: *rate,
@@ -1777,6 +1943,13 @@ impl Bench<'_> {
             .map(|component| component.reference.clone())
             .collect();
         let mut part = Part::new();
+        if analysis.signal.is_none() {
+            part.note(
+                "no `signal` was given: a sine of 1 kHz and 100 mV peak, the usual, which is \
+                 about what a guitar's pickup gives and not what the circuit says it is for"
+                    .to_owned(),
+            );
+        }
         let mut columns: Vec<Vec<f64>> = Vec::new();
         for share in &levels {
             let stimulus = format!("DC 0 SIN(0 {:e} {frequency:e})", amplitude * share);
@@ -1968,9 +2141,92 @@ impl Bench<'_> {
         Ok(part)
     }
 
+    /// What a circuit that has no input does from the moment its
+    /// supplies are switched on: an oscillator, a supply, a bias that
+    /// takes its time. At rest nothing of it moves, so a run from rest
+    /// would show nothing.
+    async fn started(&self, circuit: &Circuit) -> Result<Part, RunError> {
+        let analysis = self.analysis;
+        let time = self.quantity("time", analysis.time.as_ref(), Unit::Second, 20e-3)?;
+        let rate = self.rate()?;
+        // The limit is on what ngspice is asked for, which here is
+        // `STARTED_FINER` steps to a sample.
+        if time * rate * STARTED_FINER > MOST_POINTS {
+            return Err(RunError::Settings(vec![format!(
+                "{} at {} is {:.0} points, since a run that the supplies start is held to \
+                 {STARTED_FINER} steps a sample, and a run gives at most 4 million; shorten \
+                 `time` or lower `rate`",
+                eng(time, "s"),
+                eng(rate, "Hz"),
+                time * rate * STARTED_FINER
+            )]));
+        }
+        let waves = self
+            .waves(circuit, &Driven::Started(SWITCHED_OVER), time, rate)
+            .await?;
+        let mut part = Part::new();
+        part.ran(&waves.outcome);
+        let (name, unit, out) = waves.output();
+        let count = out.len();
+        let supplies: Vec<&str> = circuit
+            .ports
+            .iter()
+            .filter(|port| port.kind == "supply")
+            .map(|port| port.name.as_str())
+            .collect();
+        part.note(format!(
+            "the circuit has no input to drive, so this is what it does from nothing once {} \
+             switched on: {} at nothing where the run starts and at {} voltage {} later, \
+             which is ours",
+            if supplies.len() == 1 {
+                "its supply is"
+            } else {
+                "its supplies are"
+            },
+            supplies.join(", "),
+            if supplies.len() == 1 { "its" } else { "their" },
+            eng(SWITCHED_OVER, "s"),
+        ));
+        let later = &out[count / 2..];
+        part.summary
+            .push(format!("{name} over the whole run: {}", swing(out, unit)));
+        match tone::repeats(later, rate) {
+            Some(hertz) => {
+                part.summary.push(format!(
+                    "over its second half {name} repeats at {}: {}",
+                    eng(hertz, "Hz"),
+                    swing(later, unit)
+                ));
+                part.headline = format!("{name} repeats at {}", eng(hertz, "Hz"));
+            }
+            None => {
+                let end = level(&out[count - (count / 20).max(1)..]);
+                let still = end.peak() <= 1e-3 * level(out).peak().max(f64::MIN_POSITIVE);
+                if still {
+                    part.summary.push(format!(
+                        "{name} does not repeat: it ends at {}",
+                        eng(end.mean, unit)
+                    ));
+                    part.headline = format!("{name} ends at {}", eng(end.mean, unit));
+                } else {
+                    part.summary.push(format!(
+                        "{name} neither repeats over the second half of the run nor has come to \
+                         rest by its end: a longer `time` shows which it does"
+                    ));
+                    part.headline = format!("{name} {}", swing(later, unit));
+                }
+            }
+        }
+        part.tables.push(waves.table("waveforms", 0));
+        Ok(part)
+    }
+
     /// What the circuit does over time with a signal at its input.
     async fn tran(&self, circuit: &Circuit) -> Result<Part, RunError> {
         let analysis = self.analysis;
+        if analysis.signal.is_none() && analysis.input.is_none() && !has_input(circuit) {
+            return self.started(circuit).await;
+        }
         let usual = Signal::Sine {
             frequency: "1kHz".into(),
             amplitude: "100mV".into(),
@@ -1981,11 +2237,26 @@ impl Bench<'_> {
             None => None,
         };
         let (stimulus, time) = self.stimulus(signal, asked)?;
-        let rate = self.rate()?;
+        let (rate, raised) = self.rate_for(self.highest(signal)?)?;
         too_many(time, rate)?;
         let waves = self.waves(circuit, &stimulus, time, rate).await?;
         let mut part = Part::new();
         part.ran(&waves.outcome);
+        if raised {
+            part.note(format!(
+                "the run is at {} and not the usual {}: {OVER_A_TONE} times its highest tone, \
+                 so that its harmonics are under half the rate. `rate` asks for another",
+                eng(rate, "Hz"),
+                eng(USUAL_RATE, "Hz")
+            ));
+        }
+        if analysis.signal.is_none() {
+            part.note(
+                "no `signal` was given: a sine of 1 kHz and 100 mV peak, the usual, which is \
+                 about what a guitar's pickup gives and not what the circuit says it is for"
+                    .to_owned(),
+            );
+        }
         let input = waves.input();
         let (name, unit, out) = waves.output();
         let count = out.len();
@@ -2347,29 +2618,67 @@ pub async fn run_on(
             port.source = Some(driver.clone());
         }
     }
+    // Where a `load` went, where that is not the output port that was
+    // named or the only one there is to mean.
+    let mut loaded = None;
     if let Some(load) = &analysis.load {
         let named = analysis.output.as_deref();
         let is_output = |port: &&mut Port| port.kind == "output";
+        let port_named = |name: &str| {
+            circuit
+                .ports
+                .iter()
+                .any(|p| p.kind == "output" && p.name == name)
+        };
+        let a_net = |name: &str| {
+            circuit.probes.iter().all(|probe| probe.name != name)
+                && circuit.nets.iter().any(|net| net.name == name)
+        };
         let found = match named {
-            Some(name)
-                if circuit
-                    .ports
-                    .iter()
-                    .any(|p| p.kind == "output" && p.name == name) =>
-            {
-                circuit
-                    .ports
-                    .iter_mut()
-                    .filter(is_output)
-                    .find(|port| port.name == name)
+            Some(name) if port_named(name) => circuit
+                .ports
+                .iter_mut()
+                .filter(is_output)
+                .find(|port| port.name == name),
+            // A net that is read is the net that is loaded: the load is
+            // an output there for this run, under the net's own name,
+            // which is how what is measured is looked for.
+            Some(name) if a_net(name) => {
+                loaded = Some(format!(
+                    "the load is on the net `{name}`, where the output is read, and no output \
+                     port's load is changed"
+                ));
+                circuit.ports.push(Port {
+                    name: name.to_owned(),
+                    kind: "output".to_owned(),
+                    net: name.to_owned(),
+                    source: None,
+                    load: None,
+                    voltage: None,
+                    resistance: None,
+                    at: None,
+                    rot: 0,
+                });
+                circuit.ports.last_mut()
             }
-            _ => circuit.ports.iter_mut().find(is_output),
+            _ => {
+                let first = circuit.ports.iter_mut().find(is_output);
+                if let (Some(name), Some(port)) = (named, &first) {
+                    loaded = Some(format!(
+                        "the load is on `{}`, the first output port: `{name}` is a probe, and \
+                         a load goes on an output port or a net",
+                        port.name
+                    ));
+                }
+                first
+            }
         };
         match found {
             Some(port) => port.load = Some(load.clone()),
             None => {
                 return Err(settings(
-                    "`load` is what an output port drives, and the circuit has no output port"
+                    "`load` is what an output port or a net drives, and the circuit has no \
+                     output port: name a net with `output`"
                         .to_owned(),
                 ));
             }
@@ -2424,6 +2733,7 @@ pub async fn run_on(
         cached: true,
         seconds: 0.0,
     };
+    report.notes.extend(loaded);
     let mut take = |part: Part, at: Option<&str>| {
         report.cached &= part.cached;
         report.seconds += part.seconds;
