@@ -18,6 +18,8 @@
 //! jacks' end its back.
 
 pub mod art;
+pub mod ask;
+pub mod candidate;
 pub mod chassis;
 mod draw;
 pub mod hardware;
@@ -1121,6 +1123,10 @@ pub struct Enclosure {
     /// taken again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variants: BTreeMap<String, art::Artwork>,
+    /// Pictures made for the box that are on no panel until one is
+    /// chosen ([`candidate`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<candidate::Candidate>,
     /// The pictures its artwork places, by their names in the project's
     /// `art/`: given by whoever read the project, and never written
     /// into the file.
@@ -1321,6 +1327,28 @@ pub enum EnclosureOp {
         #[serde(default)]
         dominant: Option<String>,
     },
+    /// Keeps a picture somebody made as a candidate: on no panel until
+    /// it is chosen. Each side's file is one of the project's `art/`.
+    ArtCandidate {
+        sides: Vec<candidate::Side>,
+        by: String,
+        model: String,
+        prompt: String,
+        made: String,
+        #[serde(default)]
+        like: Option<String>,
+    },
+    /// Lays a candidate's picture on its panel as the mark
+    /// `generated-PANEL`, in place of the candidate that was chosen
+    /// before; with `back`, takes the chosen one off again.
+    ArtChoose {
+        id: String,
+        #[serde(default)]
+        back: Option<bool>,
+    },
+    /// Forgets candidates. One that is on the box stays on it, as a
+    /// picture like any other.
+    ArtDiscard { ids: Vec<String> },
 }
 
 /// An enclosure after a change, put in order and refused if it is then
@@ -1334,7 +1362,7 @@ fn finish(mut next: Enclosure, said: String) -> Result<(Enclosure, String), Stri
 }
 
 /// The names of the operations, as they are written.
-pub const OP_NAMES: [&str; 27] = [
+pub const OP_NAMES: [&str; 30] = [
     "box",
     "shape",
     "material",
@@ -1362,6 +1390,9 @@ pub const OP_NAMES: [&str; 27] = [
     "art_wrap",
     "art_part",
     "art_brief",
+    "art_candidate",
+    "art_choose",
+    "art_discard",
 ];
 
 /// Something of the circuit that comes through a panel.
@@ -1706,6 +1737,7 @@ impl Enclosure {
             found.push("the board is under the top, and its parts stand from it".to_owned());
         }
         found.extend(self.art_problems());
+        found.extend(self.candidate_problems());
         for (name, kept) in &self.variants {
             let named = !name.is_empty()
                 && name.len() <= 40
@@ -2955,6 +2987,92 @@ impl Enclosure {
                 }
                 next.artwork.brief = Some(brief).filter(|brief| !brief.is_empty());
                 format!("the brief: {}", told.join("; "))
+            }
+            EnclosureOp::ArtCandidate {
+                sides,
+                by,
+                model,
+                prompt,
+                made,
+                like,
+            } => {
+                let shape = next.shape.as_ref().ok_or("there is no box yet")?;
+                for side in sides {
+                    shape.panel_or_refuse(&side.panel)?;
+                    if !next.images.contains_key(&side.file) {
+                        return Err(format!(
+                            "the picture {} is not in the project's `art/`: a candidate is \
+                             kept by `daudio enclosure art generate`",
+                            side.file
+                        ));
+                    }
+                }
+                if next.candidates.len() >= candidate::MOST {
+                    return Err(format!(
+                        "the box keeps {} candidates already, and that is the most, a limit \
+                         of ours: discard one first (`daudio enclosure art discard`)",
+                        candidate::MOST
+                    ));
+                }
+                let kept = candidate::Candidate {
+                    id: next.next_candidate(),
+                    sides: sides.clone(),
+                    by: by.clone(),
+                    model: model.clone(),
+                    prompt: prompt.clone(),
+                    made: made.clone(),
+                    like: like.clone(),
+                };
+                let told = format!(
+                    "kept as the candidate {} for {}, by {}: on no panel until it is chosen",
+                    kept.id,
+                    kept.of(),
+                    kept.maker()
+                );
+                next.candidates.push(kept);
+                told
+            }
+            EnclosureOp::ArtChoose { id, back } => {
+                if back.unwrap_or(false) {
+                    let chosen = next.candidate(id)?.clone();
+                    if !next.is_chosen(&chosen) {
+                        return Err(format!(
+                            "the candidate {id} is not the one on the box: there is nothing to \
+                             take off"
+                        ));
+                    }
+                    let names: Vec<String> = chosen
+                        .sides
+                        .iter()
+                        .map(|side| candidate::mark_of(&side.panel))
+                        .collect();
+                    next.artwork.marks.retain(|mark| !names.contains(&mark.id));
+                    format!(
+                        "the candidate {id} is off {} again, and stays a candidate",
+                        chosen.of()
+                    )
+                } else {
+                    next.with_chosen(id)?
+                }
+            }
+            EnclosureOp::ArtDiscard { ids } => {
+                if ids.is_empty() {
+                    return Err("say which candidates, by their names: g1".to_owned());
+                }
+                let mut told = Vec::new();
+                for id in ids {
+                    let known = next.candidate(id)?.clone();
+                    told.push(if next.is_chosen(&known) {
+                        format!("{id} (its picture stays on {})", known.of())
+                    } else {
+                        id.clone()
+                    });
+                    next.candidates.retain(|kept| &kept.id != id);
+                }
+                format!(
+                    "no longer candidates: {}; their files stay in the project's `art/`",
+                    told.join(", ")
+                )
             }
         };
         finish(next, said)
@@ -4234,6 +4352,21 @@ impl Enclosure {
                 text,
                 "artwork kept: {}",
                 self.variants.keys().cloned().collect::<Vec<_>>().join(", ")
+            );
+        }
+        if !self.candidates.is_empty() {
+            let _ = writeln!(
+                text,
+                "candidates for its artwork: {} (`daudio enclosure art candidates`)",
+                self.candidates
+                    .iter()
+                    .map(|known| if self.is_chosen(known) {
+                        format!("{} (chosen)", known.id)
+                    } else {
+                        known.id.clone()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
         }
         for (title, lines) in [

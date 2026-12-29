@@ -67,6 +67,14 @@
    "additionalProperties": {
     "$ref": "#/$defs/artwork"
    }
+  },
+  "candidates": {
+   "type": "array",
+   "maxItems": 24,
+   "items": {
+    "$ref": "#/$defs/candidate"
+   },
+   "description": "Pictures made for the box by an image model, to choose among."
   }
  },
  "$defs": {
@@ -994,6 +1002,97 @@
     }
    },
    "description": "One shape of a painting."
+  },
+  "candidate": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "sides",
+    "by",
+    "model",
+    "prompt",
+    "made"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^g[1-9][0-9]{0,5}$",
+     "description": "Its name: g1, g2, in the order they were made; a new one's is one past the highest there is."
+    },
+    "sides": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/candidate_side"
+     },
+     "description": "The picture for its panel, or for each panel of one made as a wrap."
+    },
+    "by": {
+     "type": "string",
+     "maxLength": 24,
+     "description": "Who made it: openai or bfl."
+    },
+    "model": {
+     "type": "string",
+     "maxLength": 80,
+     "description": "The provider's model, by its name there."
+    },
+    "prompt": {
+     "type": "string",
+     "maxLength": 8000,
+     "description": "What was sent, whole."
+    },
+    "made": {
+     "type": "string",
+     "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+     "description": "When, in universal time."
+    },
+    "like": {
+     "type": "string",
+     "maxLength": 120,
+     "description": "The name of a picture that was sent beside the prompt."
+    }
+   },
+   "description": "A picture an image model made for the box, on no panel until it is chosen. The one on a panel is the image mark `generated-PANEL` with the same file."
+  },
+  "candidate_side": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "panel",
+    "file",
+    "pixels"
+   ],
+   "properties": {
+    "panel": {
+     "enum": [
+      "top",
+      "bottom",
+      "front",
+      "back",
+      "left",
+      "right"
+     ]
+    },
+    "file": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{16}\\.(png|jpg)$",
+     "description": "The picture's name in the project's art/."
+    },
+    "pixels": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20000
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "Across and down."
+    }
+   },
+   "description": "One panel's picture of a candidate."
   }
  }
 }

@@ -1,12 +1,13 @@
 // The chassis pane: the box as a solid that turns, its panels side by
-// side, and a list of what is on them. Everything shown is the
+// side, the pictures an image model made for it as candidates, and a
+// list of what is on them. Everything shown is the
 // backend's: the pieces of the drawing, the solid's triangles, each
 // thing's place and finish in words. A change made here is an
 // enclosure operation, the same a command gives; the pane asks again
 // and draws what comes back.
 
 import { able } from "./lib/able.js";
-import { again, events, hasToken, request } from "./lib/bench.js";
+import { again, events, hasToken, request, requestBytes } from "./lib/bench.js";
 import { piece as pieceOf } from "./lib/piece.js";
 import { DEFAULT_LOOK, available as shadedAvailable, mount as mountSolid } from "./lib/solid.js";
 
@@ -43,6 +44,8 @@ const newKind = part("new-kind");
 const newPanel = part("new-panel");
 const add = part("add");
 const checkTitle = part("check-title");
+const candidates = part("candidates");
+const candidatesTitle = part("candidates-title");
 const sceneStyle = document.querySelector("[data-scene-style]");
 
 // What each control says when it can be used.
@@ -175,6 +178,88 @@ function drawThings() {
       return row;
     }),
   );
+}
+
+// The candidates for the artwork, side by side: each on the box as it
+// would stand, with who made it. A tile is kept while its candidate is,
+// so that a press on it is not lost to a draw; its picture is asked for
+// again only when the box is another.
+const tiles = new Map();
+const CHOOSE = "Make this the picture of its panel";
+const BACK = "Take it off the box again; it stays a candidate";
+const DISCARD = "Forget this candidate; one that is on the box stays on it";
+
+function drawCandidates() {
+  const list = answer?.exists ? (answer.candidates ?? []) : [];
+  candidatesTitle.textContent = list.length > 0 ? "Pictures made for it" : "";
+  const ids = new Set(list.map((one) => one.id));
+  for (const [id, tile] of tiles) {
+    if (ids.has(id)) continue;
+    if (tile.address) URL.revokeObjectURL(tile.address);
+    tile.node.remove();
+    tiles.delete(id);
+  }
+  let before = null;
+  for (const one of list) {
+    let tile = tiles.get(one.id);
+    if (!tile) {
+      const node = element("figure", { "data-candidate": one.id });
+      const picture = element("img", { alt: "" });
+      const words = element("figcaption");
+      const choose = element("button", { type: "button", "data-choose": one.id });
+      const discard = element("button", { type: "button", "data-discard": one.id }, "Discard");
+      node.append(picture, words, choose, discard);
+      tile = { node, picture, words, choose, discard, look: null, address: null };
+      tiles.set(one.id, tile);
+    }
+    const text = `${one.id}: ${one.said}${one.chosen ? ". On the box" : ""}`;
+    if (tile.words.textContent !== text) tile.words.textContent = text;
+    tile.picture.alt = `The box with the candidate ${one.id} on it`;
+    tile.node.dataset.chosen = String(one.chosen);
+    const press = one.chosen ? "Take off" : "Choose";
+    if (tile.choose.textContent !== press) tile.choose.textContent = press;
+    able(tile.choose, "", one.chosen ? BACK : CHOOSE);
+    able(tile.discard, "", DISCARD);
+    const next = before ? before.nextSibling : candidates.firstChild;
+    if (tile.node !== next) candidates.insertBefore(tile.node, next);
+    before = tile.node;
+  }
+  look();
+}
+
+// The pictures, one after another: each is the backend's shading of the
+// box with that candidate on it.
+let looking = false;
+async function look() {
+  if (looking) return;
+  looking = true;
+  try {
+    for (;;) {
+      const of = project;
+      const wanted = (answer?.exists ? (answer.candidates ?? []) : []).find(
+        (one) => tiles.get(one.id) && tiles.get(one.id).look !== one.look,
+      );
+      if (!wanted || of === null) break;
+      const tile = tiles.get(wanted.id);
+      tile.look = wanted.look;
+      const ground = /^#([0-9a-f]{6})$/i.exec(getComputedStyle(candidates).getPropertyValue("--well").trim());
+      let bytes = null;
+      try {
+        bytes = await requestBytes(
+          `/api/enclosure/candidate?project=${encodeURIComponent(of)}&id=${encodeURIComponent(wanted.id)}&size=360${ground ? `&ground=${ground[1]}` : ""}`,
+        );
+      } catch {
+        // Its picture is asked for again when the box is next another.
+      }
+      if (!tiles.has(wanted.id) || tiles.get(wanted.id) !== tile) continue;
+      if (tile.address) URL.revokeObjectURL(tile.address);
+      tile.address = bytes ? URL.createObjectURL(new Blob([bytes], { type: "image/png" })) : null;
+      if (tile.address) tile.picture.src = tile.address;
+      else tile.picture.removeAttribute("src");
+    }
+  } finally {
+    looking = false;
+  }
 }
 
 function drawCheck() {
@@ -336,6 +421,7 @@ function draw() {
 
   drawFaces();
   drawThings();
+  drawCandidates();
   drawCheck();
   root.dataset.doing = !there && project !== null && !failed ? "reading" : "shown";
 }
@@ -601,6 +687,22 @@ function drop(event, cancelled) {
 faces.addEventListener("pointerup", (event) => drop(event, false));
 faces.addEventListener("pointercancel", (event) => drop(event, true));
 
+candidates.addEventListener("click", (event) => {
+  const choose = event.target.closest("[data-choose]");
+  const discard = event.target.closest("[data-discard]");
+  if (choose && !choose.disabled) {
+    const id = choose.dataset.choose;
+    change(() => {
+      const one = answer?.candidates?.find((known) => known.id === id);
+      if (!one) return null;
+      return [one.chosen ? { op: "art_choose", id, back: true } : { op: "art_choose", id }];
+    });
+  } else if (discard && !discard.disabled) {
+    const id = discard.dataset.discard;
+    change(() => (answer?.candidates?.some((known) => known.id === id) ? [{ op: "art_discard", ids: [id] }] : null));
+  }
+});
+
 if (!hasToken()) {
   state.textContent = "This page has no token. Open it with the address `daudio url chassis` prints.";
 } else {
@@ -640,6 +742,7 @@ if (!hasToken()) {
     picked: () => picked,
     viewer: () => viewer,
     answer: () => answer,
+    looked: () => !looking && [...tiles.values()].every((tile) => tile.look !== null),
   };
 }
 draw();

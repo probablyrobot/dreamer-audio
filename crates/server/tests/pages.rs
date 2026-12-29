@@ -6182,6 +6182,219 @@ async fn no_text_of_a_pane_is_over_another_or_outside_its_panel_at_any_width() {
     server.shutdown().await.unwrap();
 }
 
+/// Keeps a picture as a candidate for the top of a project's box, as
+/// `daudio enclosure art generate` does with one a model made.
+fn keep_candidate(
+    store: &daudio_server::projects::Store,
+    directory: &std::path::Path,
+    picture: &[u8],
+    by: &str,
+    model: &str,
+) {
+    let circuit = daudio_server::boards::circuit(directory).unwrap();
+    let catalogue = daudio_server::parts::all_of(store.repository()).unwrap();
+    let found = daudio_server::enclosure::kept(directory).unwrap();
+    let sides = daudio_server::enclosure::candidate_sides(
+        directory,
+        &found,
+        &["top".to_owned()],
+        picture,
+        "made in a test",
+    )
+    .unwrap();
+    let ops: Vec<daudio_core::enclosure::EnclosureOp> =
+        serde_json::from_value(json!([{ "op": "art_candidate", "sides": sides, "by": by,
+        "model": model, "prompt": "a heron in reeds", "made": "2026-12-29T14:03:11Z" }]))
+        .unwrap();
+    daudio_server::enclosure::edit(directory, &circuit, &catalogue, &ops).unwrap();
+}
+
+/// The chassis pane shows the pictures an image model made for the box
+/// side by side, each on the box as it would stand with who made it,
+/// and a press makes one the picture of its panel, takes it off again
+/// and forgets one. The box is one made up here, and the pictures are
+/// the tests' own: nobody is asked for one.
+#[tokio::test]
+async fn the_chassis_pane_shows_the_candidates_and_a_press_chooses_one() {
+    use daudio_core::enclosure::EnclosureOp;
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "heron", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    let circuit = daudio_server::boards::circuit(&directory).unwrap();
+    let catalogue = daudio_server::parts::all_of(store.repository()).unwrap();
+    let change = |ops: serde_json::Value| {
+        let ops: Vec<EnclosureOp> = serde_json::from_value(ops).unwrap();
+        daudio_server::enclosure::edit(&directory, &circuit, &catalogue, &ops).unwrap()
+    };
+    change(json!([
+        { "op": "shape", "kind": "extrusion", "size": [110000, 80000, 42000], "thickness": 2000 },
+        { "op": "material", "id": "AL-EXTRUDED", "finish": "anodised" },
+        { "op": "place", "what": "depth", "kind": "control", "panel": "top", "at": [25000, 28000] },
+        { "op": "place", "what": "tone", "kind": "control", "panel": "top", "at": [85000, 28000] },
+        { "op": "place", "what": "on", "kind": "lamp", "panel": "top", "at": [55000, 60000] },
+    ]));
+    // Two pictures that are not the same one: the fixture, and the box
+    // itself drawn here.
+    let picture = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/images/picture.png"
+    ))
+    .unwrap();
+    let other = daudio_server::render::png_of_sheet(
+        &daudio_core::scene::Picture {
+            svg: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 110 80\">\
+                  <rect width=\"110\" height=\"80\" fill=\"#1d3a5a\"/>\
+                  <circle cx=\"30\" cy=\"55\" r=\"18\" fill=\"#e8d9a8\"/></svg>"
+                .to_owned(),
+            size: [110.0, 80.0],
+        },
+        12.0,
+        1600,
+    )
+    .unwrap()
+    .bytes;
+    keep_candidate(&store, &directory, &picture, "openai", "a-model");
+    keep_candidate(&store, &directory, &other, "bfl", "another-model");
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(&info, "/api/project/select", &json!({ "project": "heron" }))
+        .await
+        .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/chassis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1200, 900).await;
+    let shown = "Boolean(window.daudioChassis?.settled()) && window.daudioChassis.looked() \
+                 && [...document.querySelectorAll('[data-candidates] img')].every((one) => \
+                 one.complete && one.naturalWidth > 0)";
+    page.wait_for(&format!(
+        "{shown} && document.querySelectorAll('[data-candidates] figure').length === 2"
+    ))
+    .await;
+    let kept = || {
+        let text = fs::read_to_string(directory.join("enclosure.json")).unwrap();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    let before = kept();
+
+    // Each is the backend's word for it, with who made it, and its
+    // picture is the box shaded with it on: 360 pixels a side.
+    let answer = client::get(&info, "/api/chassis?project=heron")
+        .await
+        .unwrap();
+    assert_eq!(
+        answer["candidates"][0]["said"],
+        "for the top, by openai (a-model), 102 pixels to an inch"
+    );
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-candidates] figure')].map((one) => \
+             [one.dataset.candidate, one.dataset.chosen, one.querySelector('figcaption').textContent, \
+              one.querySelector('img').naturalWidth, \
+              [...one.querySelectorAll('button')].map((button) => button.textContent).join()])"
+        )
+        .await,
+        json!([
+            ["g1", "false", "g1: for the top, by openai (a-model), 102 pixels to an inch", 360,
+             "Choose,Discard"],
+            ["g2", "false", "g2: for the top, by bfl (another-model), 305 pixels to an inch", 360,
+             "Choose,Discard"],
+        ])
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-candidates-title]').textContent")
+            .await,
+        "Pictures made for it"
+    );
+    // The two pictures are not one picture.
+    assert_eq!(
+        page.eval(
+            "new Set([...document.querySelectorAll('[data-candidates] img')].map((one) => one.src)).size"
+        )
+        .await,
+        2
+    );
+    page.shot("chassis-candidates").await;
+
+    // A press chooses: it is the picture of its panel, in the file and
+    // on the page, and the other stays a candidate.
+    page.click("[data-choose=\"g2\"]").await;
+    page.wait_for(&format!(
+        "{shown} && document.querySelector('[data-candidate=\"g2\"]').dataset.chosen === 'true'"
+    ))
+    .await;
+    let file = kept();
+    assert_eq!(file["artwork"]["marks"][0]["id"], "generated-top");
+    assert_eq!(
+        file["artwork"]["marks"][0]["mark"]["file"],
+        file["candidates"][1]["sides"][0]["file"]
+    );
+    assert_eq!(file["candidates"], before["candidates"]);
+    assert_eq!(
+        page.eval(
+            "[document.querySelector('[data-choose=\"g2\"]').textContent, \
+              document.querySelector('[data-candidate=\"g2\"] figcaption').textContent, \
+              document.querySelector('[data-candidate=\"g1\"]').dataset.chosen, \
+              document.querySelector('[data-state]').textContent]"
+        )
+        .await,
+        json!([
+            "Take off",
+            "g2: for the top, by bfl (another-model), 305 pixels to an inch. On the box",
+            "false",
+            "the candidate g2, by bfl (another-model), is now the picture of the top; choosing \
+             it back takes it off again",
+        ])
+    );
+    page.shot("chassis-candidate-chosen").await;
+    // The other in its place, and off again: the box is as it was.
+    page.click("[data-choose=\"g1\"]").await;
+    page.wait_for(&format!(
+        "{shown} && document.querySelector('[data-candidate=\"g1\"]').dataset.chosen === 'true' \
+         && document.querySelector('[data-candidate=\"g2\"]').dataset.chosen === 'false'"
+    ))
+    .await;
+    assert_eq!(kept()["artwork"]["marks"].as_array().unwrap().len(), 1);
+    page.click("[data-choose=\"g1\"]").await;
+    page.wait_for(&format!(
+        "{shown} && document.querySelector('[data-candidate=\"g1\"]').dataset.chosen === 'false'"
+    ))
+    .await;
+    assert_eq!(kept(), before);
+    // Forgotten: its tile goes, and the title with the last.
+    page.click("[data-discard=\"g1\"]").await;
+    page.wait_for(&format!(
+        "{shown} && document.querySelectorAll('[data-candidates] figure').length === 1"
+    ))
+    .await;
+    assert_eq!(kept()["candidates"].as_array().unwrap().len(), 1);
+    page.click("[data-discard=\"g2\"]").await;
+    page.wait_for(&format!(
+        "{shown} && document.querySelectorAll('[data-candidates] figure').length === 0 \
+         && document.querySelector('[data-candidates-title]').textContent === ''"
+    ))
+    .await;
+    assert!(kept().get("candidates").is_none());
+
+    // The picture's route refuses what is not a candidate, and asks
+    // nobody.
+    let refused = client::get(&info, "/api/enclosure/candidate?project=heron&id=g7")
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("there is no candidate `g7`"),
+        "{refused}"
+    );
+    server.shutdown().await.unwrap();
+}
+
 /// The chassis pane shows the box as the backend lists it and changes
 /// it by hand through the operations a command gives: a thing is picked,
 /// finished, moved by its fields and by a drag, put on and taken off,
@@ -6926,6 +7139,11 @@ async fn the_other_panes_stay_usable_under_random_presses() {
         ] {
             fs::copy(format!("{fixtures}/{from}"), directory.join(file)).unwrap();
         }
+        // Two pictures made for its box, for the chassis pane's presses
+        // to choose among, take off and forget.
+        let picture = fs::read(format!("{fixtures}/images/picture.png")).unwrap();
+        keep_candidate(&store, &directory, &picture, "openai", "a-model");
+        keep_candidate(&store, &directory, &picture, "bfl", "another-model");
         let other = store
             .create(&ProjectPath::root(), "booster", &Start::Empty)
             .unwrap();
@@ -8616,6 +8834,7 @@ const STRAYS: &str = "(() => { \
       if ((window.daudioChassis.viewer()?.state().solids ?? 0) > 0) found.push('the chassis pane holds a solid'); \
       if (document.querySelectorAll('[data-things] tr').length > 0) found.push('the chassis pane lists things'); \
       if (document.querySelector('[data-faces]').childElementCount > 0) found.push('the chassis pane draws panels'); \
+      if (document.querySelectorAll('[data-candidates] figure').length > 0) found.push('the chassis pane shows candidates'); \
     } \
     return found; })()";
 

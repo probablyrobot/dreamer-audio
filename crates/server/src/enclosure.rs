@@ -15,6 +15,7 @@ use daudio_core::parts::Part;
 use std::sync::Arc;
 
 use daudio_core::enclosure::art::{self, Drawn, Mark, is_picture_name};
+use daudio_core::enclosure::candidate::Side;
 use daudio_core::enclosure::paint;
 
 use crate::boards;
@@ -117,6 +118,126 @@ pub fn keep_picture(directory: &Path, bytes: &[u8], source: &str) -> Result<Draw
             .take(120)
             .collect(),
     })
+}
+
+/// A picture somebody made, kept as the sides of a candidate: for one
+/// panel the picture as it is, and for several the picture cut into
+/// each panel's part of the box unfolded, each turned as its side is.
+/// The files are written; the candidate is kept by the operation
+/// `art_candidate`.
+pub fn candidate_sides(
+    directory: &Path,
+    enclosure: &Enclosure,
+    panels: &[String],
+    bytes: &[u8],
+    source: &str,
+) -> Result<Vec<Side>, EnclosureError> {
+    let side = |panel: &str, bytes: &[u8]| -> Result<Side, EnclosureError> {
+        match keep_picture(directory, bytes, source)? {
+            Drawn::Image { file, pixels, .. } => Ok(Side {
+                panel: panel.to_owned(),
+                file,
+                pixels,
+            }),
+            _ => unreachable!("a kept picture is an image"),
+        }
+    };
+    if let [panel] = panels {
+        return Ok(vec![side(panel, bytes)?]);
+    }
+    if bytes.len() > LARGEST {
+        return Err(EnclosureError::Refused(
+            "the picture is over 20 MB: too much to keep with a project".to_owned(),
+        ));
+    }
+    let (kind, [wide, high]) = paint::picture_of(bytes).map_err(EnclosureError::Refused)?;
+    let whole = |pixels: u32| i32::try_from(u64::from(pixels) * 1000).ok();
+    let (Some(across), Some(down)) = (whole(wide), whole(high)) else {
+        return Err(EnclosureError::Refused(
+            "the picture is too large to cut into sides".to_owned(),
+        ));
+    };
+    let placed = enclosure
+        .wrap([0, 0, across, down], panels)
+        .map_err(EnclosureError::Refused)?;
+    let kind = if kind == "png" { "png" } else { "jpeg" };
+    let href = format!("data:image/{kind};base64,{}", paint::base64(bytes));
+    let mut sides = Vec::new();
+    for (panel, window, turn) in placed {
+        let [x, y, w, h] = window.map(|thousandth| f64::from(thousandth) / 1000.0);
+        let quarter = matches!(turn.rem_euclid(360), 90 | 270);
+        let (out_w, out_h) = if quarter { (h, w) } else { (w, h) };
+        let (out_w, out_h) = (out_w.round().max(1.0), out_h.round().max(1.0));
+        // As a wrapped painting is turned on its side.
+        let (turned, [inner_w, inner_h]) = match turn.rem_euclid(360) {
+            90 => (format!("translate({out_w} 0) rotate(90)"), [out_h, out_w]),
+            180 => (
+                format!("translate({out_w} {out_h}) rotate(180)"),
+                [out_w, out_h],
+            ),
+            270 => (format!("translate(0 {out_h}) rotate(-90)"), [out_h, out_w]),
+            _ => (String::new(), [out_w, out_h]),
+        };
+        let svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{out_w}\" height=\"{out_h}\" \
+             viewBox=\"0 0 {out_w} {out_h}\"><g transform=\"{turned}\"><svg width=\"{inner_w}\" \
+             height=\"{inner_h}\" viewBox=\"{x} {y} {w} {h}\" preserveAspectRatio=\"none\">\
+             <image width=\"{wide}\" height=\"{high}\" href=\"{href}\"/></svg></g></svg>"
+        );
+        let cut = (|| -> Result<Vec<u8>, String> {
+            let tree = crate::render::tree(&svg)?;
+            let mut pixels = resvg::tiny_skia::Pixmap::new(out_w as u32, out_h as u32)
+                .ok_or("a side of the picture cannot be made")?;
+            resvg::render(
+                &tree,
+                resvg::tiny_skia::Transform::identity(),
+                &mut pixels.as_mut(),
+            );
+            pixels
+                .encode_png()
+                .map_err(|error| format!("a side of the picture cannot be written: {error}"))
+        })()
+        .map_err(EnclosureError::Io)?;
+        sides.push(side(&panel, &cut)?);
+    }
+    Ok(sides)
+}
+
+/// How a candidate would stand: the box shaded with the candidate's
+/// picture on it and the real things over it, seen from where its panel
+/// faces, or from in front and above where it wraps several. Nothing is
+/// kept.
+pub fn candidate_look(
+    directory: &Path,
+    enclosure: &Enclosure,
+    id: &str,
+    size: [u32; 2],
+    ground: [u8; 3],
+) -> Result<crate::render::Png, EnclosureError> {
+    use daudio_core::enclosure::shade::{LOOKS, Look};
+    let tried = enclosure.chosen_with(id).map_err(EnclosureError::Refused)?;
+    let candidate = tried.candidate(id).map_err(EnclosureError::Refused)?;
+    let orbit = match candidate.sides.as_slice() {
+        [one] => LOOKS
+            .iter()
+            .find(|(name, _)| *name == one.panel)
+            .map_or(LOOKS[0].1, |(_, orbit)| *orbit),
+        _ => LOOKS[0].1,
+    };
+    let model = tried
+        .model(board(directory).as_ref(), 0)
+        .ok_or_else(|| EnclosureError::Refused("there is no box of a known size yet".to_owned()))?;
+    crate::render::shaded(
+        &model,
+        &Look {
+            orbit,
+            ..Look::default()
+        },
+        size,
+        tried.finish.as_deref(),
+        ground,
+    )
+    .map_err(EnclosureError::Io)
 }
 
 /// How many pixels to a millimetre a panel is looked at with, to

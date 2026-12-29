@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use daudio_core::circuit::{Arrangement, Circuit, CircuitOp};
@@ -59,6 +59,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/controls", get(controls).post(controls_change))
         .route("/api/enclosure/solid", get(enclosure_solid))
         .route("/api/enclosure/look", post(enclosure_look))
+        .route("/api/enclosure/candidate", get(enclosure_candidate))
         .route("/api/enclosure/edit", post(enclosure_edit))
         .route("/api/chassis", get(chassis_view))
         .route("/api/sim/run", post(sim_run))
@@ -3162,10 +3163,39 @@ async fn chassis_view(
         solid: false,
         turn: 0,
     };
+    // A candidate's picture is of the box as it is: its key is another
+    // whenever anything of the box is.
+    let as_it_is = {
+        use sha2::Digest as _;
+        let hash = sha2::Sha256::digest(
+            serde_json::to_vec(&enclosure).expect("an enclosure is plain data"),
+        );
+        hash.iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let candidates: Vec<Value> = enclosure
+        .candidates
+        .iter()
+        .map(|candidate| {
+            json!({
+                "id": candidate.id,
+                "of": candidate.of(),
+                "by": candidate.by,
+                "model": candidate.model,
+                "made": candidate.made,
+                "said": enclosure.candidate_said(candidate),
+                "chosen": enclosure.is_chosen(candidate),
+                "look": format!("{}-{as_it_is}", candidate.id),
+            })
+        })
+        .collect();
     Ok(Json(json!({
         "project": project,
         "exists": true,
         "chassis": chassis,
+        "candidates": candidates,
         "check": check,
         "scene": drawing(&enclosure, &circuit, &catalogue, seen),
         "style": STYLE,
@@ -3252,6 +3282,63 @@ async fn enclosure_solid(
         "looks": daudio_core::enclosure::shade::LOOKS
             .map(|(name, orbit)| json!({ "name": name, "orbit": orbit })),
     })))
+}
+
+#[derive(Deserialize)]
+struct OfCandidate {
+    project: Option<ProjectPath>,
+    id: String,
+    /// The picture's side in pixels; 360 unless said.
+    size: Option<u32>,
+    /// The ground it stands on, as six hex figures.
+    ground: Option<String>,
+}
+
+/// A candidate for a project's artwork on the box as it would stand, as
+/// a PNG: the box shaded with the candidate's picture on its panel and
+/// the real things over it. Nothing is kept, and nobody is asked.
+async fn enclosure_candidate(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<OfCandidate>,
+) -> Result<Response, Response> {
+    let refused = |problem: &str| refuse(StatusCode::UNPROCESSABLE_ENTITY, "refused", problem);
+    let (_, directory, _) = board_of(&shared, of.project)?;
+    let size = of.size.unwrap_or(360);
+    if !(64..=1024).contains(&size) {
+        return Err(refused("a candidate is shown 64 to 1024 pixels a side"));
+    }
+    let ground = match of.ground.as_deref() {
+        None => [0x16, 0x18, 0x1b],
+        Some(text) => match (text.len(), u32::from_str_radix(text, 16)) {
+            (6, Ok(colour)) => {
+                let [_, red, green, blue] = colour.to_be_bytes();
+                [red, green, blue]
+            }
+            _ => return Err(refused("`ground` is a colour as six hex figures")),
+        },
+    };
+    let enclosure = crate::enclosure::kept(&directory)
+        .map_err(|error| refuse(StatusCode::CONFLICT, "unreadable", &error.to_string()))?;
+    // Shading is work: off the threads that answer.
+    let picture = tokio::task::spawn_blocking(move || {
+        crate::enclosure::candidate_look(&directory, &enclosure, &of.id, [size, size], ground)
+    })
+    .await
+    .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &error.to_string()))?
+    .map_err(|error| match error {
+        crate::enclosure::EnclosureError::Refused(problem) => refused(&problem),
+        crate::enclosure::EnclosureError::Io(problem) => {
+            refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem)
+        }
+    })?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "image/png"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        picture.bytes,
+    )
+        .into_response())
 }
 
 /// How a project's solid enclosure is to be looked at: the pane that

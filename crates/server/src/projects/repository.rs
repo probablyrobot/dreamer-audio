@@ -57,7 +57,7 @@ pub(super) fn links_in(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result
 /// What the app itself reads or writes at a repository's root, besides
 /// its projects. A link of somebody's own beside these is never opened
 /// by the app, and is left alone.
-const OURS: [&str; 20] = [
+const OURS: [&str; 22] = [
     MARKER,
     "projects",
     "refs",
@@ -78,6 +78,8 @@ const OURS: [&str; 20] = [
     ".claude/skills",
     ".claude/skills/circuit-design",
     super::SKILL_FILE,
+    ".claude/skills/chassis-design",
+    super::CHASSIS_SKILL_FILE,
 ];
 
 /// The symbolic links among what a repository's projects share, as

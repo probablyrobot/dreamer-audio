@@ -1287,6 +1287,123 @@
      ]
     }
    }
+  },
+  {
+   "type": "object",
+   "description": "Keep a picture an image model made as a candidate, on no panel until it is chosen. The picture is in the project's art/ already: `daudio enclosure art generate` asks for one and keeps it.",
+   "required": [
+    "op",
+    "sides",
+    "by",
+    "model",
+    "prompt",
+    "made"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_candidate"
+    },
+    "sides": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "panel",
+       "file",
+       "pixels"
+      ],
+      "properties": {
+       "panel": {
+        "enum": [
+         "top",
+         "bottom",
+         "front",
+         "back",
+         "left",
+         "right"
+        ]
+       },
+       "file": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{16}\\.(png|jpg)$",
+        "description": "The picture's name in the project's art/."
+       },
+       "pixels": {
+        "type": "array",
+        "items": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 20000
+        },
+        "minItems": 2,
+        "maxItems": 2,
+        "description": "Across and down."
+       }
+      },
+      "description": "One panel's picture of a candidate."
+     }
+    },
+    "by": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string"
+    },
+    "prompt": {
+     "type": "string"
+    },
+    "made": {
+     "type": "string",
+     "description": "When, as 2026-12-29T14:03:11Z."
+    },
+    "like": {
+     "type": "string"
+    }
+   }
+  },
+  {
+   "type": "object",
+   "description": "Make a candidate the picture of its panel (the mark `generated-PANEL`), in place of the candidate chosen before; with `back`, take the chosen one off again. It stays a candidate either way.",
+   "required": [
+    "op",
+    "id"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_choose"
+    },
+    "id": {
+     "type": "string"
+    },
+    "back": {
+     "type": "boolean"
+    }
+   }
+  },
+  {
+   "type": "object",
+   "description": "Forget candidates. One that is on the box stays on it as a picture.",
+   "required": [
+    "op",
+    "ids"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_discard"
+    },
+    "ids": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string"
+     }
+    }
+   }
   }
  ],
  "$defs": {

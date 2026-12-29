@@ -253,6 +253,14 @@ pub enum Drawn {
     },
 }
 
+/// A box unfolded about its top: the sheet's size, and each panel's
+/// left, top, width and height on it with how it is turned there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfolded {
+    pub size: [i32; 2],
+    pub panels: Vec<(String, [i32; 4], i32)>,
+}
+
 /// The least pixels to an inch a picture may come to at full size, and
 /// what a print is taken to want. Ours, to ask a shop about.
 pub const LEAST_PPI: f64 = 150.0;
@@ -1908,6 +1916,62 @@ impl Enclosure {
         view: [i32; 4],
         over: &[String],
     ) -> Result<Vec<(String, [i32; 4], i32)>, String> {
+        let (placed, [left, top, right, bottom]) = self.spread(over)?;
+        // How many of the sheet's units to a micrometre, so that the
+        // sheet covers the unfolded box.
+        let [vx, vy, vw, vh] = view.map(f64::from);
+        let per = (vw / (right - left)).min(vh / (bottom - top));
+        let (ox, oy) = (
+            vx + (vw - per * (right - left)) / 2.0,
+            vy + (vh - per * (bottom - top)) / 2.0,
+        );
+        Ok(placed
+            .into_iter()
+            .map(|(panel, at, turn)| {
+                (
+                    panel,
+                    [
+                        (ox + per * (at[0] - left)).round() as i32,
+                        (oy + per * (at[1] - top)).round() as i32,
+                        (per * at[2]).round().max(1.0) as i32,
+                        (per * at[3]).round().max(1.0) as i32,
+                    ],
+                    turn,
+                )
+            })
+            .collect())
+    }
+
+    /// How large the sheet is that a box unfolds to over these panels,
+    /// across and down, and where on it each panel lies: its left, its
+    /// top, its width and its height there, and how it is turned.
+    pub fn unfolded(&self, over: &[String]) -> Result<Unfolded, String> {
+        let (placed, [left, top, right, bottom]) = self.spread(over)?;
+        Ok(Unfolded {
+            size: [(right - left).round() as i32, (bottom - top).round() as i32],
+            panels: placed
+                .into_iter()
+                .map(|(panel, at, turn)| {
+                    (
+                        panel,
+                        [
+                            (at[0] - left).round() as i32,
+                            (at[1] - top).round() as i32,
+                            at[2].round() as i32,
+                            at[3].round() as i32,
+                        ],
+                        turn,
+                    )
+                })
+                .collect(),
+        })
+    }
+
+    /// The panels asked, each where it lies when the box is unfolded
+    /// about its top, in micrometres from the top's own corner, and the
+    /// left, top, right and bottom of them all.
+    #[allow(clippy::type_complexity)]
+    fn spread(&self, over: &[String]) -> Result<(Vec<(String, [f64; 4], i32)>, [f64; 4]), String> {
         let shape = self.shape.as_ref().ok_or("there is no box yet")?;
         let [tw, th] = shape.panel("top").ok_or("the box has no top to wrap")?;
         if over.is_empty() {
@@ -1954,29 +2018,7 @@ impl Enclosure {
             .iter()
             .map(|(_, at, _)| at[1] + at[3])
             .fold(f64::MIN, f64::max);
-        // How many of the sheet's units to a micrometre, so that the
-        // sheet covers the unfolded box.
-        let [vx, vy, vw, vh] = view.map(f64::from);
-        let per = (vw / (right - left)).min(vh / (bottom - top));
-        let (ox, oy) = (
-            vx + (vw - per * (right - left)) / 2.0,
-            vy + (vh - per * (bottom - top)) / 2.0,
-        );
-        Ok(placed
-            .into_iter()
-            .map(|(panel, at, turn)| {
-                (
-                    panel,
-                    [
-                        (ox + per * (at[0] - left)).round() as i32,
-                        (oy + per * (at[1] - top)).round() as i32,
-                        (per * at[2]).round().max(1.0) as i32,
-                        (per * at[3]).round().max(1.0) as i32,
-                    ],
-                    turn,
-                )
-            })
-            .collect())
+        Ok((placed, [left, top, right, bottom]))
     }
 
     /// What of the artwork one way of putting it on a box cannot make:

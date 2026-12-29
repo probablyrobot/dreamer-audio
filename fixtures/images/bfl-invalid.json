@@ -1,0 +1,12 @@
+{
+  "detail": [
+    {
+      "loc": [
+        "body",
+        "width"
+      ],
+      "msg": "Input should be greater than or equal to 177",
+      "type": "greater_than_equal"
+    }
+  ]
+}

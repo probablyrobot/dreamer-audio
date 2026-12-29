@@ -1,5 +1,6 @@
 //! The instructions a projects repository carries for an agent:
-//! `AGENTS.md`, `CLAUDE.md`, a skill, and `.mcp.json` naming the tools.
+//! `AGENTS.md`, `CLAUDE.md`, two skills, and `.mcp.json` naming the
+//! tools.
 //!
 //! `daudio projects init` writes them and `daudio projects
 //! update-instructions` brings them up to this build's. What the user
@@ -16,12 +17,15 @@ use super::Repository;
 
 const AGENTS: &str = include_str!("starting/AGENTS.md");
 const SKILL: &str = include_str!("starting/SKILL.md");
+const CHASSIS: &str = include_str!("starting/CHASSIS.md");
 const BEGIN: &str = "<!-- daudio:begin -->";
 const END: &str = "<!-- daudio:end -->";
 
 pub const AGENTS_FILE: &str = "AGENTS.md";
 pub const CLAUDE_FILE: &str = "CLAUDE.md";
 pub const SKILL_FILE: &str = ".claude/skills/circuit-design/SKILL.md";
+/// How the box is made to look: its artwork, drawn or made by a model.
+pub const CHASSIS_SKILL_FILE: &str = ".claude/skills/chassis-design/SKILL.md";
 pub const MCP_FILE: &str = ".mcp.json";
 
 /// The part of the starting `AGENTS.md` that is kept current.
@@ -97,6 +101,7 @@ impl Repository {
                 read(CLAUDE_FILE).unwrap_or_else(|| "@AGENTS.md\n".to_owned()),
             ),
             (SKILL_FILE, SKILL.to_owned()),
+            (CHASSIS_SKILL_FILE, CHASSIS.to_owned()),
             (MCP_FILE, mcp(read(MCP_FILE).as_deref())?),
         ];
         let mut written = Vec::new();
