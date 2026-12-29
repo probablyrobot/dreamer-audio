@@ -1120,13 +1120,22 @@ fn compiled_anew(
     };
     // The levels of the sine it is judged with, from the circuit whole
     // and from what its input is said to be.
-    let guitar = circuit
-        .ports
-        .iter()
-        .find(|port| port.name == *input)
+    let port = circuit.ports.iter().find(|port| port.name == *input);
+    let guitar = port
         .and_then(|port| port.source.as_ref())
         .is_some_and(|source| source.kind == "pickup");
-    let (levels, levels_said) = levels(&daudio_live::compile(&deck, &wanted(8))?, guitar);
+    // The largest its source gives, where the input states it.
+    let stated = port
+        .and_then(|port| port.level.as_deref())
+        .and_then(|text| {
+            daudio_core::circuit::parse_quantity(text, daudio_core::circuit::Unit::Volt)
+        })
+        .filter(|volts| *volts > 0.0 && volts.is_finite());
+    let (levels, levels_said) = levels(
+        &daudio_live::compile(&deck, &wanted(8))?,
+        guitar,
+        stated.map(|volts| (volts, input.as_str())),
+    );
     // The cuts, given or looked for; an element of one is said as the
     // component it is of.
     let mut deck = deck;
@@ -1638,7 +1647,60 @@ pub const LOWERED: f64 = 100.0;
 ///   that bends all of it is meant to.
 ///
 /// A circuit with nothing that bends is left at [`LEVELS`].
-pub fn levels(model: &Compiled, guitar: bool) -> ([f64; 3], String) {
+///
+/// That is what is assumed of a circuit whose input does not say how
+/// large what goes into it is. One that does (`stated`: the port's
+/// `level`, the largest its source gives as a peak voltage, and the
+/// port's name) is held at that, a tenth and a hundredth of it, and
+/// nothing is moved: a pedal driven far past where it clips and a
+/// phono stage a few millivolts go into are each held where they are
+/// used. The words say which of the two it was.
+pub fn levels(model: &Compiled, guitar: bool, stated: Option<(f64, &str)>) -> ([f64; 3], String) {
+    let Some((most, port)) = stated else {
+        let (levels, said) = assumed(model, guitar);
+        return (
+            levels,
+            format!(
+                "{said} They are assumed: its input states no level (`level`, the largest its \
+                 source gives)."
+            ),
+        );
+    };
+    // As they are written: a tenth of 0.3 is not 0.03 to a computer.
+    let at = [0.01, 0.1, 1.0].map(|share: f64| {
+        format!("{:.6e}", most * share)
+            .parse::<f64>()
+            .unwrap_or(most * share)
+    });
+    let volts = at
+        .map(|level| daudio_core::results::eng(level, "V"))
+        .join(", ");
+    let mut said = format!(
+        "The levels are {volts}, as stated: the largest the source of its input {port} gives \
+         (its `level`), a tenth and a hundredth of it."
+    );
+    if !model.devices.is_empty() {
+        let bends = |level: f64| sine_through(model, (level, None), model.rate).thd() >= BENDS;
+        let percent = 100.0 * BENDS;
+        if !bends(at[2]) {
+            said.push_str(&format!(
+                " The circuit does not bend the largest of them (less than {percent} % of what \
+                 comes out is harmonics), so what it does when it clips is held to nothing, \
+                 which is as its input is stated."
+            ));
+        } else if bends(at[0]) {
+            said.push_str(
+                " The circuit bends the smallest of them too, so it is held nowhere that it is \
+                 clean, which is as its input is stated.",
+            );
+        }
+    }
+    said.push_str(" `--levels` states others for one check.");
+    (at, said)
+}
+
+/// The levels of a circuit whose input states none.
+fn assumed(model: &Compiled, guitar: bool) -> ([f64; 3], String) {
     // The usual levels times a power of ten, as they are written: a
     // hundredth of a volt times a tenth is not 0.001 in a computer's
     // arithmetic, and a level is said in every answer.
