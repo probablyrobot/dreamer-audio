@@ -231,9 +231,9 @@ fn generated(seed: u64) -> (Circuit, Vec<&'static str>) {
             }
             "clipper" => {
                 making.two("R", "resistor", &drawn.e12(1e3, 22e3), &from, &to);
-                // One each way, and not always the same kind up as
-                // down. Two in series one way is a circuit the engine
-                // refuses, by name (`two_diodes_in_series_are_refused...`).
+                // One or two in series each way, and not always the same
+                // kind or as many up as down: the node between two in
+                // series is held by diodes only.
                 for way in [true, false] {
                     let (diode, model) = [
                         ("diode", "D_SIGNAL"),
@@ -241,17 +241,23 @@ fn generated(seed: u64) -> (Circuit, Vec<&'static str>) {
                         ("diode", "D_SCHOTTKY"),
                         ("led", "D_LED"),
                     ][drawn.below(4)];
-                    let (anode, cathode) = if way {
-                        (to.as_str(), "com")
-                    } else {
-                        ("com", to.as_str())
-                    };
-                    making.add(
-                        "D",
-                        diode,
-                        json!({ "model": model }),
-                        json!({"a": anode, "k": cathode}),
-                    );
+                    let count = 1 + drawn.below(2);
+                    let mut at = to.clone();
+                    for nth in 0..count {
+                        let next = if nth + 1 == count {
+                            "com".to_owned()
+                        } else {
+                            format!("{to}_{}{nth}", if way { "u" } else { "d" })
+                        };
+                        let (anode, cathode) = if way { (&at, &next) } else { (&next, &at) };
+                        making.add(
+                            "D",
+                            diode,
+                            json!({ "model": model }),
+                            json!({"a": anode, "k": cathode}),
+                        );
+                        at = next;
+                    }
                 }
             }
             "transistor" => {
