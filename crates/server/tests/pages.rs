@@ -7939,6 +7939,13 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
         STEPPED_WITHIN,
     )
     .await;
+    // What four steps take beside the eight above, once the meters
+    // have had a few seconds of them.
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    eprintln!(
+        "live in the test browser, the booster at four steps: {}",
+        page.eval(&format!("{state}.told")).await
+    );
     let advice = page
         .eval("document.querySelector('[data-live-advice]').textContent")
         .await;
