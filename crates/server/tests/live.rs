@@ -43,6 +43,55 @@ fn fixture(name: &str) -> Circuit {
     Circuit::from_json(&text(name)).unwrap()
 }
 
+/// A model that was made is remembered by what it was made of, so that
+/// one thing played makes it once. What it is made of is the whole
+/// circuit and its models: a value that changes makes another model,
+/// a part chosen for a component, which no netlist says, is said by
+/// the model made after it, and the first circuit again is the first
+/// model again.
+#[test]
+fn a_model_is_remembered_by_all_it_is_made_of() {
+    let made = |circuit: &Circuit| {
+        live::compile(circuit, Library::generic(), 48_000.0, None, None).unwrap()
+    };
+    let first = fixture("booster");
+    let was = made(&first);
+    let changed = |ours: &str, theirs: &str| {
+        let text = text("booster");
+        assert_eq!(text.matches(ours).count(), 1, "{ours}");
+        Circuit::from_json(&text.replace(ours, theirs)).unwrap()
+    };
+    let other = made(&changed(
+        r#""ref": "R2", "kind": "resistor", "value": "10k""#,
+        r#""ref": "R2", "kind": "resistor", "value": "12k""#,
+    ));
+    assert_ne!(was.model.to_bytes(), other.model.to_bytes());
+    let chosen = made(&changed(
+        r#""ref": "R2", "kind": "resistor", "value": "10k""#,
+        r#""ref": "R2", "kind": "resistor", "part": "a-part-of-ours", "value": "10k""#,
+    ));
+    assert_eq!(was.model.to_bytes(), chosen.model.to_bytes());
+    let part = |live: &live::Live| {
+        live.taken
+            .iter()
+            .find(|taken| taken.reference == "R2")
+            .unwrap()
+            .part
+            .clone()
+    };
+    assert_eq!(part(&was), None);
+    assert_eq!(part(&chosen).as_deref(), Some("a-part-of-ours"));
+    let again = made(&first);
+    assert_eq!(was.model.to_bytes(), again.model.to_bytes());
+    assert_eq!(part(&again), None);
+    assert_eq!(was.advised, again.advised);
+    // And the full scale found for it is the same asked twice, and
+    // another for another level going in.
+    let scale = |into: f64| live::full_scale(&was.model, &was.controls, into);
+    assert_eq!(scale(0.1), scale(0.1));
+    assert!(scale(1.0) > scale(0.1));
+}
+
 fn compiled(name: &str) -> live::Live {
     live::compile(&fixture(name), Library::generic(), 48_000.0, None, None)
         .unwrap_or_else(|said| panic!("{name}: {said:?}"))
@@ -645,7 +694,16 @@ fn an_ideal_op_amp_is_a_model_that_is_chosen_and_said() {
 /// model's and its reason is not found: its fifth harmonic is under
 /// ngspice's, by 1.03 dB at 1 V and by 0.30 dB at 100 mV. At four
 /// steps the 100 mV figure was 0.098 dB, what folded back there making
-/// up for it; hence 0.35 where 0.2 stood.
+/// up for it.
+///
+/// The 100 mV figure is 0.30 dB on one computer and 0.375 dB on
+/// another with the same ngspice 47, and neither is the better: at
+/// its usual tolerance ngspice's own fifth harmonic of this sine,
+/// 22 dB under the fundamental, is 0.9 dB from what it gives with
+/// `reltol` at 1e-6 (-22.53 dB and -21.63 dB, measured on 29 December),
+/// and 0.4 dB from what it gives at four times the rate. So the
+/// bound there is 0.45, where 0.2 stood, and what it holds is that the
+/// model is as near ngspice as ngspice is to itself.
 ///
 /// And no cut parts its stages. Tried one at a time, 105 of 362 cuts
 /// keep what it does to a small signal within 0.1 dB; put together they
@@ -680,7 +738,7 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     assert_eq!(found.len(), 15);
     for one in found.iter().filter(|one| one.control.is_empty()) {
         let (fundamental, harmonics) = if one.level < 0.5 {
-            (0.05, 0.35)
+            (0.05, 0.45)
         } else {
             (0.5, 1.6)
         };

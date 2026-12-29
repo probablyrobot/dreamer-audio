@@ -550,7 +550,87 @@ enum Cuts<'a> {
 }
 
 #[allow(clippy::too_many_lines)]
+/// How many models that were made are remembered, and how many full
+/// scales.
+const REMEMBERED: usize = 8;
+
+/// The models made last, each by what it was made of. Making one plays
+/// sines through it to advise its stepping, which for a large circuit
+/// takes seconds, and a model is asked for several times for one thing
+/// played: by the start, by what says what plays, by what keeps a
+/// recording. The same circuit with the same models at the same rate is
+/// the same model, so it is made once. In memory only.
+static MADE: std::sync::Mutex<Vec<(String, Live)>> = std::sync::Mutex::new(Vec::new());
+/// And the full scales found last, by the model and what goes in.
+static SCALES: std::sync::Mutex<Vec<(String, f64)>> = std::sync::Mutex::new(Vec::new());
+
+fn remembered<T: Clone>(kept: &std::sync::Mutex<Vec<(String, T)>>, key: &str) -> Option<T> {
+    let kept = kept
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.iter()
+        .find(|(of, _)| of == key)
+        .map(|(_, found)| found.clone())
+}
+
+fn remember<T>(kept: &std::sync::Mutex<Vec<(String, T)>>, key: String, made: T) {
+    let mut kept = kept
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.retain(|(of, _)| *of != key);
+    if kept.len() >= REMEMBERED {
+        kept.remove(0);
+    }
+    kept.push((key, made));
+}
+
 fn compiled(
+    circuit: &Circuit,
+    library: &Library,
+    rate: f64,
+    over: Option<usize>,
+    input: Option<&str>,
+    heard: Heard<'_>,
+    cuts: Cuts<'_>,
+) -> Result<(Live, Option<Split>), Vec<String>> {
+    // What a model is made of: the netlist, which has every value and
+    // every model's text in it, the circuit, which has what a netlist
+    // leaves out of what is said of a part, and what was asked. Cuts
+    // that are proposed are tried anew each time.
+    let key = match &cuts {
+        Cuts::Proposed => None,
+        Cuts::These(these) => netlist::netlist(
+            circuit,
+            library,
+            Options {
+                input,
+                ..Options::default()
+            },
+        )
+        .ok()
+        .map(|made| {
+            netlist::hash_of(&format!(
+                "{}\n{}\n{rate} {over:?} {input:?} {} {these:?}",
+                made.text,
+                serde_json::to_string(circuit).unwrap_or_default(),
+                match &heard {
+                    Heard::Port(port) => format!("port {port:?}"),
+                    Heard::Net(net) => format!("net {net}"),
+                },
+            ))
+        }),
+    };
+    if let Some(found) = key.as_deref().and_then(|key| remembered(&MADE, key)) {
+        return Ok((found, None));
+    }
+    let (live, split) = compiled_anew(circuit, library, rate, over, input, heard, cuts)?;
+    if let (Some(key), None) = (key, &split) {
+        remember(&MADE, key, live.clone());
+    }
+    Ok((live, split))
+}
+
+fn compiled_anew(
     circuit: &Circuit,
     library: &Library,
     rate: f64,
@@ -1699,6 +1779,23 @@ pub const ROOM: f64 = 4.0;
 /// another frequency, or with two controls turned at once, is still
 /// the limiter's to hold.
 pub fn full_scale(model: &Compiled, controls: &[Turned], into: f64) -> f64 {
+    let key = netlist::hash_of(&format!(
+        "{:?} {:?} {into}",
+        model.to_bytes(),
+        controls
+            .iter()
+            .map(|control| (control.positions.len(), control.at))
+            .collect::<Vec<_>>()
+    ));
+    if let Some(found) = remembered(&SCALES, &key) {
+        return found;
+    }
+    let found = full_scale_anew(model, controls, into);
+    remember(&SCALES, key, found);
+    found
+}
+
+fn full_scale_anew(model: &Compiled, controls: &[Turned], into: f64) -> f64 {
     let least = ROOM * into;
     let mut most = 0.0_f64;
     let ends = settings(controls, LEVELS)

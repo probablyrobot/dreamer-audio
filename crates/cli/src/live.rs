@@ -414,10 +414,19 @@ pub(crate) async fn change(
     if let (Some(project), Value::Object(body)) = (project, &mut body) {
         body.insert("project".to_owned(), json!(project));
     }
-    client::post(&info, "/api/live", &body)
+    client::post_within(&info, "/api/live", &body, MADE_WITHIN)
         .await
         .map_err(without_status)
 }
+
+/// How long is waited for something asked of what plays live. A start
+/// makes the circuit's model, and making it plays sines through it to
+/// advise its stepping and to find full scale: four seconds for the
+/// tube amplifier on the computer it was measured on (29 December
+/// 2026), and three times that on a slower one, which is more than the
+/// ten seconds any other request is given. The model is remembered, so
+/// only the first asking takes that long.
+const MADE_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// How long is waited for whoever plays to say what came of something
 /// asked of it: a pane sends what it recorded, which may be long.
