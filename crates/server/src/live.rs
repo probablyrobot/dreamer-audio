@@ -154,16 +154,18 @@ pub struct Turned {
 }
 
 /// The frequencies a model's stepping is judged at: thirds of an
-/// octave from 20 Hz to 10 kHz.
+/// octave from 20 Hz to 20 kHz.
 fn judged_at() -> Vec<f64> {
-    (0..28)
-        .map(|n| 20.0 * 2.0_f64.powf(f64::from(n) / 3.0))
+    (0..31)
+        .map(|n| (20.0 * 2.0_f64.powf(f64::from(n) / 3.0)).min(20_000.0))
         .collect()
 }
 
-/// A model steps often enough when what it does to a small signal up
-/// to 10 kHz is within this, in decibels, of what stepping eight times
-/// does. Ours: it leaves 0.2 dB of [`LIMIT`] for what else differs from
+/// A model steps often enough when its gain for a small signal from
+/// 20 Hz to 20 kHz, with its controls as they stand and with each at
+/// each end, is within this, in decibels, of what stepping eight times
+/// gives, and so are the fundamental and the harmonics of a sine it
+/// bends. Ours: it leaves 0.2 dB of [`LIMIT`] for what else differs from
 /// ngspice.
 pub const STEPPED_WITHIN: f64 = 0.3;
 
@@ -976,7 +978,50 @@ fn compiled(
     // how much folds back, and no small signal says it.
     let most = daudio_live::compile(&deck, &wanted(8))?;
     let frequencies = judged_at();
-    let reference = response(&most, &[], &frequencies);
+    // As the controls stand, and with each at each end: a knob turned
+    // can make a response steep where it was flat.
+    let mut turns: Vec<Vec<(usize, f64)>> = vec![Vec::new()];
+    turns.extend(
+        settings(&controls)
+            .into_iter()
+            .filter_map(|(_, turned)| turned.map(|turned| vec![turned])),
+    );
+    // The gain is from the input's own net on, as it is when the model
+    // is held to ngspice (`check`): what a source's own impedance does
+    // before the circuit is not the circuit's gain.
+    let within = circuit
+        .ports
+        .iter()
+        .find(|port| port.name == *input)
+        .and_then(|port| made.map.node_of(&port.net))
+        .map(str::to_owned);
+    let responses = |model: &Compiled, over: usize| -> Result<Vec<f64>, Vec<String>> {
+        let into = match &within {
+            Some(node) if *node != wanted(over).output => Some(daudio_live::compile(
+                &deck,
+                &Wanted {
+                    output: node.clone(),
+                    ..wanted(over)
+                },
+            )?),
+            _ => None,
+        };
+        Ok(turns
+            .iter()
+            .flat_map(|turned| {
+                let out = response(model, turned, &frequencies);
+                match &into {
+                    Some(into) => out
+                        .iter()
+                        .zip(response(into, turned, &frequencies))
+                        .map(|(out, into)| out / into)
+                        .collect(),
+                    None => out,
+                }
+            })
+            .collect())
+    };
+    let reference = responses(&most, 8)?;
     let least = if most.devices.is_empty() { 1 } else { 2 };
     let settings = if most.devices.is_empty() {
         Vec::new()
@@ -997,7 +1042,7 @@ fn compiled(
             continue;
         }
         let model = daudio_live::compile(&deck, &wanted(over))?;
-        let worst = response(&model, &[], &frequencies)
+        let worst = responses(&model, over)?
             .iter()
             .zip(&reference)
             .map(|(ours, theirs)| (20.0 * (ours / theirs).log10()).abs())
@@ -1043,18 +1088,18 @@ fn compiled(
             )
         } else if advised == 8 {
             format!(
-                "; stepping less often, what it does to a small signal up to 10 kHz is more \
+                "; stepping less often, its gain for a small signal from 20 Hz to 20 kHz is more \
                  than {STEPPED_WITHIN} dB from this"
             )
         } else if settings.is_empty() {
             format!(
-                ", and what it does to a small signal up to 10 kHz is within {differs:.2} dB \
+                ", and its gain for a small signal from 20 Hz to 20 kHz is within {differs:.2} dB \
                  of stepping 8 times"
             )
         } else {
             format!(
-                ", and what it does to a small signal up to 10 kHz is within {differs:.2} dB \
-                 of stepping 8 times, and to a {TONE} Hz sine of up to {} V peak within \
+                ", and its gain for a small signal from 20 Hz to 20 kHz is within {differs:.2} dB \
+                 of stepping 8 times, and what it does to a {TONE} Hz sine of up to {} V peak within \
                  {bends:.2} dB, over {} setting{}",
                 LEVELS[LEVELS.len() - 1],
                 settings.len(),
@@ -1186,9 +1231,11 @@ pub fn response(model: &Compiled, positions: &[(usize, f64)], frequencies: &[f64
 
 /// The positions of a knob a model is held to ngspice at.
 pub const POSITIONS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-/// The most a live model may differ from ngspice up to 10 kHz, in
-/// decibels, before it is said not to meet it. A first figure, to be
-/// set again when circuits with diodes and transistors are measured.
+/// The most a live model's gain may differ from ngspice's from 20 Hz to
+/// 20 kHz, in decibels, before it is said not to meet it. Ours. The
+/// band ended at 10 kHz until circuits that are not ours were held to
+/// it: one that stepped once a sample was 7 dB off above that, judged
+/// by nothing.
 pub const LIMIT: f64 = 0.5;
 
 /// A live model against ngspice at one position of one control.
@@ -1200,7 +1247,7 @@ pub struct Held {
     /// and from there to 20 kHz.
     pub to_10k: f64,
     pub to_20k: f64,
-    /// Whether it is within [`LIMIT`] up to 10 kHz.
+    /// Whether both are within [`LIMIT`].
     pub meets: bool,
 }
 
@@ -1312,7 +1359,7 @@ pub async fn check<'a>(
             position,
             to_10k,
             to_20k,
-            meets: to_10k.is_finite() && to_10k <= LIMIT,
+            meets: larger(to_10k, to_20k) <= LIMIT,
         });
     }
     Ok(held)
@@ -1557,8 +1604,12 @@ pub const MOST: f64 = 30.0;
 pub struct Source {
     pub volts: Vec<f64>,
     pub rate: f64,
-    /// The voltage that is full scale going out: four times the
-    /// largest that goes in, so that a circuit with gain has room.
+    /// The voltage that is full scale going in: the largest of a
+    /// signal that goes round, and what a sound input's full scale
+    /// stands for.
+    pub into: f64,
+    /// The voltage that is full scale going out ([`full_scale`]): until
+    /// the circuit is compiled, four times what goes in.
     pub scale: f64,
     pub said: String,
     /// A sound input goes in, and `volts` only stands for it where a
@@ -1578,6 +1629,56 @@ pub struct Listen {
     /// A part of the name of the input, for the native engine.
     pub device: Option<String>,
 }
+
+/// How many times the largest that goes in full scale going out is at
+/// least, so that a circuit with a little gain has room. Ours.
+pub const ROOM: f64 = 4.0;
+
+/// The voltage that is full scale going out of a model, for a signal
+/// whose largest going in is `into`: the largest the circuit gives for
+/// a [`TONE`] sine that large, with its controls as they stand and with
+/// each at each end, set just under the limiter's ceiling; and [`ROOM`]
+/// times what goes in where the circuit gives less. So an amplifier
+/// that makes forty volts of a tenth of one is heard as it is, and not
+/// as the limiter leaves it, and a circuit that loses level is as much
+/// quieter as it is. The rule is ours: a sound that is larger at
+/// another frequency, or with two controls turned at once, is still
+/// the limiter's to hold.
+pub fn full_scale(model: &Compiled, controls: &[Turned], into: f64) -> f64 {
+    let least = ROOM * into;
+    let mut most = 0.0_f64;
+    let ends = settings(controls)
+        .into_iter()
+        .filter_map(|(_, turned)| turned);
+    for turned in std::iter::once(None).chain(ends.map(Some)) {
+        let mut runtime = daudio_live::Runtime::new(model.clone());
+        if let Some((control, position)) = turned {
+            runtime.set(control, position);
+            runtime.settle();
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let input: Vec<f64> = (0..(SCALED_FOR * model.rate) as usize + runtime.delay())
+            .map(|n| into * (std::f64::consts::TAU * TONE * n as f64 / model.rate).sin())
+            .collect();
+        let mut output = vec![0.0; input.len()];
+        runtime.process(&input, &mut output);
+        most = output
+            .iter()
+            .filter(|volt| volt.is_finite())
+            .fold(most, |most, volt| most.max(volt.abs()));
+    }
+    // A hair under the ceiling, so that rounding does not put the
+    // largest sample a bit of a number over it.
+    (most / (daudio_live::ends::CEILING * (1.0 - 1e-9))).max(least)
+}
+
+/// How long the sine is played that full scale is taken from, in
+/// seconds: ten cycles.
+const SCALED_FOR: f64 = 0.01;
 
 /// Makes what is asked into samples. A sound of the library brings the
 /// source to model behind it, as it does for a run: the circuit's input
@@ -1672,7 +1773,8 @@ pub fn source(
             rate,
             // The same room as a signal has: four times the largest
             // that can go in.
-            scale: 4.0 * full_scale,
+            into: full_scale,
+            scale: ROOM * full_scale,
             said,
             listen: Some(Listen {
                 full_scale,
@@ -1772,8 +1874,10 @@ pub fn source(
     let peak = volts
         .iter()
         .fold(0.0_f64, |peak, volt| peak.max(volt.abs()));
+    let into = peak.max(0.25e-3);
     Ok(Source {
-        scale: (4.0 * peak).max(1e-3),
+        into,
+        scale: ROOM * into,
         volts,
         rate,
         said,
@@ -1805,11 +1909,11 @@ pub fn held_said(held: &[Held], rate: f64) -> String {
     );
     if over.is_empty() {
         said.push_str(&format!(
-            " It meets the limit of {LIMIT} dB to 10 kHz everywhere."
+            " It meets the limit of {LIMIT} dB to 20 kHz everywhere."
         ));
     } else {
         said.push_str(&format!(
-            " It does not meet the limit of {LIMIT} dB to 10 kHz with {}.",
+            " It does not meet the limit of {LIMIT} dB to 20 kHz with {}.",
             over.join(", ")
         ));
     }
@@ -1911,6 +2015,8 @@ pub(crate) fn made(
         )?;
     }
     told(&mut live, &ready, &parts);
+    let mut source = source;
+    source.scale = full_scale(&live.model, &live.controls, source.into);
     Ok((live, source))
 }
 

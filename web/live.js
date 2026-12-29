@@ -289,6 +289,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
         positions: next.controls.map((control) => control.at),
         input: new Float32Array(volts.buffer, volts.byteOffset, Math.floor(volts.byteLength / 4)),
         scale: next.scale,
+        into: next.into,
         rate: next.rate,
         listen: next.listen ? { fullScale: next.listen.full_scale } : null,
         module: () =>

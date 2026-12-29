@@ -163,47 +163,44 @@ fn the_reference_circuits_compile_with_their_knobs() {
 /// What is stated of each circuit at each rate: the largest difference
 /// from ngspice up to 10 kHz and from there to 20 kHz, in decibels,
 /// over five positions of each knob and every position of a switch,
-/// each stepping as often as is advised for it. Found on 27 December
-/// 2026 and rounded up: the tone stack 0.108 and 0.110 dB at 48 kHz,
-/// 0.028 and 0.029 at 96 kHz; the equaliser 0.204 and 0.654 dB at
-/// 48 kHz, 0.050 and 0.160 at 96 kHz; the clipper nothing to three
-/// places; the booster 0.017 and 0.026 dB (on 28 December, with its
-/// bias resistor from the collector); the overdrive 0.113 and
-/// 0.622 dB; the fuzz 0.000 and 0.006 dB; the preamp, whose three
-/// triodes step four times a sample, 0.064 and 0.464 dB; the
-/// distortion, whose op-amp steps twice, 0.257 and 1.386 dB.
+/// each stepping as often as is advised for it. Found on 29 December
+/// 2026 and rounded up, every one within the limit over the whole
+/// band: the tone stack, once a sample, 0.108 and 0.110 dB at 48 kHz,
+/// 0.028 and 0.029 at 96 kHz; the equaliser 0.050 and 0.160 dB, four
+/// times a sample at 48 kHz and twice at 96 kHz; the clipper, twice,
+/// nothing to three places; the booster, four times, 0.017 and
+/// 0.026 dB; the overdrive, eight times, 0.028 and 0.153 dB; the fuzz,
+/// four times, 0.000 and 0.006 dB; the preamp, whose three triodes
+/// step eight times, 0.016 and 0.113 dB; the distortion, four times,
+/// 0.063 and 0.319 dB; the tube amplifier, eight times, 0.026 and
+/// 0.448 dB.
 ///
-/// The distortion's is the largest because its response is already
-/// falling at the top: at the gain it has, the op-amp's one pole and
-/// the capacitor across its feedback roll it off from a few kilohertz,
-/// and the trapezoidal rule squeezes that slope. With its gain down it
-/// differs by a thousandth of a decibel.
+/// Until that day the stepping was advised from the gain up to 10 kHz
+/// with the controls as they stood, and nothing was judged above it.
+/// Stepping as that advised, the figures from 10 to 20 kHz were 0.654
+/// dB for the equaliser (twice a sample, with its treble at either
+/// end, where the response is steepest at the top), 0.622 dB for the
+/// overdrive and 0.464 dB for the preamp (four times), 1.386 dB for the
+/// distortion (twice) and 1.734 dB for the tube amplifier (four times):
+/// the trapezoidal rule squeezes the top of the band towards half the
+/// rate at which a model steps, the more the steeper the response is
+/// there. The advice now judges the gain to 20 kHz with each control
+/// at each end as well, and those five step twice as often.
 ///
-/// A circuit with nothing that bends steps once a sample, and its
-/// difference is the trapezoidal rule's, which squeezes the top of the
-/// band towards half the rate: a quarter at twice the rate, as the tone
-/// stack's is. The others step twice or four times a sample, which
-/// leaves what the advice allows (`STEPPED_WITHIN`) of that squeeze at
-/// the top; the equaliser, whose op-amp is now its model part by part
-/// and so steps twice, shows it only with its treble at either end,
-/// where the response is steepest at the top.
-///
-/// The tube amplifier, whole and stepping four times: 0.107 dB up to
-/// 10 kHz and 1.734 dB from there to 20 kHz. Its response falls steeply
-/// at the top, through the output transformer's leakage inside the
-/// loop of its feedback, and four steps a sample squeeze that; what
-/// each of the two is owed was not taken apart.
+/// A circuit with nothing that bends steps once a sample where that is
+/// within what the advice allows (`STEPPED_WITHIN`), as the tone stack
+/// is; its difference is that squeeze, a quarter at twice the rate.
 const STATED: [(&str, f64, f64, f64); 11] = [
-    ("tube-amp", 48_000.0, 0.2, 2.0),
-    ("preamp", 48_000.0, 0.1, 0.5),
-    ("distortion", 48_000.0, 0.3, 1.5),
+    ("tube-amp", 48_000.0, 0.05, 0.5),
+    ("preamp", 48_000.0, 0.03, 0.15),
+    ("distortion", 48_000.0, 0.1, 0.4),
     ("tone-stack", 48_000.0, 0.15, 0.15),
     ("tone-stack", 96_000.0, 0.05, 0.05),
-    ("equaliser", 48_000.0, 0.25, 0.7),
+    ("equaliser", 48_000.0, 0.06, 0.2),
     ("equaliser", 96_000.0, 0.06, 0.2),
     ("clipper", 48_000.0, 0.01, 0.01),
     ("booster", 48_000.0, 0.02, 0.03),
-    ("overdrive", 48_000.0, 0.15, 0.7),
+    ("overdrive", 48_000.0, 0.05, 0.2),
     ("fuzz", 48_000.0, 0.01, 0.01),
 ];
 
@@ -262,7 +259,7 @@ async fn the_live_models_are_within_their_stated_error_of_ngspice_at_five_positi
                 one.to_10k,
                 one.to_20k
             );
-            assert_eq!(one.meets, one.to_10k <= live::LIMIT);
+            assert_eq!(one.meets, one.to_10k.max(one.to_20k) <= live::LIMIT);
         }
         assert!(held.iter().all(|one| one.meets), "{name} at {rate}");
         // And not far under what is stated: a figure that could be a

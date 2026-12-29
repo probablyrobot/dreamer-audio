@@ -1583,7 +1583,7 @@ fn live_keep(
     let went = source
         .listen
         .as_ref()
-        .map_or(source.scale / 4.0, |listen| listen.full_scale);
+        .map_or(source.into, |listen| listen.full_scale);
     let directory = file.parent().unwrap_or(file);
     crate::live::keep(directory, name, bytes, source.rate, (went, source.scale))
 }
@@ -1742,6 +1742,7 @@ async fn live_model(
         "output": live.output,
         "frames": source.volts.len(),
         "scale": source.scale,
+        "into": source.into,
         "said": source.said,
         "listen": source.listen.as_ref().map(|listen| json!({
             "full_scale": listen.full_scale,

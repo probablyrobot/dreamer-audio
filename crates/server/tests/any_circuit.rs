@@ -444,6 +444,74 @@ fn a_seed_gives_one_circuit_and_the_seeds_give_every_kind_of_stage() {
 /// reference circuits are: what it does to a small signal at five
 /// positions of each of its knobs, and to a sine at three levels where
 /// it has parts that bend one. Each meets the limit the product states.
+/// Full scale going out follows what the circuit gives. It was four
+/// times the largest that goes in whatever the circuit, and the limiter
+/// takes nothing to be more than sixteen times full scale
+/// (`ends::LOUDEST`): a circuit with more than 36 dB of gain was cut
+/// flat by that, not by itself. Some of these are such circuits, two
+/// op-amps in a row, and the test says which; with full scale taken
+/// from the circuit, a sine as large as the one it was taken with goes
+/// out of every one of them untouched by the limiter, and none is
+/// quieter than it was for it.
+#[test]
+fn full_scale_going_out_follows_what_a_generated_circuit_gives() {
+    let into = 0.1;
+    let mut cut_flat = Vec::new();
+    for seed in seeds() {
+        let (circuit, kinds) = generated(seed);
+        let rate = live::RATES[usize::try_from(seed).unwrap() % live::RATES.len()];
+        let compiled = live::compile_stepping(&circuit, Library::generic(), rate, None)
+            .unwrap_or_else(|said| panic!("seed {seed} ({kinds:?}): {said:?}"));
+        let scale = live::full_scale(&compiled.model, &compiled.controls, into);
+        assert!(scale >= live::ROOM * into, "seed {seed}: {scale}");
+        let mut runtime = daudio_live::Runtime::new(compiled.model.clone());
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let input: Vec<f64> = (0..(0.01 * rate) as usize + runtime.delay())
+            .map(|n| into * (std::f64::consts::TAU * live::TONE * n as f64 / rate).sin())
+            .collect();
+        let mut output = vec![0.0; input.len()];
+        runtime.process(&input, &mut output);
+        let peak = output
+            .iter()
+            .fold(0.0_f64, |peak, volt| peak.max(volt.abs()));
+        // As it was: of four times what goes in.
+        if peak / (live::ROOM * into) > daudio_live::ends::LOUDEST {
+            cut_flat.push(format!(
+                "seed {seed} {kinds:?}: {peak:.2} V out, {:.0} times the full scale it had",
+                peak / (live::ROOM * into)
+            ));
+        }
+        let mut ends = daudio_live::Ends::new(rate);
+        ends.give(&mut output, scale);
+        let seen = ends.read();
+        assert_eq!(
+            seen.limited, 0,
+            "seed {seed} ({kinds:?}): {peak} V out of a full scale of {scale} V"
+        );
+        // And where the circuit gives more than it had room for, it is
+        // as loud as can be and no louder.
+        if peak > live::ROOM * into {
+            assert!(
+                (seen.out_peak - daudio_live::CEILING).abs() < 1e-6,
+                "seed {seed}: {}",
+                seen.out_peak
+            );
+        }
+    }
+    eprintln!(
+        "cut flat by the limiter's clamp as it was:\n{}",
+        cut_flat.join("\n")
+    );
+    assert!(
+        !cut_flat.is_empty(),
+        "none of these seeds is a circuit with more than 36 dB of gain any more"
+    );
+}
+
 #[tokio::test]
 async fn the_generated_circuits_are_held_to_ngspice_as_the_references_are() {
     if !ngspice() {

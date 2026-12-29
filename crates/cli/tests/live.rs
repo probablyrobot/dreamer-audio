@@ -284,7 +284,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         if ngspice() {
             let held = home.run(&["live", "check", "--project", "tone"]).unwrap();
             assert!(
-                held.contains("It meets the limit of 0.5 dB to 10 kHz everywhere."),
+                held.contains("It meets the limit of 0.5 dB to 20 kHz everywhere."),
                 "{held}"
             );
             assert_eq!(held.lines().count(), 16, "{held}");
@@ -294,7 +294,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             eprintln!("{held}");
             assert!(held.starts_with("booster: Stepping 4 times a sample."), "{held}");
             assert!(
-                held.contains("It meets the limit of 0.5 dB to 10 kHz everywhere.")
+                held.contains("It meets the limit of 0.5 dB to 20 kHz everywhere.")
                     && held.contains("It meets the limit of 0.5 dB everywhere."),
                 "{held}"
             );

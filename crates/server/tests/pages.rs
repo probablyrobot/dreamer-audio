@@ -8270,7 +8270,7 @@ async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_wit
             held["said"]
                 .as_str()
                 .unwrap()
-                .contains("It meets the limit of 0.5 dB to 10 kHz everywhere."),
+                .contains("It meets the limit of 0.5 dB to 20 kHz everywhere."),
             "{held}"
         );
     }
