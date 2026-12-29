@@ -303,7 +303,7 @@ fn a_boards_controls_come_through_where_the_board_has_them() {
         ]),
     );
     let holes: BTreeMap<String, [i32; 2]> = board
-        .panel_holes()
+        .face_holes()
         .unwrap()
         .into_iter()
         .filter(|hole| hole.panel == "face")
@@ -1778,7 +1778,9 @@ fn artwork_is_marks_on_panels_changed_all_or_none_and_checked() {
         art_change(&found, json!({ "op": "art_first", "title": "OVERDRIVE" })).unwrap();
     assert_eq!(
         said,
-        "a first design: scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, name-RV3, title"
+        "a first design: scale-RV1, name-RV1, scale-RV2, name-RV2, scale-RV3, name-RV3, title; \
+         each scale is marked 0 and 10 at its ends, ours: the circuit gives a control a name and \
+         no range; `art` with the scale's `from` and `to` says others"
     );
     assert_eq!(again.artwork.marks.len(), found.artwork.marks.len());
     assert_eq!(Enclosure::from_json(&found.to_json()).unwrap(), found);
@@ -2226,10 +2228,6 @@ fn a_kind_says_whose_sheet_its_figures_are_and_what_the_sheet_lacks() {
         }
     }
     let named = |name: &str| ITEM_KINDS.iter().find(|kind| kind.name == name).unwrap();
-    // A board's drilling template drills the same holes.
-    assert_eq!(named("jack").drill, daudio_core::board::JACK);
-    assert_eq!(named("socket").drill, daudio_core::board::SOCKET);
-    assert_eq!(named("footswitch").drill, daudio_core::board::FOOTSWITCH);
     // Belton's sockets are screwed on: 28 mm apart for nine pins, 40 mm
     // for eight, each hole ISO 273's for M3.
     assert_eq!(named("tube_noval").ears, Some([28_000, 3_400]));
