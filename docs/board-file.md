@@ -83,7 +83,7 @@ Two different things, kept apart.
 | `pins` | Nothing settles which pad a pin is on, or two pins of different nets are on one pad ([footprints.md](footprints.md)). |
 | `place` | It has a footprint and no place, a place off the board, or it reaches over the edge. |
 | `keepout` | It is in an area that is kept free. |
-| `overlap` | Two things take the same room: their courtyards overlap on one side, or a drilled pad of one comes through into the other on the opposite side. |
+| `overlap` | Two things take the same room: their courtyards overlap on one side, or a drilled pad of one comes through into the other on the opposite side. Under a part that stands 1.5 mm or more off the board on its pins (`clear`, [footprints.md](footprints.md)) only its pads are in the way. |
 | `unrouted` | A net's pads are in more than one piece: the connections still to make, each named by its two nearest pads. |
 | `stray` | Tracks, vias or zones on a net the circuit no longer has. |
 
@@ -158,7 +158,7 @@ Nothing is put over a locked thing or in a keep-out, half a millimetre is left b
 | `1590XX` | 121.2 by 145.2 by 39.3 mm | 112 by 80 mm |
 | `1590DD` | 120 by 188 by 37 mm | 112 by 110 mm |
 
-`enclosure` gives the board that outline and remembers the box. The board hangs from its controls: rows of holes 19 mm apart, the first row 11 mm from the board's top and the next 21 mm under it, as many across as the width holds, and a lamp 13.5 mm under the rows. A free rectangle is `outline` with no enclosure, and controls are set out across it the same way. The jacks, the supply socket and the footswitch are on the box and wired to the board's pads. A box's size is read from its maker's drawing (Hammond's, each named with the day it was read: `daudio enclosure box NAME` says what is known of one and where from, and [enclosures.md](enclosures.md) has the table). The `125B` is the size Hammond makes as the 1590N1, whose figures these are: another maker's casting of that name differs by fractions of a millimetre, so hold your box against them before drilling. The board's size and the places of the controls are ours, not a maker's.
+`enclosure` gives the board that outline and remembers the box. The board hangs from its controls: rows of holes 19 mm apart, the first row 11 mm from the board's top and the next 27 mm under it (a 16 mm potentiometer's pins are 16 mm under its shaft and the next one's body 8.5 mm over its own), as many across as the width holds, and a lamp 21 mm under the last row. A part whose bush comes through the board first is put on the front, behind the board, and the others on the back. A free rectangle is `outline` with no enclosure, and controls are set out across it the same way. The jacks, the supply socket and the footswitch are on the box and wired to the board's pads. A box's size is read from its maker's drawing (Hammond's, each named with the day it was read: `daudio enclosure box NAME` says what is known of one and where from, and [enclosures.md](enclosures.md) has the table). The `125B` is the size Hammond makes as the 1590N1, whose figures these are: another maker's casting of that name differs by fractions of a millimetre, so hold your box against them before drilling. The board's size and the places of the controls are ours, not a maker's.
 
 ### Keep-outs
 
@@ -191,6 +191,7 @@ It is good enough for a pedal or a small amplifier, and no rival to a tool made 
 | `edge` | Copper nearer the outline than the rule set's edge distance, over it, or too near a hole. |
 | `courtyard` | Two things in the same room. |
 | `rating` | A part whose footprint is still the usual of its kind, given with no run at rest, and smaller than the one the run asks for: a resistor or a transistor by twice what it dissipates, a capacitor by 1.25 times the voltage across it ([footprints.md](footprints.md)). A footprint that was said, or that a part's record gives, is not held. Only with a run. |
+| `panel` | A `POT-16` that is where it was put while that footprint had its shaft 7.5 mm from its pins, which no terminal of the part has: its shaft is 16 mm from them ([footprints.md](footprints.md)), so it is 8.5 mm from the hole it was put under. Nothing is moved for you: move the part and route it again, or let the enclosure's `refit` drill where the shaft is; the enclosure's check says where each hole is off its part. |
 | `star_ground` | Asked for with `rules --also star_ground`. With the pad of the ground's wire taken away, no piece of the ground's copper may hold parts of two stages: each stage has its own way back to the star. A poured ground is not a star, and there must be exactly one placed pad for the ground's wire. |
 | `separation` | Asked for with `rules --also separation`. A supply's track and a signal's on one layer nearer than 1 mm. |
 

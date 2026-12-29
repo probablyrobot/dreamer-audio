@@ -37,9 +37,9 @@ pub use crate::circuit::Problem;
 pub use enclosure::{Enclosure, controls_across, enclosure_named, enclosures, lamps_across};
 pub use fab::{Drilled, EDGE_LINE, FabFile, MASK_BACK, PRINT_LINE, PRINT_TALL};
 pub use footprint::{
-    By, Footprint, PAD_SHAPES, Pad, PinPads, Section, Seen, USUAL_CAN_VOLTS, USUAL_FILM_VOLTS,
-    USUAL_WATTS, Wanted, chosen, mm, name_problem, of_package, on_wires, pads_of, said, shipped,
-    shipped_named, usual,
+    By, Footprint, Held, OVER_LEAD, PAD_SHAPES, Pad, PinPads, Section, Seen, USUAL_CAN_VOLTS,
+    USUAL_FILM_VOLTS, USUAL_WATTS, Wanted, chosen, mm, name_problem, of_package, on_wires, pads_of,
+    said, sheet_of, shipped, shipped_named, unverified, usual,
 };
 pub use kicad::from_kicad;
 pub use left::{Airwire, Device, Left, PadAt, devices};
@@ -347,6 +347,40 @@ impl Board {
             .iter()
             .find(|footprint| footprint.name == name)
             .or_else(|| shipped_named(name).filter(|footprint| footprint.name == name))
+    }
+
+    /// What of the board is held to no maker's sheet: each footprint
+    /// that comes with the app and has none yet, with what stands on
+    /// it. Such a footprint is ours, as its package commonly is, and
+    /// not verified: the part in hand is to be held against it before
+    /// the board is ordered.
+    pub fn unverified(&self) -> Vec<String> {
+        let mut found: Vec<(&str, Vec<String>)> = Vec::new();
+        for placed in &self.parts {
+            let name = placed.footprint.as_str();
+            // One of the board's own of that name is its own business.
+            if self.footprints.iter().any(|own| own.name == name)
+                || footprint::unverified(name).is_none()
+            {
+                continue;
+            }
+            let what = placed.key().map(|key| key.to_string()).unwrap_or_default();
+            match found.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, on)) => on.push(what),
+                None => found.push((name, vec![what])),
+            }
+        }
+        found
+            .into_iter()
+            .map(|(name, on)| {
+                format!(
+                    "{name} ({}) is ours and not verified, {}: hold the part against `daudio \
+                     board footprints {name}` before the board is ordered",
+                    on.join(", "),
+                    footprint::unverified(name).unwrap_or_default()
+                )
+            })
+            .collect()
     }
 
     /// The thing on the board that is `key`.

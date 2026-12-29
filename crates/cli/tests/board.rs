@@ -736,7 +736,7 @@ fn a_board_is_placed_by_commands_and_by_the_tools() {
             json!({ "project": "booster", "ops": [
                 { "op": "enclosure" },
                 { "op": "outline", "points": [[0, 0], [50000, 0], [50000, 40000], [0, 40000]] },
-                { "op": "keepout", "name": "tube", "area": [2000, 24000, 20000, 34000] },
+                { "op": "keepout", "name": "tube", "area": [2000, 30000, 14000, 38000] },
                 { "op": "place_all" },
                 { "op": "lock", "things": ["Q1"] },
             ] }),

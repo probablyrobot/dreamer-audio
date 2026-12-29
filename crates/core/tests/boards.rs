@@ -1286,6 +1286,82 @@ fn overdrive_in_a_125b() -> (Circuit, Board, Vec<String>) {
     (circuit, board, changes)
 }
 
+/// A board laid out while `POT-16` had its shaft 7.5 mm from its pins has
+/// its potentiometers 8.5 mm off their holes: the check says so of each,
+/// and moves nothing.
+/// A footprint that is held to no maker's sheet is said with what
+/// stands on it, and one that is held is not.
+#[test]
+fn a_board_says_which_of_its_footprints_no_sheet_was_read_for() {
+    let (_, mut board, _) = overdrive_in_a_125b();
+    assert_eq!(board.unverified(), Vec::<String>::new());
+    for placed in &mut board.parts {
+        if matches!(placed.reference.as_deref(), Some("R1" | "R2")) {
+            "AXIAL-12.7".clone_into(&mut placed.footprint);
+        }
+    }
+    let said = board.unverified();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("AXIAL-12.7 (R1, R2) is ours and not verified, "),
+        "{said:?}"
+    );
+    assert!(
+        said[0].ends_with(
+            ": hold the part against `daudio board footprints AXIAL-12.7` before the board is \
+             ordered"
+        ),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_potentiometer_placed_for_the_figure_before_is_said_and_not_moved() {
+    let catalogue = catalogue();
+    let (circuit, board, _) = overdrive_in_a_125b();
+    let said = |board: &Board| -> Vec<String> {
+        board
+            .faults(&circuit, &catalogue, None)
+            .into_iter()
+            .filter(|fault| fault.rule == "panel")
+            .map(|fault| fault.text)
+            .collect()
+    };
+    assert_eq!(said(&board), Vec::<String>::new());
+    // As it was laid out then: the pins 7.5 mm under each hole.
+    let mut before = board.clone();
+    for placed in &mut before.parts {
+        if placed.footprint == "POT-16" {
+            placed.at = placed.at.map(|at| [at[0], at[1] - 8_500]);
+        }
+    }
+    assert_eq!(
+        said(&before),
+        [
+            "RV1 is where it was put while POT-16 had its shaft 7.5 mm from its pins, which no \
+             such part has: its shaft is 16 mm from them (Taiwan Alpha, RV16AF-41), 8.5 mm from \
+             the hole it was put under. Move it and route it again, or the enclosure's `refit` \
+             drills where its shaft is, at 9.6, 2.5 mm",
+            "RV2 is where it was put while POT-16 had its shaft 7.5 mm from its pins, which no \
+             such part has: its shaft is 16 mm from them (Taiwan Alpha, RV16AF-41), 8.5 mm from \
+             the hole it was put under. Move it and route it again, or the enclosure's `refit` \
+             drills where its shaft is, at 29, 2.5 mm",
+            "RV3 is where it was put while POT-16 had its shaft 7.5 mm from its pins, which no \
+             such part has: its shaft is 16 mm from them (Taiwan Alpha, RV16AF-41), 8.5 mm from \
+             the hole it was put under. Move it and route it again, or the enclosure's `refit` \
+             drills where its shaft is, at 48.3, 2.5 mm",
+        ]
+    );
+    // One that was moved since is the user's own business.
+    let mut moved = before.clone();
+    for placed in &mut moved.parts {
+        if placed.footprint == "POT-16" {
+            placed.at = placed.at.map(|at| [at[0] + 1_000, at[1]]);
+        }
+    }
+    assert_eq!(said(&moved), Vec::<String>::new());
+}
+
 #[test]
 fn place_all_gives_the_overdrive_a_board_in_a_125b_with_nothing_in_anothers_way() {
     use daudio_core::board::scene::{Seen, Sheet, picture};
@@ -1699,7 +1775,7 @@ fn route_all_routes_the_booster_and_the_overdrive_and_they_pass_the_check() {
         .unwrap();
     assert_eq!(
         changes,
-        ["62 of 62 connections are routed, in 65 tracks and 3 vias"]
+        ["62 of 62 connections are routed, in 69 tracks and 7 vias"]
     );
     assert_eq!(routed.problems(), Vec::new());
     assert_eq!(routed.airwires(&overdrive, &catalogue), Vec::new());

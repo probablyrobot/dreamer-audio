@@ -23,6 +23,8 @@ use daudio_core::results::{OperatingPoint, Reading};
 use daudio_core::scene::{PAPER, Sheet, picture};
 use serde_json::{Value, json};
 
+mod read;
+
 /// A circuit of these parts and ports, with a ground called `com`. No
 /// part has a place: laying it out is the product's.
 fn circuit(name: &str, components: Value, nets: &[(&str, &str)], more: Value) -> Circuit {
@@ -1055,4 +1057,187 @@ fn a_first_design_names_each_control_as_the_circuit_does() {
         ),
         "{said}"
     );
+}
+
+/// Where a potentiometer's shaft is on the face, worked out from where
+/// its three pins are in the board and nothing else: its maker's sheet
+/// draws it from the shaft's end with pins 1 to 3 from the left and the
+/// shaft `away` over the middle one, and that is how the face is seen
+/// from outside, whichever side of the board the part is on.
+fn shaft_on_the_face(
+    board: &Board,
+    circuit: &Circuit,
+    catalogue: &[Part],
+    corner: [i32; 2],
+    name: &str,
+    away: f64,
+) -> [f64; 2] {
+    let [_, top, right, _] = board.extent().unwrap();
+    let pad = |pad: &str| {
+        let found: Vec<[i32; 2]> = board
+            .pads(circuit, catalogue)
+            .into_iter()
+            .filter(|at| at.of == name && at.pad == pad)
+            .map(|at| at.at)
+            .collect();
+        assert_eq!(found.len(), 1, "{name} pad {pad}");
+        // The board is seen from its front and the face from outside,
+        // which is from the board's back: left and right change places.
+        [
+            f64::from(corner[0] + right - found[0][0]),
+            f64::from(corner[1] + found[0][1] - top),
+        ]
+    };
+    let (one, two, three) = (pad("1"), pad("2"), pad("3"));
+    let along = [three[0] - one[0], three[1] - one[1]];
+    let long = along[0].hypot(along[1]);
+    // From the left to the right is turned a quarter to point up the
+    // page, where down is the way Y grows.
+    [
+        two[0] + along[1] / long * away,
+        two[1] - along[0] / long * away,
+    ]
+}
+
+/// The lid is drilled where the parts on the board are: each control's
+/// hole is over its shaft, through the place the board has in the box,
+/// for a part on the back of the board and for one behind it, turned
+/// any way, with the board anywhere.
+#[test]
+fn a_controls_hole_is_over_its_shaft_wherever_the_part_and_the_board_are() {
+    let catalogue: Vec<Part> = parts::seed();
+    let circuit = many_controls(4);
+    // Each terminal of the 16 mm potentiometer, with what its sheet
+    // gives from the pins to the shaft.
+    let kinds = [
+        ("RV1", "POT-16", 16_000.0),
+        ("RV2", "POT-16-30", 10_900.0),
+        ("RV3", "POT-16-40", 13_600.0),
+        ("RV4", "POT-16", 16_000.0),
+    ];
+    let (board, _) = Board::started(&circuit, &catalogue).unwrap();
+    let ops: Vec<BoardOp> = serde_json::from_value(json!([
+        {"op": "footprint", "ref": "RV2", "footprint": "POT-16-30"},
+        {"op": "footprint", "ref": "RV3", "footprint": "POT-16-40"},
+        {"op": "enclosure", "name": "1590BB"},
+        {"op": "place_all"},
+    ]))
+    .unwrap();
+    let (placed, _) = board.changed_by(&ops, &circuit, &catalogue).unwrap();
+    let side = |board: &Board, name: &str| {
+        board
+            .parts
+            .iter()
+            .find(|part| part.reference.as_deref() == Some(name))
+            .unwrap()
+            .side
+            .clone()
+    };
+    // The one whose bush comes through the board is behind it.
+    assert_eq!(side(&placed, "RV1"), "back");
+    assert_eq!(side(&placed, "RV2"), "front");
+    let turned: Vec<BoardOp> = serde_json::from_value(json!([
+        {"op": "turn", "ref": "RV1", "rot": 90},
+        {"op": "turn", "ref": "RV2", "rot": 270},
+        {"op": "turn", "ref": "RV3", "rot": 180},
+        {"op": "move", "things": ["RV4"], "by": [-1500, 2300]},
+    ]))
+    .unwrap();
+    let (turned, _) = placed.changed_by(&turned, &circuit, &catalogue).unwrap();
+    for (board, at) in [
+        (&placed, None),
+        (&turned, None),
+        (&turned, Some([9_300, 31_700])),
+    ] {
+        let mut ops = vec![json!({"op": "box", "name": "1590BB"})];
+        if let Some(at) = at {
+            ops.push(json!({"op": "board", "at": at}));
+        }
+        ops.push(json!({"op": "place_all"}));
+        let ops: Vec<EnclosureOp> = serde_json::from_value(json!(ops)).unwrap();
+        let boxed = ops.iter().fold(Enclosure::new(), |now, op| {
+            now.changed_by(&circuit, Some(board), &catalogue, op)
+                .unwrap()
+                .0
+        });
+        let corner = boxed.board.unwrap().at;
+        if let Some(at) = at {
+            assert_eq!(corner, at);
+        }
+        for (name, _, away) in kinds {
+            let item = boxed.items.iter().find(|item| item.what == name).unwrap();
+            assert_eq!(item.panel, "top", "{name}");
+            let shaft = shaft_on_the_face(board, &circuit, &catalogue, corner, name, away);
+            let off = (f64::from(item.at[0]) - shaft[0]).hypot(f64::from(item.at[1]) - shaft[1]);
+            assert!(
+                off <= 1.0,
+                "{name}: its hole is at {:?} and its shaft at {shaft:?}",
+                item.at
+            );
+        }
+        // And the check holds each hole to its part: none is said to
+        // be off its own.
+        let faults = boxed.check(&circuit, Some(board), &catalogue).faults;
+        assert!(
+            !faults.iter().any(|fault| fault.contains("comes through")),
+            "{faults:#?}"
+        );
+    }
+
+    // A hole that is not over its part is said, with how far off it is,
+    // and `refit` puts it over it.
+    let ops: Vec<EnclosureOp> = serde_json::from_value(json!([
+        {"op": "box", "name": "1590BB"},
+        {"op": "place_all"},
+    ]))
+    .unwrap();
+    let boxed = ops.iter().fold(Enclosure::new(), |now, op| {
+        now.changed_by(&circuit, Some(&placed), &catalogue, op)
+            .unwrap()
+            .0
+    });
+    let faults = boxed.check(&circuit, Some(&turned), &catalogue).faults;
+    let off: Vec<&String> = faults
+        .iter()
+        .filter(|fault| fault.contains("comes through"))
+        .collect();
+    assert_eq!(off.len(), 4, "{faults:#?}");
+    assert!(
+        off.iter()
+            .any(|fault| fault.starts_with("the hole for RV4 is ")
+                && fault.ends_with(
+                    "2.746 mm away: move the part on the board, or `refit` puts the hole over it"
+                )),
+        "{off:#?}"
+    );
+    let (refit, said) = boxed
+        .changed_by(&circuit, Some(&turned), &catalogue, &EnclosureOp::Refit)
+        .unwrap();
+    assert_eq!(said, "put RV1, RV2, RV3, RV4 where place all puts them now");
+    let faults = refit.check(&circuit, Some(&turned), &catalogue).faults;
+    assert!(
+        !faults.iter().any(|fault| fault.contains("comes through")),
+        "{faults:#?}"
+    );
+}
+
+/// What an export's files say of each other holds for a board of any
+/// circuit: the ones made here, each through everything.
+#[test]
+fn the_files_of_a_made_circuits_export_agree_with_each_other() {
+    let catalogue: Vec<Part> = parts::seed();
+    let mut pads = 0;
+    for (circuit, box_name) in [
+        (one_part(), "125B"),
+        (no_input(), "1590BB"),
+        (many_controls(4), "1590BB"),
+        (many_controls(7), "1590BB"),
+    ] {
+        let name = circuit.name.clone();
+        let made = through(&circuit, box_name);
+        let found = read::files_agree(&name, &made.board, &made.circuit, &catalogue);
+        assert!(found.pads > 0, "{name}");
+        pads += found.pads;
+    }
+    assert!(pads > 60, "{pads}");
 }

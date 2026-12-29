@@ -14,6 +14,9 @@ use daudio_core::enclosure::{Enclosure, EnclosureOp};
 use daudio_core::parts::{self, Part};
 use serde_json::json;
 
+mod read;
+use read::{Drawn, Image, Sexp, drilled, sexp};
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
@@ -39,223 +42,6 @@ fn file<'a>(files: &'a [FabFile], ending: &str) -> &'a str {
         .find(|file| file.ending == ending)
         .unwrap_or_else(|| panic!("no file {ending}"))
         .text
-}
-
-// ---- A Gerber reader of its own ------------------------------------
-
-/// What a Gerber file draws, in millimetres, in the order drawn.
-#[derive(Debug, Clone, PartialEq)]
-enum Drawn {
-    Flash {
-        at: [f64; 2],
-        across: f64,
-    },
-    Stroke {
-        a: [f64; 2],
-        b: [f64; 2],
-        across: f64,
-    },
-    Region {
-        corners: Vec<[f64; 2]>,
-    },
-}
-
-#[derive(Debug, Default)]
-struct Image {
-    function: String,
-    /// Each thing drawn, and whether it adds copper or takes it away.
-    drawn: Vec<(Drawn, bool)>,
-}
-
-fn segment_away(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let long = dx * dx + dy * dy;
-    let t = if long == 0.0 {
-        0.0
-    } else {
-        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / long).clamp(0.0, 1.0)
-    };
-    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
-}
-
-fn in_polygon(p: [f64; 2], corners: &[[f64; 2]]) -> bool {
-    let mut inside = false;
-    for index in 0..corners.len() {
-        let (a, b) = (corners[index], corners[(index + 1) % corners.len()]);
-        if (a[1] > p[1]) != (b[1] > p[1])
-            && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
-        {
-            inside = !inside;
-        }
-    }
-    inside
-}
-
-impl Drawn {
-    fn holds(&self, p: [f64; 2]) -> bool {
-        match self {
-            Self::Flash { at, across } => (p[0] - at[0]).hypot(p[1] - at[1]) <= across / 2.0,
-            Self::Stroke { a, b, across } => segment_away(p, *a, *b) <= across / 2.0,
-            Self::Region { corners } => in_polygon(p, corners),
-        }
-    }
-}
-
-impl Image {
-    /// Reads a file as the specification says it is read: the format of
-    /// its numbers, its unit, its round tools, and then what is drawn
-    /// with them, dark or clear.
-    fn read(text: &str) -> Self {
-        let mut image = Self::default();
-        let mut tools: BTreeMap<u32, f64> = BTreeMap::new();
-        let mut tool = None;
-        let mut decimals = None;
-        let mut metric = false;
-        let mut dark = true;
-        let mut at = [0.0, 0.0];
-        let mut region: Option<Vec<[f64; 2]>> = None;
-        let mut ended = false;
-        for line in text.lines() {
-            assert!(!ended, "something after the end of the file: {line}");
-            if let Some(command) = line.strip_prefix('%') {
-                let command = command.strip_suffix("*%").expect(line);
-                if let Some(function) = command.strip_prefix("TF.FileFunction,") {
-                    image.function = function.to_owned();
-                } else if command.starts_with("TF.") {
-                } else if let Some(format) = command.strip_prefix("FSLAX") {
-                    let (x, y) = format.split_once('Y').unwrap();
-                    assert_eq!(x, y);
-                    decimals = Some(x[1..].parse::<i32>().unwrap());
-                } else if command == "MOMM" {
-                    metric = true;
-                } else if command == "LPD" {
-                    dark = true;
-                } else if command == "LPC" {
-                    dark = false;
-                } else if let Some(definition) = command.strip_prefix("ADD") {
-                    let (number, shape) = definition.split_once("C,").expect(line);
-                    assert!(
-                        tools
-                            .insert(number.parse().unwrap(), shape.parse().unwrap())
-                            .is_none()
-                    );
-                } else {
-                    panic!("a command this reader does not know: {line}");
-                }
-                continue;
-            }
-            let word = line.strip_suffix('*').expect(line);
-            match word {
-                "G01" => {}
-                "G36" => region = Some(Vec::new()),
-                "G37" => {
-                    let mut corners = region.take().expect("a region ended that never began");
-                    assert_eq!(corners.first(), corners.last(), "a region not closed");
-                    corners.pop();
-                    assert!(corners.len() >= 3);
-                    image.drawn.push((Drawn::Region { corners }, dark));
-                }
-                "M02" => ended = true,
-                _ if word.starts_with('D') => {
-                    let number: u32 = word[1..].parse().unwrap();
-                    assert!(number >= 10 && tools.contains_key(&number), "{line}");
-                    tool = Some(number);
-                }
-                _ => {
-                    let decimals = decimals.expect("a coordinate before the format");
-                    assert!(metric, "a coordinate before the unit");
-                    let rest = word.strip_prefix('X').expect(line);
-                    let (x, rest) = rest.split_once('Y').expect(line);
-                    let (y, code) = rest.split_once('D').expect(line);
-                    let scale = 10f64.powi(decimals);
-                    let to = [
-                        x.parse::<i64>().unwrap() as f64 / scale,
-                        y.parse::<i64>().unwrap() as f64 / scale,
-                    ];
-                    match (code, region.as_mut()) {
-                        ("02", Some(corners)) => {
-                            assert!(corners.is_empty());
-                            corners.push(to);
-                        }
-                        ("01", Some(corners)) => corners.push(to),
-                        ("02", None) => {}
-                        ("01", None) => image.drawn.push((
-                            Drawn::Stroke {
-                                a: at,
-                                b: to,
-                                across: tools[&tool.expect("drawn with no tool")],
-                            },
-                            dark,
-                        )),
-                        ("03", None) => image.drawn.push((
-                            Drawn::Flash {
-                                at: to,
-                                across: tools[&tool.expect("flashed with no tool")],
-                            },
-                            dark,
-                        )),
-                        _ => panic!("{line}"),
-                    }
-                    at = to;
-                }
-            }
-        }
-        assert!(ended, "the file does not end");
-        image
-    }
-
-    /// Whether there is copper at a point: what was drawn last there
-    /// says.
-    fn copper_at(&self, p: [f64; 2]) -> bool {
-        self.drawn
-            .iter()
-            .rev()
-            .find(|(drawn, _)| drawn.holds(p))
-            .is_some_and(|(_, dark)| *dark)
-    }
-}
-
-/// A drill file read: each hole's place and diameter, in millimetres.
-fn drilled(text: &str) -> Vec<([f64; 2], f64)> {
-    let mut lines = text.lines();
-    assert_eq!(lines.next(), Some("M48"));
-    let mut sizes: BTreeMap<u32, f64> = BTreeMap::new();
-    let mut metric = false;
-    for line in lines.by_ref() {
-        if line == "%" {
-            break;
-        }
-        if line == "METRIC" {
-            metric = true;
-        } else if let Some(tool) = line.strip_prefix('T') {
-            let (number, size) = tool.split_once('C').unwrap();
-            sizes.insert(number.parse().unwrap(), size.parse().unwrap());
-        } else {
-            assert!(line.starts_with(';') || line == "FMAT,2", "{line}");
-        }
-    }
-    assert!(metric);
-    let mut holes = Vec::new();
-    let mut size = None;
-    let mut ended = false;
-    for line in lines {
-        assert!(!ended);
-        match line {
-            "G90" | "G05" => {}
-            "T0" => size = None,
-            "M30" => ended = true,
-            _ if line.starts_with('T') => size = Some(sizes[&line[1..].parse().unwrap()]),
-            _ => {
-                let (x, y) = line.strip_prefix('X').unwrap().split_once('Y').unwrap();
-                holes.push((
-                    [x.parse().unwrap(), y.parse().unwrap()],
-                    size.expect("a hole with no tool"),
-                ));
-            }
-        }
-    }
-    assert!(ended);
-    holes
 }
 
 /// A place of the board, in micrometres with Y down, as a file's
@@ -418,7 +204,7 @@ fn the_overdrives_gerber_and_drill_files_read_back_to_the_same_copper_and_holes(
     }
     wanted.sort_unstable();
     assert!(
-        wanted.len() == 88 && board.vias.len() == 3,
+        wanted.len() == 92 && board.vias.len() == 7,
         "{}",
         wanted.len()
     );
@@ -568,6 +354,58 @@ fn the_overdrives_gerber_and_drill_files_read_back_to_the_same_copper_and_holes(
     }
 }
 
+/// What the files of an export say of each other, for every reference
+/// circuit: its board for a box that holds it, placed and routed by the
+/// product, and the overdrive's as it is kept.
+#[test]
+fn the_files_of_every_reference_boards_export_agree_with_each_other() {
+    let catalogue = parts::seed();
+    let (board, kept, _) = overdrive();
+    let found = read::files_agree("the kept overdrive", &board, &kept, &catalogue);
+    assert_eq!([found.pads, found.vias, found.bare], [85, 7, 0]);
+    let mut pads = 0;
+    // The two large ones are placed and not routed: their files are
+    // their pads and holes, which is what is held here.
+    for (name, outline, routed) in [
+        ("booster.json", [60_000, 50_000], true),
+        ("overdrive.json", [80_000, 80_000], true),
+        ("power-amp.json", [200_000, 160_000], false),
+        ("tube-amp.json", [200_000, 160_000], false),
+    ] {
+        let of = circuit(name);
+        let mut ops = vec![
+            json!({"op": "outline", "points": [[0, 0], [outline[0], 0], outline, [0, outline[1]]]}),
+            json!({"op": "place_all"}),
+        ];
+        if routed {
+            ops.push(json!({"op": "route_all"}));
+        }
+        let ops: Vec<BoardOp> = serde_json::from_value(json!(ops)).unwrap();
+        let (board, _) = Board::started(&of, &catalogue)
+            .and_then(|(board, _)| board.changed_by(&ops, &of, &catalogue))
+            .unwrap_or_else(|said| panic!("{name}: {said:?}"));
+        let found = read::files_agree(name, &board, &of, &catalogue);
+        assert!(found.pads > 0, "{name}");
+        pads += found.pads;
+    }
+    assert!(pads > 300, "{pads}");
+    // One with holes that have no copper: a potentiometer behind the
+    // board, whose bush and tab come through it.
+    let of = circuit("overdrive.json");
+    let ops: Vec<BoardOp> = serde_json::from_value(json!([
+        {"op": "footprint", "ref": "RV1", "footprint": "POT-16-30"},
+        {"op": "enclosure", "name": "125B"},
+        {"op": "place_all"},
+        {"op": "route_all"},
+    ]))
+    .unwrap();
+    let (board, _) = Board::started(&of, &catalogue)
+        .and_then(|(board, _)| board.changed_by(&ops, &of, &catalogue))
+        .unwrap();
+    let found = read::files_agree("a bush through the board", &board, &of, &catalogue);
+    assert_eq!(found.bare, 2);
+}
+
 #[test]
 fn a_pour_is_written_cut_back_from_other_nets_and_the_edge() {
     let (board, circuit, catalogue) = overdrive();
@@ -620,92 +458,6 @@ fn a_pour_is_written_cut_back_from_other_nets_and_the_edge() {
             "-F_Cu.gbr"
         )
     );
-}
-
-// ---- The KiCad file, as nested lists --------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-enum Sexp {
-    Word(String),
-    List(Vec<Sexp>),
-}
-
-fn sexp(text: &str) -> Sexp {
-    let mut stack: Vec<Vec<Sexp>> = vec![Vec::new()];
-    let mut letters = text.chars().peekable();
-    while let Some(letter) = letters.next() {
-        match letter {
-            '(' => stack.push(Vec::new()),
-            ')' => {
-                let done = stack.pop().unwrap();
-                stack
-                    .last_mut()
-                    .expect("a list closed that never opened")
-                    .push(Sexp::List(done));
-            }
-            '"' => {
-                let mut word = String::new();
-                for next in letters.by_ref() {
-                    if next == '"' {
-                        break;
-                    }
-                    assert_ne!(next, '\\');
-                    word.push(next);
-                }
-                stack.last_mut().unwrap().push(Sexp::Word(word));
-            }
-            _ if letter.is_whitespace() => {}
-            _ => {
-                let mut word = String::from(letter);
-                while let Some(next) = letters.peek() {
-                    if next.is_whitespace() || *next == '(' || *next == ')' {
-                        break;
-                    }
-                    word.push(letters.next().unwrap());
-                }
-                stack.last_mut().unwrap().push(Sexp::Word(word));
-            }
-        }
-    }
-    assert_eq!(stack.len(), 1, "a list left open");
-    let mut top = stack.pop().unwrap();
-    assert_eq!(top.len(), 1);
-    top.pop().unwrap()
-}
-
-impl Sexp {
-    fn list(&self) -> &[Sexp] {
-        match self {
-            Self::List(items) => items,
-            Self::Word(word) => panic!("{word} is no list"),
-        }
-    }
-
-    fn word(&self) -> &str {
-        match self {
-            Self::Word(word) => word,
-            Self::List(_) => panic!("a list where a word was looked for"),
-        }
-    }
-
-    fn named(&self) -> &str {
-        self.list()[0].word()
-    }
-
-    fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Sexp> {
-        self.list()
-            .iter()
-            .filter(move |item| matches!(item, Self::List(items) if items.first() == Some(&Self::Word(name.to_owned()))))
-    }
-
-    fn one<'a>(&'a self, name: &'a str) -> &'a Sexp {
-        self.all(name).next().unwrap_or_else(|| panic!("no {name}"))
-    }
-
-    /// A number of a list, as micrometres.
-    fn um(&self, index: usize) -> i64 {
-        (self.list()[index].word().parse::<f64>().unwrap() * 1000.0).round() as i64
-    }
 }
 
 #[test]

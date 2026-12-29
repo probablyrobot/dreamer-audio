@@ -223,7 +223,7 @@ async fn a_board_is_started_changed_and_follows_its_circuit() {
     // the connections still to make are lines between them.
     let mut placed = Board::from_json(&fs::read_to_string(&file).unwrap()).unwrap();
     for (index, part) in placed.parts.iter_mut().enumerate() {
-        part.at = Some([5000 + 4500 * i32::try_from(index).unwrap(), 20000]);
+        part.at = Some([5000 + 4500 * i32::try_from(index).unwrap(), 30000]);
     }
     fs::write(&file, placed.to_json()).unwrap();
     let view = get().await.unwrap();

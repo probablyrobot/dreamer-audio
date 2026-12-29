@@ -200,8 +200,9 @@ fn the_overdrive_gets_a_125b_and_its_drilling_template() {
     assert_eq!(
         home.on(&["enclosure", "place-all"]).unwrap(),
         "overdrive: placed RV1, RV2, RV3, lamp, footswitch, in, out, 9V; the board is taken to \
-         hang 11 mm under the top and its parts to stand 12 mm from it, ours for one hung by 16 \
-         mm potentiometers: `board` with `under` and `tall` says what yours does"
+         hang 10.7 mm under the top, as one does that stands on the long pins of 16 mm \
+         potentiometers, and its parts to stand 12 mm from it, which is ours: `board` with \
+         `under` and `tall` says what yours does"
     );
     assert_eq!(
         home.on(&["enclosure", "legend", "top", "33,10", "OVERDRIVE"])
