@@ -56,8 +56,15 @@ fn init_makes_a_clean_git_repository_with_one_commit() {
     assert_eq!(
         tracked(&git, &root),
         [
-            ".claude/skills/chassis-design/SKILL.md",
+            ".claude/skills/board/SKILL.md",
+            ".claude/skills/chassis/SKILL.md",
             ".claude/skills/circuit-design/SKILL.md",
+            ".claude/skills/circuit-import/SKILL.md",
+            ".claude/skills/heat/SKILL.md",
+            ".claude/skills/live-play/SKILL.md",
+            ".claude/skills/parts-and-buying/SKILL.md",
+            ".claude/skills/production/SKILL.md",
+            ".claude/skills/simulation/SKILL.md",
             ".gitattributes",
             ".gitignore",
             ".mcp.json",

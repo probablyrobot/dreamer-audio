@@ -805,6 +805,23 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     let runner = runner(&directory);
     let amp = fixture("tube-amp");
     let found = bent(&runner, &directory, &amp).await;
+    // It is advised eight steps, the most there is, and held at them
+    // it does not meet the limit: whoever checks it is told that no
+    // stepping offered meets it at this rate, and is not sent to step
+    // more often. Held at fewer, the ones left to try are named.
+    let said = live::bent_said(&found, live::TONE, 8, 48_000.0);
+    assert!(
+        said.contains("It does not meet the limit of 0.5 dB, which is ours, with")
+            && said.contains("It steps 8 times a sample, the most there is")
+            && said.contains("no stepping that is offered meets it there")
+            && !said.contains("`--over"),
+        "{said}"
+    );
+    let said = live::bent_said(&found, live::TONE, 2, 48_000.0);
+    assert!(
+        said.contains("(`--over 4`, `--over 8`)") && !said.contains("the most there is"),
+        "{said}"
+    );
     for one in &found {
         eprintln!(
             "the tube amplifier, {} V {} {}: the fundamental {:.3} dB, the harmonics {:.3} dB \

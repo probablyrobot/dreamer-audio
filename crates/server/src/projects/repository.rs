@@ -57,7 +57,7 @@ pub(super) fn links_in(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result
 /// What the app itself reads or writes at a repository's root, besides
 /// its projects. A link of somebody's own beside these is never opened
 /// by the app, and is left alone.
-const OURS: [&str; 22] = [
+const OURS: [&str; 18] = [
     MARKER,
     "projects",
     "refs",
@@ -75,11 +75,7 @@ const OURS: [&str; 22] = [
     super::CLAUDE_FILE,
     super::MCP_FILE,
     ".claude",
-    ".claude/skills",
-    ".claude/skills/circuit-design",
-    super::SKILL_FILE,
-    ".claude/skills/chassis-design",
-    super::CHASSIS_SKILL_FILE,
+    super::instructions::SKILLS_DIR,
 ];
 
 /// The symbolic links among what a repository's projects share, as
@@ -115,6 +111,21 @@ fn shared_links(root: &Path) -> io::Result<Vec<PathBuf>> {
                     .into_iter()
                     .map(|link| link.strip_prefix(root).map(Path::to_owned).unwrap_or(link)),
             );
+        }
+    }
+    // Each skill the app writes: its directory, its file, and this
+    // build's text beside one the user changed.
+    for (name, _) in super::instructions::SKILLS {
+        let file = super::instructions::skill_file(name);
+        let directory = file.trim_end_matches("/SKILL.md").to_owned();
+        for ours in [directory, format!("{file}.daudio"), file] {
+            if root
+                .join(&ours)
+                .symlink_metadata()
+                .is_ok_and(|about| about.file_type().is_symlink())
+            {
+                found.push(PathBuf::from(ours));
+            }
         }
     }
     found.sort();
@@ -274,7 +285,7 @@ impl Repository {
         for (name, text) in STARTING_FILES {
             fs::write(root.join(name), text)?;
         }
-        repository.update_instructions()?;
+        repository.update_instructions(&[])?;
 
         git.run(root, &["init", "--quiet", "--initial-branch=main"])?;
         repository.configure_diff(git)?;

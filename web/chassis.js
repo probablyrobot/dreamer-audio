@@ -717,6 +717,9 @@ if (!hasToken()) {
             answer = null;
             said = "";
             refused = false;
+            // The box of the project before is not shown under this
+            // one's name while this one's is read.
+            viewer?.show(null);
           }
           project = next;
           draw();
