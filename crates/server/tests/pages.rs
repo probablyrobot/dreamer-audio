@@ -7836,8 +7836,8 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
     page.wait_for(&format!("{state}.state === 'playing'")).await;
     // It steps as often as is advised for it, and the advice is shown
     // in the backend's words.
-    assert_eq!(page.eval(&format!("{state}.made.over")).await, 4);
-    assert_eq!(page.eval(&format!("{state}.made.advised")).await, 4);
+    assert_eq!(page.eval(&format!("{state}.made.over")).await, 8);
+    assert_eq!(page.eval(&format!("{state}.made.advised")).await, 8);
     let advice = page
         .eval("document.querySelector('[data-live-advice]').textContent")
         .await;
@@ -7845,7 +7845,7 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
         advice
             .as_str()
             .unwrap()
-            .starts_with("4 times a sample is advised: it has parts that bend a signal"),
+            .starts_with("8 times a sample is advised: it has parts that bend a signal"),
         "{advice}"
     );
     assert_eq!(page.eval(&format!("{over}.disabled")).await, false);
@@ -7878,7 +7878,7 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
 
     // What the solver takes is said, by the pane and by the backend.
     page.wait_for(&format!(
-        "{state}.told.includes('the model steps 4 times a sample') \
+        "{state}.told.includes('the model steps 8 times a sample') \
          && {state}.told.includes(\"the devices' equations take\") \
          && {state}.told.includes('none of them without an answer')"
     ))
@@ -7886,7 +7886,7 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
     let asked = client::get(&info, "/api/live?project=booster")
         .await
         .unwrap();
-    assert_eq!(asked["live"]["heard"]["over"], 4, "{asked}");
+    assert_eq!(asked["live"]["heard"]["over"], 8, "{asked}");
     assert!(
         asked["live"]["heard"]["solver"].as_f64().unwrap() >= 1.0,
         "{asked}"
@@ -7898,14 +7898,14 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
     page.wait_for(&format!("Array.isArray({state}.held?.bent)"))
         .await;
     let held = page.eval(&format!("{state}.held")).await;
-    assert_eq!(held["over"], 4, "{held}");
+    assert_eq!(held["over"], 8, "{held}");
     assert_eq!(held["bent"].as_array().map(Vec::len), Some(6), "{held}");
     assert_eq!(held["meets"], true, "{held}");
     assert!(
         held["said"]
             .as_str()
             .unwrap()
-            .contains("It meets the limit of 0.5 dB everywhere."),
+            .contains("It meets the limit of 0.5 dB, which is ours, everywhere."),
         "{held}"
     );
     assert_eq!(
@@ -7919,16 +7919,16 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
         "true"
     );
 
-    // Eight times a sample, chosen as a person chooses it: the same
+    // Four times a sample, chosen as a person chooses it: the same
     // signal is asked for again, and the model that plays steps so.
     page.eval(&format!(
-        "(() => {{ const one = {over}; one.value = '8'; \
+        "(() => {{ const one = {over}; one.value = '4'; \
          one.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
     ))
     .await;
     page.wait_for(&format!(
-        "{state}.live?.asked?.over === 8 && {state}.made?.over === 8 && {state}.state === 'playing' \
-         && {state}.told.includes('the model steps 8 times a sample')"
+        "{state}.live?.asked?.over === 4 && {state}.made?.over === 4 && {state}.state === 'playing' \
+         && {state}.told.includes('the model steps 4 times a sample')"
     ))
     .await;
     let advice = page
@@ -7938,10 +7938,10 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
         advice
             .as_str()
             .unwrap()
-            .starts_with("It steps 8 times a sample as asked. 4 times a sample is advised"),
+            .starts_with("It steps 4 times a sample as asked. 8 times a sample is advised"),
         "{advice}"
     );
-    assert_eq!(page.eval(&format!("{over}.value")).await, "8");
+    assert_eq!(page.eval(&format!("{over}.value")).await, "4");
     page.shot("live-clipping").await;
     // And as advised again.
     page.eval(&format!(
@@ -7950,7 +7950,7 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
     ))
     .await;
     page.wait_for(&format!(
-        "{state}.live?.asked?.over === undefined && {state}.made?.over === 4 && {state}.state === 'playing'"
+        "{state}.live?.asked?.over === undefined && {state}.made?.over === 8 && {state}.state === 'playing'"
     ))
     .await;
 
@@ -7979,7 +7979,8 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
 /// (muted) audio, each valve is listed with what its model's equations
 /// are written with, and what the pane says of the time a block takes
 /// is written out, whatever it is: nothing is asked of it here but that
-/// it is said.
+/// it is said. Its split is found and refused, and a circuit whose
+/// split is accepted is played split, with the pane saying so.
 #[tokio::test]
 async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes() {
     // With the tests of what a run shows: the job that has ngspice is
@@ -8001,6 +8002,17 @@ async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes(
     ))
     .unwrap();
     fs::write(store.directory(&made).join("circuit.json"), &text).unwrap();
+    // And a circuit that a split parts cleanly, for what the pane says
+    // of a split that is played: two JFET stages and two clippers.
+    let chain = store
+        .create(&ProjectPath::root(), "chain", &Start::Empty)
+        .unwrap();
+    let text = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/live/stages.json"
+    ))
+    .unwrap();
+    fs::write(store.directory(&chain).join("circuit.json"), &text).unwrap();
     let server = bench.start_with_pages().await;
     let info = server.info().clone();
     client::post(
@@ -8065,8 +8077,8 @@ async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes(
     page.click("[data-source-stop]").await;
     page.wait_for(&format!("{state}.state === 'stopped'")).await;
 
-    // Asked to be split and held to ngspice so, it is played split and
-    // the pane says that it is, cut by cut.
+    // Asked to be split and held to ngspice so, the preamp is not: its
+    // split is found, and a harmonic of it is too far from ngspice's.
     let held = client::get_within(
         &info,
         "/api/live/check?project=preamp&over=4&split=true",
@@ -8074,8 +8086,41 @@ async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes(
     )
     .await
     .unwrap();
-    assert_eq!(held["split"]["accepted"], true, "{held}");
     assert_eq!(held["split"]["after"], json!([6, 3]), "{held}");
+    assert_eq!(held["split"]["accepted"], false, "{held}");
+
+    // The two stages and two clippers are: split and held to ngspice
+    // so, they are played split and the pane says so, cut by cut.
+    client::post(&info, "/api/project/select", &json!({ "project": "chain" }))
+        .await
+        .unwrap();
+    let mut page = browser.open(&url, 1000, 1100).await;
+    page.wait_for(
+        "window.daudioAnalysis?.source !== undefined && window.daudioAnalysis?.generator !== undefined \
+         && Boolean(window.daudioAnalysis?.live) && Boolean(window.daudioAnalysis?.controls)",
+    )
+    .await;
+    page.wait_for("!document.querySelector('[data-play-live]').disabled")
+        .await;
+    // Played once as advised, whole: the pane holds a circuit to
+    // ngspice the first time it plays it, and a check of the whole
+    // forgets a split.
+    page.click("[data-play-live]").await;
+    page.wait_for(&format!("{state}.state === 'playing'")).await;
+    page.wait_for(&format!("Array.isArray({state}.held?.held)"))
+        .await;
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{state}.state === 'stopped'")).await;
+    let held = client::get_within(
+        &info,
+        "/api/live/check?project=chain&over=4&split=true",
+        std::time::Duration::from_secs(900),
+    )
+    .await
+    .unwrap();
+    assert_eq!(held["split"]["accepted"], true, "{held}");
+    let cuts = held["split"]["cuts"].as_array().map_or(0, Vec::len);
+    assert!(cuts > 1, "{held}");
     page.wait_for("!document.querySelector('[data-play-live]').disabled")
         .await;
     page.click("[data-play-live]").await;
@@ -8087,7 +8132,7 @@ async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes(
     )
     .await;
     page.wait_for(&format!(
-        "{state}.state === 'playing' && ({state}.made.cut ?? []).length === 2"
+        "{state}.state === 'playing' && ({state}.made.cut ?? []).length === {cuts}"
     ))
     .await;
     let rows = page
@@ -8110,7 +8155,7 @@ async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes(
         rows.iter()
             .filter(|row| row.starts_with("cut at the node "))
             .count(),
-        2,
+        cuts,
         "{rows:?}"
     );
     page.click("[data-source-stop]").await;
@@ -8289,7 +8334,7 @@ async fn the_analysis_pane_plays_live_and_a_knob_turned_changes_the_spectrum_wit
             held["said"]
                 .as_str()
                 .unwrap()
-                .contains("It meets the limit of 0.5 dB to 20 kHz everywhere."),
+                .contains("It meets the limit of 0.5 dB to 20 kHz, which is ours, everywhere."),
             "{held}"
         );
     }

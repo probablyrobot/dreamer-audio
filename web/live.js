@@ -216,7 +216,14 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
       const meets = held.held.every((one) => one.meets) && (held.bent ?? []).every((one) => one.meets);
       heldSays.dataset.lamp = meets ? "ok" : "warn";
       heldSays.dataset.meets = String(meets);
-      const levels = (all) => all.map((level) => (level === null ? "none" : level.toFixed(1))).join(" ");
+      // A harmonic that is not judged is in brackets, as the backend says of each.
+      const levels = (all, judged) =>
+        all
+          .map((level, at) => {
+            const text = level === null ? "none" : level.toFixed(1);
+            return judged?.[at] === false ? `(${text})` : text;
+          })
+          .join(" ");
       heldRows.replaceChildren(
         ...held.held.map((one) => {
           const row = document.createElement("li");
@@ -229,7 +236,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
           const row = document.createElement("li");
           row.dataset.bent = "yes";
           const where = one.control === "" ? `${one.level} V` : `${one.level} V, ${one.control} at ${one.position}`;
-          row.textContent = `${where}: fundamental ${one.fundamental.toFixed(3)} dB, harmonics ${one.harmonics.toFixed(3)} dB${one.meets ? "" : ", over the limit"}; distortion ${(100 * one.thd_live).toFixed(3)} % and ngspice's ${(100 * one.thd_ngspice).toFixed(3)} %; harmonics from the second, dB from the fundamental: ${levels(one.live)} and ngspice's ${levels(one.ngspice)}`;
+          row.textContent = `${where}: fundamental ${one.fundamental.toFixed(3)} dB, harmonics ${one.harmonics.toFixed(3)} dB${one.meets ? "" : ", over the limit"}; distortion ${(100 * one.thd_live).toFixed(3)} % and ngspice's ${(100 * one.thd_ngspice).toFixed(3)} %; harmonics from the second, dB from the fundamental, those not judged in brackets: ${levels(one.live, one.judged)} and ngspice's ${levels(one.ngspice, one.judged)}`;
           if (!one.meets) row.dataset.over = "yes";
           return row;
         }),
@@ -444,7 +451,9 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     show();
     try {
       const stepping = made?.over ? `&over=${made.over}` : "";
-      held = await request(`/api/live/check${query()}&rate=${made?.rate ?? RATE}${stepping}`, undefined, { limit: 300000 });
+      // As long as the backend gives a check, which it says with the
+      // model: how long one takes is the circuit's and the computer's.
+      held = await request(`/api/live/check${query()}&rate=${made?.rate ?? RATE}${stepping}`, undefined, { limit: 1000 * (made?.held_within ?? 1800) });
     } catch (error) {
       held = { failed: error.message };
     }

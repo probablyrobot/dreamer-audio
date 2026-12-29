@@ -585,20 +585,28 @@ fn into_device(desk: &Arc<Desk>, ring: &Arc<Ring>) -> Result<(Going, f64, String
     let usual = device
         .default_output_config()
         .map_err(|error| format!("the sound output says nothing of itself: {error}"))?;
-    // The output's own rate if the engine plays at it, or 48 kHz if the
-    // output can.
-    let rates = [44_100, 48_000, 88_200, 96_000];
-    let chosen = if rates.contains(&usual.sample_rate())
-        && usual.sample_format() == cpal::SampleFormat::F32
-    {
+    // The output's own rate where live play takes it, which is any
+    // rate whose half is above what a model is judged to; else the
+    // nearest the output gives that it takes. There was a list of four
+    // here, and an output at any other rate was asked for 48 kHz or
+    // refused.
+    let floating: Vec<cpal::SupportedStreamConfigRange> = device
+        .supported_output_configs()
+        .map_err(|error| format!("the sound output says nothing of itself: {error}"))?
+        .filter(|range| range.sample_format() == cpal::SampleFormat::F32)
+        .collect();
+    let gives: Vec<(u32, u32)> = floating
+        .iter()
+        .map(|range| (range.min_sample_rate(), range.max_sample_rate()))
+        .collect();
+    let at = daudio_core::live::rate_of_output(usual.sample_rate(), &gives)?;
+    let chosen = if at == usual.sample_rate() && usual.sample_format() == cpal::SampleFormat::F32 {
         usual
     } else {
-        device
-            .supported_output_configs()
-            .map_err(|error| format!("the sound output says nothing of itself: {error}"))?
-            .filter(|range| range.sample_format() == cpal::SampleFormat::F32)
-            .find_map(|range| range.try_with_sample_rate(48_000))
-            .ok_or("the sound output takes no 48 kHz in floating point")?
+        floating
+            .into_iter()
+            .find_map(|range| range.try_with_sample_rate(at))
+            .ok_or("the sound output takes no floating point at a rate live play takes")?
     };
     let rate = f64::from(chosen.sample_rate());
     let channels = usize::from(chosen.channels());

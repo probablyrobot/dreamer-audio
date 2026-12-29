@@ -140,7 +140,8 @@ pub enum LiveCommand {
     /// Hold the live model to ngspice: a small signal at five positions
     /// of each knob, and a sine at three levels.
     Check {
-        /// Samples a second: 44100, 48000, 88200, 96000, 176400 or 192000.
+        /// Samples a second: any rate from 44100 to 768000,
+        /// such as 44100, 48000, 96000 or 192000.
         #[arg(long, value_name = "HZ", default_value_t = 48_000.0)]
         rate: f64,
         /// How many times a sample the model steps: 1, 2, 4 or 8. What
@@ -158,6 +159,26 @@ pub enum LiveCommand {
         /// played from then on.
         #[arg(long)]
         whole: bool,
+        /// The three peak voltages of the sine a circuit that clips is
+        /// held with, with commas between: `5mV,50mV,500mV`. Not given,
+        /// they are a guitar's 10 mV, 100 mV and 1 V, moved tenfold at
+        /// a time to where the circuit starts to bend, and the answer
+        /// says which and why.
+        #[arg(long, value_name = "VOLTS")]
+        levels: Option<String>,
+        /// The sine's frequency in hertz: 1000 unless said. Its
+        /// harmonics are compared up to 20 kHz.
+        #[arg(long, value_name = "HZ")]
+        tone: Option<f64>,
+        /// How many decibels below the fundamental a harmonic is still
+        /// compared: 40 unless said, which is ours.
+        #[arg(long, value_name = "DB")]
+        floor: Option<f64>,
+        /// How long the check, and each run of ngspice in it, may take:
+        /// 30min unless said, which is ours. A check runs ngspice once
+        /// for each position of each knob and twice for each sine.
+        #[arg(long, value_name = "TIME")]
+        within: Option<String>,
     },
     /// Play the circuit with its parts' values drawn within their
     /// tolerances, and say how far its gain, its response and its
@@ -184,7 +205,8 @@ pub enum LiveCommand {
         /// live model's.
         #[arg(long)]
         ngspice: bool,
-        /// Samples a second: 44100, 48000, 88200, 96000, 176400 or 192000.
+        /// Samples a second: any rate from 44100 to 768000;
+        /// 48000 unless said.
         #[arg(long, value_name = "HZ")]
         rate: Option<f64>,
         /// How many times a sample the model steps: 1, 2, 4 or 8.
@@ -572,33 +594,108 @@ pub(crate) fn said(answer: &Value) -> String {
     text
 }
 
-/// How long a check is waited for.
-const CHECK_WITHIN: std::time::Duration = std::time::Duration::from_secs(1800);
+/// What a check is asked otherwise than as usual: each is the usual
+/// where it is not given.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Checked {
+    pub over: Option<usize>,
+    pub split: Option<bool>,
+    pub levels: Option<String>,
+    pub tone: Option<f64>,
+    pub floor: Option<f64>,
+    /// A time, as it is written: `45min`, `2h`, `90s`.
+    pub within: Option<String>,
+}
+
+/// The time a check may take, as it is written, in seconds.
+fn within_of(written: &str) -> Result<f64, Failure> {
+    let written = written.trim();
+    let (number, unit) = written
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .map_or((written, "s"), |at| written.split_at(at));
+    let times = match unit.trim() {
+        "s" => 1.0,
+        "min" | "m" => 60.0,
+        "h" => 3600.0,
+        _ => 0.0,
+    };
+    match number.parse::<f64>() {
+        Ok(number) if times > 0.0 && number > 0.0 && number.is_finite() => Ok(number * times),
+        _ => Err(format!(
+            "`{written}` is not a time a check may take: write it like 90s, 45min or 2h"
+        )
+        .into()),
+    }
+}
 
 /// The live model held to ngspice; what the backend answers.
 pub(crate) async fn check(
     projects: &Path,
     project: Option<&ProjectPath>,
     rate: f64,
-    over: Option<usize>,
-    split: Option<bool>,
+    asked: &Checked,
 ) -> Result<Value, Failure> {
     let info = window(projects).await?;
     let mut ask = match project {
         Some(_) => format!("{}&rate={rate}", query(project)),
         None => format!("?rate={rate}"),
     };
-    if let Some(over) = over {
+    if let Some(over) = asked.over {
         ask.push_str(&format!("&over={over}"));
     }
-    if let Some(split) = split {
+    if let Some(split) = asked.split {
         ask.push_str(&format!("&split={split}"));
     }
-    // A check runs ngspice once for each position and each level: a
-    // quarter of a minute for three triodes, two for eight valves.
-    client::get_within(&info, &format!("/api/live/check{ask}"), CHECK_WITHIN)
+    if let Some(levels) = &asked.levels {
+        // Voltages and commas, and nothing an address reads otherwise.
+        if !levels
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ',' | ' ' | 'µ'))
+        {
+            return Err(format!(
+                "`{levels}` is not three voltages with commas between, like 5mV,50mV,500mV"
+            )
+            .into());
+        }
+        ask.push_str(&format!(
+            "&levels={}",
+            levels.replace(' ', "").replace('µ', "u")
+        ));
+    }
+    if let Some(tone) = asked.tone {
+        ask.push_str(&format!("&tone={tone}"));
+    }
+    if let Some(floor) = asked.floor {
+        ask.push_str(&format!("&floor={floor}"));
+    }
+    // How long it takes is the circuit's and the computer's: ngspice
+    // runs once for each position of each knob and twice for each
+    // sine. The usual wait is the backend's, and whoever asks may give
+    // it longer.
+    let within = match &asked.within {
+        Some(written) => within_of(written)?,
+        None => daudio_server::live::HELD_WITHIN,
+    };
+    if asked.within.is_some() {
+        ask.push_str(&format!("&within={within}"));
+    }
+    let waited = std::time::Duration::from_secs_f64(within);
+    let began = std::time::Instant::now();
+    client::get_within(&info, &format!("/api/live/check{ask}"), waited)
         .await
-        .map_err(without_status)
+        .map_err(|error| {
+            // An answer that did not come in the time given is said as
+            // that, and not as a request that failed.
+            if began.elapsed() >= waited {
+                format!(
+                    "the check did not end within the {within} s it was given, which is a wait \
+                     of ours and no figure of the circuit: `--within 2h` gives it longer"
+                )
+                .into()
+            } else {
+                without_status(error)
+            }
+        })
 }
 
 /// A check in words: the sentence, and a line for each position.
@@ -626,12 +723,22 @@ pub(crate) fn check_said(answer: &Value) -> String {
             }
         ));
     }
-    let levels = |levels: &Value| -> String {
+    // A harmonic that is not judged is in brackets: it is under the
+    // floor, or ngspice's two answers for it are too far apart.
+    let levels = |levels: &Value, judged: &Value| -> String {
         levels
             .as_array()
             .into_iter()
             .flatten()
-            .map(|level| format!("{:.1}", level.as_f64().unwrap_or(f64::NAN)))
+            .enumerate()
+            .map(|(at, level)| {
+                let level = format!("{:.1}", level.as_f64().unwrap_or(f64::NAN));
+                if judged[at] == json!(false) {
+                    format!("({level})")
+                } else {
+                    level
+                }
+            })
             .collect::<Vec<_>>()
             .join(" ")
     };
@@ -644,8 +751,8 @@ pub(crate) fn check_said(answer: &Value) -> String {
         };
         text.push_str(&format!(
             "  {place}: fundamental {:.3} dB, harmonics {:.3} dB{}; distortion {:.3} % and \
-             ngspice's {:.3} %; harmonics from the second, dB from the fundamental: {} and \
-             ngspice's {}\n",
+             ngspice's {:.3} %; harmonics from the second, dB from the fundamental, those not \
+             judged in brackets: {} and ngspice's {}\n",
             one["fundamental"].as_f64().unwrap_or(f64::NAN),
             one["harmonics"].as_f64().unwrap_or(f64::NAN),
             if one["meets"] == json!(true) {
@@ -655,8 +762,8 @@ pub(crate) fn check_said(answer: &Value) -> String {
             },
             100.0 * one["thd_live"].as_f64().unwrap_or(f64::NAN),
             100.0 * one["thd_ngspice"].as_f64().unwrap_or(f64::NAN),
-            levels(&one["live"]),
-            levels(&one["ngspice"]),
+            levels(&one["live"], &one["judged"]),
+            levels(&one["ngspice"], &one["judged"]),
         ));
     }
     text
@@ -725,6 +832,10 @@ pub async fn run(
             over,
             split,
             whole,
+            levels,
+            tone,
+            floor,
+            within,
         } => {
             let split = if split {
                 Some(true)
@@ -733,7 +844,15 @@ pub async fn run(
             } else {
                 None
             };
-            let answer = check(&projects, project, rate, over, split).await?;
+            let asked = Checked {
+                over,
+                split,
+                levels,
+                tone,
+                floor,
+                within,
+            };
+            let answer = check(&projects, project, rate, &asked).await?;
             if target.json() {
                 println!("{answer:#}");
             } else {

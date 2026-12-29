@@ -1,0 +1,12 @@
+* A zener of 150 V as a subcircuit: its junction a source that follows an
+* equation forwards and another backwards, where it lets half a milliampere
+* through at 150 V and e times as much for each half volt more, with a resistor
+* in series. The live engine does not play such a source, so a card is fitted to
+* what the subcircuit does in ngspice, and the fit has to look further back than
+* 100 V to find where it breaks down. Both exponents stop far above where the
+* part is used, so that a solver's first guess is a number.
+* Written for dreamer-audio's tests; it is no vendor's model and of no part.
+.subckt Z_MACRO_CLASS a k
+B1 a m I=2n*(exp(min(V(a,m),1.2)/45m)-1)-0.5m*exp(min((-V(a,m)-150)/0.5,20))
+R1 m k 2
+.ends
