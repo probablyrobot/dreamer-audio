@@ -8025,7 +8025,19 @@ async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes(
     let state = "window.daudioAnalysis.live.state()";
     page.click("[data-play-live]").await;
     page.wait_for(&format!("{state}.state === 'playing'")).await;
-    assert_eq!(page.eval(&format!("{state}.made.over")).await, 4);
+    // As advised it steps eight times, since its gain is judged to
+    // 20 kHz with each knob at each end; four is chosen as a person
+    // chooses it, which is what its figures and its split are of.
+    assert_eq!(page.eval(&format!("{state}.made.over")).await, 8);
+    page.eval(
+        "(() => { const one = document.querySelector('[data-live-over]'); one.value = '4'; \
+         one.dispatchEvent(new Event('change', { bubbles: true })); return true; })()",
+    )
+    .await;
+    page.wait_for(&format!(
+        "{state}.made?.over === 4 && {state}.state === 'playing'"
+    ))
+    .await;
     let taken = page
         .eval("[...document.querySelectorAll('[data-live-taken] li')].map((row) => row.textContent).find((row) => row.startsWith('V2a, '))")
         .await;
@@ -8067,6 +8079,13 @@ async fn the_analysis_pane_plays_three_triodes_live_and_says_what_a_block_takes(
     page.wait_for("!document.querySelector('[data-play-live]').disabled")
         .await;
     page.click("[data-play-live]").await;
+    page.wait_for(&format!("{state}.state === 'playing'")).await;
+    // The split was held stepping four times, and is played so.
+    page.eval(
+        "(() => { const one = document.querySelector('[data-live-over]'); one.value = '4'; \
+         one.dispatchEvent(new Event('change', { bubbles: true })); return true; })()",
+    )
+    .await;
     page.wait_for(&format!(
         "{state}.state === 'playing' && ({state}.made.cut ?? []).length === 2"
     ))
