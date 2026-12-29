@@ -27,6 +27,11 @@ pub struct Asked {
     /// The net it goes out on.
     #[serde(default)]
     pub output: Option<String>,
+    /// The net that is the ground, as the file names it, for a file
+    /// whose own names do not say: a netlist's is node 0 whatever is
+    /// said.
+    #[serde(default)]
+    pub ground: Option<String>,
     /// The kind of component each named model is a model of, for a model
     /// that neither the file nor the library settles: `TL072` is an
     /// `opamp`.
@@ -89,6 +94,9 @@ pub(crate) struct Draft {
     pub controls: Vec<(String, String, f64)>,
     /// Supplies: the port's name, its net and its voltage.
     pub supplies: Vec<(String, String, f64)>,
+    /// The nets the file itself says are rails and gives no voltage: a
+    /// power symbol whose name says none.
+    pub rails: Vec<String>,
     pub input: Option<String>,
     pub output: Option<String>,
     pub ground: String,
@@ -249,7 +257,12 @@ const ACTIVE: [&str; 10] = [
 ];
 /// A capacitor of at least this much from a net to the ground holds it
 /// still: fed from a supply through a resistor or a choke, it is a rail.
+/// Ours, and said with every rail that is taken.
 const HOLDS: f64 = 1e-6;
+/// The lowest that is heard, in hertz. A smaller capacitor holds a net
+/// still too where what feeds the net and it turn below this: a
+/// reference of two large resistors and 100 nF. Ours, and said.
+const LOWEST: f64 = 20.0;
 /// The most a resistor is that stands for a capacitor's own loss.
 const LOSS: f64 = 100.0;
 /// A net with more pins than this joins too much to say that two devices
@@ -261,8 +274,10 @@ const MOST: usize = 12;
 
 /// The nets that are rails though no supply is on them: each fed from a
 /// supply or another rail through a resistor or an inductor, and held by
-/// a capacitor to the ground.
-fn rails(draft: &Draft) -> BTreeSet<String> {
+/// a capacitor to the ground. And the nets that are fed so and have a
+/// capacitor to the ground that does not hold them, each with the
+/// frequency it turns at: said, so that none is passed over silently.
+fn rails(draft: &Draft) -> (BTreeSet<String>, Vec<(String, f64)>) {
     let farads = |part: &Part| {
         part.value
             .as_deref()
@@ -301,19 +316,63 @@ fn rails(draft: &Draft) -> BTreeSet<String> {
                 }))
     };
     let mut held = BTreeSet::new();
+    // All the capacitance from a net to the ground, whatever its size.
+    let mut to_ground: BTreeMap<String, f64> = BTreeMap::new();
     for part in &draft.parts {
         if part.kind.starts_with("capacitor")
-            && farads(part) >= HOLDS
             && let Some((a, b)) = two(part)
         {
-            if grounded(&a) {
-                held.insert(b);
+            let net = if grounded(&a) {
+                b
             } else if grounded(&b) {
-                held.insert(a);
+                a
+            } else {
+                continue;
+            };
+            if farads(part) >= HOLDS {
+                held.insert(net.clone());
             }
+            *to_ground.entry(net).or_default() += farads(part);
         }
     }
+    let amount = |part: &Part, unit: Unit| {
+        part.value
+            .as_deref()
+            .and_then(|value| parse_quantity(value, unit))
+            .unwrap_or(0.0)
+    };
+    // Where a net fed through `part` turns with the capacitance that is
+    // on it: with every resistor from it to a rail or the ground beside
+    // each other, or with a choke alone.
+    let turns_at = |part: &Part, net: &String, rails: &BTreeSet<String>| -> Option<f64> {
+        let farads = *to_ground.get(net).filter(|farads| **farads > 0.0)?;
+        if part.kind == "inductor" {
+            let henries = amount(part, Unit::Henry);
+            return (henries > 0.0)
+                .then(|| 1.0 / (std::f64::consts::TAU * (henries * farads).sqrt()));
+        }
+        let mut siemens = 0.0;
+        for other in draft.parts.iter().filter(|other| other.kind == "resistor") {
+            let Some((a, b)) = two(other) else { continue };
+            let far = if a == *net {
+                b
+            } else if b == *net {
+                a
+            } else {
+                continue;
+            };
+            if rails.contains(&far) || far == draft.ground {
+                let ohms = amount(other, Unit::Ohm);
+                if ohms <= 0.0 {
+                    return None;
+                }
+                siemens += 1.0 / ohms;
+            }
+        }
+        (siemens > 0.0).then(|| siemens / (std::f64::consts::TAU * farads))
+    };
     let mut rails: BTreeSet<String> = draft.supplies.iter().map(|s| s.1.clone()).collect();
+    rails.extend(draft.rails.iter().cloned());
     let supplies = rails.clone();
     loop {
         let mut more = Vec::new();
@@ -336,7 +395,8 @@ fn rails(draft: &Draft) -> BTreeSet<String> {
                                 (c == *to && held.contains(&d)) || (d == *to && held.contains(&c))
                             })
                     });
-                if held.contains(to) || beyond {
+                let lightly = turns_at(part, to, &rails).is_some_and(|hertz| hertz < LOWEST);
+                if held.contains(to) || beyond || lightly {
                     more.push(to.clone());
                 }
             }
@@ -346,8 +406,41 @@ fn rails(draft: &Draft) -> BTreeSet<String> {
         }
         rails.extend(more);
     }
+    // What is fed as a rail is and has a capacitor to the ground, and is
+    // not one.
+    let mut passed: BTreeMap<String, f64> = BTreeMap::new();
+    for part in &draft.parts {
+        if part.kind != "resistor" && part.kind != "inductor" {
+            continue;
+        }
+        let Some((a, b)) = two(part) else { continue };
+        for (from, to) in [(&a, &b), (&b, &a)] {
+            if rails.contains(from)
+                && !rails.contains(to)
+                && *to != draft.ground
+                && let Some(hertz) = turns_at(part, to, &rails)
+            {
+                let known = passed.entry(to.clone()).or_insert(hertz);
+                *known = known.min(hertz);
+            }
+        }
+    }
     rails.retain(|net| !supplies.contains(net) && *net != draft.ground);
-    rails
+    (rails, passed.into_iter().collect())
+}
+
+/// The rule a capacitor holds a net by, as an answer says it. The
+/// figures are `HOLDS` and `LOWEST`.
+const RULE: &str = "a capacitor of 1 µF or more, or a smaller one that turns with what feeds the \
+                    net below 20 Hz: the rule is ours";
+
+/// A figure to so many digits.
+fn round_to(value: f64, figures: i32) -> f64 {
+    if value == 0.0 || !value.is_finite() {
+        return value;
+    }
+    let scale = 10_f64.powi(figures - 1 - value.abs().log10().floor() as i32);
+    (value * scale).round() / scale
 }
 
 /// The nodes between a capacitor on a rail and the resistor that stands
@@ -633,20 +726,29 @@ fn stages(draft: &Draft, quiet: &BTreeSet<String>) -> Vec<Cut> {
 /// The operations that make a draft on an empty circuit, with the notes
 /// on what was decided for it.
 pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
-    let rails = rails(draft);
+    let (rails, passed) = rails(draft);
     if !rails.is_empty() {
         let names: Vec<String> = rails.iter().cloned().collect();
         notes.push(format!(
             "{} {} taken as {} of the supply: fed from a supply through a resistor or a choke, and held \
-             by a capacitor to the ground",
+             by a capacitor to the ground ({RULE})",
             listed(&names),
             if names.len() == 1 { "is" } else { "are" },
             if names.len() == 1 { "a rail" } else { "rails" },
         ));
     }
+    for (net, hertz) in &passed {
+        notes.push(format!(
+            "{net} is fed from a supply through a resistor or a choke and has a capacitor to the \
+             ground, and is not taken as a rail: they turn at {} Hz, which is heard ({RULE}); if \
+             it is one all the same, give the net the class supply",
+            written(round_to(*hertz, 2)),
+        ));
+    }
     let mut quiet: BTreeSet<String> = rails.clone();
     quiet.insert(draft.ground.clone());
     quiet.extend(draft.supplies.iter().map(|supply| supply.1.clone()));
+    quiet.extend(draft.rails.iter().cloned());
     quiet.extend(between(draft, &quiet));
     // A file that says where its parts are is left as it was drawn: a
     // stage is a frame about its parts, and the frames of stages cut
@@ -711,12 +813,24 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
             mirror: part.place.is_some_and(|place| place.2),
         });
     }
-    ops.push(CircuitOp::NetClass {
-        net: draft.ground.clone(),
-        class: "ground".to_owned(),
-    });
+    // A file in which no ground was found has none here either, and
+    // its reader has said so: it comes in, and the circuit's own checks
+    // say what it lacks.
+    let on = |net: &String| {
+        draft
+            .parts
+            .iter()
+            .any(|part| part.pins.values().flatten().any(|to| to == net))
+    };
+    if on(&draft.ground) {
+        ops.push(CircuitOp::NetClass {
+            net: draft.ground.clone(),
+            class: "ground".to_owned(),
+        });
+    }
     let mut supplies: BTreeSet<&String> = rails.iter().collect();
     supplies.extend(draft.supplies.iter().map(|supply| &supply.1));
+    supplies.extend(draft.rails.iter().filter(|net| on(net)));
     for net in supplies {
         ops.push(CircuitOp::NetClass {
             net: net.clone(),
@@ -752,8 +866,26 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
         at: draft.ports.get(net).copied(),
         rot: 0,
     };
+    // A port is called as no supply of the file is: a supply's port has
+    // its net's name, and a file may call a rail `in` or `out`.
+    let mut called: BTreeSet<String> = draft.supplies.iter().map(|s| s.0.clone()).collect();
+    let mut free = |wanted: &str, what: &str, notes: &mut Vec<String>| -> String {
+        let mut name = wanted.to_owned();
+        let mut count = 1;
+        while !called.insert(name.clone()) {
+            count += 1;
+            name = format!("{wanted}_{count}");
+        }
+        if name != wanted {
+            notes.push(format!(
+                "the {what}'s port is called {name}: a supply of the file is called {wanted}"
+            ));
+        }
+        name
+    };
     if let Some(net) = &draft.input {
-        let mut op = port("in", "input", net);
+        let name = free("in", "input", notes);
+        let mut op = port(&name, "input", net);
         if let CircuitOp::AddPort { source, .. } = &mut op {
             *source = Some(Termination {
                 kind: "ideal".to_owned(),
@@ -766,7 +898,8 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
         ops.push(op);
     }
     if let Some(net) = &draft.output {
-        let mut op = port("out", "output", net);
+        let name = free("out", "output", notes);
+        let mut op = port(&name, "output", net);
         if let CircuitOp::AddPort { load, .. } = &mut op {
             *load = Some(Termination {
                 kind: "resistive".to_owned(),

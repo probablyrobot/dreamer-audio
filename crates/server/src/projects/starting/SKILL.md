@@ -182,6 +182,7 @@ A `.kicad_sch` file is brought in with `import_kicad`. Give the first sheet; the
 - `left out` lists every symbol that is no kind of part here, with the nets it was on: connectors, switches, regulators. Decide for each whether the circuit needs something in its place (a jack is the input or the output port; a regulator may be a supply port at its output) and say what you did.
 - A transistor whose symbol does not say which way it conducts is left out until you say: `kinds: {"BC550": "npn"}`, by the part's value. Look the part up; do not guess.
 - A power net whose name has no voltage (`VCC`) has no supply port: ask the user or read the schematic's notes, then `add_port`.
+- `no ground was found` means that no net is called `GND` (or `0`, `GNDREF`, `GNDA`, `GNDD`, `Earth`): the circuit would come in with no ground. Read the schematic for the net everything returns to and bring the file in again with `ground: "NAME"`.
 - `to find` lists the models: a KiCad schematic names parts, and holds no models. Find each as for a netlist.
 - `parts` says what went into the catalogue from the symbols' fields. That needs the backend.
 - The parts are where the file has them and each sheet is a stage; as with an LTspice schematic, do not `tidy` the whole circuit unless the user asks.

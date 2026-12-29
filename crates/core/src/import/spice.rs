@@ -1001,6 +1001,14 @@ pub(crate) fn drafted(
             ));
         }
     }
+    if let Some(ground) = &asked.ground
+        && !(ground == "0" || ground.eq_ignore_ascii_case(GROUND))
+    {
+        return Err(format!(
+            "the ground is said to be {ground}, and a netlist's ground is node 0: every voltage \
+             in it is measured from there"
+        ));
+    }
     let (title, mut all) = lines(text);
     for line in &mut all {
         if let Some(said) = places
@@ -1221,10 +1229,14 @@ pub(crate) fn drafted(
             element.taken = true;
         }
     }
+    // By its name, and never a node a supply holds: a file may call a
+    // rail `in`.
+    let held: BTreeSet<String> = supplies.iter().map(|supply| supply.1.clone()).collect();
     let named = |reader: &Reader, names: &[&str]| {
         names
             .iter()
             .find_map(|name| reader.nets.get(*name).cloned())
+            .filter(|net| !held.contains(net))
     };
     if input.is_none() {
         input = named(&reader, &INPUTS);
@@ -1977,6 +1989,7 @@ pub(crate) fn drafted(
             .collect(),
         controls,
         supplies,
+        rails: Vec::new(),
         input,
         output,
         ground: GROUND.to_owned(),

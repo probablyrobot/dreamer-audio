@@ -14,7 +14,7 @@ mod validate;
 mod value;
 mod write;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -312,6 +312,77 @@ impl fmt::Display for ReadError {
 impl std::error::Error for ReadError {}
 
 impl Circuit {
+    /// The supply nets that are under the ground, for a drawing, which
+    /// has such a rail at the bottom where the supplies over the ground
+    /// are at the top. One is a net a supply port holds at a negative
+    /// voltage; and a supply net with no port takes after the port's
+    /// net it is joined to through the least resistance, by resistors
+    /// and inductors and other supply nets: the negative rail behind a
+    /// fuse's resistance, a bias fed from a negative supply. One that is
+    /// joined to none is taken to be over the ground.
+    pub fn supplies_under(&self) -> BTreeSet<String> {
+        let supply = |net: &str| {
+            self.nets
+                .iter()
+                .any(|known| known.name == net && known.class == "supply")
+        };
+        // Each port's net with whether it is under, at no distance.
+        let mut nearest: BTreeMap<String, (f64, bool)> = BTreeMap::new();
+        for port in self.ports.iter().filter(|port| port.kind == "supply") {
+            let under = port
+                .voltage
+                .as_deref()
+                .and_then(|volts| parse_quantity(volts, Unit::Volt))
+                .is_some_and(|volts| volts < 0.0);
+            let known = nearest.entry(port.net.clone()).or_insert((0.0, under));
+            known.1 |= under;
+        }
+        // What joins two supply nets, and by how many ohms.
+        let mut joins: Vec<(&str, &str, f64)> = Vec::new();
+        for component in &self.components {
+            let ohms = match component.kind.as_str() {
+                "resistor" => component
+                    .value
+                    .as_deref()
+                    .and_then(|value| parse_quantity(value, Unit::Ohm)),
+                "inductor" => Some(0.0),
+                _ => None,
+            };
+            let mut ends = component.pins.values().flatten();
+            if let (Some(ohms), Some(a), Some(b), None) =
+                (ohms, ends.next(), ends.next(), ends.next())
+                && supply(a)
+                && supply(b)
+            {
+                joins.push((a, b, ohms));
+            }
+        }
+        // Nearer first, until nothing comes nearer: there are few rails.
+        loop {
+            let mut nearer = false;
+            for (a, b, ohms) in &joins {
+                for (from, to) in [(a, b), (b, a)] {
+                    let Some((far, under)) = nearest.get(*from).copied() else {
+                        continue;
+                    };
+                    let reached = far + ohms;
+                    if nearest.get(*to).is_none_or(|known| reached < known.0) {
+                        nearest.insert((*to).to_owned(), (reached, under));
+                        nearer = true;
+                    }
+                }
+            }
+            if !nearer {
+                break;
+            }
+        }
+        nearest
+            .into_iter()
+            .filter(|(_, (_, under))| *under)
+            .map(|(net, _)| net)
+            .collect()
+    }
+
     /// A circuit with nothing in it but a ground to start from.
     pub fn empty(name: &str) -> Self {
         Self {

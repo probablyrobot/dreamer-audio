@@ -168,9 +168,14 @@ Only what has a place is listed, in the same orders as above. `single` is absent
 | it joins more than 8 pins | it is a rail in all but name, and says nothing of which part follows which |
 | its pins are more than half the sheet's width apart (and the sheet is wider than 80 steps) | a wire that long is harder to follow than a name at each end: a feedback path, a reference to many places |
 | there is no way for it that goes through no symbol and no text | it is not forced |
+| the box about its pins holds more than 250 000 places | a way is looked for among every place of that box, and the limit, which is ours, keeps that from taking longer than anybody waits; `route` says so too |
 | the wires cross more than the linter allows, and it is in the most crossings | the nets in the most crossings give up their wires, one after another, and the rest are drawn again around their names, until the crossings are few enough |
 
 The answer of `tidy` names each net that kept its name, with which of these it was.
+
+A supply under the ground is drawn under it: a part between such a rail and anything higher is turned with the rail's end down, the rail's symbol points down, and the linter finds one that points up. A supply net is under the ground when a supply port holds it at a negative voltage; one with no port takes after the port's net it is joined to through the least resistance, by resistors, inductors and other supply nets, and one joined to none is taken to be over the ground. The rail along the top of the single sheet is never one of these.
+
+A drawing's bounds hold its text as well as its symbols and wires, however long a name is.
 
 The linter judges the arrangement it is asked about (`daudio circuit lint --sheet single`). The single sheet has no frames, so no stage is too wide; it may have twice the crossings the staged drawing may (4 and one more for every 5 components), since the nets between its stages are wires too.
 

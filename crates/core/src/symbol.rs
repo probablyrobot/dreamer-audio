@@ -661,6 +661,12 @@ pub fn library() -> Vec<Symbol> {
         transformer("transformer", "Transformer", false, false),
         transformer("transformer_output", "Output transformer", true, false),
         transformer("transformer_power", "Power transformer", false, true),
+        transformer(
+            "transformer_tapped",
+            "Transformer with both centre taps",
+            true,
+            true,
+        ),
         symbol("diode", "Diode", &["diode"])
             .pin("a", -3, 0)
             .pin("k", 3, 0)
@@ -695,6 +701,12 @@ pub fn library() -> Vec<Symbol> {
         pentode("pentode", "Pentode", false, false),
         pentode("pentode_heater", "Pentode with heater", false, true),
         pentode("pentode_g3", "Pentode with suppressor pin", true, false),
+        pentode(
+            "pentode_g3_heater",
+            "Pentode with suppressor pin and heater",
+            true,
+            true,
+        ),
         rectifier("rectifier_tube", "Rectifier tube", false),
         rectifier("rectifier_tube_heater", "Rectifier tube with heater", true),
         symbol("switch_spst", "Switch, SPST", &["switch_spst"])
@@ -766,6 +778,32 @@ pub fn library() -> Vec<Symbol> {
             .line(circle(1.22, -1.22, 0.6))
             .done(),
     ]
+}
+
+/// Which symbol a component of this kind is drawn with when it uses
+/// these of the pins its kind may have: the one that draws them all. A
+/// heater is drawn whole where either of its ends is used. A test goes
+/// through every kind with every set of its optional pins, so that no
+/// pin a circuit may use is left without a place in the drawing.
+pub fn drawn_as(kind: &str, has: impl Fn(&str) -> bool) -> &str {
+    let heater = has("h1") || has("h2");
+    match kind {
+        "transformer" => match (has("pct"), has("sct")) {
+            (true, true) => "transformer_tapped",
+            (true, false) => "transformer_output",
+            (false, true) => "transformer_power",
+            (false, false) => kind,
+        },
+        "triode" if heater => "triode_heater",
+        "pentode" => match (has("g3"), heater) {
+            (true, true) => "pentode_g3_heater",
+            (true, false) => "pentode_g3",
+            (false, true) => "pentode_heater",
+            (false, false) => kind,
+        },
+        "rectifier_tube" if heater => "rectifier_tube_heater",
+        _ => kind,
+    }
 }
 
 /// The symbol a component of this kind is drawn with.
@@ -863,9 +901,11 @@ mod tests {
         let variants = [
             ("transformer_output", "transformer"),
             ("transformer_power", "transformer"),
+            ("transformer_tapped", "transformer"),
             ("triode_heater", "triode"),
             ("pentode_heater", "pentode"),
             ("pentode_g3", "pentode"),
+            ("pentode_g3_heater", "pentode"),
             ("rectifier_tube_heater", "rectifier_tube"),
         ];
         let library = library();
@@ -880,6 +920,37 @@ mod tests {
                     symbol.pins.iter().any(|p| p.name == *pin),
                     "{id} lacks {pin}"
                 );
+            }
+        }
+        // Whichever of the pins its kind may have a component uses, the
+        // symbol it is drawn with has them: every set of them, for
+        // every kind.
+        for kind in kinds() {
+            let optional = kind.optional_pins;
+            for set in 0..1_usize << optional.len() {
+                let used: Vec<&str> = optional
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| set >> at & 1 == 1)
+                    .map(|(_, pin)| *pin)
+                    .collect();
+                let id = drawn_as(kind.name, |pin| used.contains(&pin));
+                let symbol = library
+                    .iter()
+                    .find(|symbol| symbol.id == id)
+                    .or_else(|| {
+                        library
+                            .iter()
+                            .find(|symbol| symbol.kinds.contains(&kind.name))
+                    })
+                    .unwrap_or_else(|| panic!("no symbol {id}"));
+                for pin in kind.pins.iter().chain(&used) {
+                    assert!(
+                        symbol.pins.iter().any(|drawn| drawn.name == *pin),
+                        "{} with {used:?} is drawn as {id}, which has no pin {pin}",
+                        kind.name
+                    );
+                }
             }
         }
         // What the issue lists is all here.

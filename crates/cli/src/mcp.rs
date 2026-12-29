@@ -2265,6 +2265,8 @@ fn catalogue_tools() -> Value {
                         "The net the signal comes in on, where the file does not show it." },
                     "output": { "type": "string", "description":
                         "The net it goes out on." },
+                    "ground": { "type": "string", "description":
+                        "The net that is the ground, where it is not called GND." },
                     "kinds": { "type": "object", "additionalProperties": { "type": "string" },
                         "description": "The kind of component a part is, by its value, where \
                          its symbol does not say: {\"J201\": \"jfet_n\"}." },
@@ -3945,6 +3947,11 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     name: text("name"),
                     input: text("input"),
                     output: text("output"),
+                    ground: if name == "import_kicad" {
+                        text("ground")
+                    } else {
+                        None
+                    },
                     kinds: match arguments.get("kinds") {
                         None | Some(Value::Null) => Default::default(),
                         Some(kinds) => serde_json::from_value(kinds.clone()).map_err(|error| {

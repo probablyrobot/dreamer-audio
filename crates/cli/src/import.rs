@@ -51,8 +51,9 @@ pub(crate) const ABOUT_LTSPICE: &str = "Reads an LTspice schematic (.asc) into t
 pub(crate) const ABOUT_KICAD: &str = "Reads a KiCad schematic (.kicad_sch) into the project's \
     circuit, which must be empty. A schematic holds the symbols it is drawn with, so nothing of \
     KiCad's libraries is needed. Wires, junctions and labels make the nets; a power symbol \
-    names one everywhere, GND the ground, and one whose name says a voltage (+9V, -15V) is a \
-    supply of that voltage. The sheets inside it are read from the files beside it, each joined \
+    names one everywhere, GND the ground (--ground says another net is), and one whose name \
+    says a voltage (+9V, -15V) is a supply of that voltage; one whose name says none (VCC, B+) \
+    is a rail that needs its port. The sheets inside it are read from the files beside it, each joined \
     through its pins, and each sheet is a stage. A symbol is a drawing and not a kind of \
     component: the kind is worked out from its pins' names, its reference and what its library \
     calls it (resistors, capacitors, inductors, potentiometers, diodes, transistors, \
@@ -89,6 +90,9 @@ pub enum ImportCommand {
         /// The net it goes out on.
         #[arg(long, value_name = "NET")]
         output: Option<String>,
+        /// The net that is the ground, where it is not called GND.
+        #[arg(long, value_name = "NET")]
+        ground: Option<String>,
         /// The kind of component a part is, where its symbol does not
         /// say: `J201=jfet_n`.
         #[arg(long = "as", value_name = "VALUE=KIND")]
@@ -587,6 +591,7 @@ pub async fn run(
             file,
             input,
             output,
+            ground,
             kinds,
             name,
             source,
@@ -597,6 +602,7 @@ pub async fn run(
                 name,
                 input,
                 output,
+                ground,
                 kinds: kinds_of(&kinds)?,
             };
             (file, None, asked, source, dry_run)
@@ -614,6 +620,7 @@ pub async fn run(
                 name,
                 input,
                 output,
+                ground: None,
                 kinds: kinds_of(&kinds)?,
             };
             (file, None, asked, source, dry_run)
@@ -632,6 +639,7 @@ pub async fn run(
                 name,
                 input,
                 output,
+                ground: None,
                 kinds: kinds_of(&kinds)?,
             };
             (file, Some(symbols), asked, source, dry_run)

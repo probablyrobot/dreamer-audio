@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::spice::{INPUTS, OUTPUTS};
 use super::{Asked, Draft, Part, Read, fitted, listed, net_name, ops_of, written};
-use crate::circuit::{Unit, natural_order, parse_quantity};
+use crate::circuit::{Unit, natural_order, parse_quantity, split_reference};
 use crate::models::{Library, pins_of};
 use crate::sexpr::{Piece, children, head, pieces};
 
@@ -876,12 +876,23 @@ pub fn read(
             best.insert(top, (rank, said));
         }
     }
-    // The ground: the first of the names a ground goes by that a net has.
-    let ground = GROUNDS.iter().find_map(|ground| {
-        also.iter()
-            .find(|(_, names)| names.contains(*ground))
-            .map(|(top, _)| *top)
-    });
+    // The ground: the net somebody says it is, or the first of the names
+    // a ground goes by that a net has.
+    let ground = match &asked.ground {
+        Some(said) => Some(
+            also.iter()
+                .find(|(_, names)| names.iter().any(|name| name.eq_ignore_ascii_case(said)))
+                .map(|(top, _)| *top)
+                .ok_or_else(|| {
+                    format!("the ground is said to be {said}, and no net is called that")
+                })?,
+        ),
+        None => GROUNDS.iter().find_map(|ground| {
+            also.iter()
+                .find(|(_, names)| names.contains(*ground))
+                .map(|(top, _)| *top)
+        }),
+    };
     let mut net_of: BTreeMap<usize, String> = BTreeMap::new();
     let mut taken: BTreeSet<String> = BTreeSet::from(["gnd".to_owned()]);
     if let Some(top) = ground {
@@ -890,7 +901,9 @@ pub fn read(
     // Our name for each name of the file, for what somebody asks by it.
     let mut ours: BTreeMap<String, String> = BTreeMap::new();
     let mut supplies: Vec<(String, String, f64)> = Vec::new();
+    // The power symbols whose names say no voltage, and their nets.
     let mut unsaid: Vec<String> = Vec::new();
+    let mut rails: Vec<String> = Vec::new();
     // The names that count most are given first, so that it is the
     // other of two nets of one name that gets a number.
     let mut ranked: Vec<(&usize, &(u8, String))> = best.iter().collect();
@@ -918,8 +931,12 @@ pub fn read(
         if *rank == 0 && Some(*top) != ground && whole.everywhere.contains_key(said) {
             match volts_of(said) {
                 Some(volts) => supplies.push((name.clone(), name.clone(), volts)),
-                None if said.starts_with(['V', '+', '-']) => unsaid.push(said.clone()),
-                None => {}
+                // Whatever it is called (`VCC`, `B+`, `HT`): the file
+                // says it is a rail, and not what it is at.
+                None => {
+                    unsaid.push(said.clone());
+                    rails.push(name.clone());
+                }
             }
         }
     }
@@ -1004,8 +1021,45 @@ pub fn read(
     let mut driven: Option<String> = None;
     // What a control is called, where its value says.
     let mut called: BTreeMap<String, String> = BTreeMap::new();
+    // A reference of the file that is none here (`Q1A`, `TR2_1`, `r3`)
+    // is given one that is: its letters and its number where that is
+    // free, else the next free number of its letters. The answer says
+    // which.
+    let mut devices: BTreeSet<String> = references
+        .iter()
+        .filter_map(|reference| split_reference(reference))
+        .map(|(device, _)| device.to_owned())
+        .collect();
+    let mut names: Vec<(String, String)> = Vec::new();
+    let mut here: BTreeMap<String, String> = BTreeMap::new();
+    for reference in &references {
+        if split_reference(reference).is_some() {
+            continue;
+        }
+        let letters: String = reference
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .collect::<String>()
+            .to_uppercase();
+        let digits: String = reference[letters.len()..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let kept = format!("{letters}{digits}");
+        let name = if !digits.is_empty() && devices.insert(kept.clone()) {
+            kept
+        } else {
+            (1..)
+                .map(|number| format!("{letters}{number}"))
+                .find(|name| devices.insert(name.clone()))
+                .unwrap_or_default()
+        };
+        names.push(((*reference).clone(), name.clone()));
+        here.insert((*reference).clone(), name);
+    }
     for reference in references {
         let group = &by_reference[reference];
+        let reference = here.get(reference).unwrap_or(reference);
         let first = group[0];
         let pins: Vec<&Pin> = group.iter().flat_map(|one| &one.pins).collect();
         let found = match kind_of(group, asked) {
@@ -1053,6 +1107,7 @@ pub fn read(
                         written(sign * volts)
                     ));
                     unsaid.retain(|name| ours.get(&name.to_lowercase()) != Some(&held));
+                    rails.retain(|net| *net != held);
                     if !supplies.iter().any(|supply| supply.1 == held) {
                         supplies.push((held.clone(), held, sign * volts));
                     }
@@ -1236,10 +1291,12 @@ pub fn read(
             ));
         }
     } else {
-        whole.left.push(
-            "no ground was found: no net is called GND; say which it is by renaming it gnd"
-                .to_owned(),
-        );
+        whole.left.push(format!(
+            "no ground was found: no net is called {}; the circuit comes in with none, and \
+             nothing can be simulated until one is said: say which net it is (ground=NAME) and \
+             bring the file in again, or give a net the class ground",
+            GROUNDS.join(", ").replacen(", Earth", " or Earth", 1)
+        ));
     }
     let by_symbol: Vec<&(String, String, f64)> = supplies
         .iter()
@@ -1273,8 +1330,8 @@ pub fn read(
     }
     if !unsaid.is_empty() {
         whole.left.push(format!(
-            "{} {} a power symbol and no voltage in {}: give {} a supply port with the voltage \
-             it has, unless the circuit feeds it itself",
+            "{} {} a power symbol and no voltage in {}: it is a rail here; give {} a supply \
+             port with the voltage it has, unless the circuit feeds it itself",
             listed(&unsaid),
             if unsaid.len() == 1 { "has" } else { "have" },
             if unsaid.len() == 1 {
@@ -1312,10 +1369,18 @@ pub fn read(
             .map(Some)
             .ok_or_else(|| format!("the {what} is said to be {said}, and no net is called that"))
     };
+    // By its name, and never a net a supply holds or the file calls a
+    // rail.
     let by_name = |names: &[&str]| {
-        names
-            .iter()
-            .find_map(|name| ours.get(*name).filter(|net| used.contains(net)).cloned())
+        names.iter().find_map(|name| {
+            ours.get(*name)
+                .filter(|net| {
+                    used.contains(net)
+                        && !supplies.iter().any(|supply| supply.1 == **net)
+                        && !rails.contains(net)
+                })
+                .cloned()
+        })
     };
     let mut input = asked_for("input", &asked.input)?.or(driven);
     let mut output = asked_for("output", &asked.output)?;
@@ -1421,6 +1486,7 @@ pub fn read(
         parts,
         controls,
         supplies,
+        rails,
         input,
         output,
         ground: "gnd".to_owned(),
@@ -1445,7 +1511,7 @@ pub fn read(
                 .collect(),
             notes,
             left: whole.left,
-            names: Vec::new(),
+            names,
         },
         ordered,
     ))

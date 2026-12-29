@@ -5,11 +5,17 @@
 use std::collections::BTreeMap;
 
 use super::{Box4, NOTHING, join};
-use crate::circuit::Circuit;
+use crate::circuit::{Circuit, FARTHEST};
 use crate::scene::Scene;
 
-/// How far apart footprints are measured: more than any footprint is wide.
+/// How far apart footprints are measured: further than any symbol
+/// reaches, so that no pin of one part lies on a pin of the next, which
+/// would be drawn as the two being joined. A test holds every symbol to
+/// it.
 const APART: i32 = 400;
+/// How many are measured in one drawing: as many as lie in a row within
+/// what a place may be.
+const ROW: usize = (FARTHEST / APART) as usize;
 
 /// A pin of a footprint, relative to the component's origin.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,40 +47,49 @@ pub(crate) fn feet(
         net.wires.clear();
         net.flags.clear();
     }
-    let mut origin = BTreeMap::new();
-    for (index, component) in apart.components.iter_mut().enumerate() {
-        let x = index as i32 * APART;
-        component.at = Some([x, 0]);
+    for component in &mut apart.components {
         if let Some((rot, mirror)) = turned.get(&component.reference) {
             component.rot = *rot;
             component.mirror = *mirror;
         }
-        origin.insert(format!("component:{}", component.reference), f64::from(x));
     }
-    let (_, geometry) = Scene::with_geometry(&apart);
+    // A row at a time, however many there are: a place further out than
+    // a place may be is drawn at the sheet's edge, on top of the next.
     let mut feet: BTreeMap<String, Foot> = BTreeMap::new();
-    for shape in &geometry.shapes {
-        let Some(x) = origin.get(&shape.owner) else {
-            continue;
-        };
-        let [l, t, r, b] = shape.bounds;
-        let foot = feet.entry(shape.owner[10..].to_owned()).or_insert(Foot {
-            all: NOTHING,
-            pins: Vec::new(),
-        });
-        foot.all = join(foot.all, [l - x, t, r - x, b]);
-    }
-    for pin in &geometry.pins {
-        if let (Some(x), Some(foot)) = (origin.get(&pin.owner), feet.get_mut(&pin.owner[10..])) {
-            // The stub is part of it too.
-            let out = [pin.at[0] - x + pin.facing[0], pin.at[1] + pin.facing[1]];
-            foot.all = join(foot.all, [out[0], out[1], out[0], out[1]]);
-            foot.pins.push(FootPin {
-                pin: pin.pin.clone(),
-                net: pin.net.clone(),
-                at: [pin.at[0] - x, pin.at[1]],
-                facing: pin.facing,
+    for row in apart.components.chunks(ROW) {
+        let mut one = apart.clone();
+        one.components = row.to_vec();
+        let mut origin = BTreeMap::new();
+        for (index, component) in one.components.iter_mut().enumerate() {
+            let x = index as i32 * APART;
+            component.at = Some([x, 0]);
+            origin.insert(format!("component:{}", component.reference), f64::from(x));
+        }
+        let (_, geometry) = Scene::with_geometry(&one);
+        for shape in &geometry.shapes {
+            let Some(x) = origin.get(&shape.owner) else {
+                continue;
+            };
+            let [l, t, r, b] = shape.bounds;
+            let foot = feet.entry(shape.owner[10..].to_owned()).or_insert(Foot {
+                all: NOTHING,
+                pins: Vec::new(),
             });
+            foot.all = join(foot.all, [l - x, t, r - x, b]);
+        }
+        for pin in &geometry.pins {
+            if let (Some(x), Some(foot)) = (origin.get(&pin.owner), feet.get_mut(&pin.owner[10..]))
+            {
+                // The stub is part of it too.
+                let out = [pin.at[0] - x + pin.facing[0], pin.at[1] + pin.facing[1]];
+                foot.all = join(foot.all, [out[0], out[1], out[0], out[1]]);
+                foot.pins.push(FootPin {
+                    pin: pin.pin.clone(),
+                    net: pin.net.clone(),
+                    at: [pin.at[0] - x, pin.at[1]],
+                    facing: pin.facing,
+                });
+            }
         }
     }
     feet
@@ -202,4 +217,64 @@ pub(crate) fn place_beside(
         at[0],
         at[1]
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::symbol::{ROTATIONS, library};
+
+    /// More parts than lie in one row within what a place may be: each
+    /// is measured as it is, the last as the first.
+    #[test]
+    fn a_footprint_is_the_same_however_many_parts_there_are() {
+        let count = ROW + 100;
+        let parts: Vec<String> = (1..=count)
+            .map(|number| {
+                format!(
+                    "{{\"ref\": \"R{number}\", \"kind\": \"resistor\", \"value\": \"10k\", \
+                     \"pins\": {{\"1\": \"left\", \"2\": \"right\"}}}}"
+                )
+            })
+            .collect();
+        let circuit = Circuit::from_json(&format!(
+            "{{\"format\": 1, \"name\": \"Many\", \"components\": [{}]}}",
+            parts.join(",")
+        ))
+        .unwrap();
+        let feet = feet(&circuit, &BTreeMap::new());
+        assert_eq!(feet.len(), count);
+        // References as long as each other, so that the texts are too.
+        let first = &feet["R1000"];
+        for reference in [
+            format!("R{ROW}"),
+            format!("R{}", ROW + 1),
+            format!("R{count}"),
+        ] {
+            let foot = &feet[&reference];
+            assert_eq!(foot.pins, first.pins, "{reference}");
+            for (edge, known) in foot.all.iter().zip(first.all) {
+                assert!((edge - known).abs() < 1e-6, "{reference}: {:?}", foot.all);
+            }
+        }
+        assert!(first.all[2] - first.all[0] < 20.0, "{:?}", first.all);
+    }
+
+    /// No symbol reaches as far as footprints are measured apart,
+    /// however it is turned.
+    #[test]
+    fn footprints_are_measured_further_apart_than_any_symbol_reaches() {
+        for symbol in library() {
+            for rot in ROTATIONS {
+                for pin in &symbol.pins {
+                    let at = symbol.pin_at(pin, rot);
+                    assert!(
+                        at[0].abs().max(at[1].abs()) < f64::from(APART) / 2.0,
+                        "{}",
+                        symbol.id
+                    );
+                }
+            }
+        }
+    }
 }
