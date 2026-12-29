@@ -22,9 +22,12 @@ type Failure = Box<dyn std::error::Error>;
 pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` and a `kind`, and \
     only the settings that differ from the kind's usual ones. Kinds: `op` (operating point: every \
     voltage, current and dissipation, with a warning for a transistor saturated or cut off and \
-    an op-amp output at a rail), `ac` (gain and phase from `reference` to `output`, and the \
+    an op-amp output at a rail, by rules that are ours and said; other devices are named as \
+    not judged), `ac` (gain and phase from `reference` to `output`, and the \
     input and output impedance, from `start` to `stop` with `points` in a decade), `tran` (a \
-    `signal` at the input for `time`, sampled at `rate`), `dc` (the direct voltage of `source`, \
+    `signal` at the input for `time`, sampled at `rate`: 96 kHz, or forty times a sine's \
+    frequency where that is more; with no `signal` on a circuit that has no input, an \
+    oscillator for one, what it does once its supplies are switched on), `dc` (the direct voltage of `source`, \
     an input or supply port, swept from `start` to `stop` in `points`), `transfer` (the output \
     against the input over one cycle of a sine `signal`: where a stage clips), `noise` (at the \
     output and referred to the input, from `start` to `stop`), `dissipation` (what each part dissipates on average with a sine \
@@ -34,7 +37,8 @@ pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` an
     48 kHz), for `time` or the clip's length; `output_full_scale` is the voltage a full-scale \
     sample of what is written stands for, the clip's own if not said; `cabinet`, a WAV in the \
     project's audio/, is an impulse response applied after the simulation). Any kind: `input` (the port \
-    driven), `output` (an output port, a probe or a net; the first output port if not said), \
+    driven), `output` (an output port, a probe or a net; the first output port if not said; a `load` \
+    goes on the port or the net that is named), \
     `controls` to hold for this analysis ({\"RV1\": 0.8, \"SW1\": \"2\"}), `sweep` to run it at \
     several settings of one control ({\"control\": \"RV1\", \"steps\": 5} or {\"control\": \
     \"SW1\"} or with `values`; a `tran` with a sine can sweep the signal too, {\"control\": \

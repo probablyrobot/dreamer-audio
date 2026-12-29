@@ -115,6 +115,51 @@ pub fn whole_cycles(rate: f64, frequency: f64, longest: usize) -> usize {
     (cycles * cycle).round() as usize
 }
 
+/// How far apart two cycles may be and still be the same cycle, as a
+/// share of the cycle.
+pub const REPEATS_WITHIN: f64 = 0.02;
+
+/// How often a signal repeats, where it does: the mean of the times
+/// from one rising through the middle of its swing to the next, each
+/// found between two samples. Nothing where it rises through fewer than
+/// four times, or where one cycle is more than `REPEATS_WITHIN` of
+/// the mean from it: something that is still starting, or settling, or
+/// noise, does not repeat. A rise counts once it has been a quarter of
+/// the swing under the middle, so that a ripple on the way is not a
+/// cycle.
+pub fn repeats(samples: &[f64], rate: f64) -> Option<f64> {
+    let (lowest, highest) = samples
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+            (low.min(*value), high.max(*value))
+        });
+    let swing = highest - lowest;
+    if swing.is_nan() || swing <= 0.0 || swing.is_infinite() {
+        return None;
+    }
+    let (middle, under) = (lowest + swing / 2.0, lowest + swing / 4.0);
+    let mut rises = Vec::new();
+    let mut armed = false;
+    for (at, pair) in samples.windows(2).enumerate() {
+        if pair[0] < under {
+            armed = true;
+        }
+        if armed && pair[0] < middle && pair[1] >= middle {
+            rises.push(at as f64 + (middle - pair[0]) / (pair[1] - pair[0]));
+            armed = false;
+        }
+    }
+    if rises.len() < 4 {
+        return None;
+    }
+    let cycles = (rises.len() - 1) as f64;
+    let mean = (rises[rises.len() - 1] - rises[0]) / cycles;
+    rises
+        .windows(2)
+        .all(|pair| ((pair[1] - pair[0]) - mean).abs() <= REPEATS_WITHIN * mean)
+        .then(|| rate / mean)
+}
+
 /// A tone and what the circuit added to it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Harmonics {
@@ -408,6 +453,36 @@ pub fn harmonics(samples: &[f64], rate: f64, frequency: f64, orders: usize) -> H
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A square wave of 1234.5 Hz with a ripple on each top repeats at
+    /// 1234.5 Hz, read between samples; one whose cycles grow longer does
+    /// not repeat, and neither does what settles.
+    #[test]
+    fn what_repeats_is_found_between_samples_and_what_does_not_is_not() {
+        let rate = 96_000.0;
+        let hertz = 1234.5;
+        let square: Vec<f64> = (0..9600)
+            .map(|n| {
+                let turns = n as f64 / rate * hertz;
+                let top = if turns.fract() < 0.5 { 1.0 } else { -1.0 };
+                // Edges a few samples long, as a circuit makes them.
+                let edge = (turns.fract().min((turns.fract() - 0.5).abs()) * 400.0).min(1.0);
+                top * edge + 0.1 * (turns * 12.0 * std::f64::consts::TAU).sin()
+            })
+            .collect();
+        let found = repeats(&square, rate).unwrap();
+        assert!((found - hertz).abs() < 0.001 * hertz, "{found}");
+        let sliding: Vec<f64> = (0..9600)
+            .map(|n| {
+                let seconds = n as f64 / rate;
+                (std::f64::consts::TAU * (500.0 * seconds + 4000.0 * seconds * seconds)).sin()
+            })
+            .collect();
+        assert_eq!(repeats(&sliding, rate), None);
+        let settling: Vec<f64> = (0..9600).map(|n| (-(n as f64) / 500.0).exp()).collect();
+        assert_eq!(repeats(&settling, rate), None);
+        assert_eq!(repeats(&[0.0; 64], rate), None);
+    }
 
     /// 96 kHz is not a whole number of samples to a cycle of 440 Hz
     /// (218.18), and no four cycles end on a sample. Measured by
