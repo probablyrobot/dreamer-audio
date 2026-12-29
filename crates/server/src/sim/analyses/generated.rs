@@ -9,11 +9,20 @@ use daudio_dsp::{decibels, response, tone};
 use super::super::report::{Column, RunError, Table, db, eng, percent};
 use super::{Bench, Part, Waves, levels_report, sine_report};
 
-/// The centres of the third-octave bands from `low` to `high`.
+/// The centres of the third-octave bands from `low` to `high`: thirds
+/// of an octave either way of 1 kHz, as far as the two go.
 fn thirds(low: f64, high: f64) -> Vec<f64> {
-    (-20..=14)
+    if !(low > 0.0 && high.is_finite()) {
+        return Vec::new();
+    }
+    let third = |hertz: f64| 3.0 * (hertz / 1000.0).log2();
+    // A hair of room, so that a band whose centre is the end is kept.
+    let (first, last) = (
+        (third(low) - 1e-9).ceil() as i32,
+        (third(high) + 1e-9).floor() as i32,
+    );
+    (first..=last)
         .map(|n| 1000.0 * 2f64.powf(f64::from(n) / 3.0))
-        .filter(|frequency| *frequency >= low && *frequency <= high)
         .collect()
 }
 

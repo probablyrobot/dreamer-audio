@@ -314,6 +314,47 @@ fn forty_controls_are_all_placed_and_what_is_in_the_way_is_said() {
     );
 }
 
+/// Switched on, each supply is at nothing where a run starts and at its
+/// own voltage a moment later, whichever side of the ground it is; as a
+/// netlist is otherwise made, it is at its voltage throughout. Nothing
+/// else of the netlist differs.
+#[test]
+fn supplies_switched_on_start_at_nothing_either_side_of_the_ground() {
+    let circuit = no_input();
+    let made = |switched_on| {
+        netlist(
+            &circuit,
+            Library::generic(),
+            Options {
+                switched_on,
+                ..Options::default()
+            },
+        )
+        .unwrap()
+        .text
+    };
+    let (at_rest, started) = (made(None), made(Some(1e-6)));
+    let differing: Vec<(&str, &str)> = at_rest
+        .lines()
+        .zip(started.lines())
+        .filter(|(rest, start)| rest != start)
+        .collect();
+    assert_eq!(
+        differing,
+        [
+            (
+                "V_minus12 under 0 DC -1.2e1",
+                "V_minus12 under 0 PWL(0 0 1e-6 -1.2e1)"
+            ),
+            (
+                "V_phantom over 0 DC 4.8e1",
+                "V_phantom over 0 PWL(0 0 1e-6 4.8e1)"
+            ),
+        ]
+    );
+    assert_eq!(at_rest.lines().count(), started.lines().count());
+}
+
 #[test]
 fn a_circuit_with_no_input_and_supplies_either_side_of_the_ground_goes_through_everything() {
     // Four things through the end of a small box have no room there,
