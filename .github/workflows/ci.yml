@@ -101,8 +101,13 @@ jobs:
       - name: Build the analysis code for the pages
         run: tools/build-web.sh
       - name: test what a run puts on the canvas and in the analysis pane
+        # Two at a time: each has a browser, a backend and ngspice of
+        # its own, and the ones that play live hold a model to ngspice
+        # while the browser plays it, which leaves the others waiting
+        # longer for their pages than they wait.
         run: >
           cargo test --locked -p daudio-server --test pages --
+          --test-threads=2
           what_a_run_at_rest_found the_analysis_pane
         env:
           DAUDIO_SIM_TESTS: required
