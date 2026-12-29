@@ -1512,7 +1512,7 @@ fn sound_tools(project: &Value) -> Value {
                 "properties": {
                     "project": project,
                     "rate": { "type": "number", "description":
-                        "Samples a second: 44100, 48000, 88200 or 96000; 48000 if not given." },
+                        "Samples a second: 44100, 48000, 88200, 96000, 176400 or 192000; 48000 if not given." },
                     "over": { "type": "integer", "enum": [1, 2, 4, 8], "description":
                         "How many times a sample the model steps; what is advised for the \
                          circuit if not given." },

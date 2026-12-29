@@ -14,8 +14,21 @@ use daudio_core::parts::{Part, key};
 use daudio_live::{Compiled, Cut, Deck, Hints, Knob, Split, Wanted};
 use serde::Serialize;
 
-/// The rates a model is compiled for: what a sound card runs at.
-pub const RATES: [f64; 4] = [44_100.0, 48_000.0, 88_200.0, 96_000.0];
+/// The rates a model is compiled for: the ones a sound card runs at
+/// whose half is above the 20 kHz a model is judged to. Ours; there
+/// were four, up to 96 kHz, and an interface set to 192 kHz was
+/// refused.
+pub const RATES: [f64; 6] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0];
+
+/// The rates in words: `44100, 48000, ... or 192000`.
+pub fn rates() -> String {
+    let all = RATES.map(|rate| format!("{rate}"));
+    format!(
+        "{} or {}",
+        all[..all.len() - 1].join(", "),
+        all[all.len() - 1]
+    )
+}
 
 /// What the live model leaves out of each kind of part at this stage,
 /// said wherever a model is shown.
@@ -154,16 +167,18 @@ pub struct Turned {
 }
 
 /// The frequencies a model's stepping is judged at: thirds of an
-/// octave from 20 Hz to 10 kHz.
+/// octave from 20 Hz to 20 kHz.
 fn judged_at() -> Vec<f64> {
-    (0..28)
-        .map(|n| 20.0 * 2.0_f64.powf(f64::from(n) / 3.0))
+    (0..31)
+        .map(|n| (20.0 * 2.0_f64.powf(f64::from(n) / 3.0)).min(20_000.0))
         .collect()
 }
 
-/// A model steps often enough when what it does to a small signal up
-/// to 10 kHz is within this, in decibels, of what stepping eight times
-/// does. Ours: it leaves 0.2 dB of [`LIMIT`] for what else differs from
+/// A model steps often enough when its gain for a small signal from
+/// 20 Hz to 20 kHz, with its controls as they stand and with each at
+/// each end, is within this, in decibels, of what stepping eight times
+/// gives, and so are the fundamental and the harmonics of a sine it
+/// bends. Ours: it leaves 0.2 dB of [`LIMIT`] for what else differs from
 /// ngspice.
 pub const STEPPED_WITHIN: f64 = 0.3;
 
@@ -367,6 +382,9 @@ pub struct Live {
     /// The cuts it was made with, each in words: none for the circuit
     /// as it is.
     pub cut: Vec<String>,
+    /// The peak voltages of the sine it is judged and held to ngspice
+    /// with ([`levels`]).
+    pub levels: [f64; 3],
 }
 
 /// The position of a control as the live model counts it.
@@ -532,7 +550,87 @@ enum Cuts<'a> {
 }
 
 #[allow(clippy::too_many_lines)]
+/// How many models that were made are remembered, and how many full
+/// scales.
+const REMEMBERED: usize = 8;
+
+/// The models made last, each by what it was made of. Making one plays
+/// sines through it to advise its stepping, which for a large circuit
+/// takes seconds, and a model is asked for several times for one thing
+/// played: by the start, by what says what plays, by what keeps a
+/// recording. The same circuit with the same models at the same rate is
+/// the same model, so it is made once. In memory only.
+static MADE: std::sync::Mutex<Vec<(String, Live)>> = std::sync::Mutex::new(Vec::new());
+/// And the full scales found last, by the model and what goes in.
+static SCALES: std::sync::Mutex<Vec<(String, f64)>> = std::sync::Mutex::new(Vec::new());
+
+fn remembered<T: Clone>(kept: &std::sync::Mutex<Vec<(String, T)>>, key: &str) -> Option<T> {
+    let kept = kept
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.iter()
+        .find(|(of, _)| of == key)
+        .map(|(_, found)| found.clone())
+}
+
+fn remember<T>(kept: &std::sync::Mutex<Vec<(String, T)>>, key: String, made: T) {
+    let mut kept = kept
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.retain(|(of, _)| *of != key);
+    if kept.len() >= REMEMBERED {
+        kept.remove(0);
+    }
+    kept.push((key, made));
+}
+
 fn compiled(
+    circuit: &Circuit,
+    library: &Library,
+    rate: f64,
+    over: Option<usize>,
+    input: Option<&str>,
+    heard: Heard<'_>,
+    cuts: Cuts<'_>,
+) -> Result<(Live, Option<Split>), Vec<String>> {
+    // What a model is made of: the netlist, which has every value and
+    // every model's text in it, the circuit, which has what a netlist
+    // leaves out of what is said of a part, and what was asked. Cuts
+    // that are proposed are tried anew each time.
+    let key = match &cuts {
+        Cuts::Proposed => None,
+        Cuts::These(these) => netlist::netlist(
+            circuit,
+            library,
+            Options {
+                input,
+                ..Options::default()
+            },
+        )
+        .ok()
+        .map(|made| {
+            netlist::hash_of(&format!(
+                "{}\n{}\n{rate} {over:?} {input:?} {} {these:?}",
+                made.text,
+                serde_json::to_string(circuit).unwrap_or_default(),
+                match &heard {
+                    Heard::Port(port) => format!("port {port:?}"),
+                    Heard::Net(net) => format!("net {net}"),
+                },
+            ))
+        }),
+    };
+    if let Some(found) = key.as_deref().and_then(|key| remembered(&MADE, key)) {
+        return Ok((found, None));
+    }
+    let (live, split) = compiled_anew(circuit, library, rate, over, input, heard, cuts)?;
+    if let (Some(key), None) = (key, &split) {
+        remember(&MADE, key, live.clone());
+    }
+    Ok((live, split))
+}
+
+fn compiled_anew(
     circuit: &Circuit,
     library: &Library,
     rate: f64,
@@ -942,6 +1040,8 @@ fn compiled(
         output: node.clone(),
         knobs: knobs.clone(),
     };
+    // The levels of the sine it is judged with, from the circuit whole.
+    let levels = levels(&daudio_live::compile(&deck, &wanted(8))?);
     // The cuts, given or looked for; an element of one is said as the
     // component it is of.
     let mut deck = deck;
@@ -949,7 +1049,7 @@ fn compiled(
         Cuts::These(cuts) => (cuts.to_vec(), None),
         Cuts::Proposed => {
             let split =
-                daudio_live::propose(&deck, &wanted(over.unwrap_or(1)), SPLIT_WITHIN, &LEVELS)?;
+                daudio_live::propose(&deck, &wanted(over.unwrap_or(1)), SPLIT_WITHIN, &levels)?;
             (split.cuts.clone(), Some(split))
         }
     };
@@ -970,28 +1070,111 @@ fn compiled(
     // How often to step. A circuit with nothing that bends a signal
     // may step once a sample; one with devices steps at least twice.
     // Either steps as often as it takes for what it does to a small
-    // signal to be what stepping eight times gives.
+    // signal to be what stepping eight times gives, and one with
+    // devices for what it does to a sine as well, at every setting it
+    // is held to ngspice at: how hard a circuit clips is what decides
+    // how much folds back, and no small signal says it.
     let most = daudio_live::compile(&deck, &wanted(8))?;
     let frequencies = judged_at();
-    let reference = response(&most, &[], &frequencies);
+    // As the controls stand, and with each at each end: a knob turned
+    // can make a response steep where it was flat.
+    let mut turns: Vec<Vec<(usize, f64)>> = vec![Vec::new()];
+    turns.extend(
+        settings(&controls, levels)
+            .into_iter()
+            .filter_map(|(_, turned)| turned.map(|turned| vec![turned])),
+    );
+    // The gain is from the input's own net on, as it is when the model
+    // is held to ngspice (`check`): what a source's own impedance does
+    // before the circuit is not the circuit's gain.
+    let within = circuit
+        .ports
+        .iter()
+        .find(|port| port.name == *input)
+        .and_then(|port| made.map.node_of(&port.net))
+        .map(str::to_owned);
+    let responses = |model: &Compiled, over: usize| -> Result<Vec<f64>, Vec<String>> {
+        let into = match &within {
+            Some(node) if *node != wanted(over).output => Some(daudio_live::compile(
+                &deck,
+                &Wanted {
+                    output: node.clone(),
+                    ..wanted(over)
+                },
+            )?),
+            _ => None,
+        };
+        Ok(turns
+            .iter()
+            .flat_map(|turned| {
+                let out = response(model, turned, &frequencies);
+                match &into {
+                    Some(into) => out
+                        .iter()
+                        .zip(response(into, turned, &frequencies))
+                        .map(|(out, into)| out / into)
+                        .collect(),
+                    None => out,
+                }
+            })
+            .collect())
+    };
+    let reference = responses(&most, 8)?;
     let least = if most.devices.is_empty() { 1 } else { 2 };
+    let settings = if most.devices.is_empty() {
+        Vec::new()
+    } else {
+        settings(&controls, levels)
+    };
+    // What stepping eight times gives at a setting, asked for when a
+    // stepping gets as far as that setting: a model that is slow is
+    // not played more than the question takes.
+    let mut sines: Vec<Option<daudio_dsp::tone::Harmonics>> = vec![None; settings.len()];
     let mut advised = 8;
-    let mut differs = 0.0_f64;
+    let (mut differs, mut bends) = (0.0_f64, 0.0_f64);
+    // Why a stepping less often was not enough: the small signal, or
+    // the sine. And how far each was, for whoever would rather step
+    // less often and know what it costs.
+    let mut by_sine = false;
+    let mut short: Vec<String> = Vec::new();
     for over in [1, 2, 4] {
         if over < least {
             continue;
         }
         let model = daudio_live::compile(&deck, &wanted(over))?;
-        let worst = response(&model, &[], &frequencies)
+        let worst = responses(&model, over)?
             .iter()
             .zip(&reference)
             .map(|(ours, theirs)| (20.0 * (ours / theirs).log10()).abs())
             .fold(0.0_f64, larger);
-        if worst <= STEPPED_WITHIN {
+        // What is no number is not within anything.
+        if worst.is_nan() || worst > STEPPED_WITHIN {
+            by_sine = false;
+            short.push(format!("{} its gain is {worst:.2} dB from it", times(over)));
+            continue;
+        }
+        let mut bent = 0.0_f64;
+        for (setting, theirs) in settings.iter().zip(&mut sines) {
+            let theirs = theirs.get_or_insert_with(|| sine_through(&most, *setting, rate));
+            bent = larger(
+                bent,
+                sines_apart(&sine_through(&model, *setting, rate), theirs),
+            );
+            if bent.is_nan() || bent > STEPPED_WITHIN {
+                break;
+            }
+        }
+        if bent <= STEPPED_WITHIN {
             advised = over;
             differs = worst;
+            bends = bent;
             break;
         }
+        by_sine = true;
+        short.push(format!(
+            "{} a sine is more than {STEPPED_WITHIN} dB from it",
+            times(over)
+        ));
     }
     let advice = format!(
         "{} a sample is advised: {}{}",
@@ -1002,15 +1185,32 @@ fn compiled(
             "it has parts that bend a signal, and what they make above half the rate folds \
              back less the more often it steps"
         },
-        if advised == 8 {
+        if advised == 8 && by_sine {
             format!(
-                "; stepping less often, what it does to a small signal up to 10 kHz is more \
-                 than {STEPPED_WITHIN} dB from this"
+                "; stepping less often, the fundamental or a harmonic of a {TONE} Hz sine of \
+                 up to {} V peak is more than {STEPPED_WITHIN} dB from this (stepping {})",
+                levels[2],
+                short.join(", ")
+            )
+        } else if advised == 8 {
+            format!(
+                "; stepping less often, its gain for a small signal from 20 Hz to 20 kHz is more \
+                 than {STEPPED_WITHIN} dB from this (stepping {})",
+                short.join(", ")
+            )
+        } else if settings.is_empty() {
+            format!(
+                ", and its gain for a small signal from 20 Hz to 20 kHz is within {differs:.2} dB \
+                 of stepping 8 times"
             )
         } else {
             format!(
-                ", and what it does to a small signal up to 10 kHz is within {differs:.2} dB \
-                 of stepping 8 times"
+                ", and its gain for a small signal from 20 Hz to 20 kHz is within {differs:.2} dB \
+                 of stepping 8 times, and what it does to a {TONE} Hz sine of up to {} V peak within \
+                 {bends:.2} dB, over {} setting{}",
+                levels[2],
+                settings.len(),
+                if settings.len() == 1 { "" } else { "s" },
             )
         }
     );
@@ -1033,6 +1233,7 @@ fn compiled(
     Ok((
         Live {
             cut,
+            levels,
             model,
             advised,
             advice,
@@ -1052,6 +1253,76 @@ fn compiled(
     ))
 }
 
+/// The settings a model's bending of a sine is judged at: each level
+/// with the circuit as it stands, the largest first since it is the
+/// likeliest to say no, and the middle one with each control at each
+/// end. A level, and the control turned with where to, or none.
+fn settings(controls: &[Turned], levels: [f64; 3]) -> Vec<(f64, Option<(usize, f64)>)> {
+    let mut settings: Vec<(f64, Option<(usize, f64)>)> =
+        levels.iter().rev().map(|level| (*level, None)).collect();
+    for (index, control) in controls.iter().enumerate() {
+        let ends: Vec<f64> = if control.positions == ["rotation"] {
+            vec![0.0, 1.0]
+        } else {
+            #[allow(clippy::cast_precision_loss)]
+            (0..control.positions.len()).map(|at| at as f64).collect()
+        };
+        for end in ends {
+            if (end - control.at).abs() > 1e-9 {
+                settings.push((levels[1], Some((index, end))));
+            }
+        }
+    }
+    settings
+}
+
+/// How long a sine is played to judge a stepping, in seconds. The two
+/// that are compared are the same circuit from the same rest, so
+/// neither needs to have settled: twenty cycles, of which the last ten
+/// are measured.
+const JUDGED_FOR: f64 = 0.02;
+
+/// The fundamental and the harmonics of a [`TONE`] sine through a live
+/// model at one setting.
+fn sine_through(
+    model: &Compiled,
+    (level, turned): (f64, Option<(usize, f64)>),
+    rate: f64,
+) -> daudio_dsp::tone::Harmonics {
+    let mut runtime = daudio_live::Runtime::new(model.clone());
+    if let Some((control, position)) = turned {
+        runtime.set(control, position);
+        runtime.settle();
+    }
+    let delay = runtime.delay();
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let input: Vec<f64> = (0..(JUDGED_FOR * rate) as usize + delay)
+        .map(|n| level * (std::f64::consts::TAU * TONE * n as f64 / rate).sin())
+        .collect();
+    let mut output = vec![0.0; input.len()];
+    runtime.process(&input, &mut output);
+    let output = &output[delay..];
+    let window = daudio_dsp::tone::whole_cycles(rate, TONE, output.len() / 2);
+    daudio_dsp::tone::harmonics(&output[output.len() - window..], rate, TONE, HARMONICS)
+}
+
+/// How far the fundamental and the harmonics of one sine are from
+/// another's, in decibels: the largest, of the harmonics the other has
+/// above [`FLOOR`].
+fn sines_apart(ours: &daudio_dsp::tone::Harmonics, theirs: &daudio_dsp::tone::Harmonics) -> f64 {
+    let decibels = |a: f64, b: f64| 20.0 * (a / b).log10();
+    ours.harmonics
+        .iter()
+        .zip(&theirs.harmonics)
+        .filter(|(_, theirs_one)| decibels(**theirs_one, theirs.fundamental) > FLOOR)
+        .map(|(ours, theirs)| decibels(*ours, *theirs).abs())
+        .fold(decibels(ours.fundamental, theirs.fundamental).abs(), larger)
+}
+
 /// What a live model does to a sine of each of some frequencies, as its
 /// controls stand: how many times larger each comes out.
 pub fn response(model: &Compiled, positions: &[(usize, f64)], frequencies: &[f64]) -> Vec<f64> {
@@ -1068,9 +1339,11 @@ pub fn response(model: &Compiled, positions: &[(usize, f64)], frequencies: &[f64
 
 /// The positions of a knob a model is held to ngspice at.
 pub const POSITIONS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-/// The most a live model may differ from ngspice up to 10 kHz, in
-/// decibels, before it is said not to meet it. A first figure, to be
-/// set again when circuits with diodes and transistors are measured.
+/// The most a live model's gain may differ from ngspice's from 20 Hz to
+/// 20 kHz, in decibels, before it is said not to meet it. Ours. The
+/// band ended at 10 kHz until circuits that are not ours were held to
+/// it: one that stepped once a sample was 7 dB off above that, judged
+/// by nothing.
 pub const LIMIT: f64 = 0.5;
 
 /// A live model against ngspice at one position of one control.
@@ -1082,7 +1355,7 @@ pub struct Held {
     /// and from there to 20 kHz.
     pub to_10k: f64,
     pub to_20k: f64,
-    /// Whether it is within [`LIMIT`] up to 10 kHz.
+    /// Whether both are within [`LIMIT`].
     pub meets: bool,
 }
 
@@ -1194,7 +1467,7 @@ pub async fn check<'a>(
             position,
             to_10k,
             to_20k,
-            meets: to_10k.is_finite() && to_10k <= LIMIT,
+            meets: larger(to_10k, to_20k) <= LIMIT,
         });
     }
     Ok(held)
@@ -1212,9 +1485,34 @@ fn larger(one: f64, other: f64) -> f64 {
     }
 }
 
-/// The peak voltages of the sine a live model is held to ngspice with:
-/// small, as a guitar gives, and hot.
+/// The peak voltages of the sine a live model is held to ngspice with
+/// where the circuit bends the largest of them: small, as a guitar
+/// gives, and hot. Ours.
 pub const LEVELS: [f64; 3] = [0.01, 0.1, 1.0];
+/// A circuit bends a sine when this share of what comes out is
+/// harmonics. Ours.
+pub const BENDS: f64 = 0.01;
+/// The most the levels are raised by for a circuit that does not bend
+/// the largest. Ours.
+pub const RAISED: f64 = 100.0;
+
+/// The levels a circuit's model is judged and held to ngspice with:
+/// [`LEVELS`], raised tenfold at a time, all three, until the circuit
+/// bends a [`TONE`] sine of the largest ([`BENDS`]) or they are
+/// [`RAISED`] times what they were. A volt is hot for a pedal and
+/// nothing to a line stage or a power amplifier, whose clipping would
+/// be held to nothing at it. A circuit with nothing that bends is left
+/// at [`LEVELS`].
+pub fn levels(model: &Compiled) -> [f64; 3] {
+    let mut by = 1.0;
+    if model.devices.is_empty() {
+        return LEVELS;
+    }
+    while by < RAISED && sine_through(model, (LEVELS[2] * by, None), model.rate).thd() < BENDS {
+        by *= 10.0;
+    }
+    LEVELS.map(|level| level * by)
+}
 /// The sine's frequency, in hertz.
 pub const TONE: f64 = 1000.0;
 /// The harmonics compared, the second to this one, and how far below
@@ -1305,7 +1603,8 @@ pub async fn bent_at<'a>(
         cuts,
     } = library.into();
     let out = compile_cut(circuit, playing, rate, over, cuts)?;
-    let mut places: Vec<(f64, usize, String, f64)> = LEVELS
+    let mut places: Vec<(f64, usize, String, f64)> = out
+        .levels
         .iter()
         .map(|level| (*level, usize::MAX, String::new(), 0.0))
         .collect();
@@ -1318,7 +1617,7 @@ pub async fn bent_at<'a>(
         };
         for end in ends {
             if (end - control.at).abs() > 1e-9 {
-                places.push((LEVELS[1], index, control.reference.clone(), end));
+                places.push((out.levels[1], index, control.reference.clone(), end));
             }
         }
     }
@@ -1439,8 +1738,12 @@ pub const MOST: f64 = 30.0;
 pub struct Source {
     pub volts: Vec<f64>,
     pub rate: f64,
-    /// The voltage that is full scale going out: four times the
-    /// largest that goes in, so that a circuit with gain has room.
+    /// The voltage that is full scale going in: the largest of a
+    /// signal that goes round, and what a sound input's full scale
+    /// stands for.
+    pub into: f64,
+    /// The voltage that is full scale going out ([`full_scale`]): until
+    /// the circuit is compiled, four times what goes in.
     pub scale: f64,
     pub said: String,
     /// A sound input goes in, and `volts` only stands for it where a
@@ -1460,6 +1763,73 @@ pub struct Listen {
     /// A part of the name of the input, for the native engine.
     pub device: Option<String>,
 }
+
+/// How many times the largest that goes in full scale going out is at
+/// least, so that a circuit with a little gain has room. Ours.
+pub const ROOM: f64 = 4.0;
+
+/// The voltage that is full scale going out of a model, for a signal
+/// whose largest going in is `into`: the largest the circuit gives for
+/// a [`TONE`] sine that large, with its controls as they stand and with
+/// each at each end, set just under the limiter's ceiling; and [`ROOM`]
+/// times what goes in where the circuit gives less. So an amplifier
+/// that makes forty volts of a tenth of one is heard as it is, and not
+/// as the limiter leaves it, and a circuit that loses level is as much
+/// quieter as it is. The rule is ours: a sound that is larger at
+/// another frequency, or with two controls turned at once, is still
+/// the limiter's to hold.
+pub fn full_scale(model: &Compiled, controls: &[Turned], into: f64) -> f64 {
+    let key = netlist::hash_of(&format!(
+        "{:?} {:?} {into}",
+        model.to_bytes(),
+        controls
+            .iter()
+            .map(|control| (control.positions.len(), control.at))
+            .collect::<Vec<_>>()
+    ));
+    if let Some(found) = remembered(&SCALES, &key) {
+        return found;
+    }
+    let found = full_scale_anew(model, controls, into);
+    remember(&SCALES, key, found);
+    found
+}
+
+fn full_scale_anew(model: &Compiled, controls: &[Turned], into: f64) -> f64 {
+    let least = ROOM * into;
+    let mut most = 0.0_f64;
+    let ends = settings(controls, LEVELS)
+        .into_iter()
+        .filter_map(|(_, turned)| turned);
+    for turned in std::iter::once(None).chain(ends.map(Some)) {
+        let mut runtime = daudio_live::Runtime::new(model.clone());
+        if let Some((control, position)) = turned {
+            runtime.set(control, position);
+            runtime.settle();
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let input: Vec<f64> = (0..(SCALED_FOR * model.rate) as usize + runtime.delay())
+            .map(|n| into * (std::f64::consts::TAU * TONE * n as f64 / model.rate).sin())
+            .collect();
+        let mut output = vec![0.0; input.len()];
+        runtime.process(&input, &mut output);
+        most = output
+            .iter()
+            .filter(|volt| volt.is_finite())
+            .fold(most, |most, volt| most.max(volt.abs()));
+    }
+    // A hair under the ceiling, so that rounding does not put the
+    // largest sample a bit of a number over it.
+    (most / (daudio_live::ends::CEILING * (1.0 - 1e-9))).max(least)
+}
+
+/// How long the sine is played that full scale is taken from, in
+/// seconds: ten cycles.
+const SCALED_FOR: f64 = 0.01;
 
 /// Makes what is asked into samples. A sound of the library brings the
 /// source to model behind it, as it does for a run: the circuit's input
@@ -1537,7 +1907,8 @@ pub fn source(
         if !RATES.contains(&rate) {
             return Err(one(format!(
                 "the sound input would be played at {rate} samples a second; live play is at \
-                 44100, 48000, 88200 or 96000"
+                 {}",
+                rates()
             )));
         }
         let mut said = asked.said();
@@ -1554,7 +1925,8 @@ pub fn source(
             rate,
             // The same room as a signal has: four times the largest
             // that can go in.
-            scale: 4.0 * full_scale,
+            into: full_scale,
+            scale: ROOM * full_scale,
             said,
             listen: Some(Listen {
                 full_scale,
@@ -1642,7 +2014,8 @@ pub fn source(
     };
     if !RATES.contains(&rate) {
         return Err(one(format!(
-            "{said} is at {rate} samples a second; live play is at 44100, 48000, 88200 or 96000"
+            "{said} is at {rate} samples a second; live play is at {}",
+            rates()
         )));
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -1654,8 +2027,10 @@ pub fn source(
     let peak = volts
         .iter()
         .fold(0.0_f64, |peak, volt| peak.max(volt.abs()));
+    let into = peak.max(0.25e-3);
     Ok(Source {
-        scale: (4.0 * peak).max(1e-3),
+        into,
+        scale: ROOM * into,
         volts,
         rate,
         said,
@@ -1687,11 +2062,11 @@ pub fn held_said(held: &[Held], rate: f64) -> String {
     );
     if over.is_empty() {
         said.push_str(&format!(
-            " It meets the limit of {LIMIT} dB to 10 kHz everywhere."
+            " It meets the limit of {LIMIT} dB to 20 kHz everywhere."
         ));
     } else {
         said.push_str(&format!(
-            " It does not meet the limit of {LIMIT} dB to 10 kHz with {}.",
+            " It does not meet the limit of {LIMIT} dB to 20 kHz with {}.",
             over.join(", ")
         ));
     }
@@ -1721,7 +2096,13 @@ pub fn bent_said(bent: &[Bent]) -> String {
             }
         })
         .collect();
-    let levels = LEVELS.map(|level| format!("{level} V")).join(", ");
+    // The levels it was held at, as the circuit stands.
+    let levels = bent
+        .iter()
+        .filter(|one| one.control.is_empty())
+        .map(|one| format!("{} V", one.level))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut said = format!(
         "A {TONE} Hz sine of {levels} peak comes out with its fundamental within {:.2} dB of \
          ngspice's and its harmonics to the {HARMONICS}th within {:.2} dB, of those less than \
@@ -1793,6 +2174,8 @@ pub(crate) fn made(
         )?;
     }
     told(&mut live, &ready, &parts);
+    let mut source = source;
+    source.scale = full_scale(&live.model, &live.controls, source.into);
     Ok((live, source))
 }
 
@@ -1869,6 +2252,58 @@ pub fn keep(
 #[cfg(test)]
 mod tests {
     use super::larger;
+
+    /// A zener that names no model is given none: it was played as one
+    /// of 9.1 V, the usual of its kind, whatever the circuit was for.
+    /// Its neighbour, a diode, plays the usual diode and says so.
+    #[test]
+    fn a_zener_with_no_model_is_not_given_a_voltage() {
+        let circuit = daudio_core::circuit::Circuit::from_json(
+            &serde_json::json!({
+                "format": 1,
+                "name": "A shunt regulator's reference",
+                "components": [
+                    {"ref": "R1", "kind": "resistor", "value": "1k",
+                     "pins": {"1": "feed", "2": "held"}, "at": [0, 0]},
+                    {"ref": "D1", "kind": "zener", "pins": {"a": "com", "k": "held"}, "at": [0, 12]},
+                    {"ref": "D2", "kind": "diode", "pins": {"a": "held", "k": "feed"}, "at": [0, 24]},
+                ],
+                "nets": [
+                    {"name": "com", "class": "ground"},
+                    {"name": "feed", "class": "signal"},
+                    {"name": "held", "class": "signal"},
+                ],
+                "controls": [],
+                "ports": [
+                    {"name": "from", "kind": "input", "net": "feed", "at": [-12, 0],
+                     "source": {"kind": "line", "resistance": "600"}},
+                    {"name": "to", "kind": "output", "net": "held", "at": [-12, 12],
+                     "load": {"kind": "resistive", "resistance": "100k"}},
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let library = daudio_core::models::Library::generic();
+        let ready = super::ready(&circuit, library, &[]);
+        let model = |reference: &str| {
+            ready
+                .circuit
+                .components
+                .iter()
+                .find(|one| one.reference == reference)
+                .and_then(|one| one.model.clone())
+        };
+        assert_eq!(model("D1"), None);
+        assert_eq!(model("D2").as_deref(), Some("D_SIGNAL"));
+        assert!(ready.said["D2"].contains("the usual one of its kind"));
+        let refused =
+            super::compile_stepping(&ready.circuit, &ready.playing, 48_000.0, None).unwrap_err();
+        assert_eq!(
+            refused,
+            ["D1.model: missing; a zener diode needs the model it is simulated with"]
+        );
+    }
 
     /// A difference that is no number stays none through a fold, where
     /// `f64::max` would let the comparison pass as if nothing differed.

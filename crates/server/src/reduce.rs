@@ -40,11 +40,12 @@ use crate::sim::Runner;
 use crate::sim::analyses;
 
 /// The model a kind of component plays when neither its part nor the
-/// circuit names one: ours, of `generic.lib`.
-pub const USUAL: [(&str, &str); 7] = [
+/// circuit names one: ours, of `generic.lib`. A zener has none: the
+/// voltage it breaks down at is what it is, and a usual one would be a
+/// voltage nobody chose (it was 9.1 V, whatever the circuit was for).
+pub const USUAL: [(&str, &str); 6] = [
     ("diode", "D_SIGNAL"),
     ("led", "D_LED"),
-    ("zener", "D_Z9"),
     ("npn", "QN_GP"),
     ("pnp", "QP_GP"),
     ("jfet_n", "JN_MID"),
@@ -606,6 +607,13 @@ pub async fn fit(
             ", and {} of where it breaks down",
             eng((back - back_again).abs(), "V")
         ));
+    } else {
+        // The fit looks no further back than this, which is ours: a
+        // breakdown beyond it is not in the card, and that is said.
+        record.error.push_str(
+            ". It does not break down up to the 95 V backwards the fit looks to: one that \
+             does further back is not in the card, which never breaks down",
+        );
     }
     Ok(record)
 }

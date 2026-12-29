@@ -139,8 +139,47 @@ pub struct Compiled {
 const MAGIC: &[u8; 8] = b"DLIVE\x002\n";
 /// A model is small; one that says it is larger than this is not read.
 const MOST: usize = 4096;
+/// The most numbers one of a model's matrices has. Ours: some five
+/// hundred states and device voltages together, far past what is
+/// played in time.
+pub const LARGEST: usize = MOST * 64;
+/// The most controls a model is turned by. Ours: what plays keeps a
+/// place for each where nothing is allocated.
+pub const KNOBS: usize = 64;
 
 impl Compiled {
+    /// Whether it is a model that can be handed to what plays, and why
+    /// not: said when a circuit is compiled, so that nobody learns it
+    /// from an engine that would not take the bytes.
+    pub fn fits(&self) -> Result<(), String> {
+        if self.rows() * self.columns() > LARGEST
+            || self.variables > MOST
+            || self.rows() * self.variables > LARGEST
+        {
+            return Err(format!(
+                "the circuit is larger than a live model may be: its {} capacitors and \
+                 inductors, the {} voltages its devices are asked at and its {} variable \
+                 resistances make matrices of {} by {} numbers and of {} by {}, and a model's \
+                 have {LARGEST} at most, which is a limit of ours",
+                self.states,
+                self.ports(),
+                self.variables,
+                self.rows(),
+                self.columns(),
+                self.rows(),
+                self.variables
+            ));
+        }
+        if self.controls.len() > KNOBS {
+            return Err(format!(
+                "the circuit has {} controls, and a live model is turned by {KNOBS} at most, \
+                 which is a limit of ours",
+                self.controls.len()
+            ));
+        }
+        Ok(())
+    }
+
     /// How many voltages its devices are asked at, which is how many
     /// currents they give.
     pub fn ports(&self) -> usize {
@@ -327,7 +366,7 @@ impl Compiled {
         }
         let ports: usize = devices.iter().map(Device::size).sum();
         let (rows, columns) = (states + 1 + ports, states + 2 + ports);
-        if rows * columns > MOST * 64 {
+        if rows * columns > LARGEST {
             return Err("the model says it is larger than a model is");
         }
         let whole = reader.numbers(rows * columns)?;
@@ -395,6 +434,9 @@ impl Compiled {
                 _ => return Err("a control of a kind the model does not know"),
             };
             controls.push(Control { name, law, at });
+            if controls.len() > KNOBS {
+                return Err("the model has more controls than a model is turned by");
+            }
         }
         if !reader.0.is_empty() {
             return Err("there are bytes after the model");

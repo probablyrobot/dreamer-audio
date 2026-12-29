@@ -325,8 +325,28 @@ fn groups(depends: &[Vec<bool>]) -> Vec<Vec<usize>> {
 ///
 /// A device is its ports here, and its series resistances: what its
 /// junctions carry and hold is the runtime's to solve at each step.
-#[allow(clippy::too_many_lines)]
 pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
+    // As the circuit is; and where a node of it is held by nothing
+    // linear, once more with each diode's junction split
+    // (`device::HELD`), which holds a node that only diodes hold. What
+    // is still held by nothing then is refused as it was at first.
+    match compile_held(deck, wanted, false) {
+        Err((problems, true))
+            if deck
+                .elements
+                .iter()
+                .any(|e| matches!(e, Element::Diode { .. })) =>
+        {
+            compile_held(deck, wanted, true).map_err(|_| problems)
+        }
+        other => other.map_err(|(problems, _)| problems),
+    }
+}
+
+/// Compiles a deck, with each diode's junction split or not. A refusal
+/// says whether it was of a node nothing holds.
+#[allow(clippy::too_many_lines)]
+fn compile_held(deck: &Deck, wanted: &Wanted, held: bool) -> Result<Compiled, (Vec<String>, bool)> {
     let mut problems: Vec<String> = deck
         .refused
         .iter()
@@ -446,7 +466,7 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
             nodes.len() - 1
         }))
     };
-    let cores = cores(deck)?;
+    let cores = cores(deck).map_err(|problems| (problems, false))?;
     let mut stamps: Vec<Stamp> = Vec::new();
     let mut branches: Vec<&str> = Vec::new();
     let mut devices = Vec::new();
@@ -607,13 +627,16 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
                     problems.push(format!("{name}'s model {model} is not in the netlist"));
                     continue;
                 };
-                let part = match Part::of(letter, name, card) {
+                let mut part = match Part::of(letter, name, card) {
                     Ok(part) => part,
                     Err(problem) => {
                         problems.push(problem);
                         continue;
                     }
                 };
+                if let (true, crate::device::Device::Diode(diode)) = (held, &mut part.device) {
+                    diode.shunt = crate::device::HELD;
+                }
                 // Each pin, behind the resistance in series with it.
                 let mut inner = [None; 3];
                 for (at, pin) in pins.iter().enumerate() {
@@ -629,6 +652,16 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
                     } else {
                         outer
                     };
+                }
+                // A junction that is split has the other half here.
+                if let crate::device::Device::Diode(diode) = &part.device
+                    && diode.shunt > 0.0
+                {
+                    stamps.push(Stamp::Conductance {
+                        a: inner[0],
+                        b: inner[1],
+                        siemens: diode.shunt,
+                    });
                 }
                 let size = part.device.size();
                 // The junctions: what each voltage is across, and where
@@ -661,10 +694,10 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
             "the output's node {} is not in the netlist",
             wanted.output
         ));
-        return Err(problems);
+        return Err((problems, false));
     };
     if !problems.is_empty() {
-        return Err(problems);
+        return Err((problems, false));
     }
     let states = stamps
         .iter()
@@ -914,7 +947,7 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
                     branches[at - nodes.len()]
                 )
             };
-            return Err(vec![what]);
+            return Err((vec![what], at < nodes.len()));
         }
     };
 
@@ -987,10 +1020,12 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
         .chain(&model.between)
         .any(|x| !x.is_finite())
     {
-        return Err(vec![
-            "the circuit's equations gave numbers that are not finite".to_owned(),
-        ]);
+        return Err((
+            vec!["the circuit's equations gave numbers that are not finite".to_owned()],
+            false,
+        ));
     }
+    model.fits().map_err(|why| (vec![why], false))?;
     Ok(model)
 }
 

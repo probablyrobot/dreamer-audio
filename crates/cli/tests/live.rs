@@ -210,7 +210,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             .unwrap();
         let said = home.status_with("tube", "the devices' equations take");
         eprintln!("the native engine on this computer, the tube amplifier:\n{said}");
-        assert!(said.contains("the model steps 4 times a sample"), "{said}");
+        assert!(said.contains("the model steps 8 times a sample"), "{said}");
         assert!(said.contains("  T1, 3.4k:8, as coupled windings: "), "{said}");
         assert!(said.contains("left out of every transformer: "), "{said}");
         home.run(&["live", "stop", "--project", "tube"]).unwrap();
@@ -284,7 +284,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         if ngspice() {
             let held = home.run(&["live", "check", "--project", "tone"]).unwrap();
             assert!(
-                held.contains("It meets the limit of 0.5 dB to 10 kHz everywhere."),
+                held.contains("It meets the limit of 0.5 dB to 20 kHz everywhere."),
                 "{held}"
             );
             assert_eq!(held.lines().count(), 16, "{held}");
@@ -294,7 +294,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             eprintln!("{held}");
             assert!(held.starts_with("booster: Stepping 4 times a sample."), "{held}");
             assert!(
-                held.contains("It meets the limit of 0.5 dB to 10 kHz everywhere.")
+                held.contains("It meets the limit of 0.5 dB to 20 kHz everywhere.")
                     && held.contains("It meets the limit of 0.5 dB everywhere."),
                 "{held}"
             );
@@ -595,6 +595,21 @@ fn the_native_engine_plays_three_triodes_and_a_tone_stack_four_times_a_sample() 
         let after = home.status_with("preamp", "the devices' equations take");
         assert!(after.contains("none of them without an answer"), "{after}");
         assert!(!after.contains("the native engine stopped"), "{after}");
+        home.run(&["live", "stop", "--project", "preamp"]).unwrap();
+
+        // As advised it steps eight times, since its gain is judged to
+        // 20 kHz with each knob at each end: twice the work, printed
+        // with whether it kept time and held to neither.
+        home.run(&["live", "start", "--native", "--project", "preamp"])
+            .unwrap();
+        let advised = home.status_with("preamp", "the devices' equations take");
+        eprintln!("the native engine on this computer, the preamp as advised:\n{advised}");
+        assert!(advised.contains("the model steps 8 times a sample"), "{advised}");
+        assert!(
+            advised.contains("  the model steps as advised: 8 times a sample is advised"),
+            "{advised}"
+        );
+        assert!(advised.contains("none of them without an answer"), "{advised}");
         home.run(&["live", "stop", "--project", "preamp"]).unwrap();
     });
 }

@@ -36,11 +36,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use daudio_dsp::delay;
-use daudio_live::{Compiled, Ends, Runtime};
+use daudio_live::{Compiled, Ends, KNOBS, Runtime};
 use serde_json::json;
 
-/// The most controls a circuit's knobs are passed for.
-const KNOBS: usize = 64;
 /// The most samples the runtime is given at once.
 const MOST: usize = 4096;
 /// A block of the engine that plays into nothing.
@@ -957,6 +955,7 @@ pub fn run(device: &str) -> ExitCode {
         let did = (|| -> Result<Option<serde_json::Value>, String> {
             match words.next() {
                 Some(word @ ("load" | "swap")) => {
+                    let mut into = 0.0_f64;
                     let (signal, scale, model) = if word == "load" {
                         let at: f64 = number(words.next(), "the rate")?;
                         if (at - rate).abs() > 0.5 {
@@ -966,6 +965,7 @@ pub fn run(device: &str) -> ExitCode {
                             ));
                         }
                         let scale: f64 = number(words.next(), "the scale")?;
+                        into = number(words.next(), "full scale going in")?;
                         let model: usize = number(words.next(), "the model's length")?;
                         let signal: usize = number(words.next(), "the signal's length")?;
                         let model = bytes(&mut input, model)?;
@@ -975,7 +975,12 @@ pub fn run(device: &str) -> ExitCode {
                             .iter()
                             .map(|four| f64::from(f32::from_le_bytes(*four)))
                             .collect();
-                        if signal.len() < 2 || scale.is_nan() || scale <= 0.0 {
+                        if signal.len() < 2
+                            || scale.is_nan()
+                            || scale <= 0.0
+                            || into.is_nan()
+                            || into <= 0.0
+                        {
                             return Err("there is no signal to play".to_owned());
                         }
                         (Arc::new(signal), scale, model)
@@ -1003,10 +1008,9 @@ pub fn run(device: &str) -> ExitCode {
                         desk.positions[control].store(position.to_bits(), Ordering::Relaxed);
                     }
                     // Of a signal that goes round, full scale going in is
-                    // its largest: a quarter of what is full scale out.
+                    // its largest, as the backend says it.
                     if word == "load" && !desk.listen.load(Ordering::Relaxed) {
-                        desk.full_scale
-                            .store((scale / 4.0).to_bits(), Ordering::Relaxed);
+                        desk.full_scale.store(into.to_bits(), Ordering::Relaxed);
                     }
                     let next =
                         Box::new(Playing::new(model, &positions, Arc::clone(&signal), scale));

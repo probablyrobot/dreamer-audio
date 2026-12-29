@@ -24,13 +24,16 @@ if [ "$found" != "$wanted" ]; then
     exit 1
 fi
 
+# Where cargo puts what it builds: its own directory, or the one it was
+# told. Taken from elsewhere, an old build would be copied as the new.
+built=${CARGO_TARGET_DIR:-$root/target}/wasm32-unknown-unknown/release
 cargo build --release --locked -p daudio-dsp-wasm --target wasm32-unknown-unknown
 out="$root/web/pkg"
 rm -rf "$out"
 "$bindgen" --target web --no-typescript --out-dir "$out" \
-    "$root/target/wasm32-unknown-unknown/release/daudio_dsp_wasm.wasm"
+    "$built/daudio_dsp_wasm.wasm"
 # The live engine has no glue: its module is copied as it is, for the
 # audio worklet to load.
 cargo build --release --locked -p daudio-live-wasm --target wasm32-unknown-unknown
-cp "$root/target/wasm32-unknown-unknown/release/daudio_live_wasm.wasm" "$out/daudio_live.wasm"
+cp "$built/daudio_live_wasm.wasm" "$out/daudio_live.wasm"
 ls -l "$out"
