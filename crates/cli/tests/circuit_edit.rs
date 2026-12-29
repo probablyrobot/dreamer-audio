@@ -231,6 +231,34 @@ fn the_booster_is_built_with_commands_only_through_the_backend() {
         );
         home.circuit("undo").unwrap();
 
+        // An input states the largest its source gives, and it is in the
+        // file; one that is nothing is a problem, said with the change.
+        home.circuit("remove-port in").unwrap();
+        assert_eq!(
+            home.circuit("add-port in input in --source line --resistance 600 --level 2 --at 6,20")
+                .unwrap(),
+            "added the input in on in"
+        );
+        assert!(
+            fs::read_to_string(home.file()).unwrap().contains(
+                r#"{"name": "in", "kind": "input", "net": "in", "source": {"kind": "line", "resistance": "600"}, "level": "2", "at": [6, 20]}"#
+            )
+        );
+        home.circuit("undo").unwrap();
+        let refused = home
+            .circuit("add-port in input in --source line --resistance 600 --level 0 --at 6,20")
+            .unwrap();
+        assert!(
+            refused.contains("ports.in.level: 0 is out of range for the largest an input's source gives"),
+            "{refused}"
+        );
+        home.circuit("undo").unwrap();
+        home.circuit("undo").unwrap();
+        assert_eq!(
+            fs::read_to_string(home.file()).unwrap(),
+            fixture("booster.json")
+        );
+
         // A refusal names the operation and changes nothing.
         assert_eq!(
             home.circuit("connect x Q1.d").unwrap_err(),

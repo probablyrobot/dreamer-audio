@@ -749,6 +749,7 @@ pub(crate) fn ops_of(draft: &Draft, notes: &mut Vec<String>) -> Vec<CircuitOp> {
         load: None,
         voltage: None,
         resistance: None,
+        level: None,
         at: draft.ports.get(net).copied(),
         rot: 0,
     };

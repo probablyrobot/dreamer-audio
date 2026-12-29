@@ -2036,10 +2036,13 @@ async fn live_check(
     if !bent.is_empty() {
         said.push(' ');
         said.push_str(&crate::live::bent_said(&bent, tone, live.model.over, rate));
-        // Why it is held at these levels, where nobody asked for them.
+        // Why it is held at these levels where nobody asked for them,
+        // or that they were asked for.
+        said.push(' ');
         if asked.levels.is_none() {
-            said.push(' ');
             said.push_str(&live.levels_said);
+        } else {
+            said.push_str("The levels are the ones asked for with this check.");
         }
     }
     let meets = held.iter().all(|one| one.meets) && bent.iter().all(|one| one.meets);

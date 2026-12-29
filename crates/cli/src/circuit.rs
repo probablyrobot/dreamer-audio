@@ -261,6 +261,11 @@ pub enum CircuitCommand {
         /// A supply's voltage.
         #[arg(long, allow_hyphen_values = true)]
         voltage: Option<String>,
+        /// An input's: the largest its source gives, as a peak
+        /// voltage, like 100m. A live model is held to ngspice at it,
+        /// a tenth and a hundredth of it.
+        #[arg(long)]
+        level: Option<String>,
         #[arg(long, value_parser = point, value_name = "X,Y", allow_hyphen_values = true)]
         at: Option<[i32; 2]>,
         #[arg(long, default_value_t = 0)]
@@ -652,6 +657,7 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
             resonance,
             q,
             voltage,
+            level,
             at,
             rot,
         } => {
@@ -687,6 +693,7 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
                 load: termination(load),
                 voltage,
                 resistance: if terminated { None } else { resistance.clone() },
+                level,
                 at,
                 rot,
             }]
