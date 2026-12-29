@@ -5119,6 +5119,71 @@ async fn a_knob_turned_in_the_pane_is_tried_and_the_runs_follow() {
     server.shutdown().await.unwrap();
 }
 
+/// A pane shorter than what the analysis pane shows is scrolled: the
+/// last thing in it is reached, where it was cut off at the pane's
+/// lower edge with no way down, since the body of a pane does not
+/// scroll. Nothing above is squeezed to make room.
+#[tokio::test]
+async fn the_analysis_pane_scrolls_to_what_is_below_its_pane() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("overdrive.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 650, 320).await;
+    page.wait_for(
+        "document.querySelectorAll('[data-knobs] .knob').length === 3          && window.daudioAnalysis?.settled()",
+    )
+    .await;
+    let found = page
+        .eval(
+            r#"(() => {
+              const root = document.querySelector('#page');
+              const shown = [...root.children].filter((part) => !part.hidden && part.offsetParent !== null);
+              const heights = () => shown.map((part) => Math.round(part.getBoundingClientRect().height));
+              const before = heights();
+              const last = shown.at(-1);
+              const below = last.getBoundingClientRect().bottom > window.innerHeight;
+              root.scrollTop = root.scrollHeight;
+              return {
+                below,
+                reached: last.getBoundingClientRect().bottom <= window.innerHeight + 1,
+                squeezed: shown.filter((part) => part.scrollHeight > part.clientHeight + 1
+                  && getComputedStyle(part).overflowY === 'hidden').length,
+                same: JSON.stringify(before) === JSON.stringify(heights()),
+                sideways: document.documentElement.scrollWidth > window.innerWidth,
+              };
+            })()"#,
+        )
+        .await;
+    assert_eq!(
+        found,
+        json!({ "below": true, "reached": true, "squeezed": 0, "same": true, "sideways": false }),
+        "the pane is 320 px tall and shows more than that"
+    );
+}
+
 /// A press that starts a run moves nothing: over every frame from the
 /// press until what it started has ended, the pane keeps its
 /// arrangement (tabs or all at once), what stands above the views stays
