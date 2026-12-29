@@ -757,9 +757,12 @@ fn levels_report(part: &mut Part, waves: &Waves) {
     }
 }
 
+/// The most points a transient run is asked for.
+const MOST_POINTS: f64 = 4e6;
+
 /// Refuses a transient run of more points than one gives.
 fn too_many(time: f64, rate: f64) -> Result<(), RunError> {
-    if time * rate > 4e6 {
+    if time * rate > MOST_POINTS {
         return Err(RunError::Settings(vec![format!(
             "{} at {} is {:.0} points, and a run gives at most 4 million; shorten `time` \
              or lower `rate`",
@@ -2146,7 +2149,18 @@ impl Bench<'_> {
         let analysis = self.analysis;
         let time = self.quantity("time", analysis.time.as_ref(), Unit::Second, 20e-3)?;
         let rate = self.rate()?;
-        too_many(time, rate)?;
+        // The limit is on what ngspice is asked for, which here is
+        // `STARTED_FINER` steps to a sample.
+        if time * rate * STARTED_FINER > MOST_POINTS {
+            return Err(RunError::Settings(vec![format!(
+                "{} at {} is {:.0} points, since a run that the supplies start is held to \
+                 {STARTED_FINER} steps a sample, and a run gives at most 4 million; shorten \
+                 `time` or lower `rate`",
+                eng(time, "s"),
+                eng(rate, "Hz"),
+                time * rate * STARTED_FINER
+            )]));
+        }
         let waves = self
             .waves(circuit, &Driven::Started(SWITCHED_OVER), time, rate)
             .await?;

@@ -446,6 +446,18 @@ async fn a_circuit_with_no_input_is_run_from_its_supplies_switched_on() {
             && refused.contains("a `tran` with no `signal` is of its supplies being switched on"),
         "{refused}"
     );
+    // The limit on a run's points counts the steps ngspice takes, of
+    // which such a run has sixteen to a sample: three seconds at
+    // 96 kHz is under the limit as samples and over it as steps.
+    let long = bench
+        .run(&oscillator(), json!({"kind": "tran", "time": "3s"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        long.contains("is 4608000 points") && long.contains("at most 4 million"),
+        "{long}"
+    );
     // What neither repeats nor moves is said to end where it does.
     let still = bench
         .run(&no_input_at_all(), json!({"kind": "tran"}))
