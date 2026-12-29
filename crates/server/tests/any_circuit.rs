@@ -444,10 +444,11 @@ fn a_seed_gives_one_circuit_and_the_seeds_give_every_kind_of_stage() {
 /// reference circuits are: what it does to a small signal at five
 /// positions of each of its knobs, and to a sine at three levels where
 /// it has parts that bend one. Each meets the limit the product states.
-/// A line stage: an op-amp between supplies of 15 V either side of the
-/// ground, with a gain of two. Made by hand, to be a circuit that a
-/// volt does nothing to.
-fn line_stage() -> Circuit {
+/// A line stage: an op-amp between supplies of so many volts either
+/// side of the ground, with a gain of two. Made by hand: at 15 V it is
+/// a circuit that a volt does nothing to, and at 1.65 V one whose
+/// op-amp has next to no room.
+fn line_stage(volts: &str) -> Circuit {
     let mut making = Making::new();
     making.net("n0", "signal");
     making.two("R", "resistor", "100k", "n0", "com");
@@ -476,8 +477,9 @@ fn line_stage() -> Circuit {
              "source": {"kind": "line", "resistance": "600"}},
             {"name": "next", "kind": "output", "net": "n1", "at": [-12, 12],
              "load": {"kind": "resistive", "resistance": "10k"}},
-            {"name": "up", "kind": "supply", "net": "plus", "voltage": "15", "at": [-12, 24]},
-            {"name": "down", "kind": "supply", "net": "minus", "voltage": "-15", "at": [-12, 36]},
+            {"name": "up", "kind": "supply", "net": "plus", "voltage": volts, "at": [-12, 24]},
+            {"name": "down", "kind": "supply", "net": "minus", "voltage": format!("-{volts}"),
+             "at": [-12, 36]},
         ],
     })
     .to_string();
@@ -492,7 +494,7 @@ fn line_stage() -> Circuit {
 /// supplies is ngspice's too.
 #[tokio::test]
 async fn a_circuit_that_a_volt_does_not_bend_is_held_where_it_does() {
-    let circuit = line_stage();
+    let circuit = line_stage("15");
     let compiled = live::compile_stepping(&circuit, Library::generic(), 48_000.0, None)
         .unwrap_or_else(|said| panic!("{said:?}"));
     assert_eq!(compiled.levels, live::LEVELS.map(|level| level * 10.0));
@@ -546,6 +548,74 @@ async fn a_circuit_that_a_volt_does_not_bend_is_held_where_it_does() {
     );
     assert!(bent.iter().all(|one| one.meets), "{bent:?}");
     assert!(live::bent_said(&bent).contains("sine of 0.1 V, 1 V, 10 V peak"));
+}
+
+/// An op-amp on 3.3 V in all. The op-amp that comes with the app stops
+/// 1.3 V short of each supply, a figure of its kind (a 4558, which
+/// wants four volts either side at least) and not of a circuit. On
+/// 1.65 V either side that leaves it 0.35 V each way, and its two
+/// clamps, which are diodes and give way softly, both conduct a little
+/// at rest: its gain of two is 0.57, and a volt comes out as an eighth
+/// of one. The audit read the figure as one that might be ours for our
+/// circuits' supplies. It is the part's, said in the library's line
+/// for it, and what it does below the supply its kind runs on is the
+/// same in ngspice and in the live model: nothing is tuned here, and a
+/// part that goes to its supplies states its own swing in its record.
+#[tokio::test]
+async fn an_op_amp_with_next_to_no_room_is_ngspices_too() {
+    if !ngspice() {
+        return;
+    }
+    let circuit = line_stage("1.65");
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let sounds = daudio_server::sounds::Library::starter_only();
+    let compiled = live::compile_stepping(&circuit, Library::generic(), 48_000.0, None).unwrap();
+    assert_eq!(compiled.levels, live::LEVELS);
+    let held = live::check(
+        &runner,
+        Library::generic(),
+        &sounds,
+        &circuit,
+        Path::new(directory.path()),
+        &ProjectPath::root(),
+        48_000.0,
+        None,
+    )
+    .await
+    .unwrap_or_else(|said| panic!("{said:?}"));
+    assert!(held.iter().all(|one| one.meets), "{held:?}");
+    let bent = live::bent(
+        &runner,
+        Library::generic(),
+        &sounds,
+        &circuit,
+        Path::new(directory.path()),
+        &ProjectPath::root(),
+        48_000.0,
+        None,
+    )
+    .await
+    .unwrap_or_else(|said| panic!("{said:?}"));
+    for one in &bent {
+        eprintln!(
+            "the op-amp on 3.3 V at {} V: {:.3} V out in ngspice and {:.3} V live, {:.3} dB of \
+             the harmonics, {:.2} % of distortion in ngspice",
+            one.level,
+            one.out_ngspice,
+            one.out_live,
+            one.harmonics,
+            100.0 * one.thd_ngspice
+        );
+    }
+    assert!(bent.iter().all(|one| one.meets), "{bent:?}");
+    // In ngspice it has less than its gain of two at ten millivolts,
+    // and at a volt no more than the room it has.
+    assert!(
+        bent[0].out_ngspice < 0.01 && bent[2].out_ngspice < 0.35,
+        "{bent:?}"
+    );
+    assert!(bent[2].thd_ngspice > 0.2, "{bent:?}");
 }
 
 /// Full scale going out follows what the circuit gives. It was four
