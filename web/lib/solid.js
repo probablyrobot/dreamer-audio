@@ -249,8 +249,14 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
       const picked = solid.what !== null && chosen.has(solid.what);
       const walls = solid.role === "wall" || solid.role === "lid";
       const own = solid.colour.map((part) => part / 255);
-      const base = glow && walls ? own.map((part, index) => part * 0.4 + glow[index] * 0.6) : own;
-      const tint = picked ? base.map((part, index) => part * 0.35 + mark[index] * 0.65) : base;
+      // The heat is a wash over the box's own finish, and not a coat of
+      // paint: the walls at the sides take most of its colour, and the
+      // face that looks up, where the artwork is, a little, so that the
+      // box is still the box it was.
+      const washed = (much) => (glow && walls ? own.map((part, index) => part * (1 - much) + glow[index] * much) : own);
+      const chosenAs = (base) => (picked ? base.map((part, index) => part * 0.35 + mark[index] * 0.65) : base);
+      const tint = chosenAs(washed(0.6));
+      const above = chosenAs(washed(0.22));
       const count = solid.triangles.length / 3;
       // Place, facing and colour for every corner of every face: each
       // face is flat, and lit as one.
@@ -262,8 +268,9 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
         const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
         const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
         const long = Math.hypot(...n) || 1;
+        const paint = n[1] / long > 0.7 ? above : tint;
         [a, b, c].forEach((corner, index) => {
-          faces.set([...corner, n[0] / long, n[1] / long, n[2] / long, ...tint], face * 27 + index * 9);
+          faces.set([...corner, n[0] / long, n[1] / long, n[2] / long, ...paint], face * 27 + index * 9);
         });
         places.push(a, b, c);
       }
