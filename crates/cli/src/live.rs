@@ -536,15 +536,20 @@ pub(crate) async fn status(
 /// A state in words.
 pub(crate) fn said(answer: &Value) -> String {
     let project = answer["project"].as_str().unwrap_or_default();
+    // What ended it, where that was not a stop asked of it.
+    let ended = answer["ended"]
+        .as_str()
+        .map(|why| format!("what played was ended, and not by a stop asked of it: {why}\n"))
+        .unwrap_or_default();
     let Ok(Some(state)) = serde_json::from_value::<Option<LiveState>>(answer["live"].clone())
     else {
-        return format!("{project}: nothing has been asked to play live\n");
+        return format!("{project}: nothing has been asked to play live\n{ended}");
     };
     let signal = state.asked.as_ref().map(Asked::said).unwrap_or_default();
     let mut text = if state.playing {
         format!("{project}: asked to play {signal} live\n")
     } else {
-        format!("{project}: stopped; it was {signal}\n")
+        format!("{project}: stopped; it was {signal}\n{ended}")
     };
     if state.playing {
         match &state.heard {

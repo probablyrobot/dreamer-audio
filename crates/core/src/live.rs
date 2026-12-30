@@ -605,22 +605,39 @@ impl Heard {
                 }
             };
             // Why it is played so, by what its blocks were measured to
-            // take: slower in places, or not slower now and not yet
+            // take: slower in every second of them, slower in places,
+            // or not slower now and not yet
             // taken to keep up (three seconds in a row under 95 %,
             // `daudio_live::ahead`).
+            // The two as they are said: one figure where they round to
+            // the same.
+            let takes = |least: f64, most: f64| {
+                let (least, most) = (
+                    format!("{:.0}", 100.0 * least),
+                    format!("{:.0}", 100.0 * most),
+                );
+                if least == most {
+                    format!("takes {least} %")
+                } else {
+                    format!("takes from {least} % to {most} %")
+                }
+            };
             let why = match (round.least, round.most) {
                 (Some(least), Some(most)) if most >= 1.0 && least < 1.0 => format!(
-                    "slower than the sound in places (a second of its blocks takes from \
-                     {:.0} % to {:.0} % of what it lasts, as the signal goes), so",
-                    100.0 * least,
-                    100.0 * most
+                    "slower than the sound in places (a second of its blocks {} of what it \
+                     lasts, as the signal goes), so",
+                    takes(least, most)
                 ),
                 (Some(least), Some(most)) if most < 1.0 => format!(
                     "taken to be slower than the sound, and not yet to keep up (a second of \
-                     its blocks takes from {:.0} % to {:.0} % of what it lasts now, and three \
-                     in a row under 95 % put it in time again), so",
-                    100.0 * least,
-                    100.0 * most
+                     its blocks {} of what it lasts now, and three in a row under 95 % put \
+                     it in time again), so",
+                    takes(least, most)
+                ),
+                // Every second of them took longer than it lasts.
+                (Some(least), Some(most)) => format!(
+                    "slower than the sound (a second of its blocks {} of what it lasts), so",
+                    takes(least, most)
                 ),
                 _ => "slower than the sound, so".to_owned(),
             };
@@ -1118,7 +1135,21 @@ mod tests {
             "{}",
             measured(0.881, 0.962, Some(5.4))
         );
-        assert!(measured(1.2, 1.5, None).starts_with("slower than the sound, so the signal's"));
+        assert!(
+            measured(1.104, 1.221, None).starts_with(
+                "slower than the sound (a second of its blocks takes from 110 % to 122 % of \
+                 what it lasts), so the signal's 2.0 s are worked out ahead"
+            ),
+            "{}",
+            measured(1.104, 1.221, None)
+        );
+        assert!(
+            measured(1.2, 1.2, None).starts_with(
+                "slower than the sound (a second of its blocks takes 120 % of what it lasts), so"
+            ),
+            "{}",
+            measured(1.2, 1.2, None)
+        );
         // A sound input through it: nothing, and the figure.
         let cannot = Heard {
             mean: 3687.0,
