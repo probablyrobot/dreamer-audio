@@ -310,7 +310,9 @@ pub enum EnclosureCommand {
         )]
         turn: i32,
         /// Lay this over it: `heat` (how warm the outside and the air
-        /// inside get, as `daudio heat` finds it). This runs the circuit.
+        /// inside get, each part's heat and what takes it away, as
+        /// `daudio heat` finds it, with the scale's legend). This runs
+        /// the circuit.
         #[arg(long, value_name = "NAME")]
         overlay: Vec<String>,
         /// The canvas's colours instead of dark on white.
@@ -388,7 +390,14 @@ pub(crate) async fn pictured(
     if wanted.overlays.heat {
         let ran = crate::heat::ran(projects, Some(&project), false, &[]).await?;
         if let Some(thermal) = &ran.thermal {
-            over = heat(&found, thermal, seen);
+            over = heat(&found, thermal, &ran.marks, seen);
+            // A file has only itself: the legend goes under the marks.
+            let laid: Vec<&daudio_core::scene::Item> = over.iter().collect();
+            if let Some(first) = laid.first() {
+                let (_, legend) =
+                    daudio_core::mark::in_view(&ran.marks, "box", first.bounds, &laid, 3.0);
+                over.push(legend);
+            }
         }
     }
     let sheet = Sheet {

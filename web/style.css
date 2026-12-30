@@ -53,6 +53,13 @@
   --ok: #6fd08c;
   --changed: #e8a23d;
   --bad: #ff7b6e;
+  /* The heat's scale, the coolest step first: the share of what a part
+     may dissipate, in quarters, and over it. */
+  --heat-0: #5f8fc0;
+  --heat-1: #3fae96;
+  --heat-2: #d1a41a;
+  --heat-3: #ec7a26;
+  --heat-4: #f0483e;
 
   /* Prose and titles; and every figure, reference, value, net name,
      unit and status line. The computer's own faces: none is fetched. */
@@ -783,8 +790,140 @@ body.pane {
   display: inline;
 }
 
-.canvas .overlay.stale {
+/* What a run found of a circuit that has changed since is dimmed. The
+   heat's marks say it themselves: they lose their colour and say "was". */
+.canvas .overlay.stale > :not(.heat) {
   opacity: 0.45;
+}
+
+/* The heat's button keeps room for how many parts are over, so that
+   nothing beside it moves when a run comes or goes. */
+.canvas-top .heat-button .over {
+  display: inline-block;
+  min-width: 3ch;
+  margin-left: 0.3ch;
+  color: var(--heat-4);
+  font-weight: 700;
+  text-align: left;
+}
+
+.canvas-top .heat-button .over.stale {
+  color: var(--faint);
+}
+
+/* The legend of the heat: a strip along the top of the drawing, over
+   it, so that it moves nothing when it comes and goes. Its pieces go
+   side by side and wrap. */
+.canvas-pane .heat-legend {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 1.4rem;
+  margin: 0;
+  padding: 0.3rem 0.6rem 0.35rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  font: 0.82em/1.4 var(--mono);
+}
+
+.canvas-pane .heat-legend[hidden] {
+  display: none;
+}
+
+.canvas-pane .heat-legend h2 {
+  margin: 0;
+  color: var(--ink);
+  font: 600 1em var(--mono);
+}
+
+.canvas-pane .heat-legend .fold {
+  margin-left: auto;
+  padding: 0 0.6ch;
+  font: inherit;
+}
+
+.canvas-pane .heat-legend .signs i {
+  color: var(--ink);
+  font-style: normal;
+  font-weight: 400;
+}
+
+.canvas-pane .heat-legend .unmarked {
+  color: var(--faint);
+}
+
+.canvas-pane .heat-legend .of {
+  flex-basis: 100%;
+  color: var(--faint);
+}
+
+.canvas-pane .heat-legend p {
+  margin: 0;
+}
+
+.canvas-pane .heat-legend .stale,
+.canvas-pane .heat-legend .none {
+  flex-basis: 100%;
+  padding: 0.1rem 0.4rem;
+  border: 1px dashed var(--changed);
+  color: var(--ink);
+}
+
+.canvas-pane .heat-legend .scale {
+  display: grid;
+  grid-template-columns: repeat(5, max-content);
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.canvas-pane .heat-legend .scale li {
+  padding: 0 0.5ch;
+  border-top: 0.4rem solid var(--step);
+}
+
+.canvas-pane .heat-legend.stale .scale li {
+  border-top-color: var(--faint);
+}
+
+.canvas-pane .heat-legend .signs {
+  display: flex;
+  gap: 1.4ch;
+  font-weight: 700;
+  cursor: help;
+}
+
+.canvas-pane .heat-legend .signs .unknown,
+.canvas-pane .heat-legend .pair b {
+  color: var(--faint);
+}
+
+.canvas-pane .heat-legend .pair b {
+  font-weight: 400;
+}
+
+.canvas-pane .heat-legend .warm,
+.canvas-pane .heat-legend .pair b.warm {
+  color: var(--heat-3);
+}
+
+.canvas-pane .heat-legend .over,
+.canvas-pane .heat-legend .pair b.over {
+  color: var(--heat-4);
+}
+
+.canvas-pane .heat-legend .estimate {
+  padding: 0 0.3rem;
+  border: 1px dashed var(--faint);
+  color: var(--faint);
+  font-size: 0.9em;
 }
 
 .canvas-top .results {

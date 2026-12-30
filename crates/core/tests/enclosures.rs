@@ -1314,8 +1314,8 @@ fn an_enclosure_is_drawn_as_its_panels_and_as_a_box_that_turns() {
             item.key
         );
     }
-    assert!(STYLE.contains(".box.heat{display:none"));
-    assert!(!made.svg.contains(".box.heat{display:inline}"));
+    assert!(STYLE.contains(".heat.box{display:none"));
+    assert!(!made.svg.contains(".heat.box{display:inline}"));
     kept("pictures/overdrive-125B.svg", &made.svg);
     let chassis = Enclosure::from_json(
         &fs::read_to_string(fixtures().join("enclosures/tube-amp-chassis.json")).unwrap(),
@@ -1377,7 +1377,16 @@ fn the_heat_of_a_box_is_laid_over_its_drawing() {
     // 2 W in a 125B: 31 °C outside and 44 °C inside, as the heat's own
     // test works out.
     let found = warm(2.0);
-    let flat = heat(&boxed, &found, Seen::default());
+    let marks = |total: f64, found: &daudio_core::thermal::Thermal| {
+        daudio_core::mark::marks(
+            &circuit,
+            &watts(total),
+            Some(found),
+            &Kept::default(),
+            false,
+        )
+    };
+    let flat = heat(&boxed, &found, &marks(2.0, &found), Seen::default());
     let keys: Vec<&str> = flat.iter().map(|item| item.key.as_str()).collect();
     assert_eq!(
         keys,
@@ -1388,36 +1397,66 @@ fn the_heat_of_a_box_is_laid_over_its_drawing() {
             "heat:panel:back",
             "heat:panel:left",
             "heat:panel:right",
-            "heat:air"
+            "heat:air",
+            "heat:away",
+            "heat:away:box:AL-DIECAST, powder",
+            "heat:away:vents:none",
         ]
     );
-    assert!(flat[0].svg.starts_with(
-        "<g class=\"box heat fine\" data-key=\"heat:panel:top\"><title>the outside is at 31 °C, \
-         of 55 °C at most where it is touched</title>"
-    ), "{}", flat[0].svg);
+    // 6 K of the 30 K to what may be touched: the scale's first step.
+    assert!(
+        flat[0].svg.starts_with(
+            "<g class=\"heat box b0 fine\" data-key=\"heat:panel:top\"><title>the outside is at \
+         31 °C, of 55 °C at most where it is touched: an estimate</title>"
+        ),
+        "{}",
+        flat[0].svg
+    );
     assert!(flat[0].svg.contains(">31 °C</text>"));
     assert!(
-        flat[6]
-            .svg
-            .contains(">the air inside is at 44 °C; 2.00 W of heat ends up in the box</text>"),
+        flat[6].svg.contains(
+            ">the air inside is at 44 °C; 2.00 W of heat ends up in the box (an estimate)</text>"
+        ),
         "{}",
         flat[6].svg
     );
+    // What takes the heat away is beside the panels, each said to be an
+    // estimate where it is one.
+    assert!(
+        flat[8].svg.contains(">air inside 44 °C</text>"),
+        "{}",
+        flat[8].svg
+    );
+    assert!(flat[8].svg.contains(">an estimate of ours</text>"));
+    assert!(
+        flat[9]
+            .svg
+            .contains(">all of it leaves through the walls</text>"),
+        "{}",
+        flat[9].svg
+    );
+    assert!(!flat[9].svg.contains("an estimate"));
     // As a box, only on the panels that are seen.
     let turned = Seen {
         solid: true,
         turn: 0,
     };
-    let solid = heat(&boxed, &found, turned);
+    let solid = heat(&boxed, &found, &marks(2.0, &found), turned);
     let keys: Vec<&str> = solid.iter().map(|item| item.key.as_str()).collect();
-    assert_eq!(keys, ["heat:panel:top", "heat:panel:front", "heat:air"]);
-    // Too hot to touch is said in its colour's class.
-    let hot = heat(&boxed, &warm(12.0), Seen::default());
+    assert_eq!(
+        keys[..3],
+        ["heat:panel:top", "heat:panel:front", "heat:air"]
+    );
+    // Too hot to touch is said in the last step's colour, and with a
+    // sign and a word.
+    let burning = warm(12.0);
+    let hot = heat(&boxed, &burning, &marks(12.0, &burning), Seen::default());
     assert!(
-        hot[0].svg.starts_with("<g class=\"box heat over\""),
+        hot[0].svg.starts_with("<g class=\"heat box b4 over\""),
         "{}",
         hot[0].svg
     );
+    assert!(hot[0].svg.contains(">▲ over "), "{}", hot[0].svg);
     // A picture shows them when they are laid over it.
     let sheet = Sheet {
         seen: turned,
@@ -1425,10 +1464,9 @@ fn the_heat_of_a_box_is_laid_over_its_drawing() {
         title: None,
     };
     let made = picture(&boxed, &circuit, &catalogue, &sheet, &solid);
-    assert!(made.svg.contains(".box.heat{display:inline}"));
+    assert!(made.svg.contains(".heat.box{display:inline}"));
     assert!(made.svg.contains("data-key=\"heat:air\""));
     assert!(!made.svg.contains("var(--"));
-    // No material, no answer, nothing to lay.
     let bare = made_from(&circuit, &catalogue, &boxed);
     let none = daudio_core::thermal::derive(
         &circuit,
@@ -1439,7 +1477,20 @@ fn the_heat_of_a_box_is_laid_over_its_drawing() {
         Some(&bare),
     )
     .unwrap();
-    assert!(heat(&bare, &none, Seen::default()).is_empty());
+    // No material: no panel is coloured, and why is said.
+    let unknown = heat(&bare, &none, &marks(2.0, &none), Seen::default());
+    assert!(
+        unknown
+            .iter()
+            .all(|item| !item.key.starts_with("heat:panel:"))
+    );
+    let air = unknown.iter().find(|item| item.key == "heat:air").unwrap();
+    assert!(
+        air.svg
+            .contains("no heat is found for the box: the box is of no material yet"),
+        "{}",
+        air.svg
+    );
 }
 
 /// The same box of no material.

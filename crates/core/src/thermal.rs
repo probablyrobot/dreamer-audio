@@ -433,6 +433,26 @@ pub struct PartWarm {
     pub text: String,
 }
 
+/// A heatsink in the network.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SinkWarm {
+    pub name: String,
+    /// None where its resistance to the air is not said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    /// Where it gives its heat: `the air inside`, `the room`.
+    pub into: String,
+}
+
+/// What the vents of a box carry.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct VentsWarm {
+    /// Their open area, in cm².
+    pub area: f64,
+    /// The watts they take from the air inside to the room.
+    pub power: f64,
+}
+
 /// The box.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BoxWarm {
@@ -448,6 +468,9 @@ pub struct BoxWarm {
     pub touch: f64,
     /// `fine`, `warm` or `over`.
     pub state: &'static str,
+    /// What its vents carry, where it has any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vents: Option<VentsWarm>,
     /// How many minutes until the surface has nine tenths of its rise;
     /// none where the material's record does not say its heat capacity.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -470,6 +493,9 @@ pub struct Thermal {
     pub no_box: Option<String>,
     /// The devices with a node of their own, the warmest first.
     pub parts: Vec<PartWarm>,
+    /// The heatsinks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sinks: Vec<SinkWarm>,
     pub assumptions: Vec<String>,
 }
 
@@ -535,6 +561,8 @@ pub fn derive(
     // The box: its walls as one node, the air inside as another.
     let mut no_box = None;
     let mut walls: Option<(usize, usize, f64, f64, &Part)> = None;
+    // The open area of the vents, in m², where the box has any.
+    let mut vented = 0.0;
     if let Some(enclosure) = enclosure {
         let material = enclosure.material_of(catalogue);
         let conductivity = material.and_then(|material| material.number("thermal_conductivity"));
@@ -585,6 +613,7 @@ pub fn derive(
                 ));
                 let vents = enclosure.vents();
                 if vents > 0.0 {
+                    vented = vents;
                     network.link(air, room, 1.0 / (FILM_VENT * vents / 2.0));
                     assumptions.push(format!(
                         "{:.1} cm² of vents, half taken as inlets low down and half as outlets \
@@ -632,6 +661,7 @@ pub fn derive(
 
     // The heatsinks.
     let mut sinks: BTreeMap<&str, Option<usize>> = BTreeMap::new();
+    let mut sinks_into: Vec<(&str, Option<usize>, &str)> = Vec::new();
     for sink in &kept.sinks {
         let rth = heat
             .sinks
@@ -649,6 +679,15 @@ pub fn derive(
             node
         });
         sinks.insert(&sink.name, node);
+        sinks_into.push((
+            &sink.name,
+            node,
+            if sink.outside || walls.is_none() {
+                "the room"
+            } else {
+                "the air inside"
+            },
+        ));
     }
     if walls.is_some() && kept.sinks.iter().any(|sink| !sink.outside) {
         assumptions.push(
@@ -986,6 +1025,10 @@ pub fn derive(
             surface,
             touch,
             state,
+            vents: (vented > 0.0).then(|| VentsWarm {
+                area: vented * 1e4,
+                power: FILM_VENT * vented / 2.0 * (solved[air] - ambient),
+            }),
             warm_after,
             warming,
         });
@@ -993,12 +1036,21 @@ pub fn derive(
     if solved.is_none() {
         no_box = Some("the network has a part with no way for its heat to leave".to_owned());
     }
+    let sinks = sinks_into
+        .into_iter()
+        .map(|(name, node, into)| SinkWarm {
+            name: name.to_owned(),
+            temperature: at(node),
+            into: into.to_owned(),
+        })
+        .collect();
     Some(Thermal {
         ambient,
         total: heat.total,
         enclosure: boxed,
         no_box,
         parts,
+        sinks,
         assumptions,
     })
 }

@@ -155,6 +155,9 @@ pub(crate) struct Ran {
     pub rest: daudio_core::results::OperatingPoint,
     pub heat: Heat,
     pub thermal: Option<Thermal>,
+    /// How the heat is marked on a drawing: the same wherever a part is
+    /// shown.
+    pub marks: daudio_core::mark::Marks,
     pub tried: Vec<String>,
 }
 
@@ -187,11 +190,14 @@ pub(crate) async fn ran(
     };
     let found = heat::of(&circuit, &catalogue, &kept, &rest, under.as_ref());
     let thermal = heat::thermal(&directory, &circuit, &catalogue, &kept, &found);
+    // A run made for this answer is of the circuit as it is.
+    let marks = daudio_core::mark::marks(&circuit, &found, thermal.as_ref(), &kept, false);
     Ok(Ran {
         project,
         rest,
         heat: found,
         thermal,
+        marks,
         tried,
     })
 }
@@ -246,13 +252,19 @@ pub async fn run(
                         .map_err(|error| format!("`{text}` is not a change to try: {error}"))
                 })
                 .collect::<Result<_, _>>()?;
-            let (project, found, thermal, tried) =
-                shown(&projects, chosen, at_rest, &tries).await?;
+            let Ran {
+                project,
+                heat: found,
+                thermal,
+                marks,
+                tried,
+                ..
+            } = ran(&projects, chosen, at_rest, &tries).await?;
             if target.json {
                 println!(
                     "{:#}",
                     json!({ "project": project, "heat": found, "thermal": thermal,
-                        "tried": tried })
+                        "marks": marks, "tried": tried })
                 );
             } else {
                 print!("{}", shown_text(&project, &found, thermal.as_ref(), &tried));

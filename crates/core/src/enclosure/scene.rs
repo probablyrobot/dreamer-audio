@@ -23,7 +23,8 @@ use crate::symbol::n;
 
 /// How the pieces are styled. The colours are custom properties with
 /// dark defaults, as the circuit's are.
-pub const STYLE: &str = "\
+pub const STYLE: &str = concat!(
+    "\
 .box{color:var(--ink,#dde3e9)}\
 .box text{fill:currentColor;stroke:none;font-size:2.6px;\
 font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace}\
@@ -37,13 +38,15 @@ stroke-dasharray:0.8 0.6}\
 .box.item .hit{fill:transparent;stroke:none}\
 .box.item .what{text-anchor:middle;font-size:2.2px}\
 .box.legend text{text-anchor:middle;fill:var(--faint,#8b97a5)}\
-.box.heat{display:none;color:var(--ok,#6fd08c)}\
-.box.heat.warm{color:var(--changed,#e8a23d)}\
-.box.heat.over{color:var(--bad,#ff7b6e)}\
-.box.heat .glow{fill:currentColor;fill-opacity:0.18;stroke:currentColor;stroke-width:0.5}\
-.box.heat text{text-anchor:middle;font-size:3.2px;paint-order:stroke;\
+.heat.box .glow{fill:currentColor;fill-opacity:0.16;stroke:currentColor;stroke-width:0.5}\
+.heat.box .said{text-anchor:middle;fill:currentColor;font-weight:700;paint-order:stroke;\
 stroke:var(--paper,#11151a);stroke-width:0.5px}\
-.box.heat .air{text-anchor:start}";
+.heat.box .air,.heat.box .head{text-anchor:start;fill:var(--ink,#e6ebf0)}\
+.heat.box .head{fill:var(--faint,#8b97a5)}",
+    crate::mark::heat_style!(
+        "box", thin "0.3", thick "0.6", hair "0.2", dashes "1 0.8", stale "0.5 0.7"
+    )
+);
 
 /// How far the box is tipped towards the eye in the solid look, in
 /// degrees.
@@ -648,26 +651,39 @@ pub fn drawing(
     }
 }
 
-/// How warm the box is, as pieces to lay over its drawing: each panel
-/// that is drawn in the state's colour of its outside with that
-/// temperature on it, and the air inside in words under the drawing.
-/// None where the heat has no answer for the box. They are hidden until
-/// asked for.
-pub fn heat(enclosure: &Enclosure, thermal: &crate::thermal::Thermal, seen: Seen) -> Vec<Item> {
-    let (Some(shape), Some(warm)) = (&enclosure.shape, &thermal.enclosure) else {
+/// The heat of the box and of what is in it, as pieces to lay over its
+/// drawing, in the scale every drawing has ([`crate::mark`]):
+///
+/// - each panel that is drawn in the colour of its outside's share of
+///   what may be touched, with that temperature on it, and the air
+///   inside in words under the drawing; where the heat has no answer for
+///   the box, why;
+/// - a part that comes through a panel has its mark beside it there;
+/// - every other part that dissipates has its mark in a column beside
+///   the panels, the warmest first: they are inside, and a box is drawn
+///   from outside;
+/// - under them what takes heat away: each heatsink, the box and its
+///   vents, with the rise it gives where that is found.
+///
+/// They are hidden until asked for.
+pub fn heat(
+    enclosure: &Enclosure,
+    thermal: &crate::thermal::Thermal,
+    marks: &crate::mark::Marks,
+    seen: Seen,
+) -> Vec<Item> {
+    use crate::mark::{band, beside, sign_of, tag, tag_size};
+    let Some(shape) = &enclosure.shape else {
         return Vec::new();
     };
     let seen = Seen {
         solid: seen.solid,
         turn: seen.turn.rem_euclid(360),
     };
+    let stale = if marks.stale { " stale" } else { "" };
+    let was = if marks.stale { "was " } else { "" };
     let mut items = Vec::new();
     let mut all: Option<[f64; 4]> = None;
-    let outside = format!(
-        "the outside is at {}, of {} at most where it is touched",
-        crate::heat::degrees(warm.surface),
-        crate::heat::degrees(warm.touch)
-    );
     let faces = faces(shape, seen);
     // Figures that can be read on a pedal and on a chassis alike: a
     // fortieth of the largest panel, and no smaller than the names.
@@ -675,15 +691,32 @@ pub fn heat(enclosure: &Enclosure, thermal: &crate::thermal::Thermal, seen: Seen
         .iter()
         .map(|face| face.size[0].max(face.size[1]) / 40.0)
         .fold(3.2, f64::max);
-    for face in faces {
+    for face in &faces {
         let whole = [0.0, 0.0, face.size[0], face.size[1]];
         let bounds = face.place.about(whole);
+        all = Some(all.map_or(bounds, |all| join(all, bounds)));
+        let Some(warm) = &thermal.enclosure else {
+            continue;
+        };
+        let share = if warm.touch > thermal.ambient {
+            (warm.surface - thermal.ambient) / (warm.touch - thermal.ambient)
+        } else {
+            0.0
+        };
+        let (sign, word) = sign_of(warm.state);
+        let outside = format!(
+            "the outside {} at {}, of {} at most where it is touched: an estimate",
+            if marks.stale { "was" } else { "is" },
+            crate::heat::degrees(warm.surface),
+            crate::heat::degrees(warm.touch)
+        );
         let middle = face.place.at([face.size[0] / 2.0, face.size[1] / 2.0]);
         let key = format!("heat:panel:{}", face.name);
         let svg = format!(
-            "<g class=\"box heat {}\" data-key=\"{key}\"><title>{}</title><g transform=\"{}\">\
-             <rect class=\"glow\" width=\"{}\" height=\"{}\"/></g>\
-             <text x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g>",
+            "<g class=\"heat box b{} {}{stale}\" data-key=\"{key}\"><title>{}</title>\
+             <g transform=\"{}\"><rect class=\"glow\" width=\"{}\" height=\"{}\"/></g>\
+             <text class=\"said\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g>",
+            band(share.max(0.0)),
             warm.state,
             esc(&outside),
             face.place.matrix(),
@@ -692,30 +725,206 @@ pub fn heat(enclosure: &Enclosure, thermal: &crate::thermal::Thermal, seen: Seen
             n(middle[0]),
             n(middle[1] + letters / 3.0),
             n(letters),
-            esc(&crate::heat::degrees(warm.surface))
+            esc(format!(
+                "{sign}{}{word}{}{was}{}",
+                if sign.is_empty() { "" } else { " " },
+                if word.is_empty() { "" } else { " " },
+                crate::heat::degrees(warm.surface)
+            )
+            .trim_start())
         );
-        all = Some(all.map_or(bounds, |all| join(all, bounds)));
         items.push(Item { key, svg, bounds });
     }
-    if let Some([left, _, right, bottom]) = all {
-        let said = format!(
-            "the air inside is at {}; {} of heat ends up in the box",
-            crate::heat::degrees(warm.air),
-            crate::results::eng(warm.power, "W")
-        );
-        items.push(Item {
-            key: "heat:air".to_owned(),
-            svg: format!(
-                "<g class=\"box heat {}\" data-key=\"heat:air\"><title>{}</title>\
-                 <text class=\"air\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g>",
-                warm.state,
-                esc(&warm.about),
-                n(left),
-                n(bottom + 2.0 * letters),
-                n(letters),
-                esc(&said)
+    let Some([left, top, right, bottom]) = all else {
+        return items;
+    };
+    // The air inside, or why the box has no answer.
+    let (state, said, about) = match (&thermal.enclosure, &thermal.no_box) {
+        (Some(warm), _) => (
+            warm.state,
+            format!(
+                "the air inside {} at {}; {} of heat ends up in the box (an estimate)",
+                if marks.stale { "was" } else { "is" },
+                crate::heat::degrees(warm.air),
+                crate::results::eng(warm.power, "W")
             ),
-            bounds: [left, bottom + letters, right, bottom + 2.5 * letters],
+            warm.about.clone(),
+        ),
+        (None, Some(why)) => (
+            "unknown",
+            format!("no heat is found for the box: {why}"),
+            why.clone(),
+        ),
+        (None, None) => (
+            "unknown",
+            "no heat is found for the box".to_owned(),
+            String::new(),
+        ),
+    };
+    items.push(Item {
+        key: "heat:air".to_owned(),
+        svg: format!(
+            "<g class=\"heat box {state}{stale}\" data-key=\"heat:air\"><title>{}</title>\
+             <text class=\"air\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g>",
+            esc(&about),
+            n(left),
+            n(bottom + 2.0 * letters),
+            n(letters),
+            esc(&said)
+        ),
+        bounds: [
+            left,
+            bottom + letters,
+            right.max(left + said.chars().count() as f64 * letters * 0.6),
+            bottom + 2.5 * letters,
+        ],
+    });
+
+    // The parts: beside what brings them through a panel, and the rest
+    // in a column.
+    let size = letters * 0.75;
+    let mut taken: Vec<[f64; 4]> = Vec::new();
+    let mut inside = Vec::new();
+    for mark in &marks.parts {
+        let through = enclosure.items.iter().find_map(|item| {
+            let face = faces.iter().find(|face| face.name == item.panel)?;
+            (item.what == mark.reference).then(|| face.place.at([mm(item.at[0]), mm(item.at[1])]))
+        });
+        let Some([x, y]) = through else {
+            inside.push(mark);
+            continue;
+        };
+        let about = [
+            x - 2.0 * size,
+            y - 2.0 * size,
+            x + 2.0 * size,
+            y + 2.0 * size,
+        ];
+        let at = beside(about, tag_size(&mark.lines, size), size * 0.5, &taken);
+        let (plate, bounds) = tag(&mark.lines, at, size);
+        taken.push(bounds);
+        let key = format!("heat:{}", mark.reference);
+        items.push(Item {
+            svg: format!(
+                "<g class=\"{}\" data-key=\"{}\"><title>{}</title>{plate}</g>",
+                mark.classes("box", marks.stale),
+                esc(&key),
+                esc(&mark.text)
+            ),
+            key,
+            bounds,
+        });
+    }
+    // The vents, at their holes: what they carry is of all of them.
+    let vents = marks.away.iter().find(|away| away.what == "vents");
+    let mut holes = enclosure.items.iter().filter(|item| item.kind == "vent");
+    if let (Some(away), Some(item)) = (vents, holes.next())
+        && let Some(face) = faces.iter().find(|face| face.name == item.panel)
+    {
+        let [x, y] = face.place.at([mm(item.at[0]), mm(item.at[1])]);
+        let reach = item.size.map_or(4.0, |[w, h]| mm(w.max(h)) / 2.0);
+        let about = [x - reach, y - reach, x + reach, y + reach];
+        let mut lines = vec![format!("vents {}", away.name)];
+        lines.extend(away.short.split(" · ").map(str::to_owned));
+        if away.estimate {
+            lines.push("an estimate of ours".to_owned());
+        }
+        let at = beside(about, tag_size(&lines, size), size * 0.5, &taken);
+        let (plate, bounds) = tag(&lines, at, size);
+        taken.push(bounds);
+        items.push(Item {
+            key: "heat:vents".to_owned(),
+            svg: format!(
+                "<g class=\"heat box {}{stale}\" data-key=\"heat:vents\">\
+                 <title>{}</title>{plate}</g>",
+                away.state,
+                esc(&away.text)
+            ),
+            bounds,
+        });
+    }
+    let shown_at_holes = items.iter().any(|item| item.key == "heat:vents");
+    let column = right + 4.0 * letters;
+    let mut down = top;
+    let head = |items: &mut Vec<Item>, down: &mut f64, key: &str, said: &str| {
+        items.push(Item {
+            key: key.to_owned(),
+            svg: format!(
+                "<g class=\"heat box{stale}\" data-key=\"{key}\">\
+                 <text class=\"head\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g>",
+                n(column),
+                n(*down + size),
+                n(size),
+                esc(said)
+            ),
+            bounds: [
+                column,
+                *down,
+                column + said.chars().count() as f64 * size * 0.6,
+                *down + size * 1.3,
+            ],
+        });
+        *down += size * 1.8;
+    };
+    if !inside.is_empty() {
+        head(
+            &mut items,
+            &mut down,
+            "heat:inside",
+            if thermal.enclosure.is_some() {
+                "inside the box"
+            } else {
+                "the parts"
+            },
+        );
+    }
+    for mark in inside {
+        let mut lines = mark.lines.clone();
+        lines[0] = format!("{} {}", mark.reference, lines[0]);
+        let (plate, bounds) = tag(&lines, [column, down], size);
+        down = bounds[3] + size * 0.5;
+        let key = format!("heat:{}", mark.reference);
+        items.push(Item {
+            svg: format!(
+                "<g class=\"{}\" data-key=\"{}\"><title>{}</title>{plate}</g>",
+                mark.classes("box", marks.stale),
+                esc(&key),
+                esc(&mark.text)
+            ),
+            key,
+            bounds,
+        });
+    }
+    if !marks.away.is_empty() {
+        down += size;
+        head(
+            &mut items,
+            &mut down,
+            "heat:away",
+            "what takes the heat away",
+        );
+    }
+    for away in &marks.away {
+        if away.what == "vents" && shown_at_holes {
+            continue;
+        }
+        let mut lines = vec![format!("{} {}", away.what, away.name)];
+        lines.extend(away.short.split(" · ").map(str::to_owned));
+        if away.estimate {
+            lines.push("an estimate of ours".to_owned());
+        }
+        let (plate, bounds) = tag(&lines, [column, down], size);
+        down = bounds[3] + size * 0.5;
+        let key = format!("heat:away:{}:{}", away.what, away.name);
+        items.push(Item {
+            svg: format!(
+                "<g class=\"heat box {}{stale}\" data-key=\"{}\"><title>{}</title>{plate}</g>",
+                away.state,
+                esc(&key),
+                esc(&away.text)
+            ),
+            key,
+            bounds,
         });
     }
     items
@@ -742,7 +951,7 @@ pub fn picture(
     let drawing = drawing(enclosure, circuit, catalogue, sheet.seen);
     let mut style = STYLE.to_owned();
     if !over.is_empty() {
-        style.push_str(".box.heat{display:inline}");
+        style.push_str(".heat.box{display:inline}");
     }
     let mut bounds = drawing.bounds;
     for item in over {
