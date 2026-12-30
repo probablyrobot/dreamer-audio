@@ -1,7 +1,16 @@
 // The source bar: what goes into the circuit, and one button that plays
 // it through the circuit.
 //
-// The bar starts nothing of its own. Playing through the circuit is a
+// Through the circuit is through its live model, as it plays, wherever
+// one can be made of the circuit: nothing is waited for, and a knob
+// turned is heard. ngspice's render of the same is the second key: the
+// reference, which takes as long as ngspice takes. Where no live model
+// can be made the first key says so and plays the render. What plays is
+// always said to be the one or the other, and of the live model how far
+// it is from ngspice, where that was checked.
+//
+// The bar starts nothing of its own. Live play is what the backend is
+// asked (`/api/live`, as `daudio live start` asks it); a render is a
 // `render` asked of the backend, as `daudio sim run` asks it, and then
 // the playback the backend is asked for, as `daudio play start` asks
 // it: so what an agent starts shows here, and what is started here an
@@ -48,6 +57,10 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
   // A render that is going: when it began, and its clock.
   let rendering = null;
   let failed = null;
+  // Why the render plays where the live model was asked for, and how
+  // long the last render here took, in seconds.
+  let instead = null;
+  let took = null;
 
   // The project's clips, as the backend lists them.
   async function readClips(choose) {
@@ -107,7 +120,11 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     // here from the state, and nowhere else.
     const unbuilt = player ? "" : "There is no sound: the analysis code is not built. Run tools/build-web.sh and reload.";
     const cannot = unbuilt || (busy ? "A render is going: wait for it, or press Cancel." : (what.why ?? ""));
-    able(through, cannot);
+    able(
+      through,
+      cannot,
+      `ngspice runs the circuit with the source, and what came out is played with what went in: the reference the live model is held to, which takes as long as ngspice takes.${took === null ? "" : ` The last render here took ${took} s.`}`,
+    );
     able(
       alone,
       cannot,
@@ -117,13 +134,13 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     able(
       liveKey,
       unbuilt || (live() ? cannot : "Live play is not there yet."),
-      "The source goes through the circuit's live model as it plays, round and round: turn a knob and hear it. Nothing is rendered.",
+      "The source goes through the circuit's live model as it plays, round and round: turn a knob and hear it. Nothing is rendered. Where no live model can be made of the circuit, ngspice's render is played, and that is said.",
     );
     liveKey.setAttribute("aria-pressed", String(isLive));
     able(stop, unbuilt || (playing || isLive ? "" : "Nothing is playing."));
     cancel.hidden = !busy;
     const both = Boolean(playback?.b);
-    const one = unbuilt || (both ? "" : "There is one sound only: Play through the circuit gives what went in and what came out.");
+    const one = unbuilt || (both ? "" : "There is one sound only: Render with ngspice gives what went in and what came out.");
     for (const button of sides) {
       able(button, one);
       button.setAttribute("aria-pressed", String(both && button.dataset.sourceHear === playback.hear));
@@ -152,14 +169,20 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     able(clipPreview, unbuilt || (clip()?.plays ? "" : (clip()?.line ?? "This project has no clip to play.")));
     // Its room is kept (style.css): what does not fit there is whole
     // in its title.
-    readout.textContent = playing ? (playback.says ?? []).slice(1).join(" · ") : "";
+    // Which it is that plays: the live model, with how far it is from
+    // ngspice, or ngspice's render.
+    const rendered = playing && playback.b ? ["ngspice's render"] : [];
+    readout.textContent = isLive
+      ? `the circuit's live model: ${live().heldSaid()}`
+      : [instead, ...(playing ? [...rendered, ...(playback.says ?? []).slice(1)] : [])].filter(Boolean).join(" · ");
     readout.title = readout.textContent;
   }
 
   // Renders what is chosen, if that has not been rendered, and says the
   // sounds it gave: what came out and what went in.
   async function rendered(what) {
-    rendering = { began: performance.now(), clock: setInterval(show, 1000) };
+    const began = performance.now();
+    rendering = { began, clock: setInterval(show, 1000) };
     failed = null;
     show();
     try {
@@ -176,6 +199,7 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
       const out = listed.find((one) => one.id.endsWith(":out"));
       if (!out) throw new Error("the render gave no sound");
       const run = out.id.split(":")[0];
+      took = Math.max(1, Math.round((performance.now() - began) / 1000));
       return { out: out.id, into: `${run}:in` };
     } finally {
       clearInterval(rendering.clock);
@@ -208,19 +232,33 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     show();
   }
 
-  through.addEventListener("click", () => play("through"));
-  alone.addEventListener("click", () => play("alone"));
+  through.addEventListener("click", () => {
+    instead = null;
+    play("through");
+  });
+  alone.addEventListener("click", () => {
+    instead = null;
+    play("alone");
+  });
   stop.addEventListener("click", () => (live()?.playing() ? live().stop() : sound().change({ op: "stop" })));
-  liveKey.addEventListener("click", () => {
+  liveKey.addEventListener("click", async () => {
     // Inside the click, so that the browser lets the sound out.
     sound()?.engine.unlock();
     const what = chosen();
     if (!what.settings?.signal || !live()) return;
     failed = null;
-    live().start({
+    instead = null;
+    // Live, wherever a live model can be made of the circuit as it
+    // stands. Where none can, that is said with the reason, and
+    // ngspice's render of the same is played.
+    const why = await live().start({
       signal: what.settings.signal,
       ...(time.value.trim() === "" ? {} : { time: time.value.trim() }),
     });
+    if (why === null) return;
+    // The backend marks a name with backticks, for a terminal.
+    instead = `No live model can be made of this circuit (${why.replaceAll("`", "")}): ngspice's render is played instead`;
+    await play("through");
   });
   cancel.addEventListener("click", () => cancelRuns(project()));
   for (const button of sides) {
@@ -235,6 +273,7 @@ export async function source(root, { project, dsp, panels, sound, generator, lib
     button.addEventListener("click", () => {
       kind = button.dataset.kind;
       failed = null;
+      instead = null;
       request(REMEMBERED, { kind, time: time.value.trim() }).catch(() => {});
       show();
     });

@@ -19,10 +19,27 @@
 //! play | stop | quit
 //! ```
 //!
-//! The callback waits for nothing: it takes a new circuit only if the
-//! door to it is open that instant (`try_lock`), reads knobs from
-//! atomics, allocates and frees nothing (what it stops playing it hands
-//! back through the same door), and counts its own time.
+//! The circuit is not played in the audio callback. A thread of the
+//! engine's makes its sound, a block at a time, into a line of samples,
+//! and the callback only takes from the line: a block that takes most
+//! of the time it lasts, or now and then longer, is then no gap, and a
+//! sound output that wants its samples well before a block is over has
+//! them. What is heard is later by what waits in the line, which is as
+//! long as the blocks were measured to need (`daudio_live::ahead`) and
+//! is said.
+//!
+//! A circuit whose blocks take longer than they last on average cannot
+//! be kept up with by any line. Where a signal goes round through it,
+//! the signal's whole round is worked out and played round as it was
+//! worked out: a knob turned is heard when the round has been worked
+//! out again, and until then what is heard is said to be the knobs as
+//! they were. Where a sound input goes through it, nothing can be
+//! worked out ahead: nothing is played, and that is said.
+//!
+//! The thread that makes takes a new circuit only if the door to it is
+//! open that instant (`try_lock`), reads knobs from atomics, and counts
+//! its own time; the callback locks nothing it could wait for and
+//! allocates nothing.
 //!
 //! A sound input has a callback of its own, which only writes what
 //! comes into a ring; the output's callback reads it from there. What
@@ -36,13 +53,22 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use daudio_dsp::delay;
-use daudio_live::{Compiled, Ends, KNOBS, Runtime};
+use daudio_live::{Compiled, Ends, KNOBS, Pace, Runtime};
 use serde_json::json;
 
 /// The most samples the runtime is given at once.
 const MOST: usize = 4096;
 /// A block of the engine that plays into nothing.
 const BLOCK: usize = 128;
+/// How many samples the line from what makes the sound to the output
+/// holds: more than the longest it is made (`daudio_live::DEEPEST`) at
+/// any rate that is played.
+const LINE: usize = 1 << 19;
+/// Over how many samples what is heard goes from one working out of a
+/// round to the next.
+const FADE: usize = 256;
+/// No side of a round: none is worked out yet.
+const NONE: usize = 2;
 /// How many samples the ring between the input and the output holds.
 const RING: usize = 1 << 15;
 /// How much the input may be ahead before the oldest of it is dropped,
@@ -226,8 +252,228 @@ impl Playing {
     }
 }
 
+/// A signal's whole round as it was worked out, twice over: one side
+/// is heard while the other is made.
+struct Round {
+    length: usize,
+    sides: [Vec<AtomicU32>; 2],
+    /// The side that is to be heard, or [`NONE`].
+    heard: AtomicUsize,
+    /// The side the output is wholly on.
+    on: AtomicUsize,
+}
+
+impl Round {
+    fn new(length: usize) -> Self {
+        let side = || (0..length).map(|_| AtomicU32::new(0)).collect();
+        Self {
+            length,
+            sides: [side(), side()],
+            heard: AtomicUsize::new(NONE),
+            on: AtomicUsize::new(NONE),
+        }
+    }
+}
+
+/// What is made, on its way to the sound output: one thread writes and
+/// the output's callback reads, and neither waits for the other.
+struct Line {
+    held: Vec<AtomicU32>,
+    wrote: AtomicUsize,
+    read: AtomicUsize,
+    /// How many samples are to wait in it.
+    depth: AtomicUsize,
+    /// The most samples the output asked for at once.
+    asks: AtomicUsize,
+    /// How many times the output found too little in it.
+    gaps: AtomicU64,
+    /// A round that is played in the line's place, and one more with
+    /// each change of it.
+    round: Mutex<Option<Arc<Round>>>,
+    rounds: AtomicU64,
+}
+
+impl Line {
+    fn new() -> Self {
+        Self {
+            held: (0..LINE).map(|_| AtomicU32::new(0)).collect(),
+            wrote: AtomicUsize::new(0),
+            read: AtomicUsize::new(0),
+            depth: AtomicUsize::new(2 * BLOCK),
+            asks: AtomicUsize::new(0),
+            gaps: AtomicU64::new(0),
+            round: Mutex::new(None),
+            rounds: AtomicU64::new(0),
+        }
+    }
+
+    /// How many samples wait in it.
+    fn waiting(&self) -> usize {
+        self.wrote
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.read.load(Ordering::Acquire))
+    }
+
+    fn push(&self, samples: &[f32]) {
+        let mut at = self.wrote.load(Ordering::Relaxed);
+        for sample in samples {
+            self.held[at % LINE].store(sample.to_bits(), Ordering::Relaxed);
+            at = at.wrapping_add(1);
+        }
+        self.wrote.store(at, Ordering::Release);
+    }
+
+    /// Plays a round in the line's place, or the line again.
+    fn play_round(&self, round: Option<Arc<Round>>) {
+        if let Ok(mut held) = self.round.lock() {
+            *held = round;
+        }
+        self.rounds.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// The output's own: what takes from the line.
+struct Taker {
+    desk: Arc<Desk>,
+    /// Whether the line was let fill before it was taken from.
+    primed: bool,
+    round: Option<Arc<Round>>,
+    rounds: u64,
+    /// Where in the round what is heard is, the side it is on and the
+    /// side it comes from while it goes from one to the other.
+    at: usize,
+    side: usize,
+    was: usize,
+    fade: usize,
+}
+
+impl Taker {
+    fn new(desk: &Arc<Desk>) -> Self {
+        Self {
+            desk: Arc::clone(desk),
+            primed: false,
+            round: None,
+            rounds: 0,
+            at: 0,
+            side: NONE,
+            was: NONE,
+            fade: 0,
+        }
+    }
+
+    /// Fills one block of the output's: `channels` samples a frame, the
+    /// same in each. Where there is too little to take, silence.
+    fn take(&mut self, out: &mut [f32], channels: usize) {
+        let desk = Arc::clone(&self.desk);
+        let line = &desk.line;
+        let channels = channels.max(1);
+        let frames = out.len() / channels;
+        line.asks.fetch_max(frames, Ordering::Relaxed);
+        let rounds = line.rounds.load(Ordering::Acquire);
+        if rounds != self.rounds
+            && let Ok(held) = line.round.try_lock()
+        {
+            // What it had is kept alive by the thread that makes: nothing
+            // is freed here.
+            self.round.clone_from(&held);
+            self.rounds = rounds;
+            self.at = 0;
+            self.side = NONE;
+            self.fade = 0;
+            self.primed = false;
+        }
+        if !desk.playing.load(Ordering::Relaxed) || desk.cannot.load(Ordering::Relaxed) {
+            // Nothing plays: what waits in the line is not played later.
+            out.fill(0.0);
+            line.read
+                .store(line.wrote.load(Ordering::Acquire), Ordering::Release);
+            self.primed = false;
+            return;
+        }
+        if let Some(round) = self.round.as_deref() {
+            let heard = round.heard.load(Ordering::Acquire);
+            if heard == NONE {
+                out.fill(0.0);
+                return;
+            }
+            if heard != self.side {
+                if self.side != NONE {
+                    self.was = self.side;
+                    self.fade = FADE;
+                }
+                self.side = heard;
+            }
+            for frame in out.chunks_mut(channels) {
+                let now = f32::from_bits(round.sides[self.side][self.at].load(Ordering::Relaxed));
+                let sample = if self.fade > 0 {
+                    let old =
+                        f32::from_bits(round.sides[self.was][self.at].load(Ordering::Relaxed));
+                    #[allow(clippy::cast_precision_loss)]
+                    let share = self.fade as f32 / FADE as f32;
+                    self.fade -= 1;
+                    share * old + (1.0 - share) * now
+                } else {
+                    now
+                };
+                self.at = if self.at + 1 >= round.length {
+                    0
+                } else {
+                    self.at + 1
+                };
+                frame.fill(if desk.silent { 0.0 } else { sample });
+            }
+            if self.fade == 0 {
+                round.on.store(self.side, Ordering::Release);
+            }
+            return;
+        }
+        let read = line.read.load(Ordering::Relaxed);
+        let waiting = line.wrote.load(Ordering::Acquire).wrapping_sub(read);
+        if !self.primed {
+            if waiting < line.depth.load(Ordering::Relaxed).max(frames) {
+                out.fill(0.0);
+                return;
+            }
+            self.primed = true;
+        }
+        let there = waiting.min(frames);
+        for (n, frame) in out.chunks_mut(channels).enumerate() {
+            let sample = if n < there {
+                f32::from_bits(line.held[read.wrapping_add(n) % LINE].load(Ordering::Relaxed))
+            } else {
+                0.0
+            };
+            frame.fill(if desk.silent { 0.0 } else { sample });
+        }
+        line.read.store(read.wrapping_add(there), Ordering::Release);
+        if there < frames {
+            // It ran dry: a gap, and it is let fill again.
+            line.gaps.fetch_add(1, Ordering::Relaxed);
+            self.primed = false;
+        }
+    }
+}
+
 /// What the callback and the rest of the process share.
 struct Desk {
+    /// What is made, on its way to the output.
+    line: Line,
+    /// One more with each signal loaded, and what a block of it took
+    /// before sound started, in microseconds.
+    loads: AtomicU64,
+    before: AtomicU64,
+    least: AtomicU64,
+    /// A sound input goes through a circuit that does not keep up, and
+    /// nothing is played.
+    cannot: AtomicBool,
+    /// How many samples the round is that is worked out ahead, or none;
+    /// how many of them are yet to be made before what is heard is the
+    /// knobs as they are; and whether anything of it is heard yet.
+    round: AtomicU64,
+    togo: AtomicU64,
+    sounding: AtomicBool,
+    /// What a block took of late, in nanoseconds, for when none is made.
+    lately: AtomicU64,
     /// A circuit to play next, and whether the callback has yet to take
     /// it. What the callback stops playing is left here to be freed.
     door: Mutex<(bool, Option<Box<Playing>>)>,
@@ -273,6 +519,15 @@ struct Desk {
 impl Desk {
     fn new(silent: bool) -> Self {
         Self {
+            line: Line::new(),
+            loads: AtomicU64::new(0),
+            before: AtomicU64::new(f64::NAN.to_bits()),
+            least: AtomicU64::new(f64::NAN.to_bits()),
+            cannot: AtomicBool::new(false),
+            round: AtomicU64::new(0),
+            togo: AtomicU64::new(0),
+            sounding: AtomicBool::new(false),
+            lately: AtomicU64::new(0),
             door: Mutex::new((false, None)),
             positions: std::array::from_fn(|_| AtomicU64::new(0)),
             turned: AtomicU64::new(0),
@@ -312,6 +567,8 @@ struct Cable {
 struct Voice {
     desk: Arc<Desk>,
     current: Option<Box<Playing>>,
+    /// One more with each circuit taken through the door.
+    taken: u64,
     seen: u64,
     rate: f64,
     ends: Ends,
@@ -329,6 +586,7 @@ impl Voice {
         Self {
             desk: Arc::clone(desk),
             current: None,
+            taken: 0,
             seen: 0,
             rate,
             ends: Ends::new(rate),
@@ -391,18 +649,32 @@ impl Voice {
         self.reader.ring.push(0.5 * back + hum);
     }
 
-    /// Fills one block of the device's: `channels` samples a frame, the
-    /// same in each.
-    fn fill(&mut self, out: &mut [f32], channels: usize) {
-        let began = Instant::now();
+    /// Takes what is behind the door, where it is open this instant.
+    fn takes(&mut self) {
         let desk = Arc::clone(&self.desk);
         if let Ok(mut door) = desk.door.try_lock()
             && door.0
         {
             std::mem::swap(&mut self.current, &mut door.1);
             door.0 = false;
+            self.taken += 1;
         }
         self.hatches();
+    }
+
+    /// Where in the signal that goes round the next sample is, and how
+    /// long the signal is.
+    fn place(&self) -> Option<(usize, usize)> {
+        self.current
+            .as_ref()
+            .map(|current| (current.at, current.input.len()))
+    }
+
+    /// Makes one block: `channels` samples a frame, the same in each.
+    fn fill(&mut self, out: &mut [f32], channels: usize) {
+        let began = Instant::now();
+        let desk = Arc::clone(&self.desk);
+        self.takes();
         let channels = channels.max(1);
         let frames = out.len() / channels;
         let playing = desk.playing.load(Ordering::Relaxed);
@@ -483,7 +755,7 @@ impl Voice {
                 .zip(&made[..now])
             {
                 #[allow(clippy::cast_possible_truncation)]
-                frame.fill(if desk.silent { 0.0 } else { *sample as f32 });
+                frame.fill(*sample as f32);
             }
             if self.cable.is_some() {
                 // The probe alone goes down the stand-in for a cable:
@@ -533,18 +805,26 @@ fn say(line: &serde_json::Value) {
 
 /// How long a block of 128 samples takes, in microseconds: blocks of the
 /// signal through the circuit, one after another for thirty
-/// milliseconds, on a copy that is then thrown away.
-fn before(model: &Compiled, positions: &[f64], input: &Arc<Vec<f64>>) -> f64 {
+/// milliseconds, on a copy that is then thrown away. The mean, and the
+/// least of them: on a computer that is busy with something else the
+/// mean is of that too, and the least is nearest to the circuit's own.
+fn before(model: &Compiled, positions: &[f64], input: &Arc<Vec<f64>>) -> (f64, f64) {
     let mut trial = Playing::new(model.clone(), positions, Arc::clone(input), 1.0);
     let began = Instant::now();
     let mut blocks = 0_u32;
+    let mut least = f64::INFINITY;
     while began.elapsed() < Duration::from_millis(30) {
         for _ in 0..16 {
+            let from = Instant::now();
             trial.next(BLOCK);
+            least = least.min(from.elapsed().as_secs_f64() * 1e6);
             blocks += 1;
         }
     }
-    began.elapsed().as_secs_f64() * 1e6 / f64::from(blocks.max(1))
+    (
+        began.elapsed().as_secs_f64() * 1e6 / f64::from(blocks.max(1)),
+        least,
+    )
 }
 
 /// What keeps the sound going: a device's stream, or a thread that
@@ -555,16 +835,196 @@ enum Going {
     Nothing,
 }
 
-/// Starts the callback on nothing: a thread that asks for a block each
+/// A round that is being worked out: the side that is made, the knobs
+/// and the circuit it is made with, how many samples of it are made
+/// with them, and how many whole rounds.
+struct Making {
+    round: Arc<Round>,
+    side: usize,
+    of: u64,
+    since: usize,
+    passes: u32,
+}
+
+/// Starts the thread that makes the sound: blocks of the circuit into
+/// the line for as long as less waits there than should, or the
+/// signal's whole round where the circuit is slower than the sound.
+fn make(mut voice: Voice) {
+    std::thread::spawn(move || {
+        let desk = Arc::clone(&voice.desk);
+        let line = &desk.line;
+        let rate = voice.rate;
+        #[allow(clippy::cast_precision_loss)]
+        let lasts = BLOCK as f64 / rate;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let samples = |seconds: f64| (seconds * rate).ceil() as usize;
+        let mut pace = Pace::new(lasts, None);
+        let mut block = [0.0_f32; BLOCK];
+        let mut making: Option<Making> = None;
+        // Rounds that are played no longer, until the output has let go
+        // of them: they are freed here and not in its callback.
+        let mut retired: Vec<Arc<Round>> = Vec::new();
+        let mut loaded = 0;
+        let mut gaps = 0;
+        loop {
+            if !desk.playing.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            retired.retain(|round| Arc::strong_count(round) > 1);
+            // A signal loaded: what its blocks take is measured anew.
+            let loads = desk.loads.load(Ordering::Acquire);
+            if loads != loaded {
+                loaded = loads;
+                // By the least a block took before sound: the mean is
+                // of whatever else this computer was doing as well.
+                let before = 1e-6 * f64::from_bits(desk.least.load(Ordering::Relaxed));
+                pace = Pace::new(lasts, Some(before));
+                if let Some(old) = making.take() {
+                    retired.push(old.round);
+                    line.play_round(None);
+                }
+                desk.round.store(0, Ordering::Relaxed);
+                desk.cannot.store(false, Ordering::Relaxed);
+            }
+            voice.takes();
+            let Some((at, length)) = voice.place() else {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            let listening = desk.listen.load(Ordering::Relaxed);
+            let dry = line.gaps.load(Ordering::Relaxed);
+            // Slower than the sound: its blocks take longer than they
+            // last, or the line runs dry as long as it can be made.
+            let slow = pace.share() >= 1.0 || (dry != gaps && pace.deepest());
+            if dry != gaps {
+                gaps = dry;
+                pace.dry();
+            }
+            if listening {
+                // Nothing of a sound input can be worked out ahead. It
+                // is played again once the blocks leave a tenth spare.
+                if let Some(old) = making.take() {
+                    retired.push(old.round);
+                    line.play_round(None);
+                    desk.round.store(0, Ordering::Relaxed);
+                }
+                if slow {
+                    desk.cannot.store(true, Ordering::Relaxed);
+                } else if pace.share() < 0.9 {
+                    desk.cannot.store(false, Ordering::Relaxed);
+                }
+            } else if making.is_some() && pace.share() < 0.8 {
+                // Its blocks leave a fifth spare after all: the line
+                // again, and a knob is heard at once.
+                let old = making.take().expect("a round is being made");
+                retired.push(old.round);
+                line.play_round(None);
+                desk.round.store(0, Ordering::Relaxed);
+            } else if slow && making.is_none() {
+                let round = Arc::new(Round::new(length));
+                line.play_round(Some(Arc::clone(&round)));
+                desk.round.store(length as u64, Ordering::Relaxed);
+                desk.sounding.store(false, Ordering::Relaxed);
+                making = Some(Making {
+                    round,
+                    side: 0,
+                    of: u64::MAX,
+                    since: 0,
+                    passes: 0,
+                });
+            }
+            // Until a second of blocks is measured nothing is known of
+            // how their time varies: four blocks wait.
+            let unknown = if pace.measured() { 0 } else { 4 * BLOCK };
+            let wanted = samples(pace.depth())
+                .max(line.asks.load(Ordering::Relaxed) + BLOCK)
+                .max(unknown);
+            line.depth.store(wanted.min(LINE / 2), Ordering::Relaxed);
+
+            let Some(now) = making.as_mut() else {
+                if !desk.cannot.load(Ordering::Relaxed) && line.waiting() >= wanted {
+                    std::thread::sleep(Duration::from_micros(300));
+                    continue;
+                }
+                let began = Instant::now();
+                voice.fill(&mut block, 1);
+                pace.took(began.elapsed().as_secs_f64());
+                line.push(&block);
+                continue;
+            };
+            if now.round.length != length {
+                // Another signal behind the door: a round of its length.
+                let old = making.take().expect("a round is being made");
+                retired.push(old.round);
+                line.play_round(None);
+                desk.round.store(0, Ordering::Relaxed);
+                continue;
+            }
+            // A knob turned, or another circuit: what is made from here
+            // on is of those, and a whole round of it is wanted.
+            let of = desk.turned.load(Ordering::Acquire) + voice.taken;
+            if of != now.of {
+                now.of = of;
+                now.since = 0;
+                now.passes = 0;
+            }
+            desk.togo.store(
+                if now.passes == 0 {
+                    (length.saturating_sub(now.since)) as u64
+                } else {
+                    0
+                },
+                Ordering::Relaxed,
+            );
+            // The second round with the same knobs began where the first
+            // ended, as a signal does that goes round without end: it is
+            // the one that is kept, and nothing more is made.
+            if now.passes >= 2 {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            let began = Instant::now();
+            voice.fill(&mut block, 1);
+            pace.took(began.elapsed().as_secs_f64());
+            for (n, sample) in block.iter().enumerate() {
+                now.round.sides[now.side][(at + n) % length]
+                    .store(sample.to_bits(), Ordering::Relaxed);
+            }
+            now.since += BLOCK;
+            if now.since >= length {
+                now.round.heard.store(now.side, Ordering::Release);
+                desk.sounding.store(true, Ordering::Relaxed);
+                desk.togo.store(0, Ordering::Relaxed);
+                now.passes += 1;
+                now.since = 0;
+                // The other side is made next, once the output is wholly
+                // on this one.
+                let began = Instant::now();
+                while now.round.on.load(Ordering::Acquire) != now.side
+                    && desk.playing.load(Ordering::Relaxed)
+                    && began.elapsed() < Duration::from_millis(500)
+                {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                now.side = 1 - now.side;
+            }
+        }
+    });
+}
+
+/// Takes from the line into nothing: a thread that asks for a block each
 /// time one would be due.
-fn into_nothing(mut voice: Voice) -> Going {
+fn into_nothing(voice: Voice) -> Going {
+    let mut taker = Taker::new(&voice.desk);
+    #[allow(clippy::cast_precision_loss)]
+    let lasts = Duration::from_secs_f64(BLOCK as f64 / voice.rate);
+    make(voice);
     std::thread::spawn(move || {
         let mut block = [0.0_f32; BLOCK * 2];
-        #[allow(clippy::cast_precision_loss)]
-        let lasts = Duration::from_secs_f64(BLOCK as f64 / voice.rate);
         let mut due = Instant::now();
         loop {
-            voice.fill(&mut block, 2);
+            taker.take(&mut block, 2);
             due += lasts;
             match due.checked_duration_since(Instant::now()) {
                 Some(wait) => std::thread::sleep(wait),
@@ -622,16 +1082,17 @@ fn into_device(desk: &Arc<Desk>, ring: &Arc<Ring>) -> Result<(Going, f64, String
     };
     let mut config: cpal::StreamConfig = chosen.into();
     config.buffer_size = short;
-    let mut voice = Voice::new(desk, rate, ring, false);
+    make(Voice::new(desk, rate, ring, false));
+    let mut taker = Taker::new(desk);
     let late = Arc::clone(desk);
     let stream = device
         .build_output_stream(
             config,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| voice.fill(data, channels),
+            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| taker.take(data, channels),
             move |error: cpal::Error| {
-                // The output ran dry: a block that came late.
+                // The output says it ran dry: a gap.
                 if matches!(error.kind(), cpal::ErrorKind::Xrun) {
-                    late.overruns.fetch_add(1, Ordering::Relaxed);
+                    late.line.gaps.fetch_add(1, Ordering::Relaxed);
                 }
             },
             None,
@@ -897,11 +1358,8 @@ pub fn run(device: &str) -> ExitCode {
     };
     say(&json!({ "ready": true, "rate": rate, "device": name }));
 
-    // What a block took before sound started, for every line after.
-    let measured = Arc::new(AtomicU64::new(f64::NAN.to_bits()));
     {
         let desk = Arc::clone(&desk);
-        let measured = Arc::clone(&measured);
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_millis(500));
@@ -915,12 +1373,50 @@ pub fn run(device: &str) -> ExitCode {
                 if !playing {
                     continue;
                 }
-                let before = f64::from_bits(measured.load(Ordering::Relaxed));
+                let before = f64::from_bits(desk.before.load(Ordering::Relaxed));
+                // While nothing is made, what a block took is what the
+                // last ones did.
+                if let Some(each) = nanos.checked_div(blocks) {
+                    desk.lately.store(each, Ordering::Relaxed);
+                }
+                let lately = desk.lately.load(Ordering::Relaxed);
+                let round = desk.round.load(Ordering::Relaxed);
+                let togo = desk.togo.load(Ordering::Relaxed);
+                let cannot = desk.cannot.load(Ordering::Relaxed);
+                #[allow(clippy::cast_precision_loss)]
+                let seconds = |frames: u64| frames as f64 / rate;
                 #[allow(clippy::cast_precision_loss)]
                 say(&json!({
-                    "state": "playing",
+                    "state": if cannot {
+                        "cannot keep up"
+                    } else if round > 0 && togo > 0 {
+                        "catching up"
+                    } else {
+                        "playing"
+                    },
+                    // What waits between the circuit and the output, in
+                    // seconds; or the round that is worked out ahead,
+                    // how long working it out takes, and how long until
+                    // what is heard is the knobs as they are.
+                    "ahead": if round > 0 || cannot {
+                        json!(null)
+                    } else {
+                        json!(seconds(desk.line.depth.load(Ordering::Relaxed) as u64))
+                    },
+                    "round": if round > 0 {
+                        let block = lately as f64 / 1e9 / BLOCK as f64;
+                        json!({
+                            "length": seconds(round),
+                            "takes": round as f64 * block,
+                            "togo": if togo > 0 { json!(togo as f64 * block) } else { json!(null) },
+                            "sounding": desk.sounding.load(Ordering::Relaxed),
+                        })
+                    } else {
+                        json!(null)
+                    },
+                    "gaps": desk.line.gaps.load(Ordering::Relaxed),
                     "block": desk.frames.load(Ordering::Relaxed),
-                    "mean": if blocks == 0 { 0.0 } else { nanos as f64 / blocks as f64 / 1e3 },
+                    "mean": lately as f64 / 1e3,
                     "worst": worst as f64 / 1e3,
                     "overruns": desk.overruns.load(Ordering::Relaxed),
                     "clipped": desk.clipped.load(Ordering::Relaxed),
@@ -1007,10 +1503,9 @@ pub fn run(device: &str) -> ExitCode {
                         return Err("the positions are not the circuit's controls'".to_owned());
                     }
                     if word == "load" {
-                        measured.store(
-                            before(&model, &positions, &signal).to_bits(),
-                            Ordering::Relaxed,
-                        );
+                        let (mean, least) = before(&model, &positions, &signal);
+                        desk.before.store(mean.to_bits(), Ordering::Relaxed);
+                        desk.least.store(least.to_bits(), Ordering::Relaxed);
                     }
                     for (control, position) in positions.iter().enumerate() {
                         desk.positions[control].store(position.to_bits(), Ordering::Relaxed);
@@ -1031,6 +1526,9 @@ pub fn run(device: &str) -> ExitCode {
                         door.1.replace(next)
                     };
                     drop(old);
+                    if word == "load" {
+                        desk.loads.fetch_add(1, Ordering::Release);
+                    }
                     Ok(Some(json!({ "loaded": true })))
                 }
                 Some("set") => {
@@ -1233,7 +1731,104 @@ mod tests {
         assert!((block[255] - ceiling).abs() < 1e-6, "{}", block[255]);
         assert!(block.iter().all(|sample| sample.abs() <= ceiling + 1e-6));
         assert!(desk.clipped.load(Ordering::Relaxed) > 0);
-        assert!(before(&divider(), &[], &Arc::new(vec![0.5; 480])) > 0.0);
+        let (mean, least) = before(&divider(), &[], &Arc::new(vec![0.5; 480]));
+        assert!(least > 0.0 && mean >= least);
+    }
+
+    /// The output takes from the line once as much waits there as
+    /// should; too little is a gap, which is counted, and the line is
+    /// let fill again. A round is played from the side that is to be
+    /// heard, round and round, and from the other once that is.
+    #[test]
+    fn the_output_takes_what_was_made_ahead_and_too_little_is_a_gap() {
+        let desk = Arc::new(Desk::new(false));
+        let mut taker = Taker::new(&desk);
+        let line = &desk.line;
+        line.depth.store(256, Ordering::Relaxed);
+        desk.playing.store(true, Ordering::Relaxed);
+        // Each sample is its own number in the stream.
+        let push = |count: usize| {
+            #[allow(clippy::cast_precision_loss)]
+            let next: Vec<f32> = (0..count)
+                .map(|n| (line.wrote.load(Ordering::Relaxed) + n) as f32)
+                .collect();
+            line.push(&next);
+        };
+        let mut block = [9.0_f32; 256];
+        // Too little waits: silence, and nothing of it is taken.
+        push(128);
+        taker.take(&mut block, 2);
+        assert!(block.iter().all(|sample| *sample == 0.0));
+        assert_eq!(line.waiting(), 128);
+        // Enough: from its first sample, the same in each channel.
+        push(128);
+        taker.take(&mut block, 2);
+        assert_eq!(
+            (block[0], block[1], block[254], block[255]),
+            (0.0, 0.0, 127.0, 127.0)
+        );
+        taker.take(&mut block, 2);
+        assert_eq!((block[0], block[255]), (128.0, 255.0));
+        assert_eq!(line.gaps.load(Ordering::Relaxed), 0);
+        // It ran dry in the middle of a block: what there is, silence
+        // after it, a gap, and nothing more until it has filled again.
+        push(64);
+        taker.take(&mut block, 2);
+        assert_eq!((block[126], block[128], block[255]), (319.0, 0.0, 0.0));
+        assert_eq!(line.gaps.load(Ordering::Relaxed), 1);
+        push(128);
+        taker.take(&mut block, 2);
+        assert!(block.iter().all(|sample| *sample == 0.0));
+        assert_eq!(line.gaps.load(Ordering::Relaxed), 1);
+        push(128);
+        taker.take(&mut block, 2);
+        assert_eq!(block[0], 320.0);
+        // Stopped: what waits is not played when it starts again.
+        push(512);
+        desk.playing.store(false, Ordering::Relaxed);
+        taker.take(&mut block, 2);
+        assert!(block.iter().all(|sample| *sample == 0.0));
+        assert_eq!(line.waiting(), 0);
+        desk.playing.store(true, Ordering::Relaxed);
+
+        // A round of 200 samples: nothing until a side is to be heard.
+        let round = Arc::new(Round::new(200));
+        for at in 0..200 {
+            #[allow(clippy::cast_precision_loss)]
+            {
+                round.sides[0][at].store((at as f32).to_bits(), Ordering::Relaxed);
+                round.sides[1][at].store((1000.0 + at as f32).to_bits(), Ordering::Relaxed);
+            }
+        }
+        line.play_round(Some(Arc::clone(&round)));
+        taker.take(&mut block, 2);
+        assert!(block.iter().all(|sample| *sample == 0.0));
+        round.heard.store(0, Ordering::Release);
+        taker.take(&mut block, 2);
+        assert_eq!((block[0], block[254]), (0.0, 127.0));
+        assert_eq!(round.on.load(Ordering::Relaxed), 0);
+        // Round its end, and on.
+        taker.take(&mut block, 2);
+        assert_eq!(
+            (block[0], block[142], block[144], block[254]),
+            (128.0, 199.0, 0.0, 55.0)
+        );
+        // The other side is to be heard: from the one to the other over
+        // a few milliseconds, where the round is, and then wholly on it.
+        round.heard.store(1, Ordering::Release);
+        let mut half = [0.0_f32; FADE];
+        taker.take(&mut half, 2);
+        assert_eq!(half[0], 56.0);
+        assert!(half[FADE - 1] > 56.0 + 127.0 && half[FADE - 1] < 1056.0 + 128.0);
+        assert_eq!(round.on.load(Ordering::Relaxed), 0);
+        taker.take(&mut half, 2);
+        assert_eq!(round.on.load(Ordering::Relaxed), 1);
+        taker.take(&mut block, 2);
+        assert!(block.iter().all(|sample| *sample >= 1000.0));
+        // The line again: the round is let go of, and the line fills.
+        line.play_round(None);
+        taker.take(&mut block, 2);
+        assert!(block.iter().all(|sample| *sample == 0.0));
     }
 
     /// What comes in is read a block at a time with a little in hand;

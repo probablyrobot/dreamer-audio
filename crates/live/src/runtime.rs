@@ -48,6 +48,61 @@ pub const ASLEEP: f64 = 1e-3;
 /// some processors, and are no sound.
 const NOTHING: f64 = 1e-30;
 
+/// A row of the solver's equations, less the one of its own voltage:
+/// what each voltage that is awake does to this one through its
+/// device's currents, `by` being what each current moves this voltage
+/// by, and a device's slopes a column, or as many side by side as it
+/// has voltages.
+#[inline]
+fn fill(line: &mut [f64], by: &[f64], woken: &[(usize, usize)], slopes: &[f64]) {
+    let mut column = 0;
+    for &(o, width) in woken {
+        if width == 1 {
+            line[column] = -by[o] * slopes[o * WIDEST];
+        } else if width == 2 {
+            let slopes = &slopes[o * WIDEST..o * WIDEST + 4];
+            let (top, low) = (by[o], by[o + 1]);
+            line[column] = -(top * slopes[0] + low * slopes[2]);
+            line[column + 1] = -(top * slopes[1] + low * slopes[3]);
+        } else {
+            let slopes = &slopes[o * WIDEST..o * WIDEST + width * width];
+            for c in 0..width {
+                line[column + c] = -(0..width)
+                    .map(|r| by[o + r] * slopes[r * width + c])
+                    .sum::<f64>();
+            }
+        }
+        column += width;
+    }
+}
+
+/// What the steps of the voltages that are awake carry over to one that
+/// is not, through their devices' currents.
+#[inline]
+fn carried(by: &[f64], woken: &[(usize, usize)], slopes: &[f64], moved: &[f64]) -> f64 {
+    let (mut step, mut column) = (0.0, 0);
+    for &(o, width) in woken {
+        if width == 1 {
+            step += by[o] * slopes[o * WIDEST] * moved[column];
+        } else if width == 2 {
+            let slopes = &slopes[o * WIDEST..o * WIDEST + 4];
+            let (top, low) = (by[o], by[o + 1]);
+            step += (top * slopes[0] + low * slopes[2]) * moved[column]
+                + (top * slopes[1] + low * slopes[3]) * moved[column + 1];
+        } else {
+            let slopes = &slopes[o * WIDEST..o * WIDEST + width * width];
+            for c in 0..width {
+                step += (0..width)
+                    .map(|r| by[o + r] * slopes[r * width + c])
+                    .sum::<f64>()
+                    * moved[column + c];
+            }
+        }
+        column += width;
+    }
+    step
+}
+
 /// What the solver has done since it was last asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Solved {
@@ -104,6 +159,9 @@ pub struct Runtime {
     /// step, and those that are not.
     awake: Vec<usize>,
     asleep: Vec<usize>,
+    /// The devices that are in them: where each one's voltages begin,
+    /// and how many they are.
+    woken: Vec<(usize, usize)>,
     moved: Vec<f64>,
     /// The devices' voltages and currents, and the last the solver had
     /// an answer for.
@@ -191,6 +249,7 @@ impl Runtime {
             reach: vec![0.0; ports],
             awake: Vec::with_capacity(ports),
             asleep: Vec::with_capacity(ports),
+            woken: Vec::with_capacity(ports),
             moved: vec![0.0; ports],
             volts: vec![0.0; ports],
             amps: vec![0.0; ports],
@@ -621,7 +680,7 @@ impl Runtime {
         for device in devices {
             let (o, width) = (self.first[*device], self.model.devices[*device].size());
             self.model.devices[*device]
-                .limit(&self.volts[o..o + width], &mut self.tried[o..o + width]);
+                .guess(&self.volts[o..o + width], &mut self.tried[o..o + width]);
             self.volts[o..o + width].copy_from_slice(&self.tried[o..o + width]);
         }
         let mut taken = 0;
@@ -647,6 +706,7 @@ impl Runtime {
                 // the others follow from those.
                 self.awake.clear();
                 self.asleep.clear();
+                self.woken.clear();
                 for device in devices {
                     let (o, width) = (self.first[*device], self.model.devices[*device].size());
                     let wakes = if width == 1 {
@@ -665,12 +725,12 @@ impl Runtime {
                                 .any(|c| slopes[r * width + c].abs() * self.reach[o + r] > ASLEEP)
                         })
                     };
-                    let into = if wakes {
-                        &mut self.awake
+                    if wakes {
+                        self.awake.extend(o..o + width);
+                        self.woken.push((o, width));
                     } else {
-                        &mut self.asleep
-                    };
-                    into.extend(o..o + width);
+                        self.asleep.extend(o..o + width);
+                    }
                 }
                 // 1 - K S, S being each device's own slopes: a column,
                 // or two side by side.
@@ -678,27 +738,7 @@ impl Runtime {
                 for (row, i) in self.awake.iter().enumerate() {
                     let by = &self.step[moves(&self.step, *i)];
                     let line = &mut self.jacobian[row * size..(row + 1) * size];
-                    let mut column = 0;
-                    while column < size {
-                        let o = self.awake[column];
-                        let width = self.owner[o].1;
-                        if width == 1 {
-                            line[column] = -by[o] * self.slopes[o * WIDEST];
-                        } else if width == 2 {
-                            let slopes = &self.slopes[o * WIDEST..o * WIDEST + 4];
-                            let (top, low) = (by[o], by[o + 1]);
-                            line[column] = -(top * slopes[0] + low * slopes[2]);
-                            line[column + 1] = -(top * slopes[1] + low * slopes[3]);
-                        } else {
-                            let slopes = &self.slopes[o * WIDEST..o * WIDEST + width * width];
-                            for c in 0..width {
-                                line[column + c] = -(0..width)
-                                    .map(|r| by[o + r] * slopes[r * width + c])
-                                    .sum::<f64>();
-                            }
-                        }
-                        column += width;
-                    }
+                    fill(line, by, &self.woken, &self.slopes);
                     line[row] += 1.0;
                     self.moved[row] = self.wrong[*i];
                 }
@@ -708,30 +748,7 @@ impl Runtime {
                 }
                 for i in &self.asleep {
                     let by = &self.step[moves(&self.step, *i)];
-                    let mut step = self.wrong[*i];
-                    let mut column = 0;
-                    while column < size {
-                        let o = self.awake[column];
-                        let width = self.owner[o].1;
-                        if width == 1 {
-                            step += by[o] * self.slopes[o * WIDEST] * self.moved[column];
-                        } else if width == 2 {
-                            let slopes = &self.slopes[o * WIDEST..o * WIDEST + 4];
-                            let (top, low) = (by[o], by[o + 1]);
-                            step += (top * slopes[0] + low * slopes[2]) * self.moved[column]
-                                + (top * slopes[1] + low * slopes[3]) * self.moved[column + 1];
-                        } else {
-                            let slopes = &self.slopes[o * WIDEST..o * WIDEST + width * width];
-                            for c in 0..width {
-                                step += (0..width)
-                                    .map(|r| by[o + r] * slopes[r * width + c])
-                                    .sum::<f64>()
-                                    * self.moved[column + c];
-                            }
-                        }
-                        column += width;
-                    }
-                    self.wrong[*i] = step;
+                    self.wrong[*i] += carried(by, &self.woken, &self.slopes, &self.moved);
                 }
                 for (row, i) in self.awake.iter().enumerate() {
                     self.wrong[*i] = self.moved[row];
