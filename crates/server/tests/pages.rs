@@ -8290,8 +8290,14 @@ async fn the_analysis_pane_plays_a_model_too_slow_for_the_audio_thread_ahead_and
     .await
     .unwrap();
     if round {
-        page.wait_for(&format!("{state}.state === 'catching up'"))
-            .await;
+        // The pane asks the backend for the model as the knob stands,
+        // while the backend holds the model to ngspice: when it hears
+        // is the computer's time, not the page's.
+        page.wait_for_within(
+            &format!("{state}.state === 'catching up'"),
+            WORKED_OUT_WITHIN,
+        )
+        .await;
         let said = page.eval(word).await.as_str().unwrap().to_owned();
         if said.starts_with("catching up") {
             assert!(
