@@ -1350,6 +1350,11 @@ async fn play_change(
             }
         };
         if stopped {
+            *shared.live_ended.lock().expect("live lock") = Some((
+                project.clone(),
+                "a sound that was made beforehand was played, and one thing sounds at a time"
+                    .to_owned(),
+            ));
             crate::live_native::stop(&shared, Some(&project)).await;
             shared.emit(Event::LiveChanged {
                 project: project.clone(),
@@ -1372,9 +1377,19 @@ async fn live_state(
         .expect("live lock")
         .clone()
         .filter(|state| state.project == project);
+    // Why it does not play, where something other than a stop asked of
+    // it ended it.
+    let ended = shared
+        .live_ended
+        .lock()
+        .expect("live lock")
+        .as_ref()
+        .filter(|(of, _)| *of == project && !state.as_ref().is_some_and(|state| state.playing))
+        .map(|(_, why)| why.clone());
     Ok(Json(json!({
         "project": project,
         "live": state,
+        "ended": ended,
         "told": state.as_ref().and_then(|state| state.heard.as_ref()).map(daudio_core::live::Heard::told),
         "ends": state.as_ref().and_then(|state| state.heard.as_ref()).map(live_ends),
     })))
@@ -1432,13 +1447,38 @@ async fn live_change(
             None
         }
     };
-    let next = {
+    // One thing is played live at a time, whichever project asks:
+    // another's that was playing ends here, and is told why.
+    let (next, other) = {
         let mut live = shared.live.lock().expect("live lock");
+        let other = live
+            .as_ref()
+            .filter(|state| state.project != project && state.playing)
+            .map(|state| state.project.clone());
         let before = live.as_ref().filter(|state| state.project == project);
         let next = daudio_core::live::LiveState::changed_by(&project, before, &body.op);
         *live = Some(next.clone());
-        next
+        (next, other)
     };
+    {
+        let mut ended = shared.live_ended.lock().expect("live lock");
+        if ended.as_ref().is_some_and(|(of, _)| *of == project) {
+            *ended = None;
+        }
+        if let Some(other) = &other {
+            let did = if next.playing { "started" } else { "stopped" };
+            *ended = Some((
+                other.clone(),
+                format!(
+                    "live play was {did} for another project ({project}) on this backend, \
+                     which plays one thing live at a time"
+                ),
+            ));
+        }
+    }
+    if let Some(other) = other {
+        shared.emit(Event::LiveChanged { project: other });
+    }
     if let Some((engine, (made, source), still)) = native
         && let Err(problem) = engine
             .play(&shared, &project, next.serial, &made, &source, still)

@@ -198,6 +198,10 @@ pub(crate) struct Shared {
     /// last said, and the samples that go in. In memory only.
     pub live: Mutex<Option<daudio_core::live::LiveState>>,
     pub live_input: Mutex<Option<(ProjectPath, Vec<u8>)>>,
+    /// Whose live play was last ended by something other than a stop
+    /// asked of it, and by what: said to whoever asks for its state, so
+    /// that a pane whose play stopped can say why.
+    pub live_ended: Mutex<Option<(ProjectPath, String)>>,
     /// The native live engine, while one runs.
     pub live_native: tokio::sync::Mutex<Option<live_native::Native>>,
     pub stop: watch::Sender<bool>,
@@ -439,6 +443,7 @@ impl Server {
             playback: Mutex::new(None),
             live: Mutex::new(None),
             live_input: Mutex::new(None),
+            live_ended: Mutex::new(None),
             live_native: tokio::sync::Mutex::new(None),
             stop,
             connections: AtomicUsize::new(0),

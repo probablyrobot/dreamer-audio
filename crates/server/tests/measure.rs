@@ -113,7 +113,9 @@ async fn a_circuit_is_measured_changed_and_measured_again_and_both_are_in_the_hi
             .iter()
             .map(|value| value.quantity.as_str())
             .collect::<Vec<_>>(),
-        ["gain", "clipping", "supply_current"]
+        // And what went in, which nothing here states: it is said
+        // with whatever is asked for.
+        ["gain", "clipping", "supply_current", "input_level"]
     );
 
     // Measured again as it is, nothing is written: the same entry, and

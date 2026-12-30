@@ -8703,15 +8703,23 @@ async fn the_analysis_pane_s_round_worked_out_ahead_is_the_model_s_own_run_from_
     // said the knob would take that long itself, it is only held to be
     // the model's own run. The delay itself is held with a clock of
     // samples in the engine's own tests (`crates/live/tests`).
+    //
+    // The sound's clock here follows the blocks as they are made, and
+    // runs on by itself only so that a worker that waits for the
+    // worklet is answered. On a computer that leaves the worker
+    // waiting for its turn after the knob is turned it runs on while
+    // nothing is made, and what was heard so (`free`) is that
+    // computer's wait and not the knob's delay: it is taken off.
+    // (Seen on the shared runners, 8910 samples where 5632 were said;
+    // and with the knob's message held back 150 ms, 10190 samples of
+    // which 3968 so, where 6195 were said.)
+    let after = number("after") - number("free");
     if number("said") < 0.5 * 1.3 * length {
         // Sound before the round was whole, which takes 1.3 times its
         // length to make.
         assert!(number("first") < length, "{found}");
-        assert!(number("after") < 0.5 * 1.3 * length, "{found}");
-        assert!(
-            (number("after") - number("said")).abs() < 0.25 * length,
-            "{found}"
-        );
+        assert!(after < 0.5 * 1.3 * length, "{found}");
+        assert!((after - number("said")).abs() < 0.25 * length, "{found}");
     } else {
         eprintln!("the worker's blocks strayed too far for the delay to be held: {found}");
     }
@@ -8736,6 +8744,16 @@ async fn the_analysis_pane_s_round_worked_out_ahead_is_the_model_s_own_run_from_
 /// takes now: blocks nobody hears are timed, and when three seconds of
 /// them have left time spare it is played in time again, and says so.
 /// One that is slow for four seconds likewise.
+///
+/// What a block takes follows the signal, and one that is slower for a
+/// second in every three is not played in time: it says why, with the
+/// least and the most a second of its blocks took, and when its blocks
+/// are timed again.
+///
+/// And one whose first blocks after such a wait take four times as
+/// long, as a thread that did nothing for eight seconds and a new copy
+/// of the model do, is played in time again all the same: the first
+/// second after a wait is made and not counted.
 #[tokio::test]
 async fn the_analysis_pane_plays_a_model_in_time_again_that_was_slow_while_it_settled() {
     if !ngspice() || !dsp_for_pages() || !live_built() {
@@ -8798,6 +8816,32 @@ async fn the_analysis_pane_plays_a_model_in_time_again_that_was_slow_while_it_se
     assert_eq!(longer["state"], "playing", "{found}");
     assert_eq!(longer["round"], json!(null), "{found}");
     assert!(longer["ahead"].as_f64().unwrap() > 0.0, "{found}");
+
+    // Slow for a second in every three: no three seconds in a row
+    // leave time spare, so it stays on its round, and it says what its
+    // seconds took, the least and the most, and for how long no block
+    // is timed. What a block took is still said then, and is the last
+    // that were timed.
+    let swings = &found["swings"];
+    assert_eq!(swings["rounds"], 1, "{found}");
+    assert_eq!(swings["anewAfter"], false, "{found}");
+    let said = |key: &str| swings["round"][key].as_f64().unwrap_or(f64::NAN);
+    assert!((said("least") - 0.9).abs() < 0.01, "{found}");
+    assert!((said("most") - 1.3).abs() < 0.01, "{found}");
+    assert!(said("again") > 0.0 && said("again") <= 8.0, "{found}");
+    assert!(swings["mean"].as_f64().unwrap() > 0.0, "{found}");
+    assert!(swings["worst"].as_f64().unwrap() > 0.0, "{found}");
+
+    // Sent to wait once, and its blocks slow at first when it is tried
+    // again: that first second is not counted, and after three that
+    // are it is played in time. Counted, each try would end in its own
+    // first second.
+    let cold = &found["cold"];
+    assert_eq!(cold["rested"], true, "{found}");
+    assert_eq!(cold["rounds"], 1, "{found}");
+    assert_eq!(cold["anewAfter"], true, "{found}");
+    assert_eq!(cold["state"], "playing", "{found}");
+    assert_eq!(cold["round"], json!(null), "{found}");
     server.shutdown().await.unwrap();
 }
 
@@ -8842,16 +8886,17 @@ const IN_TIME_AGAIN: &str = r"(async () => {
   // more of a round, or of a line that holds as much as is to wait in
   // it, since the worker then makes no more until some is heard. So
   // the line never runs dry by this computer's doing.
-  const plays = async (slow, over) => {
+  const plays = async (slow, over, takes = `(n) => (n < ${slow} ? 1.5 : 0.5) * ${LASTS}`) => {
     const worklet = new Live();
     const tell = (message) => worklet.port.onmessage({ data: message });
-    const maker = paced(`(n) => (n < ${slow} ? 1.5 : 0.5) * ${LASTS}`, 0);
-    const seen = { rounds: 0, anews: 0, anewAfter: false, saidRound: false, lines: 0, deepest: 0, stats: null };
+    const maker = paced(takes, 0);
+    const seen = { rounds: 0, anews: 0, anewAfter: false, saidRound: false, rested: false, lines: 0, deepest: 0, stats: null };
     maker.onmessage = (event) => {
       if (event.data.failed) failed.push(event.data.failed);
       else {
         seen.stats = event.data;
         if (event.data.round) seen.saidRound = true;
+        if (event.data.round?.again > 0) seen.rested = true;
         seen.deepest = Math.max(seen.deepest, event.data.ahead ?? 0);
       }
     };
@@ -8912,15 +8957,29 @@ const IN_TIME_AGAIN: &str = r"(async () => {
     }
     maker.terminate();
     const stats = seen.stats ?? {};
-    return { rounds: seen.rounds, anewAfter: seen.anewAfter, saidRound: seen.saidRound, lines: seen.lines, deepest: seen.deepest,
-             state: stats.state, round: stats.round ?? null, ahead: stats.ahead ?? null, gaps: stats.gaps ?? null, mean: stats.mean ?? null };
+    return { rounds: seen.rounds, anewAfter: seen.anewAfter, saidRound: seen.saidRound, rested: seen.rested, lines: seen.lines, deepest: seen.deepest,
+             state: stats.state, round: stats.round ?? null, ahead: stats.ahead ?? null, gaps: stats.gaps ?? null, mean: stats.mean ?? null,
+             worst: stats.worst ?? null };
   };
   // Five seconds of its blocks, and what it says after them.
   const settled = await plays(SECOND, (seen) => seen.lines >= 5 * SECOND && seen.stats?.state === 'playing' && seen.stats.ahead < 0.5);
   // Until it has been played round and is on the line anew, and says
   // that it plays with no round.
   const longer = failed.length > 0 ? null : await plays(4 * SECOND, (seen) => seen.anewAfter && seen.stats?.state === 'playing' && !seen.stats.round && seen.stats.ahead !== null);
-  return { failed, settled, longer };
+  // One whose blocks follow the signal: two seconds of them in every
+  // three take 0.9 of what they last and the third 1.3. Until it
+  // says that its blocks are not timed for a while.
+  const swings = failed.length > 0 ? null : await plays(0, (seen) => seen.stats?.round?.again > 0,
+    `(n) => (n % ${3 * SECOND} < ${2 * SECOND} ? 0.9 : 1.3) * ${LASTS}`);
+  // One that is slow for its first second, so that the first second
+  // timed while its round plays sends it to wait, and whose blocks
+  // take four times as long for 150 blocks whenever none was made for
+  // two seconds, as a thread that did nothing and a new copy do; 0.9
+  // of what they last otherwise. Until it is on the line anew.
+  const cold = failed.length > 0 ? null : await plays(0, (seen) => seen.anewAfter && seen.stats?.state === 'playing' && !seen.stats.round && seen.stats.ahead !== null,
+    `(() => { let last = 0, left = 0; return (n) => { const now = real(); if (last > 0 && now - last > 2000) left = 150; last = now;
+      if (left > 0) { left -= 1; return 4 * ${LASTS}; } return (n < ${SECOND} ? 1.5 : 0.9) * ${LASTS}; }; })()`);
+  return { failed, settled, longer, swings, cold };
 })()";
 
 /// For a page test's script: `paced(takes, measured)` starts the page's
@@ -9074,6 +9133,9 @@ const ROUND_SAMPLES: &str = r"(async () => {
   // The first block made after the knob was turned, and the first
   // sample heard of what was made from then on.
   let unturned = Infinity, knobHeard = null;
+  // How many blocks were heard with none made for them (`run`), and
+  // how many of those by the time the knob was first heard.
+  let idle = 0, idleHeard = 0;
   const outputs = [[new Float32Array(BLOCK)]];
   const play = () => {
     said = null;
@@ -9088,7 +9150,7 @@ const ROUND_SAMPLES: &str = r"(async () => {
         const side = on === NONE || (over >= 0 && i >= over) ? now.on : on;
         const place = (from + i) % LENGTH;
         if (i === over) overs.push(played.length);
-        if (knobHeard === null && who[side][place] >= unturned) knobHeard = played.length;
+        if (knobHeard === null && who[side][place] >= unturned) [knobHeard, idleHeard] = [played.length, idle];
         played.push({ side, at: place, block: who[side][place], value: outputs[0][0][i] });
       }
     }
@@ -9130,7 +9192,10 @@ const ROUND_SAMPLES: &str = r"(async () => {
         give(message);
       }
       quiet = fresh > 0 ? 0 : quiet + 1;
-      if (fresh === 0 && done() && quiet >= 3) play();
+      if (fresh === 0 && done() && quiet >= 3) {
+        idle += 1;
+        play();
+      }
     }
   };
   const whole = Math.ceil((2 * LENGTH) / BLOCK);
@@ -9146,6 +9211,7 @@ const ROUND_SAMPLES: &str = r"(async () => {
   await run('said again', () => true, () => stats !== last);
   const told = stats?.round ? stats.round.takes * RATE : null;
   const turned = played.length;
+  const idleTurned = idle;
   const knob = positions.length - 1;
   positions[knob] = 0.15;
   still = false;
@@ -9184,8 +9250,141 @@ const ROUND_SAMPLES: &str = r"(async () => {
     block += 1;
     if (block >= order.length || order[block].side !== began.side || order[block].at !== (order[block - 1].at + BLOCK) % LENGTH) break;
   }
-  return { failed, length: LENGTH, first, after: over - turned, said: told, same, differ, largest, togo, made: order.length, overs: overs.length };
+  return { failed, length: LENGTH, first, after: over - turned, said: told, same, differ, largest, togo, made: order.length, overs: overs.length,
+           free: (idleHeard - idleTurned) * BLOCK };
 })()";
+
+/// What the pane's own line says of a round, and of a play that
+/// stopped without this pane stopping it.
+///
+/// The pane plays a made circuit with its own worker, whose blocks the
+/// test says take a fifth longer than they last (`PACED`, in place of
+/// the worker the page would start): every second of them is slower
+/// than the sound, the signal's round is worked out ahead, and the
+/// line the backend gives the pane says so with the least and the most
+/// a second took.
+///
+/// Then live play is asked for another project, from outside: this
+/// pane's play ends, and its lamp says that it stopped, not from this
+/// pane, and what ended it. Played again and stopped from outside, it
+/// says that a stop was asked somewhere else. Stopped from the pane,
+/// it says `stopped` and no more.
+#[tokio::test]
+async fn the_analysis_pane_s_line_says_what_a_round_s_seconds_took_and_why_a_play_stopped() {
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    for name in ["made", "other"] {
+        let project = store
+            .create(&ProjectPath::root(), name, &Start::Empty)
+            .unwrap();
+        fs::write(
+            store.directory(&project).join("circuit.json"),
+            common::made::pedal(2).to_json(),
+        )
+        .unwrap();
+    }
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(&info, "/api/project/select", &json!({ "project": "made" }))
+        .await
+        .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 1100).await;
+    page.wait_for(
+        "window.daudioAnalysis?.source !== undefined && Boolean(window.daudioAnalysis?.live)",
+    )
+    .await;
+    page.wait_for_within(
+        "!document.querySelector('[data-play-live]').disabled",
+        STEPPED_WITHIN,
+    )
+    .await;
+    // The page's worker, with the test's clock around its blocks: each
+    // takes a fifth longer than its 128 samples last at the pane's
+    // 48 kHz, and was measured to before any sound.
+    page.eval(&format!(
+        "(() => {{ {PACED}
+           const Real = window.Worker;
+           window.Worker = function (url, options) {{
+             return String(url).startsWith('blob:') ? new Real(url, options) : paced('() => 3.2', 0);
+           }};
+           return true; }})()"
+    ))
+    .await;
+    let state = "window.daudioAnalysis.live.state()";
+    let stats = "window.daudioAnalysis.live.stats()";
+    let word = "window.daudioAnalysis.live.word()";
+
+    page.click("[data-play-live]").await;
+    page.wait_for_within(&format!("{stats}?.made === true"), STEPPED_WITHIN)
+        .await;
+    let figures = "/slower than the sound \\(a second of its blocks takes (from 1\\d\\d % to )?1\\d\\d % of what it lasts\\), so the signal's [0-9.]+ s are worked out ahead/";
+    page.wait_for_within(
+        &format!("{figures}.test({state}.told ?? '')"),
+        WORKED_OUT_WITHIN,
+    )
+    .await;
+    eprintln!(
+        "a round whose every second is slower, in the pane's line: {}",
+        page.eval(&format!("{state}.told")).await
+    );
+
+    // Another project's live play is asked for, from outside.
+    client::post(
+        &info,
+        "/api/live",
+        &json!({ "project": "other", "op": "start",
+                 "signal": { "kind": "generator", "wave": "sine", "frequency": "1kHz" } }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(&format!(
+        "{word} === 'stopped, and not from this pane: live play was started for another project \
+         (other) on this backend, which plays one thing live at a time'"
+    ))
+    .await;
+    assert_eq!(
+        page.eval("window.daudioAnalysis.live.lampKind()").await,
+        "warn"
+    );
+
+    // Played again, and stopped from outside.
+    page.click("[data-play-live]").await;
+    page.wait_for_within(
+        &format!("{state}.live?.playing === true && {stats}?.made === true"),
+        STEPPED_WITHIN,
+    )
+    .await;
+    client::post(
+        &info,
+        "/api/live",
+        &json!({ "project": "made", "op": "stop" }),
+    )
+    .await
+    .unwrap();
+    page.wait_for(&format!(
+        "{word} === 'stopped, and not from this pane: a stop was asked somewhere else: in another \
+         pane, by `daudio live stop` or by an agent'"
+    ))
+    .await;
+
+    // Played again, and stopped here.
+    page.click("[data-play-live]").await;
+    page.wait_for_within(&format!("{state}.live?.playing === true"), STEPPED_WITHIN)
+        .await;
+    page.eval("window.daudioAnalysis.live.stop(); true").await;
+    page.wait_for(&format!("{word} === 'stopped'")).await;
+    server.shutdown().await.unwrap();
+}
 
 /// Whether the live engine's module is built, from the crates as they
 /// are now.
@@ -9636,7 +9835,8 @@ async fn the_analysis_pane_plays_a_model_too_slow_for_the_audio_thread_ahead_and
             "{said}"
         );
         assert!(
-            told.contains("slower than the sound, so the signal's ")
+            told.contains("slower than the sound")
+                && told.contains("so the signal's ")
                 && told.contains("what is heard is the knobs as they are"),
             "{told}"
         );

@@ -246,8 +246,16 @@ fn a_circuit_is_measured_kept_changed_compared_and_held_to_its_targets() {
         lines[1].starts_with("  gain: ") && lines[2].starts_with("  thd: "),
         "{alone}"
     );
+    // What went in was left to the circuit, so it is said, and whose
+    // figure it is: the overdrive's input states no level.
+    assert_eq!(
+        lines[3],
+        "  input_level: 100 mV (ours, about what a guitar's pickup gives: neither the circuit's \
+         input nor the conditions state a level)",
+        "{alone}"
+    );
     assert!(
-        lines[3].starts_with("not kept: the backend is not running"),
+        lines[4].starts_with("not kept: the backend is not running"),
         "{alone}"
     );
     let gain = number(&alone, "gain");

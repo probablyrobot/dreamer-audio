@@ -348,11 +348,30 @@ pub async fn measure(
     }
 
     // The sine: at the level, or at the level that gives the power.
-    let mut level = conditions.level();
+    // Where the conditions give none, the largest the input's source
+    // gives if the circuit says it, and else the usual, which is ours.
+    let stated = circuit.stated_level(conditions.input.as_deref());
+    let mut level = conditions.level_at(stated.map(|(volts, _)| volts));
     let mut out_rms = None;
     let sine_wanted = needs(Group::Sine)
         || asks("signal_to_noise")
         || (asks("headroom") && conditions.power().is_some());
+    // What goes in where the conditions leave it to the circuit is said
+    // with whatever is measured, asked for or not: it is what a kept
+    // measurement is known to have been made at.
+    let unsaid = conditions.level.is_none() && conditions.power().is_none();
+    let level_unsaid = unsaid.then(|| {
+        Measured::new("input_level", level, "V").noted(&match stated {
+            Some((_, port)) => format!(
+                "the largest the source of the input `{port}` gives, as the circuit states (its \
+                 `level`)"
+            ),
+            None => "ours, about what a guitar's pickup gives: neither the circuit's input nor \
+                     the conditions state a level"
+                .to_owned(),
+        })
+    });
+
     if sine_wanted {
         let sine: Result<Option<(tone::Harmonics, String)>, RunError> = async {
             match (conditions.power(), load) {
@@ -442,7 +461,7 @@ pub async fn measure(
                         None => all.missing.push(format!("output_power: {no_load}")),
                     }
                 }
-                if asks("input_level") {
+                if asks("input_level") && !unsaid {
                     let mut input = Measured::new("input_level", level, "V");
                     if conditions.power().is_some() {
                         input = input.noted("the level that gives that power");
@@ -686,6 +705,7 @@ pub async fn measure(
             })
         });
     }
+    all.values.extend(level_unsaid);
     Ok(all)
 }
 
