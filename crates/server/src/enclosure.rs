@@ -114,12 +114,32 @@ const CANDIDATES_FILE: &str = "candidates.json";
 fn waiting(directory: &Path) -> Result<Vec<Candidate>, EnclosureError> {
     let file = directory.join(CANDIDATES).join(CANDIDATES_FILE);
     match fs::read_to_string(&file) {
-        Ok(text) => serde_json::from_str(&text).map_err(|error| {
-            EnclosureError::Io(format!(
-                "{}: it is not a list of candidates ({error})",
-                file.display()
-            ))
-        }),
+        Ok(text) => {
+            let read: Vec<Candidate> = serde_json::from_str(&text).map_err(|error| {
+                EnclosureError::Io(format!(
+                    "{}: it is not a list of candidates ({error})",
+                    file.display()
+                ))
+            })?;
+            // A picture's name is joined to a folder's when it is moved
+            // or removed: one that is not a picture's name, as one with
+            // `../` in it, could name a file anywhere, and is refused
+            // before anything is done with it.
+            if let Some(side) = read
+                .iter()
+                .flat_map(|one| &one.sides)
+                .find(|side| !is_picture_name(&side.file))
+            {
+                return Err(EnclosureError::Io(format!(
+                    "{}: `{}` is not the name of a picture kept here (sixteen digits of its \
+                     hash and `.png` or `.jpg`); nothing was read from the file and nothing \
+                     was changed",
+                    file.display(),
+                    side.file.chars().take(80).collect::<String>()
+                )));
+            }
+            Ok(read)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(EnclosureError::Io(format!("{}: {error}", file.display()))),
     }
@@ -171,6 +191,27 @@ fn write(directory: &Path, had: &Enclosure, now: &Enclosure) -> Result<(), Enclo
                 .flat_map(|one| one.sides.iter().map(|side| side.file.as_str())),
         )
         .collect();
+    // No name goes into a path unless it is a picture's: whatever the
+    // records hold, nothing outside the two folders is moved or removed.
+    let named = |name: &str| -> Result<(), EnclosureError> {
+        if is_picture_name(name) {
+            Ok(())
+        } else {
+            Err(EnclosureError::Refused(format!(
+                "`{}` is not the name of a picture kept with a project: nothing was changed",
+                name.chars().take(80).collect::<String>()
+            )))
+        }
+    };
+    for name in now
+        .candidates
+        .iter()
+        .chain(&had.candidates)
+        .flat_map(|one| one.sides.iter().map(|side| side.file.as_str()))
+        .chain(shown.iter().copied())
+    {
+        named(name)?;
+    }
     let moved = |from: &Path, to: &Path| -> Result<(), EnclosureError> {
         if to.exists() {
             // The same name is the same picture.
@@ -233,7 +274,10 @@ fn write(directory: &Path, had: &Enclosure, now: &Enclosure) -> Result<(), Enclo
         .filter(|one| !now.candidates.iter().any(|known| known.id == one.id))
         .flat_map(|one| &one.sides)
     {
-        if !shown.contains(side.file.as_str()) && !waiting.contains(side.file.as_str()) {
+        if is_picture_name(&side.file)
+            && !shown.contains(side.file.as_str())
+            && !waiting.contains(side.file.as_str())
+        {
             let _ = fs::remove_file(directory.join(CANDIDATES).join(&side.file));
         }
     }

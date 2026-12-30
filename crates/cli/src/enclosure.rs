@@ -1896,7 +1896,7 @@ pub async fn run(
                                 from_tool: false,
                             }),
                             (None, Some(id), _) => Some(Like::Candidate(id.clone())),
-                            (None, None, true) => Some(Like::Artwork),
+                            (None, None, true) => Some(Like::Artwork { from_tool: false }),
                             (None, None, false) => None,
                         },
                     };

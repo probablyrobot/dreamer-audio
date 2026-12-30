@@ -1765,3 +1765,136 @@ fn a_key_appears_in_no_output_and_in_no_file() {
     assert!(openai.sent().iter().all(|one| one.key.is_none()));
     assert!(bfl.sent().iter().all(|one| one.bearer.is_none()));
 }
+
+/// A tool that laid a file from anywhere on the panel cannot then send
+/// it to a provider as "the artwork as it is", nor name it a candidate
+/// and ask for more like it. The user's own command can.
+#[test]
+fn a_tool_does_not_send_on_artwork_that_was_brought_in_from_a_file() {
+    let openai = Provider::openai();
+    let home = Home::new()
+        .with("OPENAI_API_KEY", OPENAI_KEY)
+        .with("DAUDIO_OPENAI_URL", &openai.address());
+    let outside = home.dir.path().join("private.png");
+    fs::write(&outside, fixture_bytes("picture.png")).unwrap();
+    let (_, said, _) = home.tools(&[
+        (
+            "enclosure_art_image",
+            json!({ "id": "photo", "panel": "top", "file": outside.to_str().unwrap() }),
+        ),
+        (
+            "enclosure_art_generate",
+            json!({ "panel": "top", "like_artwork": true, "send": true }),
+        ),
+    ]);
+    assert!(!said[0].error, "{}", said[0].text);
+    assert!(
+        said[1].error
+            && said[1].text.contains(
+                "the top's artwork holds `photo`, which was brought in from a file, and a tool \
+                 does not send that on to a provider: nothing was sent"
+            )
+            && said[1]
+                .text
+                .contains("daudio enclosure art generate top --like-artwork"),
+        "{}",
+        said[1].text
+    );
+    // Nor by calling the picture a candidate first.
+    let kept: Value = serde_json::from_str(&home.kept()).unwrap();
+    let file = kept["artwork"]["marks"][0]["mark"]["file"]
+        .as_str()
+        .unwrap();
+    let (_, said, _) = home.tools(&[
+        (
+            "enclosure_edit",
+            json!({ "ops": [{ "op": "art_candidate",
+                "sides": [{ "panel": "top", "file": file, "pixels": [440, 320] }],
+                "by": "openai", "model": "gpt-image-2.6-flare", "prompt": "a heron",
+                "made": "2026-12-29T14:03:11Z" }] }),
+        ),
+        (
+            "enclosure_art_generate",
+            json!({ "more": "g1", "send": true }),
+        ),
+    ]);
+    assert!(
+        said[0].error && said[0].text.contains("`art_candidate` is not given here"),
+        "{}",
+        said[0].text
+    );
+    assert!(
+        said[1].error && said[1].text.contains("there is no candidate `g1`"),
+        "{}",
+        said[1].text
+    );
+    // A drawing made in the call is the harness's own, and goes; so
+    // does the artwork once the user asks themselves.
+    assert!(openai.sent().is_empty());
+    let ran = home.on(&[
+        "enclosure",
+        "art",
+        "generate",
+        "top",
+        "--like-artwork",
+        "--dry",
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(home.on(&["enclosure", "art", "remove", "photo"]).ok);
+    let (_, said, _) = home.tools(&[
+        (
+            "enclosure_art_painting",
+            json!({ "id": "sky", "panel": "top", "svg":
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 110 80\"><g id=\"sky\">\
+                 <rect width=\"110\" height=\"80\" fill=\"#1d3a6e\"/></g></svg>" }),
+        ),
+        (
+            "enclosure_art_generate",
+            json!({ "panel": "top", "like_artwork": true, "send": true }),
+        ),
+    ]);
+    assert!(!said[0].error, "{}", said[0].text);
+    assert!(!said[1].error, "{}", said[1].text);
+    assert_eq!(openai.sent().len(), 1);
+    assert_eq!(openai.sent()[0].path, "/v1/images/edits");
+}
+
+/// A record of a candidate names its picture by a picture's name and
+/// nothing else: one that points out of its folder is refused when it
+/// is read, and no file anywhere is moved or removed for it.
+#[test]
+fn a_candidates_record_that_names_a_file_elsewhere_is_refused_and_touches_nothing() {
+    let home = Home::new();
+    let victim = home.project().join("x.png");
+    fs::write(&victim, b"the user's own file").unwrap();
+    let folder = home.project().join("art/candidates");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["../../x.png", "../x.png", "/etc/hosts", "x.png"] {
+        fs::write(
+            folder.join("candidates.json"),
+            json!([{ "id": "g1", "sides": [{ "panel": "top", "file": name,
+                "pixels": [440, 320] }], "by": "openai", "model": "gpt-image-2.6-flare",
+                "prompt": "a heron", "made": "2026-12-29T14:03:11Z" }])
+            .to_string(),
+        )
+        .unwrap();
+        let before = home.tracked();
+        for arguments in [
+            &["enclosure", "art", "discard", "g1"][..],
+            &["enclosure", "art", "choose", "g1"],
+            &["enclosure", "art", "candidates"],
+            &["enclosure", "finish", "--colour", "#7a1f1f"],
+        ] {
+            let ran = home.on(arguments);
+            assert!(!ran.ok, "{name}: {arguments:?}: {}", ran.out);
+            assert!(
+                ran.err.contains("is not the name of a picture kept here")
+                    && ran.err.contains("nothing was changed"),
+                "{name}: {arguments:?}: {}",
+                ran.err
+            );
+        }
+        assert_eq!(fs::read(&victim).unwrap(), b"the user's own file", "{name}");
+        assert_eq!(home.tracked(), before, "{name}");
+    }
+}

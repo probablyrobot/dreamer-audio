@@ -74,6 +74,10 @@ pub(crate) struct Request {
     pub like: Option<Like>,
 }
 
+/// What a drawing is said to be from when a tool was given its shapes
+/// in the call and read no file for it.
+pub(crate) const DRAWN_HERE: &str = "drawn here";
+
 /// The picture a new one is to be like.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Like {
@@ -83,8 +87,11 @@ pub(crate) enum Like {
     File { file: PathBuf, from_tool: bool },
     /// A candidate, by its name: more like that one.
     Candidate(String),
-    /// The panel's artwork as it is.
-    Artwork,
+    /// The panel's artwork as it is. A tool sends it only where nothing
+    /// of it was brought in from a file: a picture or a drawing that a
+    /// tool laid on the panel from anywhere on the computer would
+    /// otherwise go to a provider by this way round.
+    Artwork { from_tool: bool },
 }
 
 /// One provider's part of a request, ready to send.
@@ -196,7 +203,7 @@ fn reference_of(
                 png,
             })
         }
-        Like::Artwork => {
+        Like::Artwork { from_tool } => {
             let Some(Target::Panel(panel)) = target else {
                 return Err(
                     "the artwork as it is can be the picture to be like for one panel: say \
@@ -204,6 +211,39 @@ fn reference_of(
                         .into(),
                 );
             };
+            if *from_tool {
+                use daudio_core::enclosure::art::Drawn;
+                // What a model made here came from no file of the user's.
+                let made_here = |file: &str| {
+                    found
+                        .candidates
+                        .iter()
+                        .flat_map(|one| &one.sides)
+                        .any(|side| side.file == file)
+                };
+                let brought = found
+                    .artwork
+                    .marks
+                    .iter()
+                    .filter(|mark| &mark.panel == panel)
+                    .find(|mark| match &mark.mark {
+                        Drawn::Image { file, .. } => !made_here(file),
+                        Drawn::Graphic { source, .. } | Drawn::Painting { source, .. } => {
+                            source != DRAWN_HERE
+                        }
+                        _ => false,
+                    });
+                if let Some(mark) = brought {
+                    return Err(format!(
+                        "the {panel}'s artwork holds `{}`, which was brought in from a file, \
+                         and a tool does not send that on to a provider: nothing was sent. \
+                         The user asks for it themselves, on the command line: `daudio \
+                         enclosure art generate {panel} --like-artwork`",
+                        mark.id
+                    )
+                    .into());
+                }
+            }
             Ok(Named {
                 name: format!("the {panel}'s artwork as it is"),
                 what: "the artwork this face has now",

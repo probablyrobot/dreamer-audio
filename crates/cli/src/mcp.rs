@@ -1822,7 +1822,9 @@ pub(crate) fn generate_tools() -> Value {
                          `panel` and `like`." },
                     "like_artwork": { "type": "boolean", "description":
                         "Like the panel's artwork as it is: a drawing of it goes with the \
-                         prompt." },
+                         prompt. Refused here where the artwork holds a picture or a drawing \
+                         that was brought in from a file: the user then asks themselves, \
+                         with `daudio enclosure art generate PANEL --like-artwork`." },
                     "send": { "type": "boolean", "description":
                         "Send the request. Without it, only what would be sent is said." },
                 },
@@ -2722,7 +2724,7 @@ async fn painting_tool(projects: &Path, name: &str, arguments: &Value) -> Result
     let drawn = || -> Result<Option<(String, String)>, Failure> {
         Ok(match (text("svg"), text("file")) {
             (Some(_), Some(_)) => return Err("give `svg` or `file`, not both".into()),
-            (Some(svg), None) => Some((svg.to_owned(), "drawn here".to_owned())),
+            (Some(svg), None) => Some((svg.to_owned(), generate::DRAWN_HERE.to_owned())),
             (None, Some(file)) => Some(enclosure::drawing(Path::new(file))?),
             (None, None) => None,
         })
@@ -2951,7 +2953,7 @@ async fn painting_tool(projects: &Path, name: &str, arguments: &Value) -> Result
                         from_tool: true,
                     }),
                     (None, Some(id), false) => Some(generate::Like::Candidate(id.to_owned())),
-                    (None, None, true) => Some(generate::Like::Artwork),
+                    (None, None, true) => Some(generate::Like::Artwork { from_tool: true }),
                     (None, None, false) => None,
                 },
             };
@@ -4063,6 +4065,17 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let ops: Vec<daudio_core::enclosure::EnclosureOp> =
                     serde_json::from_value(arguments["ops"].clone())
                         .map_err(|error| format!("`ops` is not a list of changes: {error}"))?;
+                // A candidate is a picture a model made here. Were a
+                // tool to name any picture of the project one, a file it
+                // brought in could go to a provider as "more like it".
+                if ops.iter().any(|op| {
+                    matches!(op, daudio_core::enclosure::EnclosureOp::ArtCandidate { .. })
+                }) {
+                    return Err("`art_candidate` is not given here: a candidate is kept by \
+                                enclosure_art_generate, from what a model made; nothing was \
+                                changed"
+                        .into());
+                }
                 let (project, said) = enclosure::edit(projects, project.as_ref(), &ops).await?;
                 format!("{project}: {}\n", said.join("; "))
             }
