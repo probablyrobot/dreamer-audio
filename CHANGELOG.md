@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Added: the heat says what it comes to first, in words: the legend's first line in every view, and the last line of `daudio heat` and `heat_show`. Where nothing is near what it may take it says so, with the watts in the box, the air inside against the room, the outside against what may be touched and the hottest part; where a part or the box is over or near, that leads.
-- Changed: **Heat** on the enclosure no longer takes the shaded solid away. The solid stays as it is turned, with its walls in the scale's colour of the box's outside, the verdict over it and a list beside it.
+- Changed: **Heat** on the enclosure no longer takes the shaded solid away. The solid stays as it is turned, with a wash of the scale's colour of the box's outside over its own finish, most at its sides and little on its top, so that its artwork stays as it is; the verdict is over it and a list beside it.
 - Changed: the parts inside a box are in a list at the pane's text size, the most of what they may take first, each with a bar of its share in its step's colour, and under them what takes the heat away. They were small tags in a corner of the drawing; a picture file keeps those.
 - Added: on the enclosure's panels laid flat, the board's outline is on the top panel where the box says the board sits, with each marked part where it is placed on it.
 - Changed: a panel has its temperature written on it only where the outside is a degree or more off the room's, or near or over what may be touched. Six panels each saying the room's temperature said nothing.

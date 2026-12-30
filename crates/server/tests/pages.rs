@@ -11925,6 +11925,102 @@ async fn heat_on_the_enclosure_says_what_it_comes_to_and_keeps_the_solid() {
         page.wait_for("window.daudioCanvas.shaded() !== null").await;
     }
 
+    // A box with a finish and artwork of its own is still that box with
+    // the heat on: the wash leaves its top, where the artwork is, near
+    // the colour it had, and the walls at its sides take the heat's.
+    let directory = store.directory(&path("cool"));
+    let mut boxed: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(directory.join("enclosure.json")).unwrap())
+            .unwrap();
+    boxed["artwork"] = json!({
+        "colour": "#8a2230",
+        "ink": "#f4ead2",
+        "marks": [
+            { "id": "title", "panel": "top",
+              "mark": { "kind": "text", "at": [47_000, 30_000], "text": "MADE", "height": 12_000 } },
+            { "id": "bolt", "panel": "top", "colour": "#e8a23d",
+              "mark": { "kind": "graphic", "at": [47_000, 85_000], "size": [16_000, 24_000],
+                        "view": [0, 0, 24_000, 36_000],
+                        "paths": ["M14 0 L2 20 H11 L8 36 L22 14 H13 Z"],
+                        "source": "bolt.svg" } }
+        ]
+    });
+    fs::write(
+        directory.join("enclosure.json"),
+        serde_json::to_string_pretty(&boxed).unwrap(),
+    )
+    .unwrap();
+    client::post(&info, "/api/project/select", &json!({ "project": "cool" }))
+        .await
+        .unwrap();
+    page.reload().await;
+    page.wait_for(
+        "window.daudioCanvas.view() === 'enclosure' && \
+         (window.daudioCanvas.shaded()?.art ?? []).join() === 'top' && \
+         window.daudioCanvas.shaded().warm !== null",
+    )
+    .await;
+    // The colour at a place of the top that has no artwork on it, and
+    // at a place of the wall under it.
+    const PLACES: &str = "(() => { const r = document.querySelector('[data-solid-canvas]')\
+        .getBoundingClientRect(); const at = (x, y) => window.daudioCanvas.solid()\
+        .colourAt(r.x + r.width * x, r.y + r.height * y); \
+        return { top: at(0.36, 0.42), wall: at(0.62, 0.68), art: window.daudioCanvas.shaded().art }; })()";
+    let warm = page.eval(PLACES).await;
+    page.shot("heat-box-painted-solid").await;
+    // The same places with the wash taken off the solid, and nothing
+    // else of the pane changed.
+    page.eval("window.daudioCanvas.solid().warm(null)").await;
+    page.wait_for(
+        "window.daudioCanvas.shaded().warm === null && \
+         window.daudioCanvas.shaded().art.join() === 'top'",
+    )
+    .await;
+    let plain = page.eval(PLACES).await;
+    page.click("[data-heat]").await;
+    page.wait_for("document.querySelector('[data-heat-list]').hidden")
+        .await;
+    assert_eq!(warm["art"], json!(["top"]), "the artwork is laid on still");
+    // Red and blue at a place: the box is painted red, and the scale's
+    // first colour is a blue.
+    let red_blue =
+        |seen: &serde_json::Value| (seen[0].as_f64().unwrap(), seen[2].as_f64().unwrap());
+    let (red, blue) = red_blue(&plain["wall"]);
+    assert!(red > 2.0 * blue, "the wall is the box's red: {plain}");
+    // With the heat on the walls at the sides take the heat's colour,
+    let (red, blue) = red_blue(&warm["wall"]);
+    assert!(blue >= red, "the wall has the heat's colour: {warm}");
+    // and the top, where the artwork is, is still the red it is
+    // painted, a little washed.
+    let (red, blue) = red_blue(&warm["top"]);
+    assert!(red > 1.4 * blue, "the top keeps its own colour: {warm}");
+    assert_ne!(warm["top"], plain["top"], "and has a wash of the heat's");
+    // Laid flat, the artwork is under a wash it shows through.
+    page.click("[data-heat]").await;
+    page.press("3").await;
+    page.wait_for(
+        "window.daudioCanvas.shaded() === null && \
+         document.querySelector(\"[data-overlay] > [data-key='heat:panel:top'] .glow\") !== null && \
+         document.querySelector(\"[data-scene] [data-key='art:title']\") !== null && \
+         getComputedStyle(document.querySelector('[data-canvas]')).visibility !== 'hidden'",
+    )
+    .await;
+    let wash = page
+        .eval(
+            "[parseFloat(getComputedStyle(document.querySelector(\
+             \"[data-key='heat:panel:top'] .glow\")).fillOpacity), \
+             ['art:title', 'art:bolt'].every((key) => { \
+               const piece = document.querySelector(`[data-scene] [data-key='${key}']`); \
+               return piece !== null && getComputedStyle(piece).display !== 'none'; }) \
+               && document.querySelector(\"[data-scene] [data-key='art:bolt']\")\
+               .getBoundingClientRect().width > 0]",
+        )
+        .await;
+    assert!(wash[0].as_f64().unwrap() <= 0.2, "{wash}");
+    assert_eq!(wash[1], json!(true), "the artwork is drawn: {wash}");
+    page.shot("heat-box-painted-flat").await;
+    page.press("3").await;
+
     // A backend started again has the run its cache kept: the heat is
     // shown from it, and is not said to be missing.
     server.shutdown().await.unwrap();
