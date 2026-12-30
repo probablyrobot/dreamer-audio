@@ -130,6 +130,13 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
   // refused the last asking for that.
   let unmade = null;
   let applying = 0;
+  // Whether this pane has seen it play, whether the stop was asked
+  // here, what the backend says ended it, and so why it stopped where
+  // this pane did not stop it.
+  let seen = false;
+  let stoppedHere = false;
+  let ended = null;
+  let why = null;
   // What was last said of the blocks, in the backend's words.
   let told = "";
   // The check against ngspice: null, "going", or what it found.
@@ -159,7 +166,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
 
   function word() {
     if (failed) return ["bad", `cannot play live: ${failed}`, "failed"];
-    if (!playing()) return ["ok", "stopped", "stopped"];
+    if (!playing()) return why ? ["warn", `stopped, and not from this pane: ${why}`, "stopped"] : ["ok", "stopped", "stopped"];
     if (native()) {
       const heard = state.heard;
       if (!heard) return ["run", "the native engine is starting", "loading"];
@@ -324,6 +331,20 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
   // Does what the backend says is to be played live.
   async function apply() {
     const mine = ++applying;
+    // A play that this pane saw and did not stop has stopped: by what
+    // the backend says ended it, or by a stop asked somewhere else, or
+    // the backend holds nothing of it because it was started anew.
+    if (playing()) [seen, why] = [true, null];
+    else if (seen) {
+      seen = false;
+      why = stoppedHere
+        ? null
+        : (ended ??
+          (state
+            ? "a stop was asked somewhere else: in another pane, by `daudio live stop` or by an agent"
+            : "the backend holds no live play of this project any more: it was started again since, and what plays live is not kept from one run of it to the next"));
+    }
+    stoppedHere = false;
     const player = engine();
     if (!player) return show();
     if (!playing()) {
@@ -453,7 +474,9 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
       return apply();
     }
     try {
-      state = (await request(`/api/live${query()}`)).live;
+      const answer = await request(`/api/live${query()}`);
+      state = answer.live;
+      ended = answer.ended ?? null;
     } catch {
       // No answer this once: what was asked is still so.
     }
@@ -461,6 +484,8 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
   }
 
   async function change(op) {
+    if (op.op === "stop") stoppedHere = true;
+    if (op.op === "start") why = null;
     try {
       state = (await request("/api/live", { project: project(), ...op })).live;
       failed = null;
