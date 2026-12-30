@@ -26,6 +26,8 @@ const voltages = root.querySelector("[data-voltages]");
 const heatButton = root.querySelector("[data-heat]");
 const heatOver = root.querySelector("[data-heat-over]");
 const heatLegend = root.querySelector("[data-heat-legend]");
+// Whether the legend is open, and not folded to its scale.
+let legendOpen = false;
 const classesButton = root.querySelector("[data-classes]");
 const classesStyle = document.querySelector("[data-classes-style]");
 const boxStyle = document.querySelector("[data-box-style]");
@@ -334,17 +336,21 @@ function limits() {
   };
 }
 
-// The drawing fitted to the pane. Asked for (the Fit button, F), it
-// takes in the heat's marks where they are on, which in a box stand
-// beside the panels, and keeps clear of the legend over the top. Left
-// to itself it fits the drawing alone: marks that come and go move
-// nothing.
+// The drawing fitted to the pane. With the heat on, the legend lies
+// along the top of the pane and the drawing is fitted under it, so that
+// nothing is behind it. Asked for (the Fit button, F), the fit also
+// takes in the heat's marks, which in a box stand beside the panels;
+// left to itself it fits the drawing alone, so that marks which come
+// with a run change nothing.
+let fittedWithMarks = false;
 function fitAll(asked = false) {
   if (!scene) return;
   moved = false;
+  fittedWithMarks = asked === true;
   let [left, top, right, bottom] = scene.bounds;
   const size = pane();
-  if (asked && overlays.has("heat") && VIEWS[viewName].overlays.includes("heat")) {
+  const heat = overlays.has("heat") && VIEWS[viewName].overlays.includes("heat");
+  if (heat && fittedWithMarks) {
     for (const item of results?.items ?? []) {
       if (!item.key.startsWith("heat:")) continue;
       left = Math.min(left, item.bounds[0]);
@@ -352,11 +358,24 @@ function fitAll(asked = false) {
       right = Math.max(right, item.bounds[2]);
       bottom = Math.max(bottom, item.bounds[3]);
     }
-    const strip = heatLegend.hidden ? 0 : heatLegend.getBoundingClientRect().height;
-    if (strip > 0 && strip < size.height / 2) top -= ((bottom - top) * strip) / (size.height - strip);
   }
+  // Room over the drawing for the legend: as much of the drawing's own
+  // measure as the legend takes of the pane, and a little more.
+  const strip = heat && !heatLegend.hidden ? heatLegend.getBoundingClientRect().height + 6 : 0;
+  if (strip > 0 && strip < size.height * 0.6) top -= ((bottom - top) * strip) / (size.height - strip);
   show(fit([left, top, right, bottom], size));
 }
+
+// The legend comes, goes, folds and wraps: a view that was fitted is
+// fitted again under it as it now is. A view the user has moved is
+// theirs and stays.
+let legendHeight = 0;
+new ResizeObserver(() => {
+  const now = heatLegend.hidden ? 0 : Math.round(heatLegend.getBoundingClientRect().height);
+  if (now === legendHeight) return;
+  legendHeight = now;
+  if (scene && !moved) fitAll(fittedWithMarks);
+}).observe(heatLegend);
 
 function flash(node) {
   node.classList.add("changed");
@@ -454,14 +473,18 @@ function piece(tag, name, words = "") {
   return node;
 }
 
-// The legend of the heat: the scale and its signs, what the figures are
-// for, and what takes heat away. With no run, or with a stale one, that
-// is what it says first. It lies over the drawing and moves nothing.
+// The legend of the heat, along the top of the pane. Folded, which it is
+// until it is opened, it is one line: the scale, its signs and how many
+// parts are over, near and without a rating. Open, it also says what
+// the figures are for and what takes the heat away. With no run, or
+// with a stale one, that is said first, folded or not. Which it is, is
+// kept with how the project was looked at.
 function legend() {
   const marks = results?.marks ?? null;
-  const rows = [];
+  const first = [];
+  const more = [];
   if (results === null) {
-    rows.push(
+    first.push(
       piece(
         "p",
         "none",
@@ -469,12 +492,12 @@ function legend() {
       ),
     );
   } else if (marks === null) {
-    rows.push(
+    first.push(
       piece("p", "none", "The heat could not be worked out: the parts catalogue or heat.json could not be read."),
     );
   } else {
     if (marks.stale) {
-      rows.push(
+      first.push(
         piece(
           "p",
           "stale",
@@ -489,15 +512,22 @@ function legend() {
       item.style.setProperty("--step", step.colour);
       scale.append(item);
     }
-    rows.push(scale);
-    // The signs in a line: what each means in full is its title.
+    first.push(scale);
+    // The signs in a line, each with how many parts have it: what each
+    // means in full is its title.
     const signs = piece("p", "signs");
     for (const sign of marks.signs) {
+      const count = marks.parts.filter((part) => part.state === sign.state).length;
       const one = piece("span", sign.state, `${sign.sign} ${sign.word}`);
+      one.append(piece("i", "", ` ${count}`));
       one.title = sign.said;
       signs.append(one);
     }
-    rows.push(signs);
+    first.push(signs);
+    // What is left unmarked is said, folded or not, so that no part is
+    // silently absent.
+    const unmarked = marks.quiet_said ?? (marks.parts.length === 0 ? "no part dissipates anything on record" : null);
+    if (unmarked) first.push(piece("p", "unmarked", unmarked));
     // What the figures are for, and what takes the heat away: each a
     // word and what is said of it, kept together.
     const pair = (state, word, words) => {
@@ -505,23 +535,36 @@ function legend() {
       one.append(piece("b", state, word), " ", words);
       return one;
     };
+    more.push(piece("p", "of", `The colour is ${marks.scale}.`));
     const held = results.with.length === 0 ? "" : ` with ${results.with.join(", ")}`;
-    rows.push(pair("", "for", [`run ${results.name}${held}, ${when(results.at)}`, ...marks.conditions].join(" · ")));
+    more.push(pair("", "for", [`run ${results.name}${held}, ${when(results.at)}`, ...marks.conditions].join(" · ")));
     for (const away of marks.away) {
       const one = pair(away.state, away.what, `${away.name} · ${away.short}`);
       one.title = away.text;
       if (away.estimate) one.append(" ", piece("span", "estimate", "estimate"));
-      rows.push(one);
+      more.push(one);
     }
-    // What is left unmarked is said, so that no part is silently absent.
-    if (marks.quiet_said) rows.push(pair("", "parts", marks.quiet_said));
-    else if (marks.parts.length === 0) rows.push(pair("", "parts", "none dissipates anything on record"));
   }
   const head = piece("h2", "", "Heat");
-  // What the scale is of, in words, before its steps.
-  if (marks) head.append(piece("span", "of", `colour: ${marks.scale}`));
-  heatLegend.replaceChildren(head, ...rows);
+  const nodes = [head, ...first];
+  if (more.length > 0) {
+    const fold = piece("button", "fold", legendOpen ? "Less" : "More");
+    fold.type = "button";
+    fold.setAttribute("aria-expanded", String(legendOpen));
+    fold.title = legendOpen
+      ? "Fold the legend to its scale"
+      : "What the figures are for, and what takes the heat away";
+    fold.addEventListener("click", () => {
+      legendOpen = !legendOpen;
+      legend();
+      remember();
+    });
+    nodes.push(fold);
+    if (legendOpen) nodes.push(...more);
+  }
+  heatLegend.replaceChildren(...nodes);
   heatLegend.classList.toggle("stale", marks?.stale === true);
+  heatLegend.classList.toggle("open", legendOpen && more.length > 0);
 }
 
 // The sheet's corner: what a picture file of this circuit says in its
@@ -801,6 +844,7 @@ function remember() {
     solid,
     turn,
     shaded,
+    legend: legendOpen,
   };
   const names = Object.keys(remembered);
   // The oldest go first: an object keeps the order things were put in.
@@ -825,6 +869,8 @@ function recall() {
   solid = kept?.solid === true;
   turn = Number.isInteger(kept?.turn) ? ((kept.turn % 360) + 360) % 360 : 30;
   shaded = canShade && kept?.shaded !== false;
+  legendOpen = kept?.legend === true;
+  legend();
   showControls();
 }
 

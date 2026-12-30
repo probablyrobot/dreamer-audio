@@ -42,7 +42,7 @@ The pieces of an overlay and its style are made by the backend for the view that
 
 ## What is kept
 
-The pane keeps, for each project, the view it was last looked at as, the schematic's arrangement, the overlays that were on, the side and the layers of the board, and the enclosure's look and turn. It is the pane's own state (`/api/ui/circuit-pane`), in the backend's state directory and never in a project.
+The pane keeps, for each project, the view it was last looked at as, the schematic's arrangement, the overlays that were on and whether the heat's legend was open, the side and the layers of the board, and the enclosure's look and turn. It is the pane's own state (`/api/ui/circuit-pane`), in the backend's state directory and never in a project.
 
 ## The enclosure as a solid
 

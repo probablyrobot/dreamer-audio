@@ -838,16 +838,27 @@ body.pane {
   margin: 0;
   color: var(--ink);
   font: 600 1em var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
-.canvas-pane .heat-legend h2 .of {
-  margin-left: 1.2ch;
-  color: var(--faint);
+.canvas-pane .heat-legend .fold {
+  margin-left: auto;
+  padding: 0 0.6ch;
+  font: inherit;
+}
+
+.canvas-pane .heat-legend .signs i {
+  color: var(--ink);
+  font-style: normal;
   font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
+}
+
+.canvas-pane .heat-legend .unmarked {
+  color: var(--faint);
+}
+
+.canvas-pane .heat-legend .of {
+  flex-basis: 100%;
+  color: var(--faint);
 }
 
 .canvas-pane .heat-legend p {

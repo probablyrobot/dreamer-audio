@@ -135,13 +135,15 @@ A part that dissipates gets an outline and a tag:
 
 On the schematic and the board the tag stands beside its part, clear of the others, with a line to the part where it had to go further off. In the enclosure the panels are tinted by the outside's rise against what a hand may touch, on the same steps, with its temperature and the same signs; the parts, which are inside, are listed beside the panels, each tag starting with its reference.
 
-**The legend** lies along the top of the pane while the heat is on, and under the drawing in a picture. It says the scale and its signs, and what the figures are for: the run, whether at rest or under which signal and at which shares of its level, each supply and its voltage, and the air's temperature.
+**The legend** lies along the top of the pane while the heat is on, and under the drawing in a picture. In the pane it is folded until **More** is pressed: one line with the scale, its signs, how many parts are near, over and without a rating, and how many are left unmarked. Open, it also says what the scale is of and what the figures are for: the run, whether at rest or under which signal and at which shares of its level, each supply and its voltage, and the air's temperature. Whether it is open is kept with how the project was last looked at. A picture's legend is always whole.
+
+The drawing is fitted under the legend, so nothing is behind it: when the heat is switched on, when the legend is folded or opened, and when a narrow pane wraps it to more lines, a view that has not been moved by hand is fitted again in the room that is left. A view that was moved stays where it was put, and **Fit** (`F`) brings it back.
 
 **What takes the heat away** is in the legend and, in the enclosure, drawn: each heatsink with what is on it, its watts, its K/W and the rise that gives; the box with its material and finish, the watts that end up in it, the air inside and its outside; the vents at their holes with what they carry to the room. Each figure that is worked out from a thermal resistance and not measured is marked `estimate`. A box of no material, or a project with none, is said so in place of a figure.
 
 **Nothing old is shown as current.** Before the circuit has run at rest the legend says that no dissipation has been worked out and no part is marked. Once the circuit is no longer the one that ran, every mark turns grey and dashed, each figure reads `was ...`, and the legend says which run they are from and to run it again.
 
-The marks are laid over the drawing and move nothing in it: the **Heat** button is there with or without a run and keeps its width (it counts what is over: `▲2`), the legend lies over the top of the drawing, and the view stays where it is when they come and go. **Fit** (`F`) takes them in when it is asked for with the heat on.
+The marks are laid over the drawing and move nothing in it: the **Heat** button is there with or without a run and keeps its place and width (it counts what is over: `▲2`), and marks that come with a run leave the view where it is. Switching the heat on moves the whole drawing down once, to clear the legend, and switching it off puts it back; no part moves against another. **Fit** (`F`) takes the marks in when it is asked for with the heat on.
 
 ## What a project keeps
 

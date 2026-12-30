@@ -10238,6 +10238,20 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
         \"[data-key='component:Q1']\"].map((selector) => { \
         const box = document.querySelector(selector).getBoundingClientRect(); \
         return [box.left, box.top, box.width, box.height].map(Math.round); }))";
+    // The same of what is laid out only: the button and the pane.
+    const LAID: &str = "JSON.stringify(['[data-heat]', '.sheet-area'].map((selector) => { \
+        const box = document.querySelector(selector).getBoundingClientRect(); \
+        return [box.left, box.top, box.width, box.height].map(Math.round); }))";
+    // Which pieces of the drawing, and which marks that are shown, have
+    // any of their box behind the legend, once the view has been set.
+    const UNDER: &str = "(async () => { \
+        for (let frame = 0; frame < 4; frame += 1) await new Promise(requestAnimationFrame); \
+        const legend = document.querySelector('[data-heat-legend]').getBoundingClientRect(); \
+        return [...document.querySelectorAll('[data-canvas] [data-key]')].filter((piece) => { \
+          if (getComputedStyle(piece).display === 'none') return false; \
+          const box = piece.getBoundingClientRect(); \
+          return box.width > 0 && box.height > 0 && box.top < legend.bottom - 0.5; \
+        }).map((piece) => piece.dataset.key); })()";
     const LEGEND: &str = "document.querySelector('[data-heat-legend]').hidden ? null : \
         document.querySelector('[data-heat-legend]').textContent";
     // What a part's mark says: its classes and its lines.
@@ -10276,7 +10290,11 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
         "{said}"
     );
     assert_eq!(page.eval(&mark("Q2")).await, serde_json::Value::Null);
-    assert_eq!(page.eval(PLACES).await, bare, "the legend moved something");
+    // The legend lies over the top of the pane and the drawing is fitted
+    // under it: nothing is laid out anew, and nothing is behind it.
+    let laid = page.eval(LAID).await;
+    assert_eq!(page.eval(UNDER).await, json!([]));
+    assert_eq!(page.eval(LAID).await, laid);
     page.shot("heat-none").await;
 
     // At rest: each part that dissipates has its mark.
@@ -10289,12 +10307,8 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
     .unwrap();
     page.wait_for("document.querySelector(\"[data-key='heat:Q2']\") !== null")
         .await;
-    let sizes = |places: &serde_json::Value| -> Vec<serde_json::Value> {
-        let places: Vec<Vec<i64>> = serde_json::from_str(places.as_str().unwrap()).unwrap();
-        places.iter().map(|place| json!(place[2..])).collect()
-    };
-    let ran = page.eval(PLACES).await;
-    assert_eq!(sizes(&ran), sizes(&bare), "the marks changed a size");
+    assert_eq!(page.eval(LAID).await, laid, "the marks moved the button");
+    assert_eq!(page.eval(UNDER).await, json!([]));
     assert_eq!(
         page.eval("document.querySelector('[data-heat-over]').textContent")
             .await,
@@ -10364,12 +10378,40 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
         "{line}"
     );
 
-    // The legend: the scale, its signs, what the figures are for, and
-    // what takes the heat away, each said to be an estimate.
+    // The legend is folded until it is opened: one line with the scale,
+    // its signs and how many parts have each.
+    let folded = page.eval(LEGEND).await;
+    let folded = folded.as_str().unwrap();
+    for said in [
+        "under 25 %",
+        "over 100 %",
+        "△ near 1",
+        "▲ over 2",
+        "? no rating 1",
+        "More",
+    ] {
+        assert!(folded.contains(said), "`{said}` is not in: {folded}");
+    }
+    assert!(!folded.contains("run rest"), "{folded}");
+    // One line: every piece of it starts in the same row.
+    let apart = "(() => { const tops = [...document.querySelector('[data-heat-legend]')\
+        .children].map((piece) => piece.getBoundingClientRect().top); \
+        return Math.max(...tops) - Math.min(...tops); })()";
+    let apart = page.eval(apart).await.as_f64().unwrap();
+    assert!(apart < 12.0, "folded, it is one line: {apart}");
+    page.shot("heat-folded").await;
+    // Opened, it says what the scale is of, what the figures are for,
+    // and what takes the heat away, each said to be an estimate. The
+    // drawing is fitted under it again.
+    page.click("[data-heat-legend] .fold").await;
+    page.wait_for("document.querySelector('[data-heat-legend]').classList.contains('open')")
+        .await;
+    assert_eq!(page.eval(UNDER).await, json!([]));
     let legend = page.eval(LEGEND).await;
     let legend = legend.as_str().unwrap();
     for said in [
-        "colour: the share of what each part may dissipate as it is mounted",
+        "The colour is the share of what each part may dissipate as it is mounted.",
+        "Less",
         "under 25 %",
         "25–50 %",
         "50–75 %",
@@ -10400,16 +10442,20 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
     );
     page.shot("heat-schematic").await;
 
-    // Taken off and put back, nothing moves.
+    // Taken off, the drawing is where it was before there was any heat
+    // to show: the marks that came with the run moved nothing. Put back,
+    // the button and the pane are where they were.
     page.click("[data-heat]").await;
     page.wait_for("document.querySelector('[data-heat-legend]').hidden")
         .await;
     assert_eq!(page.eval(&mark("Q2")).await["shown"], false);
-    assert_eq!(page.eval(PLACES).await, ran, "the marks moved something");
+    page.wait_for(&format!("{PLACES} === {}", json!(bare.as_str().unwrap())))
+        .await;
     page.click("[data-heat]").await;
     page.wait_for("document.querySelector('[data-heat-legend]').hidden === false")
         .await;
-    assert_eq!(page.eval(PLACES).await, ran);
+    assert_eq!(page.eval(LAID).await, laid);
+    assert_eq!(page.eval(UNDER).await, json!([]));
 
     // On the board each part has the same mark: its step, its state and
     // its lines.
@@ -10428,6 +10474,7 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
         assert_eq!(board["edges"], drawn["edges"], "{reference}");
     }
     assert_eq!(page.eval(LEGEND).await, legend, "the legend is the same");
+    assert_eq!(page.eval(UNDER).await, json!([]));
     page.shot("heat-board").await;
 
     // And beside the box, where the parts are inside it: the same again,
@@ -10473,7 +10520,66 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
         "{sink}"
     );
     page.press("f").await;
+    assert_eq!(page.eval(UNDER).await, json!([]));
     page.shot("heat-enclosure").await;
+    // As a box, turned, the heat is on the panels that are seen.
+    page.click("[data-solid]").await;
+    page.wait_for("window.daudioCanvas.look().solid === true")
+        .await;
+    page.wait_for(
+        "document.querySelector('[data-count]').textContent.includes('turned') && \
+         document.querySelector(\"[data-key='heat:panel:top']\") !== null && \
+         document.querySelector(\"[data-key='heat:panel:bottom']\") === null",
+    )
+    .await;
+    page.press("f").await;
+    assert_eq!(page.eval(UNDER).await, json!([]));
+    page.shot("heat-enclosure-solid").await;
+    page.click("[data-solid]").await;
+    page.wait_for("window.daudioCanvas.look().solid === false")
+        .await;
+
+    // Nothing of the drawing is behind the legend after Fit, in a narrow
+    // pane where the legend wraps to more lines and in a wide one,
+    // folded and open, in every view. Which it is, is remembered.
+    for (width, height) in [(620, 700), (1500, 900)] {
+        page.resize(width, height).await;
+        for view in ["schematic", "board", "enclosure"] {
+            page.click(&format!("[data-view='{view}']")).await;
+            page.wait_for(&format!(
+                "window.daudioCanvas.view() === '{view}' && \
+                 document.querySelector(\"[data-key='heat:Q2']\") !== null"
+            ))
+            .await;
+            for open in [false, true] {
+                page.wait_for(&format!(
+                    "document.querySelector('[data-heat-legend]').classList.contains('open') \
+                     === {}",
+                    !open
+                ))
+                .await;
+                page.click("[data-heat-legend] .fold").await;
+                page.wait_for(&format!(
+                    "document.querySelector('[data-heat-legend]').classList.contains('open') \
+                     === {open}"
+                ))
+                .await;
+                page.press("f").await;
+                assert_eq!(
+                    page.eval(UNDER).await,
+                    json!([]),
+                    "{view} at {width} px, the legend open: {open}"
+                );
+            }
+            if width == 620 && view == "board" {
+                page.shot("heat-board-narrow").await;
+            }
+        }
+    }
+    page.resize(1300, 850).await;
+    page.reload().await;
+    page.wait_for("document.querySelector('[data-heat-legend]').classList.contains('open')")
+        .await;
 
     // The circuit changes: every figure is then what it was, said so on
     // each mark and in the legend, and none in a step's colour.
@@ -10514,7 +10620,8 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
         "over stale",
         "the count on the button is what it was, too"
     );
-    assert_eq!(page.eval(PLACES).await, ran);
+    assert_eq!(page.eval(LAID).await, laid);
+    assert_eq!(page.eval(UNDER).await, json!([]));
     page.shot("heat-stale").await;
     server.shutdown().await.unwrap();
 }
