@@ -272,8 +272,10 @@ fn a_wire_is_found_across_a_sheet_far_larger_than_ours() {
     let (drawn, said) = changed(&further, json!([{"op": "route"}]));
     assert_eq!(
         said,
-        ["drew 0 nets as wires; 1 is named at its pins; across has pins further apart than a way \
-          is looked for, a box of 250000 places"]
+        [
+            "drew 0 nets as wires; 1 is named at its pins; across has pins further apart than a way \
+          is looked for, a box of 250000 places"
+        ]
     );
     assert!(drawn.nets.iter().all(|net| net.wires.is_empty()));
 }
