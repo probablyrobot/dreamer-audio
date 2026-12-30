@@ -77,6 +77,12 @@ export async function generator(root, project, onChange = () => {}) {
   // a run asked for here is going.
   let bad = false;
   let running = false;
+  // How many runs were started. What the settings make is asked of the
+  // backend, and an answer to what was asked before a run does not
+  // take the lamp from the run: it says `running` until the run is
+  // over and `ran` after, and not `ready` because a slow answer came
+  // in between.
+  let runs = 0;
   // The one place that says what can be pressed.
   function enable() {
     able(
@@ -215,6 +221,10 @@ export async function generator(root, project, onChange = () => {}) {
   // Asks the backend what the settings make, and draws it.
   async function look() {
     const mine = ++asked;
+    const before = runs;
+    const lamp = (kind, word) => {
+      if (!running && before === runs) state(kind, word);
+    };
     const { kind, ...settings } = signal();
     try {
       const picture = await request("/api/sim/signal", settings);
@@ -235,7 +245,7 @@ export async function generator(root, project, onChange = () => {}) {
       makes.textContent = `Run a transient makes the analysis named generator: ${
         time.value.trim() === "" ? "this signal" : `${time.value.trim()} of this signal`
       } into the input, drawn in the scope, the spectrum and the spectrogram.`;
-      state("ok", "ready");
+      lamp("ok", "ready");
       bad = false;
       enable();
       onChange();
@@ -250,7 +260,7 @@ export async function generator(root, project, onChange = () => {}) {
       // No backend, or no answer in time, is not a fault of the
       // settings: they are asked about again.
       const away = error.code === "unreachable" || error.code === "timeout";
-      state("bad", away ? "no answer" : "not a signal");
+      lamp("bad", away ? "no answer" : "not a signal");
       bad = true;
       enable();
       onChange();
@@ -290,6 +300,7 @@ export async function generator(root, project, onChange = () => {}) {
     if (time.value.trim() !== "") settings.time = time.value.trim();
     if (running) return;
     running = true;
+    runs += 1;
     enable();
     state("run", "running");
     try {

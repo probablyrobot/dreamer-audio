@@ -643,3 +643,106 @@ fn another_circuit_is_gone_over_to_with_the_step_taken_out() {
     let (index, _) = bench.heard_at(0.2).expect("the knob is heard");
     assert!(bench.same(index, true) >= length);
 }
+
+/// A model that needs the whole round made before any of it can be
+/// heard: one many times slower than the sound, or one whose blocks
+/// stray so far that a round is no more than may be lost. The side it
+/// is made on is left as it is, whole, until it is heard, so that a
+/// knob turned is still the model's own run from where it was put
+/// back, for the whole round.
+#[test]
+fn a_model_that_needs_the_whole_round_made_is_its_own_run_too() {
+    let length = 12007;
+    for (share, slack) in [
+        (1.3, 2 * BLOCK),
+        (1.3, 6000),
+        (1.3, 9000),
+        (1.3, 40_000),
+        (6.0, 2 * BLOCK),
+        (9.5, 3000),
+    ] {
+        let mut bench = Bench::new(length, share);
+        bench.slack = slack;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let round = (share * length as f64) as usize;
+        bench.runs(4 * round + 4 * length);
+        assert_eq!(bench.togo(), None, "{share}, {slack}");
+        let turned = bench.played.len();
+        bench.turn(0.9);
+        bench.runs(BLOCK);
+        assert!(bench.togo().is_some(), "{share}, {slack}");
+        bench.runs(4 * round + 4 * length);
+        // Where it went over is where the knob is first heard.
+        assert_eq!(bench.overs.len(), 1, "{share}, {slack}");
+        let index = bench.overs[0];
+        let knob = |index: usize| bench.made[bench.played[index].block].knob;
+        assert!(
+            knob(index - 1) != 0.9 && knob(index) == 0.9,
+            "{share}, {slack}"
+        );
+        let same = bench.same(index, true);
+        assert!(
+            same >= length,
+            "{share}, {slack}: the model's own run for {same} samples"
+        );
+        assert_eq!(bench.togo(), None, "{share}, {slack}");
+        // And then the knobs as they are, all round.
+        let last = &bench.played[bench.played.len() - length..];
+        assert!(
+            last.iter()
+                .all(|played| bench.made[played.block].knob == 0.9),
+            "{share}, {slack}"
+        );
+        eprintln!(
+            "{share}, {slack}: heard {} samples after; the same for {same}",
+            index - turned
+        );
+    }
+}
+
+/// A model that makes faster than it is taken to: its blocks strayed
+/// before, or the computer has more time for it now. It comes round on
+/// the side that is heard, and nothing it makes there is in front of
+/// what is heard: the knob turned is the model's own run from where it
+/// is first heard, for the whole round and on into the round after.
+#[test]
+fn a_model_faster_than_it_is_taken_to_be_makes_nothing_in_front_of_what_is_heard() {
+    let length = 12007;
+    for (takes, share, slack) in [
+        (0.05, 1.3, 2 * BLOCK),
+        (0.05, 1.02, 2 * BLOCK),
+        (0.05, 1.3, 3000),
+        (0.05, 1.3, 6000),
+        (0.2, 1.3, 9000),
+        (0.2, 1.3, 40_000),
+        (0.5, 6.0, 2 * BLOCK),
+        (0.9, 2.5, 1000),
+    ] {
+        let mut bench = Bench::new(length, share);
+        bench.share = takes;
+        bench.slack = slack;
+        bench.runs(12 * length);
+        assert_eq!(bench.togo(), None, "{takes}, {share}, {slack}");
+        let turned = bench.played.len();
+        bench.turn(0.9);
+        bench.runs(12 * length);
+        assert_eq!(bench.togo(), None, "{takes}, {share}, {slack}");
+        let knob = |index: usize| bench.made[bench.played[index].block].knob;
+        let index = (turned..bench.played.len())
+            .find(|index| knob(*index) == 0.9)
+            .expect("the knob is heard");
+        let same = bench.same(index, true);
+        assert!(
+            same >= 2 * length,
+            "{takes}, {share}, {slack}: the model's own run for {same} samples"
+        );
+        assert!(
+            bench.played[index..].iter().all(|played| !played.step),
+            "{takes}, {share}, {slack}"
+        );
+        eprintln!(
+            "{takes} taken to be {share}, {slack}: heard {} samples after; the same for {same}",
+            index - turned
+        );
+    }
+}

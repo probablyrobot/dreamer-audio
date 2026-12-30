@@ -35,6 +35,10 @@ pub struct Native {
     /// compiled for.
     pub rate: f64,
     shape: String,
+    /// How many times a sample the model that plays steps, and what it
+    /// is made of apart from where its controls stand.
+    over: usize,
+    still: Option<String>,
     /// What the engine answers to `record` and `keep`.
     answered: tokio::sync::mpsc::UnboundedReceiver<Value>,
     child: Child,
@@ -127,6 +131,7 @@ impl Started {
         serial: u64,
         live: &Live,
         source: &Source,
+        still: Option<String>,
     ) -> Result<(), String> {
         let model = live.model.to_bytes();
         let signal: Vec<u8> = source
@@ -264,6 +269,8 @@ impl Started {
             serial,
             rate,
             shape: live.shape.clone(),
+            over: live.model.over,
+            still,
             answered,
             child: self.child,
             stdin: self.stdin,
@@ -364,7 +371,7 @@ pub async fn tell(
 /// A knob was turned or the circuit changed: the engine's knobs are
 /// turned to where the circuit's stand, or the changed circuit is put
 /// in the place of the one that plays.
-async fn follow(shared: &Shared, project: &ProjectPath) {
+async fn follow(shared: &Arc<Shared>, project: &ProjectPath) {
     let mut native = shared.live_native.lock().await;
     let Some(engine) = native.as_mut().filter(|one| one.project == *project) else {
         return;
@@ -380,19 +387,54 @@ async fn follow(shared: &Shared, project: &ProjectPath) {
         return;
     };
     let file = shared.store.directory(project).join("circuit.json");
-    let Ok((live, _)) = crate::live::made(shared, project, &file, &asked, engine.rate, true) else {
+    let set = |controls: &[crate::live::Turned]| -> String {
+        controls
+            .iter()
+            .enumerate()
+            .map(|(control, at)| format!("set {control} {}\n", at.at))
+            .collect()
+    };
+    let stand = crate::live::stands(shared, project, &file, &asked, engine.rate, true);
+    // A model that steps eight times a sample steps as often as any is
+    // advised to, and one whose stepping was asked for is not advised:
+    // made of the same, it is this circuit's model with the knobs
+    // turned, whatever making the model again will say of its
+    // stepping. So the knobs are turned at once, and the model is made
+    // after, for what else it says.
+    if let Some(stand) = &stand
+        && (engine.over == 8 || asked.over.is_some())
+        && engine.still.as_deref() == Some(stand.still.as_str())
+    {
+        let lines = set(&stand.controls);
+        if engine.stdin.write_all(lines.as_bytes()).await.is_err()
+            || engine.stdin.flush().await.is_err()
+        {
+            return;
+        }
+    }
+    // Making a model plays sines through it, which for a large circuit
+    // takes a second: not on a thread that answers requests.
+    let made = {
+        let (shared, project, file, asked, rate) = (
+            Arc::clone(shared),
+            project.clone(),
+            file.clone(),
+            asked.clone(),
+            engine.rate,
+        );
+        tokio::task::spawn_blocking(move || {
+            crate::live::made(&shared, &project, &file, &asked, rate, true)
+        })
+        .await
+    };
+    let Ok(Ok((live, _))) = made else {
         // A circuit that cannot be played now goes on as it was: the
         // pane and the status say what is wrong with it.
         return;
     };
     let shape = live.shape.clone();
     let sent = if shape == engine.shape {
-        let lines: String = live
-            .controls
-            .iter()
-            .enumerate()
-            .map(|(control, at)| format!("set {control} {}\n", at.at))
-            .collect();
+        let lines = set(&live.controls);
         engine.stdin.write_all(lines.as_bytes()).await
     } else {
         let model = live.model.to_bytes();
@@ -404,6 +446,8 @@ async fn follow(shared: &Shared, project: &ProjectPath) {
     };
     if sent.is_ok() && engine.stdin.flush().await.is_ok() {
         engine.shape = shape;
+        engine.over = live.model.over;
+        engine.still = stand.map(|stand| stand.still);
     }
 }
 
