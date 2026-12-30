@@ -8458,7 +8458,9 @@ async fn the_analysis_pane_s_round_worked_out_ahead_is_the_model_s_own_run_from_
     page.eval(&format!(
         "{}.then((found) => {{ window.roundFound = found; }}, \
          (error) => {{ window.roundFound = {{ failed: [String(error?.stack ?? error)] }}; }}); true",
-        ROUND_SAMPLES.replace("MODEL", &model)
+        ROUND_SAMPLES
+            .replace("PACED", PACED)
+            .replace("MODEL", &model)
     ))
     .await;
     page.wait_for_within("window.roundFound !== undefined", STEPPED_WITHIN)
@@ -8497,8 +8499,253 @@ async fn the_analysis_pane_s_round_worked_out_ahead_is_the_model_s_own_run_from_
     server.shutdown().await.unwrap();
 }
 
+/// A model that is slow while it settles is not played round for ever.
+/// By the page's own two scripts, the worker that makes the sound and
+/// the worklet that plays it, with a model whose blocks take what the
+/// test says (`PACED`):
+///
+/// One whose blocks take one and a half times what they last for their
+/// first second, as the one before any sound did, and half of it from
+/// then on, is never taken to be slower than the sound: it is played
+/// in time from the start, with more waiting at first.
+///
+/// One that is slow for four seconds is taken to be slower than the
+/// sound after three, and its signal's round is worked out and played.
+/// Then nothing is made any more, and nothing would say what a block
+/// takes now: blocks nobody hears are timed, and when three seconds of
+/// them have left time spare it is played in time again, and says so.
+#[tokio::test]
+async fn the_analysis_pane_plays_a_model_in_time_again_that_was_slow_while_it_settled() {
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 800).await;
+    page.wait_for("window.daudioAnalysis !== undefined").await;
+    let made = daudio_server::live::compile_stepping(
+        &common::made::pedal(1),
+        daudio_core::models::Library::generic(),
+        48_000.0,
+        Some(2),
+    )
+    .unwrap();
+    let model: String = made
+        .model
+        .to_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    page.eval(&format!(
+        "{}.then((found) => {{ window.inTimeFound = found; }}, \
+         (error) => {{ window.inTimeFound = {{ failed: [String(error?.stack ?? error)] }}; }}); true",
+        IN_TIME_AGAIN
+            .replace("PACED", PACED)
+            .replace("MODEL", &model)
+    ))
+    .await;
+    page.wait_for_within("window.inTimeFound !== undefined", STEPPED_WITHIN)
+        .await;
+    let found = page.eval("window.inTimeFound").await;
+    eprintln!("a model that was slow while it settled: {found}");
+    assert_eq!(found["failed"], json!([]), "{found}");
+
+    // Slow for a second: no round at any time, and in time at the end.
+    let settled = &found["settled"];
+    assert_eq!(settled["rounds"], 0, "{found}");
+    assert_eq!(settled["state"], "playing", "{found}");
+    assert_eq!(settled["round"], json!(null), "{found}");
+    assert!(settled["ahead"].as_f64().unwrap() > 0.0, "{found}");
+    // As much waited at first as can, and less once it was measured.
+    assert!(
+        settled["deepest"].as_f64().unwrap() >= 1.9 && settled["ahead"].as_f64().unwrap() < 0.5,
+        "{found}"
+    );
+    assert_eq!(settled["gaps"], 0, "{found}");
+
+    // Slow for four: a round, said to be one while it was played, and
+    // then the line anew and in time, with no round said.
+    let longer = &found["longer"];
+    assert_eq!(longer["rounds"], 1, "{found}");
+    assert_eq!(longer["saidRound"], true, "{found}");
+    assert_eq!(longer["anewAfter"], true, "{found}");
+    assert_eq!(longer["state"], "playing", "{found}");
+    assert_eq!(longer["round"], json!(null), "{found}");
+    assert!(longer["ahead"].as_f64().unwrap() > 0.0, "{found}");
+    server.shutdown().await.unwrap();
+}
+
+/// Plays a compiled circuit with the page's worker and worklet, as a
+/// model whose blocks take one and a half times what they last for so
+/// many blocks and half of it after, and says what the worker did and
+/// said: once slow for a second, once for four.
+const IN_TIME_AGAIN: &str = r"(async () => {
+  const RATE = 48000, BLOCK = 128, LENGTH = 12007, SCALE = 50;
+  const LASTS = BLOCK / RATE * 1000, SECOND = Math.ceil(RATE / BLOCK);
+  const wasm = new Uint8Array(await (await fetch('/pkg/daudio_live.wasm')).arrayBuffer());
+  const model = Uint8Array.from('MODEL'.match(/../g), (pair) => parseInt(pair, 16));
+  const input = Float32Array.from({ length: LENGTH }, (_, n) => {
+    const turn = 2 * Math.PI * n / LENGTH;
+    return 0.4 * Math.sin(3 * turn) * Math.sin(37 * turn) + 0.1 * Math.sin(151 * turn);
+  });
+  const controls = (() => {
+    const plain = new WebAssembly.Instance(new WebAssembly.Module(wasm), {}).exports;
+    plain.live_init();
+    new Uint8Array(plain.memory.buffer, plain.live_model(model.length), model.length).set(model);
+    if (plain.live_load() !== 0) throw new Error('the compiled circuit was not taken');
+    return plain.live_controls();
+  })();
+  const positions = Array.from({ length: controls }, () => 0.5);
+
+  // The worklet's script, with what a worklet's scope has.
+  const failed = [];
+  let Live = null;
+  globalThis.sampleRate = RATE;
+  globalThis.AudioWorkletProcessor = class {
+    constructor() {
+      this.port = { onmessage: null, postMessage: (message) => { if (message.failed) failed.push(message.failed); } };
+    }
+  };
+  globalThis.registerProcessor = (name, made) => { Live = made; };
+  await import('/lib/live-worklet.js');
+  PACED
+
+  // One playing: slow for so many blocks, until `over` says it is
+  // over. The sound's clock is the test's: a block is heard for each
+  // that is made, once the worklet has it; and where none came, one
+  // more of a round, or of a line that holds as much as is to wait in
+  // it, since the worker then makes no more until some is heard. So
+  // the line never runs dry by this computer's doing.
+  const plays = async (slow, over) => {
+    const worklet = new Live();
+    const tell = (message) => worklet.port.onmessage({ data: message });
+    const maker = paced(`(n) => (n < ${slow} ? 1.5 : 0.5) * ${LASTS}`, 0);
+    const seen = { rounds: 0, anews: 0, anewAfter: false, saidRound: false, lines: 0, deepest: 0, stats: null };
+    maker.onmessage = (event) => {
+      if (event.data.failed) failed.push(event.data.failed);
+      else {
+        seen.stats = event.data;
+        if (event.data.round) seen.saidRound = true;
+        seen.deepest = Math.max(seen.deepest, event.data.ahead ?? 0);
+      }
+    };
+    maker.onerror = (event) => failed.push(event.message ?? 'the worker stopped');
+    const between = new MessageChannel();
+    const waiting = [];
+    between.port2.onmessage = (event) => waiting.push(event.data);
+    let read = 0;
+    const fed = { onmessage: null, postMessage: (message) => { if (message.read !== undefined) read = message.read; between.port2.postMessage(message); } };
+    tell({ module: wasm.slice().buffer });
+    tell({ model, positions });
+    tell({ input, scale: SCALE, into: 1 });
+    tell({ fed });
+    tell({ playing: true });
+    const took = 1.5 * LASTS * 1000;
+    maker.postMessage({ module: wasm.slice().buffer, rate: RATE });
+    maker.postMessage({ model, positions });
+    maker.postMessage({ input, before: took, least: took });
+    maker.postMessage({ port: between.port1 }, [between.port1]);
+    maker.postMessage({ playing: true });
+    const outputs = [[new Float32Array(BLOCK)]];
+    // Whether a round is played; and of a line, how many samples the
+    // worklet was given and how many are to wait in it.
+    let round = false, sent = 0, depth = 0;
+    const began = performance.now();
+    while (!over(seen)) {
+      if (failed.length > 0) break;
+      if (performance.now() - began > 90000) {
+        failed.push(`slow for ${slow} blocks: not over after a minute and a half: ${JSON.stringify({ ...seen, stats: seen.stats && { state: seen.stats.state, round: seen.stats.round, ahead: seen.stats.ahead, mean: seen.stats.mean } })}`);
+        break;
+      }
+      await new Promise((done) => setTimeout(done, 0));
+      let fresh = 0;
+      for (const message of waiting.splice(0)) {
+        if (message.round) {
+          seen.rounds += 1;
+          round = true;
+        }
+        if (message.anew !== undefined) {
+          seen.anews += 1;
+          if (seen.rounds > 0) seen.anewAfter = true;
+          round = false;
+          sent = 0;
+          read = 0;
+        }
+        if (message.depth !== undefined) depth = message.depth;
+        if (message.line) {
+          seen.lines += 1;
+          sent += BLOCK;
+        }
+        fed.onmessage({ data: message });
+        if (message.line || message.samples) {
+          fresh += 1;
+          worklet.process([[]], outputs);
+        }
+      }
+      if (fresh === 0 && (round || sent - read >= Math.max(depth, 3 * BLOCK))) worklet.process([[]], outputs);
+    }
+    maker.terminate();
+    const stats = seen.stats ?? {};
+    return { rounds: seen.rounds, anewAfter: seen.anewAfter, saidRound: seen.saidRound, lines: seen.lines, deepest: seen.deepest,
+             state: stats.state, round: stats.round ?? null, ahead: stats.ahead ?? null, gaps: stats.gaps ?? null, mean: stats.mean ?? null };
+  };
+  // Five seconds of its blocks, and what it says after them.
+  const settled = await plays(SECOND, (seen) => seen.lines >= 5 * SECOND && seen.stats?.state === 'playing' && seen.stats.ahead < 0.5);
+  // Until it has been played round and is on the line anew, and says
+  // that it plays with no round.
+  const longer = failed.length > 0 ? null : await plays(4 * SECOND, (seen) => seen.anewAfter && seen.stats?.state === 'playing' && !seen.stats.round && seen.stats.ahead !== null);
+  return { failed, settled, longer };
+})()";
+
+/// For a page test's script: `paced(takes, measured)` starts the page's
+/// own worker (`web/lib/live-maker.js`) with a model whose blocks take
+/// what the test says, whatever this computer takes to make them:
+/// `takes` is the source of a function from how many blocks were made
+/// to the milliseconds the next takes, and the worker's clock is moved
+/// on by that around each block of the engine's, heard or not. With
+/// `measured` over nothing, so many blocks of the first's time were
+/// measured before any is made. Nothing of the worker's script or of
+/// the engine is changed: the worker is given a clock and an engine
+/// that are wrapped.
+const PACED: &str = r"const paced = (takes, measured) => new Worker(URL.createObjectURL(new Blob([`
+  const Made = WebAssembly.Instance;
+  const real = performance.now.bind(performance);
+  const takes = ${takes};
+  let ahead = 0, blocks = 0;
+  performance.now = () => real() + ahead;
+  WebAssembly.Instance = function (module, imports) {
+    const exports = { ...new Made(module, imports).exports };
+    for (const name of ['live_process', 'trial_process']) {
+      const run = exports[name];
+      exports[name] = (frames) => {
+        const from = real();
+        const done = run(frames);
+        ahead += takes(blocks) - (real() - from);
+        blocks += 1;
+        return done;
+      };
+    }
+    const anew = exports.pace_new;
+    exports.pace_new = (lasts, least) => {
+      anew(lasts, least);
+      for (let n = 0; n < ${measured}; n += 1) exports.pace_took(takes(0) / 1000);
+    };
+    return { exports };
+  };
+  importScripts('${location.origin}/lib/live-maker.js');
+`], { type: 'text/javascript' })));";
+
 /// Plays a compiled circuit's round with the page's worker and worklet
-/// as a model 1.3 times slower than the sound, turns its last knob, and
+/// as a model 1.3 times slower than the sound, and measured to be for
+/// three seconds before (`PACED`), turns its last knob, and
 /// counts the samples from where that is heard that are not what the
 /// model gives played without a break.
 const ROUND_SAMPLES: &str = r"(async () => {
@@ -8539,7 +8786,8 @@ const ROUND_SAMPLES: &str = r"(async () => {
   const tell = (message) => worklet.port.onmessage({ data: message });
 
   // The worker, and the way between the two, which goes through here.
-  const maker = new Worker('/lib/live-maker.js');
+  PACED
+  const maker = paced(`() => ${SHARE * BLOCK / RATE * 1000}`, 3 * Math.ceil(RATE / BLOCK));
   // What the worker says of itself, four times a second by its own
   // clock, and how many times it has.
   let stats = null, spoke = 0;

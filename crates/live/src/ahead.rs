@@ -27,6 +27,12 @@ pub const STEADY: u32 = 3;
 /// for a model to be taken to keep up again.
 pub const KEEPS: f64 = 0.95;
 
+/// How many seconds a model that was measured not to keep up is left
+/// before it is measured again, where nothing of it is being made: a
+/// signal's round that is whole is played without the model, and what
+/// its blocks take now is only known by making some that nobody hears.
+pub const AGAIN: f64 = 8.0;
+
 /// How many of the last windows the longest block is remembered over.
 const REMEMBERED: usize = 8;
 
@@ -146,16 +152,19 @@ impl Pace {
         self.mean / self.lasts
     }
 
-    /// Whether the model is slower than the sound: by what a block
-    /// took before any was played, by the first window of blocks, and
-    /// after that only by [`STEADY`] windows one after the other. What
+    /// Whether the model is slower than the sound: by [`STEADY`]
+    /// windows one after the other, from the start as later. What a
+    /// block took before any was played, and the first seconds, are of
+    /// a model that is still settling and of a computer that has only
+    /// begun on it: they make the line long ([`Pace::depth`]), and what
     /// the line holds is what the windows between are played from.
     pub fn slow(&self) -> bool {
-        if self.windows <= 1 {
-            self.mean >= self.lasts
-        } else {
-            self.over >= STEADY
-        }
+        self.over >= STEADY
+    }
+
+    /// Whether the last window of blocks left [`KEEPS`] spare.
+    pub fn spare(&self) -> bool {
+        self.under > 0
     }
 
     /// Whether a model that was slower than the sound keeps up now: its
@@ -238,13 +247,29 @@ mod tests {
         window(&mut pace, 0.9);
         assert!(pace.keeps());
 
-        // A model that is slower from the start is so at once: before
-        // any sound, and by its first second.
-        assert!(Pace::new(LASTS, Some(1.004 * LASTS)).slow());
-        let mut unknown = Pace::new(LASTS, None);
-        assert!(!unknown.slow());
-        window(&mut unknown, 1.5);
-        assert!(unknown.slow());
+        // A model that is slower from the start is taken to be so by
+        // three seconds of it as well, not by what a block took before
+        // any sound or by its first second: as much waits as can until
+        // then.
+        let mut from_the_start = Pace::new(LASTS, Some(1.5 * LASTS));
+        assert!(!from_the_start.slow() && from_the_start.deepest());
+        window(&mut from_the_start, 1.5);
+        assert!(!from_the_start.slow() && from_the_start.deepest());
+        window(&mut from_the_start, 1.5);
+        assert!(!from_the_start.slow());
+        window(&mut from_the_start, 1.5);
+        assert!(from_the_start.slow());
+        // One that is slow while it settles and then has time to spare
+        // is never taken to be slower than the sound.
+        let mut settles = Pace::new(LASTS, Some(1.5 * LASTS));
+        window(&mut settles, 1.5);
+        window(&mut settles, 1.5);
+        assert!(!settles.spare());
+        window(&mut settles, 0.9);
+        assert!(!settles.slow() && settles.spare());
+        window(&mut settles, 0.9);
+        window(&mut settles, 0.9);
+        assert!(!settles.slow() && settles.keeps());
     }
 
     #[test]

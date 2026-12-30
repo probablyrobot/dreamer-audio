@@ -465,6 +465,13 @@ impl Plan {
         }
     }
 
+    /// Whether the round is whole with the knobs as they are: nothing
+    /// more is made of it until a knob is turned or the model is
+    /// another.
+    pub fn whole(&self) -> bool {
+        self.since >= 2 * self.length && !self.turned && !self.another
+    }
+
     /// What is to be said of it, with the pace as [`Plan::next`] takes
     /// it.
     pub fn says(&self, share: f64, slack: usize, late: usize) -> Says {
