@@ -10720,9 +10720,11 @@ async fn the_heat_of_sixty_parts_is_marked_without_covering_the_drawing() {
            [data-scene] [data-key^='part:'] .pad, [data-scene] [data-key^='part:'] text\")] \
           .filter(shown).map((node) => ({ of: node.closest('[data-key]').dataset.key, box: box(node) })); \
         const on = []; \
-        const block = document.querySelector('[data-sheet]'); \
-        if (block && !block.hidden) for (const tag of tags) \
-          if (lies(tag.box, box(block))) on.push([tag.of, 'the title block']); \
+        for (const [corner, name] of [['[data-sheet]', 'the title block'], ['[data-info]', 'the panel']]) { \
+          const node = document.querySelector(corner); \
+          if (node && !node.hidden) for (const tag of tags) \
+            if (lies(tag.box, box(node))) on.push([tag.of, name]); \
+        } \
         tags.forEach((tag, order) => { \
           for (const other of tags.slice(order + 1)) if (lies(tag.box, other.box)) on.push([tag.of, other.of]); \
           for (const thing of things) if (lies(tag.box, thing.box)) on.push([tag.of, thing.of]); \
@@ -10792,6 +10794,22 @@ async fn the_heat_of_sixty_parts_is_marked_without_covering_the_drawing() {
         picked[4][0].as_str().unwrap().contains(" % of "),
         "the whole tag says of how many watts: {picked}"
     );
+    // The panel of what is picked is in the pane's other corner: fitted
+    // again, no tag is behind it or behind the title block.
+    assert_eq!(
+        page.eval("document.querySelector('[data-info]').hidden")
+            .await,
+        json!(false)
+    );
+    page.press("f").await;
+    let found = page.eval(MARKS).await;
+    let behind: Vec<&serde_json::Value> = found["on"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|on| on[1] == "the title block" || on[1] == "the panel")
+        .collect();
+    assert!(behind.is_empty(), "a tag is behind {behind:?}");
     page.shot("heat-rows-picked").await;
     server.shutdown().await.unwrap();
 }

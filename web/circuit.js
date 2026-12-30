@@ -366,32 +366,53 @@ function fitAll(asked = fittedWithMarks) {
   let strip = heat && !heatLegend.hidden ? heatLegend.getBoundingClientRect().height + 6 : 0;
   if (strip >= size.height * 0.6) strip = 0;
   // The drawing with so many pixels of the pane kept free of it over
-  // it, under it and at its right.
-  const kept = (over, under, beside) => {
+  // it, under it and at its sides.
+  const kept = (over, under, before, after) => {
     const down = (bottom - top) / Math.max(size.height - over - under, 1);
-    const across = (right - left) / Math.max(size.width - beside, 1);
-    return fit([left, top - over * down, right + beside * across, bottom + under * down], size);
+    const across = (right - left) / Math.max(size.width - before - after, 1);
+    return fit([left - before * across, top - over * down, right + after * across, bottom + under * down], size);
   };
-  let next = kept(strip, 0, 0);
-  // The title block is in the pane's corner, over the drawing. A tag of
-  // the heat is not left behind it: where one would be, room is kept
-  // for the block under the drawing or beside it, whichever leaves the
-  // drawing larger.
-  const tags = heat && !sheet.hidden ? shownTags() : [];
+  let next = kept(strip, 0, 0, 0);
+  // The title block and the panel of what is picked are in the pane's
+  // lower corners, over the drawing. A tag of the heat is not left
+  // behind either: where one would be, room is kept for it under the
+  // drawing or beside it, whichever leaves the drawing largest.
+  const corners = [sheet, info].filter((node) => !node.hidden).map((node) => node.getBoundingClientRect());
+  const tags = heat && corners.length > 0 ? shownTags() : [];
   if (tags.length > 0) {
-    const block = sheet.getBoundingClientRect();
     const at = place();
     const behind = (view) => {
       const unit = view.w / Math.max(size.width, 1);
-      const x = view.x + (block.left - at.left - 4) * unit;
-      const y = view.y + (block.top - at.top - 4) * unit;
-      return tags.some((tag) => tag.x + tag.width > x && tag.y + tag.height > y);
+      return corners.some((corner) => {
+        const x = view.x + (corner.left - at.left - 4) * unit;
+        const y = view.y + (corner.top - at.top - 4) * unit;
+        const wide = (corner.width + 8) * unit;
+        const tall = (corner.height + 8) * unit;
+        return tags.some(
+          (tag) => tag.x < x + wide && tag.x + tag.width > x && tag.y < y + tall && tag.y + tag.height > y,
+        );
+      });
     };
     if (behind(next)) {
-      const under = kept(strip, at.bottom - block.top + 8, 0);
-      const beside = kept(strip, 0, at.right - block.left + 8);
-      const clear = [under, beside].filter((view) => !behind(view)).sort((a, b) => a.w - b.w);
-      next = clear[0] ?? under;
+      // Each corner is left as it is, or has room under the drawing, or
+      // room at its side of it.
+      let ways = [[0, 0, 0]];
+      for (const corner of corners) {
+        const under = at.bottom - corner.top + 8;
+        const atLeft = corner.left + corner.width / 2 < at.left + size.width / 2;
+        const side = atLeft ? corner.right - at.left + 8 : at.right - corner.left + 8;
+        ways = ways.flatMap(([low, before, after]) => [
+          [low, before, after],
+          [Math.max(low, under), before, after],
+          atLeft ? [low, Math.max(before, side), after] : [low, before, Math.max(after, side)],
+        ]);
+      }
+      const clear = ways
+        .map(([low, before, after]) => kept(strip, low, before, after))
+        .filter((view) => !behind(view))
+        .sort((a, b) => a.w - b.w);
+      const lowest = Math.max(...corners.map((corner) => at.bottom - corner.top + 8));
+      next = clear[0] ?? kept(strip, lowest, 0, 0);
     }
   }
   show(next);
