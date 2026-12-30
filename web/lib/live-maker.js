@@ -20,10 +20,11 @@
 // sound input goes through it nothing can be worked out ahead: nothing
 // is played, and that is said.
 //
-// Slower than the sound is said of three seconds of blocks, from the
-// start as later, and so is keeping up again; while a round that is
-// whole is played and nothing is made, blocks nobody hears are timed
-// for that (`trialStep`).
+// Slower than the sound is said at once of the blocks before any sound
+// and of the first second, and after that of three seconds of blocks;
+// keeping up again of three seconds that leave time spare. While a
+// round that is whole is played and nothing is made, blocks nobody
+// hears are timed for that (`trialStep`).
 //
 // It is told, by the page:
 //   { module, rate }                      the engine, once

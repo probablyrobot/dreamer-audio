@@ -8507,14 +8507,14 @@ async fn the_analysis_pane_s_round_worked_out_ahead_is_the_model_s_own_run_from_
 ///
 /// One whose blocks take one and a half times what they last for their
 /// first second, as the one before any sound did, and half of it from
-/// then on, is never taken to be slower than the sound: it is played
-/// in time from the start, with more waiting at first.
+/// then on, ends in time whichever way it began: it is taken to be
+/// slower than the sound at once, by the block before any sound, and
+/// its signal's round is worked out and played.
 ///
-/// One that is slow for four seconds is taken to be slower than the
-/// sound after three, and its signal's round is worked out and played.
 /// Then nothing is made any more, and nothing would say what a block
 /// takes now: blocks nobody hears are timed, and when three seconds of
 /// them have left time spare it is played in time again, and says so.
+/// One that is slow for four seconds likewise.
 #[tokio::test]
 async fn the_analysis_pane_plays_a_model_in_time_again_that_was_slow_while_it_settled() {
     if !ngspice() || !dsp_for_pages() || !live_built() {
@@ -8559,17 +8559,13 @@ async fn the_analysis_pane_plays_a_model_in_time_again_that_was_slow_while_it_se
     eprintln!("a model that was slow while it settled: {found}");
     assert_eq!(found["failed"], json!([]), "{found}");
 
-    // Slow for a second: no round at any time, and in time at the end.
+    // Slow for a second: whichever way it began, in time at the end,
+    // with no round said and little waiting.
     let settled = &found["settled"];
-    assert_eq!(settled["rounds"], 0, "{found}");
     assert_eq!(settled["state"], "playing", "{found}");
     assert_eq!(settled["round"], json!(null), "{found}");
-    assert!(settled["ahead"].as_f64().unwrap() > 0.0, "{found}");
-    // As much waited at first as can, and less once it was measured.
-    assert!(
-        settled["deepest"].as_f64().unwrap() >= 1.9 && settled["ahead"].as_f64().unwrap() < 0.5,
-        "{found}"
-    );
+    let ahead = settled["ahead"].as_f64().unwrap();
+    assert!(ahead > 0.0 && ahead < 0.5, "{found}");
     assert_eq!(settled["gaps"], 0, "{found}");
 
     // Slow for four: a round, said to be one while it was played, and
