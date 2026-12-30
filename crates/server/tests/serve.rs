@@ -310,21 +310,71 @@ async fn a_backend_that_is_stopping_is_never_one_that_does_not_answer() {
     }
 }
 
-#[tokio::test]
+/// Starts a backend on a port that nothing is given unasked: one below
+/// the range the system hands out to whoever asks for any free port.
+/// The tests beside this one start their backends that way, and a port
+/// from that range, once let go, may be theirs the next moment.
+async fn started_on_a_port_of_its_own(bench: &Bench) -> Server {
+    let from = 20_000 + u16::try_from(std::process::id() % 9_000).unwrap();
+    for port in from..from + 500 {
+        let mut config = bench.config();
+        config.port = Some(port);
+        match Server::start(config).await {
+            Ok(server) => return server,
+            Err(ServeError::Io(_)) => {}
+            Err(error) => panic!("{error}"),
+        }
+    }
+    panic!("no port from {from} on is free");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restart_keeps_the_port_and_changes_the_token() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Others ask for any free port all the while, as the tests beside
+    // this one do when they start a backend, and keep what they get for
+    // a moment.
+    let asking = Arc::new(AtomicBool::new(true));
+    let askers: Vec<_> = (0..4)
+        .map(|_| {
+            let asking = Arc::clone(&asking);
+            std::thread::spawn(move || {
+                let mut held = std::collections::VecDeque::new();
+                while asking.load(Ordering::Relaxed) {
+                    held.push_back(std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap());
+                    if held.len() > 64 {
+                        held.pop_front();
+                    }
+                }
+            })
+        })
+        .collect();
+
     let bench = Bench::new();
-    let first = bench.start().await;
-    let before = first.info().clone();
-    // Stop it as a kill would: the information file stays behind.
+    let first = started_on_a_port_of_its_own(&bench).await;
     let projects = bench.projects.path().canonicalize().unwrap();
     let files = RuntimeFiles::new(bench.runtime.path(), &projects);
-    first.shutdown().await.unwrap();
-    files.write_info(&before).unwrap();
+    let mut before = first.info().clone();
+    let mut running = first;
+    for round in 0..20 {
+        // Stop it as a kill would: the information file stays behind.
+        running.shutdown().await.unwrap();
+        files.write_info(&before).unwrap();
 
-    let second = bench.start().await;
-    assert_eq!(second.info().port, before.port);
-    assert_ne!(second.info().token, before.token);
-    second.shutdown().await.unwrap();
+        // Started with no port asked for, it takes the one it had.
+        let next = bench.start().await;
+        assert_eq!(next.info().port, before.port, "round {round}");
+        assert_ne!(next.info().token, before.token, "round {round}");
+        before = next.info().clone();
+        running = next;
+    }
+    running.shutdown().await.unwrap();
+    asking.store(false, Ordering::Relaxed);
+    for thread in askers {
+        thread.join().unwrap();
+    }
 }
 
 #[tokio::test]
