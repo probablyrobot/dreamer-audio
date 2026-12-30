@@ -1246,7 +1246,11 @@ pub fn heat(circuit: &Circuit, marks: &crate::mark::Marks) -> Vec<Item> {
         })
         .collect();
     let mut items = Vec::new();
-    for mark in &marks.parts {
+    // What is near, over or without a rating is placed first: its tag
+    // is the larger and matters the more, and has the nearest free place.
+    let mut parts: Vec<&crate::mark::Mark> = marks.parts.iter().collect();
+    parts.sort_by_key(|mark| mark.state == "fine");
+    for mark in parts {
         // Every section of the device is outlined; the tag goes by the
         // first.
         let symbols: Vec<[f64; 4]> = geometry
@@ -1309,6 +1313,14 @@ pub fn heat(circuit: &Circuit, marks: &crate::mark::Marks) -> Vec<Item> {
             bounds,
         });
     }
+    // In the marks' own order, whatever order they were placed in.
+    items.sort_by_key(|item: &Item| {
+        marks
+            .parts
+            .iter()
+            .position(|mark| item.key.strip_prefix("heat:") == Some(mark.reference.as_str()))
+            .unwrap_or(usize::MAX)
+    });
     items
 }
 

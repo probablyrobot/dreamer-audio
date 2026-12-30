@@ -1001,7 +1001,9 @@ pub fn beside(
     // a line to its part.
     let centre = [(left + right) / 2.0, (top + bottom) / 2.0];
     let reach = 6.0 * tall.max(gap * 4.0) + (bottom - top) / 2.0;
-    let (across, down) = ((wide / 3.0).max(gap), tall.max(gap));
+    // In steps fine enough that a place between two things is found.
+    let step = gap.max(tall / 4.0);
+    let (across, down) = (step, step);
     let mut about: Vec<([f64; 2], f64)> = Vec::new();
     let columns = ((reach + wide) / across).ceil() as i32;
     let rows = (reach / down).ceil() as i32;
