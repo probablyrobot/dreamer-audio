@@ -77,10 +77,12 @@ pub(crate) struct Request {
 /// The picture a new one is to be like.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Like {
-    /// A file. One the user named on the command line can be anywhere;
-    /// one a tool names has to be in the projects repository, so that a
-    /// harness cannot be led to send any file of the user's away.
-    File { file: PathBuf, from_tool: bool },
+    /// A file the user named on the command line. No tool gives one:
+    /// tools can put files into the projects repository (a picture laid
+    /// on a panel is copied into `art/`, an export is written where it
+    /// is told), so no place in it holds only what the user chose to
+    /// send, and a harness could be led to send any file that way.
+    File(PathBuf),
     /// A candidate, by its name: more like that one.
     Candidate(String),
     /// The panel's artwork as it is. A tool sends it only where it
@@ -128,30 +130,15 @@ struct Named {
 }
 
 fn reference_of(
-    projects: &Path,
     found: &daudio_core::enclosure::Enclosure,
     like: &Like,
     target: Option<&Target>,
 ) -> Result<Named, Failure> {
     match like {
-        Like::File { file, from_tool } => {
+        Like::File(file) => {
             let shown = file.display();
             let real = std::fs::canonicalize(file)
                 .map_err(|error| format!("{shown} cannot be read: {error}"))?;
-            if *from_tool {
-                // Where the file really is, with every link followed.
-                let root = std::fs::canonicalize(projects)
-                    .map_err(|error| format!("{}: {error}", projects.display()))?;
-                if !real.starts_with(&root) {
-                    return Err(format!(
-                        "{shown} is not in the projects repository, and a tool sends only a \
-                         picture that is: nothing was sent. A picture elsewhere is named by \
-                         the user themselves, on the command line: `daudio enclosure art \
-                         generate PANEL --like FILE`"
-                    )
-                    .into());
-                }
-            }
             if !real.is_file() {
                 return Err(format!("{shown} is not a file").into());
             }
@@ -325,7 +312,7 @@ pub(crate) async fn planned(
     let like = request
         .like
         .as_ref()
-        .map(|like| reference_of(projects, &found, like, request.target.as_ref()))
+        .map(|like| reference_of(&found, like, request.target.as_ref()))
         .transpose()?;
     let target = match (&request.target, &like) {
         (Some(target), _) => target.clone(),

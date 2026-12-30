@@ -1891,10 +1891,7 @@ pub async fn run(
                         count: *count,
                         ppi: *ppi,
                         like: match (like, more, like_artwork) {
-                            (Some(file), _, _) => Some(Like::File {
-                                file: file.clone(),
-                                from_tool: false,
-                            }),
+                            (Some(file), _, _) => Some(Like::File(file.clone())),
                             (None, Some(id), _) => Some(Like::Candidate(id.clone())),
                             (None, None, true) => Some(Like::Artwork { from_tool: false }),
                             (None, None, false) => None,

@@ -1456,67 +1456,107 @@ fn more_like_a_candidate_sends_its_picture_and_asks_for_one_close_to_it() {
     );
 }
 
-/// A tool sends only a picture that is in the projects repository, and
-/// only one that is a picture: a harness cannot be led to send any
-/// other file of the user's to a provider.
+/// A tool sends no file as the picture to be like, wherever the file
+/// is: tools can put files into the projects repository themselves, so
+/// a harness could otherwise be led to send any file of the user's to
+/// a provider. The user's own command names one, and only a picture's
+/// pixels go.
 #[test]
-fn a_tool_sends_no_file_from_outside_the_repository_and_nothing_that_is_no_picture() {
+fn a_tool_sends_no_file_as_a_reference_and_the_command_only_a_pictures_pixels() {
     let openai = Provider::openai();
     let home = Home::new()
         .with("OPENAI_API_KEY", OPENAI_KEY)
         .with("DAUDIO_OPENAI_URL", &openai.address());
     let repository = home.dir.path().join("Devel/dreamer-audio-projects");
-    // A picture outside, a link to it from inside, and inside a file
-    // of text and one that only starts as a picture does.
     let outside = home.dir.path().join("private.png");
     fs::write(&outside, fixture_bytes("picture.png")).unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, repository.join("linked.png")).unwrap();
-    fs::write(repository.join("notes.png"), "the user's own notes\n").unwrap();
-    let mut cut = fixture_bytes("picture.png");
-    cut.truncate(60);
-    cut.extend(b"the user's own notes");
-    fs::write(repository.join("cut.png"), cut).unwrap();
     fs::write(repository.join("inside.png"), picture()).unwrap();
 
+    // A tool lays the picture outside on the panel, which keeps a copy
+    // of it in the project's `art/`, and takes it off again: the copy
+    // stays. Neither it, nor the file outside, nor any file inside
+    // goes from a tool.
+    let (_, said, _) = home.tools(&[
+        (
+            "enclosure_art_image",
+            json!({ "id": "photo", "panel": "top", "file": outside.to_str().unwrap() }),
+        ),
+        (
+            "enclosure_edit",
+            json!({ "ops": [{ "op": "unart", "ids": ["photo"] }] }),
+        ),
+    ]);
+    assert!(
+        !said[0].error && !said[1].error,
+        "{} {}",
+        said[0].text,
+        said[1].text
+    );
+    let kept_copy = home.pictures_in("art");
+    assert_eq!(kept_copy.len(), 1);
     let ask = |like: &str| json!({ "panel": "top", "like": like, "send": true });
-    let mut calls = vec![
+    let (_, said, _) = home.tools(&[
+        (
+            "enclosure_art_generate",
+            ask(&format!("projects/heron/art/{}", kept_copy[0])),
+        ),
         ("enclosure_art_generate", ask(outside.to_str().unwrap())),
         ("enclosure_art_generate", ask("../../private.png")),
-        ("enclosure_art_generate", ask("notes.png")),
-        ("enclosure_art_generate", ask("cut.png")),
-    ];
-    if cfg!(unix) {
-        calls.push(("enclosure_art_generate", ask("linked.png")));
-    }
-    let (_, said, _) = home.tools(&calls);
+        ("enclosure_art_generate", ask("inside.png")),
+        (
+            "enclosure_art_generate",
+            json!({ "panel": "top", "like": "inside.png" }),
+        ),
+    ]);
     for (at, one) in said.iter().enumerate() {
-        assert!(one.error, "{at}: {}", one.text);
-        assert!(one.text.contains("nothing was sent"), "{at}: {}", one.text);
-    }
-    for at in [0, 1] {
         assert!(
-            said[at].text.contains(
-                "is not in the projects repository, and a tool sends only a picture that is"
-            ) && said[at].text.contains("--like FILE"),
-            "{}",
-            said[at].text
-        );
-    }
-    if cfg!(unix) {
-        assert!(
-            said[4].text.contains("is not in the projects repository"),
-            "{}",
-            said[4].text
+            one.error
+                && one
+                    .text
+                    .contains("a tool sends no file as the picture to be like: nothing was sent")
+                && one
+                    .text
+                    .contains("daudio enclosure art generate PANEL --like FILE"),
+            "{at}: {}",
+            one.text
         );
     }
     assert!(openai.sent().is_empty());
     let kept: Value = serde_json::from_str(&home.kept()).unwrap();
     assert!(kept.get("candidates").is_none());
 
-    // A picture inside goes, as pixels only.
-    let (_, said, _) = home.tools(&[("enclosure_art_generate", ask("inside.png"))]);
-    assert!(!said[0].error, "{}", said[0].text);
+    // The user's own command names a file wherever it is; what is no
+    // picture is refused, and of a picture only the pixels go.
+    fs::write(repository.join("notes.png"), "the user's own notes\n").unwrap();
+    let mut cut = fixture_bytes("picture.png");
+    cut.truncate(60);
+    cut.extend(b"the user's own notes");
+    fs::write(repository.join("cut.png"), cut).unwrap();
+    for name in ["notes.png", "cut.png"] {
+        let ran = home.on(&[
+            "enclosure",
+            "art",
+            "generate",
+            "top",
+            "--like",
+            repository.join(name).to_str().unwrap(),
+        ]);
+        assert!(
+            !ran.ok && ran.err.contains("nothing was sent"),
+            "{name}: {}",
+            ran.err
+        );
+    }
+    assert!(openai.sent().is_empty());
+    let ran = home.on(&[
+        "enclosure",
+        "art",
+        "generate",
+        "top",
+        "--like",
+        repository.join("inside.png").to_str().unwrap(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
     let sent = openai.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].path, "/v1/images/edits");
@@ -1529,7 +1569,6 @@ fn a_tool_sends_no_file_from_outside_the_repository_and_nothing_that_is_no_pictu
         )
         .unwrap();
     assert!(!went.windows(4).any(|four| four == b"tEXt"));
-    // The user's own command names a file wherever it is.
     let ran = home.on(&[
         "enclosure",
         "art",

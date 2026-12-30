@@ -1808,18 +1808,12 @@ pub(crate) fn generate_tools() -> Value {
                         "How many pictures of each provider; 1 without it." },
                     "ppi": { "type": "number", "minimum": 50, "maximum": 600, "description":
                         "Pixels to an inch of what it is for; 300 without it." },
-                    "like": { "type": "string", "description":
-                        "A picture file in the projects repository, by its path from the \
-                         repository's root, that what is made is to be recognisably close to: \
-                         one the user named. Its pixels go with the prompt, written again as \
-                         a PNG, and `prompt` then says what may differ. A file anywhere else \
-                         is refused here: the user names it themselves with `daudio \
-                         enclosure art generate PANEL --like FILE`." },
                     "more": { "type": "string", "description":
                         "More like a candidate, by its name (`g3`): its picture goes with \
                          the prompt, for its panel, and what is made is to keep its \
                          composition and colours; `prompt` says what may differ. In place of \
-                         `panel` and `like`." },
+                         `panel`. A picture file cannot be given here: the user names one \
+                         themselves with `daudio enclosure art generate PANEL --like FILE`." },
                     "like_artwork": { "type": "boolean", "description":
                         "Like the panel's artwork as it is: a drawing of it goes with the \
                          prompt. Refused here where the artwork holds a picture, a graphic \
@@ -2941,21 +2935,26 @@ async fn painting_tool(projects: &Path, name: &str, arguments: &Value) -> Result
                     ppi => Some(ppi.as_f64().ok_or("`ppi` is a number from 50 to 600")?),
                 },
                 like: match (
-                    text("like"),
                     text("more"),
                     arguments["like_artwork"].as_bool().unwrap_or(false),
                 ) {
-                    (Some(_), Some(_), _) | (Some(_), _, true) | (_, Some(_), true) => {
-                        return Err("give one of `like`, `more` and `like_artwork`".into());
+                    // A file is not taken from a tool at all: tools can
+                    // put files into the repository themselves, so where
+                    // a file lies says nothing of who chose to send it.
+                    _ if !arguments["like"].is_null() => {
+                        return Err("a tool sends no file as the picture to be like: nothing \
+                                    was sent. Use `more` with a candidate's name, or \
+                                    `like_artwork`; a picture file is named by the user \
+                                    themselves, on the command line: `daudio enclosure art \
+                                    generate PANEL --like FILE`"
+                            .into());
                     }
-                    // From the repository's root, wherever this runs.
-                    (Some(file), None, false) => Some(generate::Like::File {
-                        file: projects.join(file),
-                        from_tool: true,
-                    }),
-                    (None, Some(id), false) => Some(generate::Like::Candidate(id.to_owned())),
-                    (None, None, true) => Some(generate::Like::Artwork { from_tool: true }),
-                    (None, None, false) => None,
+                    (Some(_), true) => {
+                        return Err("give one of `more` and `like_artwork`".into());
+                    }
+                    (Some(id), false) => Some(generate::Like::Candidate(id.to_owned())),
+                    (None, true) => Some(generate::Like::Artwork { from_tool: true }),
+                    (None, false) => None,
                 },
             };
             let planned = generate::planned(projects, project.as_ref(), &request).await?;
