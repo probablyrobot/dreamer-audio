@@ -157,6 +157,8 @@ pub struct Plan {
     /// rounds at the most; and how many since a state was kept.
     since: usize,
     last: usize,
+    /// How many samples were made at a time, last.
+    block: usize,
     waits: Waits,
     serial: u32,
     /// A knob turned, or the model is another, and nothing is made of
@@ -189,6 +191,7 @@ impl Plan {
             wrote: 0,
             since: 0,
             last: 0,
+            block: 0,
             waits: Waits::Enough,
             serial: 0,
             turned: false,
@@ -324,7 +327,10 @@ impl Plan {
             self.another = false;
             self.tries = 0;
         }
-        if self.waits == Waits::Enough && self.wrote >= self.need(share, slack).wrote {
+        // As much of a side as can be made without running over where
+        // it began: as many samples as are made at a time may be left.
+        let full = self.wrote + self.block > self.length;
+        if self.waits == Waits::Enough && (full || self.wrote >= self.need(share, slack).wrote) {
             let waits = match on(self.length, self.at, self.from) {
                 // Too near for the output to be told in time: the next
                 // time round.
@@ -333,12 +339,7 @@ impl Plan {
             };
             let again =
                 self.need(share, slack).played + ((slack + late) << (self.tries + 1)) + self.every;
-            if self.on != NONE
-                && !self.soft
-                && self.wrote < self.length
-                && self.tries < AGAIN
-                && waits > again
-            {
+            if self.on != NONE && !self.soft && !full && self.tries < AGAIN && waits > again {
                 // What is heard passed the place before enough was
                 // made: another place, further ahead of it.
                 self.tries += 1;
@@ -359,7 +360,19 @@ impl Plan {
         // The second round with the same knobs began where the first
         // ended, as a signal does that goes round without end: it is
         // the one that is kept, and nothing more is made.
-        if self.since < 2 * self.length {
+        // A side that is full and not heard yet is left as it is until
+        // it is heard: made further, the second round would be where
+        // the first is to be heard, and what is heard from the place
+        // the model was put back to would not be what it gave from
+        // there.
+        // And on the side that is heard, nothing is made that reaches
+        // the place that was last said to be heard, from behind it: a
+        // model that makes faster than it is heard would come round to
+        // there, with the round after in front of what is heard of
+        // this one. What is heard only goes on, so that what is made
+        // behind where it was is behind where it is.
+        let reaches = self.on == self.side && on(self.length, self.head, self.at) < self.block;
+        if self.since < 2 * self.length && !(full && self.waits != Waits::Nothing) && !reaches {
             step.make = Some((self.side, self.head));
         }
         step
@@ -434,6 +447,7 @@ impl Plan {
         self.wrote = (self.wrote + frames).min(length);
         self.since = (self.since + frames).min(2 * length);
         self.last += frames;
+        self.block = frames;
         if self.last >= self.every {
             self.last = 0;
             let at = self.head;
