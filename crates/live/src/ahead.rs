@@ -170,6 +170,16 @@ impl Pace {
         self.mean
     }
 
+    /// How many seconds a stretch of blocks may fall behind what their
+    /// mean says: two blocks, twice what the longest took over the
+    /// mean, and three times what a window of them strays.
+    pub fn behind(&self) -> f64 {
+        let longest = self.longest.iter().copied().fold(0.0, f64::max);
+        2.0 * self.lasts
+            + 2.0 * (longest - self.mean).max(0.0)
+            + 3.0 * (self.spread * f64::from(self.window)).sqrt()
+    }
+
     /// The line ran dry: it is made twice as long as it was, and no
     /// shorter after.
     pub fn dry(&mut self) {

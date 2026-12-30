@@ -30,11 +30,14 @@
 //!
 //! A circuit whose blocks take longer than they last on average cannot
 //! be kept up with by any line. Where a signal goes round through it,
-//! the signal's whole round is worked out and played round as it was
-//! worked out: a knob turned is heard when the round has been worked
-//! out again, and until then what is heard is said to be the knobs as
-//! they were. Where a sound input goes through it, nothing can be
-//! worked out ahead: nothing is played, and that is said.
+//! the signal's round is worked out ahead and what is heard is read
+//! from it, behind where it is made (`daudio_live::round`, which says
+//! what to make next and reads what is heard). A knob turned is heard
+//! when enough is made from a place a little ahead of what is heard,
+//! where the circuit is put back to the state it had there; until then
+//! what is heard is said to be the knobs as they were. Where a sound
+//! input goes through it, nothing can be worked out ahead: nothing is
+//! played, and that is said.
 //!
 //! The thread that makes takes a new circuit only if the door to it is
 //! open that instant (`try_lock`), reads knobs from atomics, and counts
@@ -53,7 +56,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use daudio_dsp::delay;
-use daudio_live::{Compiled, Ends, KNOBS, Pace, Runtime};
+use daudio_live::round::{Ask, Heard, NONE, Plan, To};
+use daudio_live::{CEILING, Compiled, Ends, KNOBS, Pace, Runtime};
 use serde_json::json;
 
 /// The most samples the runtime is given at once.
@@ -64,11 +68,6 @@ const BLOCK: usize = 128;
 /// holds: more than the longest it is made (`daudio_live::DEEPEST`) at
 /// any rate that is played.
 const LINE: usize = 1 << 19;
-/// Over how many samples what is heard goes from one working out of a
-/// round to the next.
-const FADE: usize = 256;
-/// No side of a round: none is worked out yet.
-const NONE: usize = 2;
 /// How many samples the ring between the input and the output holds.
 const RING: usize = 1 << 15;
 /// How much the input may be ahead before the oldest of it is dropped,
@@ -252,15 +251,53 @@ impl Playing {
     }
 }
 
-/// A signal's whole round as it was worked out, twice over: one side
-/// is heard while the other is made.
+/// A signal's round as it is worked out ahead, twice over: what is
+/// heard is on one side, and a circuit put back to where it was makes
+/// on the other (`daudio_live::round`). The thread that makes writes
+/// it and the output's callback reads it, and neither waits for the
+/// other.
 struct Round {
     length: usize,
     sides: [Vec<AtomicU32>; 2],
-    /// The side that is to be heard, or [`NONE`].
-    heard: AtomicUsize,
-    /// The side the output is wholly on.
+    /// Where what one run made of each side ends, where that is known.
+    ends: [AtomicUsize; 2],
+    /// What the output is asked last, as [`asked`] packs it.
+    asked: AtomicU64,
+    /// What the output says: the side it is on, where in the round, and
+    /// the last it was asked that it has taken.
     on: AtomicUsize,
+    at: AtomicUsize,
+    seen: AtomicU32,
+}
+
+/// How many bits of what is asked the place takes.
+const PLACE: u32 = 29;
+
+/// Something asked of the output in one number, for one store: its
+/// number, whether the step is taken out, the side and the place.
+fn asked(ask: Ask) -> u64 {
+    let to = ask.to.unwrap_or(To {
+        side: NONE,
+        from: 0,
+        soft: false,
+    });
+    (u64::from(ask.serial) << 32)
+        | (u64::from(to.soft) << (PLACE + 2))
+        | ((to.side as u64) << PLACE)
+        | (to.from as u64 & ((1 << PLACE) - 1))
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn ask(packed: u64) -> Ask {
+    let side = ((packed >> PLACE) & 3) as usize;
+    Ask {
+        serial: (packed >> 32) as u32,
+        to: (side != NONE).then_some(To {
+            side,
+            from: (packed & ((1 << PLACE) - 1)) as usize,
+            soft: (packed >> (PLACE + 2)) & 1 == 1,
+        }),
+    }
 }
 
 impl Round {
@@ -269,8 +306,11 @@ impl Round {
         Self {
             length,
             sides: [side(), side()],
-            heard: AtomicUsize::new(NONE),
+            ends: [AtomicUsize::new(usize::MAX), AtomicUsize::new(usize::MAX)],
+            asked: AtomicU64::new(0),
             on: AtomicUsize::new(NONE),
+            at: AtomicUsize::new(0),
+            seen: AtomicU32::new(0),
         }
     }
 }
@@ -339,12 +379,8 @@ struct Taker {
     primed: bool,
     round: Option<Arc<Round>>,
     rounds: u64,
-    /// Where in the round what is heard is, the side it is on and the
-    /// side it comes from while it goes from one to the other.
-    at: usize,
-    side: usize,
-    was: usize,
-    fade: usize,
+    /// What reads the round.
+    heard: Heard,
 }
 
 impl Taker {
@@ -354,10 +390,7 @@ impl Taker {
             primed: false,
             round: None,
             rounds: 0,
-            at: 0,
-            side: NONE,
-            was: NONE,
-            fade: 0,
+            heard: Heard::new(1),
         }
     }
 
@@ -377,9 +410,7 @@ impl Taker {
             // is freed here.
             self.round.clone_from(&held);
             self.rounds = rounds;
-            self.at = 0;
-            self.side = NONE;
-            self.fade = 0;
+            self.heard = Heard::new(self.round.as_ref().map_or(1, |round| round.length));
             self.primed = false;
         }
         if !desk.playing.load(Ordering::Relaxed) || desk.cannot.load(Ordering::Relaxed) {
@@ -391,40 +422,35 @@ impl Taker {
             return;
         }
         if let Some(round) = self.round.as_deref() {
-            let heard = round.heard.load(Ordering::Acquire);
-            if heard == NONE {
-                out.fill(0.0);
-                return;
+            let last = ask(round.asked.load(Ordering::Acquire));
+            if last.serial != self.heard.seen() {
+                self.heard.ask(last);
             }
-            if heard != self.side {
-                if self.side != NONE {
-                    self.was = self.side;
-                    self.fade = FADE;
+            for (side, end) in round.ends.iter().enumerate() {
+                self.heard.ends(side, end.load(Ordering::Acquire));
+            }
+            let mut some = [0.0_f32; 256];
+            for frames in out.chunks_mut(some.len() * channels) {
+                let count = frames.len() / channels;
+                self.heard.pull(&mut some[..count], |side, at| {
+                    f32::from_bits(round.sides[side][at].load(Ordering::Relaxed))
+                });
+                // What was made went through the limiter as it was
+                // made; a step that is being taken out is added to it
+                // here, and nothing goes out over the limiter's ceiling.
+                #[allow(clippy::cast_possible_truncation)]
+                let ceiling = CEILING as f32;
+                for (frame, sample) in frames.chunks_mut(channels).zip(&some) {
+                    frame.fill(if desk.silent {
+                        0.0
+                    } else {
+                        sample.clamp(-ceiling, ceiling)
+                    });
                 }
-                self.side = heard;
             }
-            for frame in out.chunks_mut(channels) {
-                let now = f32::from_bits(round.sides[self.side][self.at].load(Ordering::Relaxed));
-                let sample = if self.fade > 0 {
-                    let old =
-                        f32::from_bits(round.sides[self.was][self.at].load(Ordering::Relaxed));
-                    #[allow(clippy::cast_precision_loss)]
-                    let share = self.fade as f32 / FADE as f32;
-                    self.fade -= 1;
-                    share * old + (1.0 - share) * now
-                } else {
-                    now
-                };
-                self.at = if self.at + 1 >= round.length {
-                    0
-                } else {
-                    self.at + 1
-                };
-                frame.fill(if desk.silent { 0.0 } else { sample });
-            }
-            if self.fade == 0 {
-                round.on.store(self.side, Ordering::Release);
-            }
+            round.on.store(self.heard.side(), Ordering::Release);
+            round.at.store(self.heard.at(), Ordering::Release);
+            round.seen.store(self.heard.seen(), Ordering::Release);
             return;
         }
         let read = line.read.load(Ordering::Relaxed);
@@ -467,10 +493,12 @@ struct Desk {
     /// nothing is played.
     cannot: AtomicBool,
     /// How many samples the round is that is worked out ahead, or none;
-    /// how many of them are yet to be made before what is heard is the
-    /// knobs as they are; and whether anything of it is heard yet.
+    /// how many samples it is until what is heard is the knobs as they
+    /// are, or none; how many after a knob is turned it is heard; and
+    /// whether anything of it is heard yet.
     round: AtomicU64,
     togo: AtomicU64,
+    later: AtomicU64,
     sounding: AtomicBool,
     /// What a block took of late, in nanoseconds, for when none is made.
     lately: AtomicU64,
@@ -526,6 +554,7 @@ impl Desk {
             cannot: AtomicBool::new(false),
             round: AtomicU64::new(0),
             togo: AtomicU64::new(0),
+            later: AtomicU64::new(0),
             sounding: AtomicBool::new(false),
             lately: AtomicU64::new(0),
             door: Mutex::new((false, None)),
@@ -671,7 +700,8 @@ impl Voice {
     }
 
     /// Makes one block: `channels` samples a frame, the same in each.
-    fn fill(&mut self, out: &mut [f32], channels: usize) {
+    /// Says whether the circuit made it: silence where nothing plays.
+    fn fill(&mut self, out: &mut [f32], channels: usize) -> bool {
         let began = Instant::now();
         let desk = Arc::clone(&self.desk);
         self.takes();
@@ -684,7 +714,7 @@ impl Voice {
             for _ in 0..frames {
                 self.cable(0.0);
             }
-            return;
+            return false;
         };
         let turned = desk.turned.load(Ordering::Acquire);
         if turned != self.seen {
@@ -794,6 +824,7 @@ impl Voice {
             desk.overruns.fetch_add(1, Ordering::Relaxed);
         }
         self.current = Some(current);
+        true
     }
 }
 
@@ -835,20 +866,107 @@ enum Going {
     Nothing,
 }
 
-/// A round that is being worked out: the side that is made, the knobs
-/// and the circuit it is made with, how many samples of it are made
-/// with them, and how many whole rounds.
+/// A round that is being worked out: what is to be made of it next,
+/// and the knobs and the circuit that were last told to that.
 struct Making {
     round: Arc<Round>,
-    side: usize,
-    of: u64,
-    since: usize,
-    passes: u32,
+    plan: Plan,
+    turned: u64,
+    taken: u64,
+}
+
+impl Making {
+    /// Does what is next for the round (`daudio_live::round`), with the
+    /// pace as it is given, and makes a block of it where that is next.
+    /// Says how long the block took, or nothing where none was made.
+    fn step(
+        &mut self,
+        voice: &mut Voice,
+        share: f64,
+        slack: usize,
+        late: usize,
+    ) -> Option<Duration> {
+        let desk = Arc::clone(&voice.desk);
+        let (round, length) = (Arc::clone(&self.round), self.round.length);
+        // What the output says, and what changed here: a knob turned,
+        // another circuit.
+        let seen = round.seen.load(Ordering::Acquire);
+        self.plan.heard(
+            round.on.load(Ordering::Acquire),
+            round.at.load(Ordering::Acquire),
+            seen,
+        );
+        let turned = desk.turned.load(Ordering::Acquire);
+        if turned != self.turned {
+            self.turned = turned;
+            self.plan.turned();
+        }
+        if voice.taken != self.taken {
+            self.taken = voice.taken;
+            self.plan.another();
+        }
+        let current = voice.current.as_mut()?;
+        let step = self.plan.next(share, slack, late, &mut current.runtime);
+        if let Some((from, to)) = step.copy {
+            for (from, to) in round.sides[from].iter().zip(&round.sides[to]) {
+                to.store(from.load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+            round.ends[to].store(usize::MAX, Ordering::Release);
+        }
+        if let Some(ask) = step.ask {
+            round.asked.store(asked(ask), Ordering::Release);
+        }
+        if let Some(place) = step.moved {
+            current.at = place;
+        }
+        if let Some(level) = step.level {
+            // The limiter as it was there: what goes out goes through
+            // it as it is made.
+            voice.ends.follow(level);
+        }
+        if step.knobs {
+            for control in 0..current.runtime.controls().min(KNOBS) {
+                let position = f64::from_bits(desk.positions[control].load(Ordering::Relaxed));
+                current.runtime.set(control, position);
+            }
+        }
+        let says = self.plan.says(share, slack, late);
+        desk.togo.store(
+            says.togo.map_or(0, |togo| togo.max(1) as u64),
+            Ordering::Relaxed,
+        );
+        desk.later.store(says.delay as u64, Ordering::Relaxed);
+        desk.sounding.store(says.sounding, Ordering::Relaxed);
+        let (side, place) = step.make?;
+        current.at = place;
+        let mut block = [0.0_f32; BLOCK];
+        let began = Instant::now();
+        if !voice.fill(&mut block, 1) {
+            // Stopped meanwhile: the circuit is where it was.
+            return None;
+        }
+        let took = began.elapsed();
+        // Another circuit came through the door as the block was made:
+        // the block is of that, and of no place in this.
+        let current = voice
+            .current
+            .as_ref()
+            .filter(|_| voice.taken == self.taken)?;
+        for (n, sample) in block.iter().enumerate() {
+            round.sides[side][(place + n) % length].store(sample.to_bits(), Ordering::Relaxed);
+        }
+        let end = self
+            .plan
+            .made(BLOCK, &current.runtime, voice.ends.envelope());
+        round.ends[side].store(end, Ordering::Release);
+        Some(took)
+    }
 }
 
 /// Starts the thread that makes the sound: blocks of the circuit into
 /// the line for as long as less waits there than should, or the
-/// signal's whole round where the circuit is slower than the sound.
+/// signal's round ahead of what is heard of it where the circuit is
+/// slower than the sound.
 fn make(mut voice: Voice) {
     std::thread::spawn(move || {
         let desk = Arc::clone(&voice.desk);
@@ -859,6 +977,8 @@ fn make(mut voice: Voice) {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let samples = |seconds: f64| (seconds * rate).ceil() as usize;
         let mut pace = Pace::new(lasts, None);
+        // What a block took before sound, on average, of what it lasts.
+        let mut before = 0.0;
         let mut block = [0.0_f32; BLOCK];
         let mut making: Option<Making> = None;
         // Rounds that are played no longer, until the output has let go
@@ -878,8 +998,9 @@ fn make(mut voice: Voice) {
                 loaded = loads;
                 // By the least a block took before sound: the mean is
                 // of whatever else this computer was doing as well.
-                let before = 1e-6 * f64::from_bits(desk.least.load(Ordering::Relaxed));
-                pace = Pace::new(lasts, Some(before));
+                let least = 1e-6 * f64::from_bits(desk.least.load(Ordering::Relaxed));
+                pace = Pace::new(lasts, Some(least));
+                before = 1e-6 * f64::from_bits(desk.before.load(Ordering::Relaxed)) / lasts;
                 if let Some(old) = making.take() {
                     retired.push(old.round);
                     line.play_round(None);
@@ -928,12 +1049,15 @@ fn make(mut voice: Voice) {
                 line.play_round(Some(Arc::clone(&round)));
                 desk.round.store(length as u64, Ordering::Relaxed);
                 desk.sounding.store(false, Ordering::Relaxed);
+                let weighs = voice
+                    .current
+                    .as_ref()
+                    .map_or(1, |current| current.runtime.weighs());
                 making = Some(Making {
                     round,
-                    side: 0,
-                    of: u64::MAX,
-                    since: 0,
-                    passes: 0,
+                    plan: Plan::new(length, at, weighs),
+                    turned: voice.seen,
+                    taken: voice.taken,
                 });
             }
             // Until a second of blocks is measured nothing is known of
@@ -963,53 +1087,26 @@ fn make(mut voice: Voice) {
                 desk.round.store(0, Ordering::Relaxed);
                 continue;
             }
-            // A knob turned, or another circuit: what is made from here
-            // on is of those, and a whole round of it is wanted.
-            let of = desk.turned.load(Ordering::Acquire) + voice.taken;
-            if of != now.of {
-                now.of = of;
-                now.since = 0;
-                now.passes = 0;
-            }
-            desk.togo.store(
-                if now.passes == 0 {
-                    (length.saturating_sub(now.since)) as u64
-                } else {
-                    0
-                },
-                Ordering::Relaxed,
-            );
-            // The second round with the same knobs began where the first
-            // ended, as a signal does that goes round without end: it is
-            // the one that is kept, and nothing more is made.
-            if now.passes >= 2 {
-                std::thread::sleep(Duration::from_millis(2));
-                continue;
-            }
-            let began = Instant::now();
-            voice.fill(&mut block, 1);
-            pace.took(began.elapsed().as_secs_f64());
-            for (n, sample) in block.iter().enumerate() {
-                now.round.sides[now.side][(at + n) % length]
-                    .store(sample.to_bits(), Ordering::Relaxed);
-            }
-            now.since += BLOCK;
-            if now.since >= length {
-                now.round.heard.store(now.side, Ordering::Release);
-                desk.sounding.store(true, Ordering::Relaxed);
-                desk.togo.store(0, Ordering::Relaxed);
-                now.passes += 1;
-                now.since = 0;
-                // The other side is made next, once the output is wholly
-                // on this one.
-                let began = Instant::now();
-                while now.round.on.load(Ordering::Acquire) != now.side
-                    && desk.playing.load(Ordering::Relaxed)
-                    && began.elapsed() < Duration::from_millis(500)
-                {
-                    std::thread::sleep(Duration::from_millis(1));
+            // The pace the round is planned with: by the mean of the
+            // blocks before sound until blocks are measured, since the
+            // pace has their least until then; how far a stretch of
+            // blocks may fall behind it; and how far the output may be
+            // past where it said it is, which is a block of this
+            // thread's and one of its own.
+            let share = if pace.measured() {
+                pace.share()
+            } else {
+                pace.share().max(before)
+            };
+            let slack = samples(pace.behind());
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let late = BLOCK * (2 + share.clamp(0.0, 64.0).ceil() as usize)
+                + line.asks.load(Ordering::Relaxed);
+            match now.step(&mut voice, share, slack, late) {
+                Some(took) => {
+                    pace.took(took.as_secs_f64());
                 }
-                now.side = 1 - now.side;
+                None => std::thread::sleep(Duration::from_millis(1)),
             }
         }
     });
@@ -1398,19 +1495,19 @@ pub fn run(device: &str) -> ExitCode {
                     },
                     // What waits between the circuit and the output, in
                     // seconds; or the round that is worked out ahead,
-                    // how long working it out takes, and how long until
-                    // what is heard is the knobs as they are.
+                    // how long after a knob is turned it is heard, and
+                    // how long until what is heard is the knobs as they
+                    // are.
                     "ahead": if round > 0 || cannot {
                         json!(null)
                     } else {
                         json!(seconds(desk.line.depth.load(Ordering::Relaxed) as u64))
                     },
                     "round": if round > 0 {
-                        let block = lately as f64 / 1e9 / BLOCK as f64;
                         json!({
                             "length": seconds(round),
-                            "takes": round as f64 * block,
-                            "togo": if togo > 0 { json!(togo as f64 * block) } else { json!(null) },
+                            "takes": seconds(desk.later.load(Ordering::Relaxed)),
+                            "togo": if togo > 0 { json!(seconds(togo)) } else { json!(null) },
                             "sounding": desk.sounding.load(Ordering::Relaxed),
                         })
                     } else {
@@ -1657,7 +1754,7 @@ pub fn run(device: &str) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use daudio_live::{CEILING, Deck, Hints, Wanted, compile};
+    use daudio_live::{Deck, Hints, Knob, Taper, Wanted, compile};
 
     fn divider() -> Compiled {
         let deck = Deck::read(
@@ -1793,40 +1890,80 @@ mod tests {
         assert_eq!(line.waiting(), 0);
         desk.playing.store(true, Ordering::Relaxed);
 
-        // A round of 200 samples: nothing until a side is to be heard.
+        // A round of 200 samples, far under full scale: nothing until
+        // it is asked to play a side, and then from the place it was
+        // asked to.
         let round = Arc::new(Round::new(200));
+        let side = |side: usize, at: usize| {
+            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+            let sample = (0.1 * (std::f64::consts::TAU * at as f64 / 200.0).sin()) as f32
+                + 0.3 * side as f32;
+            sample
+        };
         for at in 0..200 {
-            #[allow(clippy::cast_precision_loss)]
-            {
-                round.sides[0][at].store((at as f32).to_bits(), Ordering::Relaxed);
-                round.sides[1][at].store((1000.0 + at as f32).to_bits(), Ordering::Relaxed);
-            }
+            round.sides[0][at].store(side(0, at).to_bits(), Ordering::Relaxed);
+            round.sides[1][at].store(side(1, at).to_bits(), Ordering::Relaxed);
         }
         line.play_round(Some(Arc::clone(&round)));
         taker.take(&mut block, 2);
         assert!(block.iter().all(|sample| *sample == 0.0));
-        round.heard.store(0, Ordering::Release);
+        assert_eq!(round.on.load(Ordering::Relaxed), NONE);
+        let go = |serial, side, from| {
+            let to = Some(To {
+                side,
+                from,
+                soft: false,
+            });
+            round
+                .asked
+                .store(asked(Ask { serial, to }), Ordering::Release);
+        };
+        go(1, 0, 10);
         taker.take(&mut block, 2);
-        assert_eq!((block[0], block[254]), (0.0, 127.0));
-        assert_eq!(round.on.load(Ordering::Relaxed), 0);
+        assert_eq!((block[0], block[254]), (side(0, 10), side(0, 137)));
+        assert_eq!(
+            (
+                round.on.load(Ordering::Relaxed),
+                round.at.load(Ordering::Relaxed),
+                round.seen.load(Ordering::Relaxed)
+            ),
+            (0, 138, 1)
+        );
         // Round its end, and on.
         taker.take(&mut block, 2);
         assert_eq!(
-            (block[0], block[142], block[144], block[254]),
-            (128.0, 199.0, 0.0, 55.0)
+            (block[0], block[122], block[124], block[254]),
+            (side(0, 138), side(0, 199), side(0, 0), side(0, 65))
         );
-        // The other side is to be heard: from the one to the other over
-        // a few milliseconds, where the round is, and then wholly on it.
-        round.heard.store(1, Ordering::Release);
-        let mut half = [0.0_f32; FADE];
-        taker.take(&mut half, 2);
-        assert_eq!(half[0], 56.0);
-        assert!(half[FADE - 1] > 56.0 + 127.0 && half[FADE - 1] < 1056.0 + 128.0);
-        assert_eq!(round.on.load(Ordering::Relaxed), 0);
-        taker.take(&mut half, 2);
-        assert_eq!(round.on.load(Ordering::Relaxed), 1);
+        // Asked to go over to the other side at a place: on the one up
+        // to it, on the other from it, with nothing between.
+        go(2, 1, 100);
         taker.take(&mut block, 2);
-        assert!(block.iter().all(|sample| *sample >= 1000.0));
+        assert_eq!(
+            (block[0], block[66], block[68], block[254]),
+            (side(0, 66), side(0, 99), side(1, 100), side(1, 193))
+        );
+        assert_eq!(round.on.load(Ordering::Relaxed), 1);
+        // What was made of that side ends where it reads, and what is
+        // there from before is a quarter of full scale higher: the
+        // step is taken out over a few milliseconds, and no sample is
+        // far from the last.
+        for at in (196..200).chain(0..100) {
+            round.sides[1][at].store((side(1, at) + 0.25).to_bits(), Ordering::Relaxed);
+        }
+        round.ends[1].store(196, Ordering::Release);
+        let mut some = [0.0_f32; 200];
+        taker.take(&mut some, 2);
+        assert_eq!((some[0], some[2]), (side(1, 194), side(1, 195)));
+        let steepest = some
+            .chunks(2)
+            .zip(some.chunks(2).skip(1))
+            .map(|(one, next)| (next[0] - one[0]).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(steepest > 0.0 && steepest < 0.01, "{steepest}");
+        // On its way up to what is there.
+        assert!(some[4] < side(1, 196) + 0.01, "{}", some[4]);
+        assert!(some[198] > side(1, 93) + 0.05 && some[198] < side(1, 93) + 0.25);
         // The line again: the round is let go of, and the line fills.
         line.play_round(None);
         taker.take(&mut block, 2);
@@ -1977,5 +2114,211 @@ mod tests {
         assert_eq!(found.samples, CABLE + BLOCK + BLOCK / 2);
         assert!(found.clear(), "{found:?}");
         assert_eq!(trial.of, 7);
+    }
+
+    /// A clipper behind a potentiometer and a capacitor: it remembers,
+    /// it bends, and its knob changes how much.
+    fn clipper() -> Compiled {
+        let deck = Deck::read(
+            "V_in in 0 DC 0 AC 1\nR1 in a 2.2e3\nC1 a b 100n\nRV1_hi b w 5e4\nRV1_lo w 0 5e4\n\
+             R2 w c 4.7e3\nD1 c 0 DA\nD2 0 c DA\nC2 c 0 10n\nR3 c out 1e4\nR4 out 0 1e5\n\
+             .model DA D(IS=2.5n N=1.75 RS=0.6 CJO=4p)\n",
+            &Hints {
+                input: "V_in",
+                ..Hints::default()
+            },
+        );
+        compile(
+            &deck,
+            &Wanted {
+                rate: 48_000.0,
+                over: 2,
+                output: "out".to_owned(),
+                knobs: vec![Knob::Pot {
+                    name: "RV1".to_owned(),
+                    lo: "RV1_lo".to_owned(),
+                    hi: "RV1_hi".to_owned(),
+                    ohms: 1e5,
+                    taper: Taper::Linear,
+                    end: 1.0,
+                    base: 81.0,
+                    at: 0.5,
+                }],
+            },
+        )
+        .unwrap()
+    }
+
+    /// What is asked of the output goes through one number whole.
+    #[test]
+    fn what_the_output_is_asked_is_one_number() {
+        for to in [
+            None,
+            Some(To {
+                side: 1,
+                from: (1 << PLACE) - 1,
+                soft: true,
+            }),
+            Some(To {
+                side: 0,
+                from: 12_345,
+                soft: false,
+            }),
+        ] {
+            let asking = Ask {
+                serial: 0xfedc_ba98,
+                to,
+            };
+            assert_eq!(ask(asked(asking)), asking);
+        }
+    }
+
+    /// A circuit a quarter slower than the sound, its signal's round
+    /// worked out ahead, with the thread that makes and the output's
+    /// callback stepped here by turns: five blocks heard for four made.
+    /// The first sound comes before the round is whole; a knob turned
+    /// is heard after a fraction of what the round takes to make, as
+    /// late as is said; and from there what is heard is, sample for
+    /// sample, what the circuit gives through the limiter when it is
+    /// played without a break and the knob is turned at that place.
+    #[test]
+    fn a_knob_turned_on_a_round_is_heard_soon_and_is_the_circuit_s_own_run_from_there() {
+        const LENGTH: usize = 7001;
+        const SHARE: f64 = 1.25;
+        let signal: Arc<Vec<f64>> = Arc::new(
+            (0..LENGTH)
+                .map(|n| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let along = n as f64 / LENGTH as f64;
+                    let turn = 2.0 * std::f64::consts::PI * along;
+                    3.0 * (3.0 * turn).sin() * (41.0 * turn).sin() + 0.5 * (173.0 * turn).sin()
+                })
+                .collect(),
+        );
+        // A quarter of a volt is full scale: the limiter works.
+        let playing = |desk: &Arc<Desk>| {
+            desk.positions[0].store(0.3_f64.to_bits(), Ordering::Relaxed);
+            *desk.door.lock().unwrap() = (
+                true,
+                Some(Box::new(Playing::new(
+                    clipper(),
+                    &[0.3],
+                    Arc::clone(&signal),
+                    0.25,
+                ))),
+            );
+            desk.playing.store(true, Ordering::Relaxed);
+        };
+        let turn = |desk: &Arc<Desk>, position: f64| {
+            desk.positions[0].store(position.to_bits(), Ordering::Relaxed);
+            desk.turned.fetch_add(1, Ordering::Release);
+        };
+        let (desk, mut voice) = self::voice(false);
+        playing(&desk);
+        voice.takes();
+        let round = Arc::new(Round::new(LENGTH));
+        desk.line.play_round(Some(Arc::clone(&round)));
+        let mut making = Making {
+            round: Arc::clone(&round),
+            plan: Plan::new(LENGTH, 0, voice.current.as_ref().unwrap().runtime.weighs()),
+            turned: 0,
+            taken: voice.taken,
+        };
+        let mut taker = Taker::new(&desk);
+        let (slack, late) = (2 * BLOCK, 4 * BLOCK);
+        let mut heard: Vec<f32> = Vec::new();
+        // Where each block heard began, and the side it ended on.
+        let mut blocks: Vec<(usize, usize)> = Vec::new();
+        let mut made = 0;
+        let mut due = 0.0;
+        let mut runs = |samples: usize, heard: &mut Vec<f32>, blocks: &mut Vec<(usize, usize)>| {
+            for _ in 0..samples.div_ceil(BLOCK) {
+                due += 1.0 / SHARE;
+                while due >= 1.0 && making.step(&mut voice, SHARE, slack, late).is_some() {
+                    due -= 1.0;
+                    made += 1;
+                }
+                due = due.min(1.0);
+                let mut block = [0.0_f32; BLOCK];
+                let at = round.at.load(Ordering::Relaxed);
+                taker.take(&mut block, 1);
+                heard.extend_from_slice(&block);
+                blocks.push((at, round.on.load(Ordering::Relaxed)));
+            }
+            made
+        };
+        let made = runs(6 * LENGTH, &mut heard, &mut blocks);
+        // Two rounds are made and no more. Sound came before the first
+        // was whole, and the limiter held it under its ceiling.
+        assert_eq!(made, (2 * LENGTH).div_ceil(BLOCK));
+        let first = heard.iter().position(|sample| *sample != 0.0).unwrap();
+        assert!(first < LENGTH / 2, "{first}");
+        assert!(desk.sounding.load(Ordering::Relaxed));
+        assert_eq!(desk.togo.load(Ordering::Relaxed), 0);
+        #[allow(clippy::cast_possible_truncation)]
+        let ceiling = CEILING as f32;
+        let loudest = heard.iter().fold(0.0_f32, |most, x| most.max(x.abs()));
+        assert!((loudest - ceiling).abs() < 1e-6, "{loudest}");
+        assert!(desk.clipped.load(Ordering::Relaxed) > 0);
+        assert!(blocks.iter().all(|(_, side)| *side == 0 || *side == NONE));
+
+        // The knob is turned where what is heard is not just far
+        // enough behind where the round's making ended for it to be
+        // turned there: the circuit is put back for it.
+        let ended = made * BLOCK % LENGTH;
+        while (1500..4500).contains(&((ended + LENGTH - round.at.load(Ordering::Relaxed)) % LENGTH))
+        {
+            runs(BLOCK, &mut heard, &mut blocks);
+        }
+        let said = desk.later.load(Ordering::Relaxed) as usize;
+        let turned = heard.len();
+        turn(&desk, 0.9);
+        runs(BLOCK, &mut heard, &mut blocks);
+        assert!(desk.togo.load(Ordering::Relaxed) > 0);
+        runs(4 * LENGTH, &mut heard, &mut blocks);
+        assert_eq!(desk.togo.load(Ordering::Relaxed), 0);
+        // Where it went over to the other side: in the first block that
+        // ended on it, at the place it was asked to.
+        let block = blocks.iter().position(|(_, side)| *side == 1).unwrap();
+        let from = ask(round.asked.load(Ordering::Relaxed)).to.unwrap().from;
+        let over = block * BLOCK + (from + LENGTH - blocks[block].0) % LENGTH;
+        assert!(over >= block * BLOCK && over < (block + 1) * BLOCK);
+        let after = over - turned;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let was = (SHARE * LENGTH as f64) as usize;
+        assert!(after < was / 2, "{after} samples, and it was {was}");
+        assert!(
+            after <= said + LENGTH / 16 && after + LENGTH / 16 >= said,
+            "heard after {after} samples, said {said}"
+        );
+
+        // The same circuit played without a break: block by block from
+        // the round's beginning to that place, the knob turned there,
+        // and on.
+        let (other, mut plain) = self::voice(false);
+        playing(&other);
+        let to = (1..=(2 * LENGTH).div_ceil(BLOCK))
+            .find(|blocks| blocks * BLOCK % LENGTH == from)
+            .expect("a block of the round ended at that place");
+        let mut block = [0.0_f32; BLOCK];
+        for _ in 0..to {
+            plain.fill(&mut block, 1);
+        }
+        turn(&other, 0.9);
+        let mut run: Vec<f32> = Vec::new();
+        while run.len() < LENGTH {
+            plain.fill(&mut block, 1);
+            run.extend_from_slice(&block);
+        }
+        for (n, (heard, run)) in heard[over..].iter().zip(&run[..LENGTH]).enumerate() {
+            assert_eq!(
+                heard.to_bits(),
+                run.to_bits(),
+                "{n} samples on: {heard} heard, {run} played without a break"
+            );
+        }
+        // And the limiter was at work in that round too.
+        let loudest = run.iter().fold(0.0_f32, |most, x| most.max(x.abs()));
+        assert!((loudest - ceiling).abs() < 1e-6, "{loudest}");
     }
 }

@@ -55,9 +55,7 @@
 const MOST = 4096;
 // How many samples the line from what makes the sound holds.
 const LINE = 1 << 18;
-// Over how many samples what is heard goes from one working out of a
-// round to the next, and no side of a round.
-const FADE = 256;
+// No side of a round.
 const NONE = 2;
 
 // A worklet has no clock of its own in every browser. Where it has only
@@ -106,6 +104,9 @@ class Live extends AudioWorkletProcessor {
     this.depth = 4 * 128;
     this.primed = false;
     this.gaps = 0;
+    // A round that is played in the line's place: the engine reads it
+    // (`heard_*`, daudio_live::round), and its two sides are in the
+    // engine's memory.
     this.round = null;
     this.cannot = false;
     this.port.onmessage = (event) => {
@@ -139,6 +140,7 @@ class Live extends AudioWorkletProcessor {
       this.fed = asked.fed;
       this.waits = false;
       this.round = null;
+      this.engine?.heard_end();
       this.cannot = false;
       this.gaps = 0;
       if (this.fed) {
@@ -223,6 +225,7 @@ class Live extends AudioWorkletProcessor {
       this.read = 0;
       this.primed = false;
       this.round = null;
+      this.engine.heard_end();
     }
     if (said.line) {
       const { line } = this;
@@ -236,18 +239,31 @@ class Live extends AudioWorkletProcessor {
     if (said.depth !== undefined) this.depth = said.depth;
     if (said.cannot !== undefined) this.cannot = said.cannot;
     if (said.round) {
-      const length = said.round.length;
-      this.round = { length, sides: [new Float32Array(length), new Float32Array(length)], heard: NONE, side: NONE, was: NONE, fade: 0, at: 0, on: NONE };
+      this.engine.heard_new(said.round.length);
+      this.round = { length: said.round.length, memory: null, sides: [null, null] };
     }
+    if (said.copy && this.round) this.engine.heard_copy(said.copy[0], said.copy[1]);
     if (said.samples && this.round) {
-      const side = this.round.sides[said.side];
+      const side = this.side(said.side);
       let at = said.at % this.round.length;
       for (let i = 0; i < said.samples.length; i += 1) {
         side[at] = said.samples[i];
         at = at + 1 === this.round.length ? 0 : at + 1;
       }
+      this.engine.heard_ends(said.side, said.end);
     }
-    if (said.heard !== undefined && this.round) this.round.heard = said.heard;
+    if (said.ask && this.round) this.engine.heard_ask(said.ask.serial, said.ask.side, said.ask.from, said.ask.soft ? 1 : 0);
+  }
+
+  // A side of the round, where the engine keeps it: asked again when
+  // the engine's memory has moved.
+  side(which) {
+    const round = this.round;
+    if (round.memory !== this.engine.memory.buffer) {
+      round.memory = this.engine.memory.buffer;
+      round.sides = [0, 1].map((side) => new Float32Array(round.memory, this.engine.heard_side(side), round.length));
+    }
+    return round.sides[which];
   }
 
   // The next volts of what was made ahead, where the engine reads what
@@ -264,27 +280,8 @@ class Live extends AudioWorkletProcessor {
       return 0;
     }
     if (round) {
-      if (round.heard === NONE) {
-        out.fill(0, 0, frames);
-        return 0;
-      }
-      if (round.heard !== round.side) {
-        if (round.side !== NONE) {
-          round.was = round.side;
-          round.fade = FADE;
-        }
-        round.side = round.heard;
-      }
-      const now = round.sides[round.side];
-      for (let i = 0; i < frames; i += 1) {
-        if (round.fade > 0) {
-          const share = round.fade / FADE;
-          out[i] = share * round.sides[round.was][round.at] + (1 - share) * now[round.at];
-          round.fade -= 1;
-        } else out[i] = now[round.at];
-        round.at = round.at + 1 >= round.length ? 0 : round.at + 1;
-      }
-      if (round.fade === 0) round.on = round.side;
+      // Where the engine reads what comes out is where it writes it.
+      this.engine.heard_pull(frames);
       return 0;
     }
     const waiting = this.wrote - this.read;
@@ -376,7 +373,7 @@ class Live extends AudioWorkletProcessor {
       // What is made ahead goes round there. Here it is only known
       // where in the signal what is heard is: that is what went in,
       // for a tape.
-      const from = this.round ? this.round.at : this.at;
+      const from = this.round ? this.engine.heard_at() : this.at;
       if (tape) {
         const gain = 1 / this.fullIn;
         for (let i = 0; i < frames && this.taped + i < tape.length / 2; i += 1) tape[2 * (this.taped + i)] = input[(from + i) % input.length] * gain;
@@ -396,12 +393,14 @@ class Live extends AudioWorkletProcessor {
     }
     if (fed) {
       const taken = this.pull(out, frames);
-      if (!this.listen) this.at = this.round ? this.round.at : (this.at + taken) % input.length;
+      if (!this.listen) this.at = this.round ? this.engine.heard_at() : (this.at + taken) % input.length;
       fed.postMessage({
         epoch: this.epoch,
         read: this.read,
         gaps: this.gaps,
-        on: this.round ? this.round.on : NONE,
+        on: this.round ? this.engine.heard_on() : NONE,
+        at: this.round ? this.engine.heard_at() : 0,
+        seen: this.round ? this.engine.heard_seen() : 0,
         ...(this.listen ? { input: Float32Array.from(into.subarray(0, frames)) } : {}),
       });
     } else this.engine.live_process(frames);
