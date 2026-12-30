@@ -286,6 +286,18 @@ pub extern "C" fn pace_mean() -> f64 {
     HELD.with(|held| held.borrow().pace.mean())
 }
 
+/// 1 where the model is slower than the sound, and 1 where one that was
+/// keeps up again: each said steadily, not by one second of blocks.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_slow() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().pace.slow()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_keeps() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().pace.keeps()))
+}
+
 /// How many seconds of what is made should wait before it is heard.
 #[unsafe(no_mangle)]
 pub extern "C" fn pace_depth() -> f64 {

@@ -144,8 +144,10 @@ function anew() {
 // Which way it is played, and how much is to wait: as the native engine
 // decides it (crates/cli/src/live_engine.rs).
 function decide() {
-  const share = engine.pace_share();
-  const slow = share >= 1 || (gaps !== reckoned && engine.pace_deepest() === 1);
+  // Slower than the sound: said steadily of its blocks, or the line
+  // runs dry as long as it can be made. And keeping up again likewise.
+  const slow = engine.pace_slow() === 1 || (gaps !== reckoned && engine.pace_deepest() === 1);
+  const keeps = engine.pace_keeps() === 1;
   if (gaps !== reckoned) {
     reckoned = gaps;
     engine.pace_dry();
@@ -153,10 +155,10 @@ function decide() {
   if (listening) {
     if (round) anew();
     if (slow) cannot = true;
-    else if (share < 0.9) cannot = false;
+    else if (keeps) cannot = false;
   } else {
     cannot = false;
-    if (round && share < 0.8) anew();
+    if (round && keeps) anew();
     else if (slow && !round && input) {
       round = { length: input.length, side: 0, of: -1, since: 0, passes: 0, sounding: false, waits: null };
       on = NONE;
