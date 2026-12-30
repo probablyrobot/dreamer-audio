@@ -42,7 +42,11 @@ stroke-dasharray:0.8 0.6}\
 .heat.box .said{text-anchor:middle;fill:currentColor;font-weight:700;paint-order:stroke;\
 stroke:var(--paper,#11151a);stroke-width:0.5px}\
 .heat.box .air,.heat.box .head{text-anchor:start;fill:var(--ink,#e6ebf0)}\
-.heat.box .head{fill:var(--faint,#8b97a5)}",
+.heat.box .head{fill:var(--faint,#8b97a5)}\
+.heat.box .inside{fill:none;stroke:var(--faint,#8b97a5);stroke-width:0.25;stroke-dasharray:1.2 0.8}\
+.heat.box .spot{fill:currentColor;fill-opacity:0.35}\
+.heat.box .where{text-anchor:start;fill:currentColor;paint-order:stroke;\
+stroke:var(--paper,#11151a);stroke-width:0.4px}",
     crate::mark::heat_style!(
         "box", thin "0.3", thick "0.6", hair "0.2", dashes "1 0.8", stale "0.5 0.7"
     )
@@ -668,6 +672,7 @@ pub fn drawing(
 /// They are hidden until asked for.
 pub fn heat(
     enclosure: &Enclosure,
+    board: Option<&crate::board::Board>,
     thermal: &crate::thermal::Thermal,
     marks: &crate::mark::Marks,
     seen: Seen,
@@ -712,6 +717,10 @@ pub fn heat(
         );
         let middle = face.place.at([face.size[0] / 2.0, face.size[1] / 2.0]);
         let key = format!("heat:panel:{}", face.name);
+        // The box has one temperature all over: it is written on a
+        // panel where it is a degree or more off the room's, and not
+        // where six panels would say the room's six times.
+        let told = (warm.surface - thermal.ambient).abs() >= 1.0 || warm.state != "fine";
         let svg = format!(
             "<g class=\"heat box b{} {}{stale}\" data-key=\"{key}\"><title>{}</title>\
              <g transform=\"{}\"><rect class=\"glow\" width=\"{}\" height=\"{}\"/></g>\
@@ -725,12 +734,16 @@ pub fn heat(
             n(middle[0]),
             n(middle[1] + letters / 3.0),
             n(letters),
-            esc(format!(
-                "{sign}{}{word}{}{was}{}",
-                if sign.is_empty() { "" } else { " " },
-                if word.is_empty() { "" } else { " " },
-                crate::heat::degrees(warm.surface)
-            )
+            esc(if told {
+                format!(
+                    "{sign}{}{word}{}{was}{}",
+                    if sign.is_empty() { "" } else { " " },
+                    if word.is_empty() { "" } else { " " },
+                    crate::heat::degrees(warm.surface)
+                )
+            } else {
+                String::new()
+            }
             .trim_start())
         );
         items.push(Item { key, svg, bounds });
@@ -815,6 +828,76 @@ pub fn heat(
             bounds,
         });
     }
+    // Where the parts inside sit: the board's outline on the top, as it
+    // lies under it, and each marked part on it where it is placed. The
+    // board's back is towards the top, so it is seen from its back.
+    if let (Some(board), Some(place), Some(face)) = (
+        board,
+        enclosure.board,
+        faces.iter().find(|face| face.name == "top"),
+    ) && let Some([board_left, board_top, board_right, board_bottom]) = board.extent()
+    {
+        let (wide, long) = (mm(board_right - board_left), mm(board_bottom - board_top));
+        let corner = [mm(place.at[0]), mm(place.at[1])];
+        let outline: Vec<String> = [[0.0, 0.0], [wide, 0.0], [wide, long], [0.0, long]]
+            .iter()
+            .map(|[x, y]| {
+                let [x, y] = face.place.at([corner[0] + x, corner[1] + y]);
+                format!("{},{}", n(x), n(y))
+            })
+            .collect();
+        let label = face.place.at([corner[0], corner[1]]);
+        items.push(Item {
+            key: "heat:board".to_owned(),
+            svg: format!(
+                "<g class=\"heat box{stale}\" data-key=\"heat:board\">\
+                 <title>the board under the top, seen through it: where the parts that are \
+                 marked sit</title><polygon class=\"inside\" points=\"{}\"/>\
+                 <text class=\"head\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">\
+                 the board, seen through the top</text></g>",
+                outline.join(" "),
+                n(label[0] + size * 0.4),
+                n(label[1] + size * 1.2),
+                n(size * 0.8),
+            ),
+            bounds: face
+                .place
+                .about([corner[0], corner[1], corner[0] + wide, corner[1] + long]),
+        });
+        for mark in &inside {
+            let Some(at) = board
+                .placed(crate::board::Key::Part(&mark.reference))
+                .and_then(|placed| placed.at)
+            else {
+                continue;
+            };
+            let on = [
+                corner[0] + mm(board_right - at[0]),
+                corner[1] + mm(at[1] - board_top),
+            ];
+            let [x, y] = face.place.at(on);
+            let key = format!("heat:at:{}", mark.reference);
+            items.push(Item {
+                svg: format!(
+                    "<g class=\"{} at\" data-key=\"{}\"><title>{}</title>\
+                     <circle class=\"edge spot\" cx=\"{}\" cy=\"{}\" r=\"{}\"/>\
+                     <text class=\"where\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g>",
+                    mark.classes("box", marks.stale),
+                    esc(&key),
+                    esc(&mark.text),
+                    n(x),
+                    n(y),
+                    n(size * 0.9),
+                    n(x + size * 1.3),
+                    n(y + size * 0.3),
+                    n(size * 0.8),
+                    esc(&mark.reference)
+                ),
+                key,
+                bounds: [x - size, y - size, x + size * 4.0, y + size],
+            });
+        }
+    }
     // The vents, at their holes: what they carry is of all of them.
     let vents = marks.away.iter().find(|away| away.what == "vents");
     let mut holes = enclosure.items.iter().filter(|item| item.kind == "vent");
@@ -850,7 +933,7 @@ pub fn heat(
         items.push(Item {
             key: key.to_owned(),
             svg: format!(
-                "<g class=\"heat box{stale}\" data-key=\"{key}\">\
+                "<g class=\"heat box listed{stale}\" data-key=\"{key}\">\
                  <text class=\"head\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{}</text></g>",
                 n(column),
                 n(*down + size),
@@ -878,7 +961,7 @@ pub fn heat(
             },
         );
     }
-    for mark in inside {
+    for mark in &inside {
         let mut lines = mark.lines.clone();
         lines[0] = format!("{} {}", mark.reference, lines[0]);
         let (plate, bounds) = tag(&lines, [column, down], size);
@@ -886,7 +969,7 @@ pub fn heat(
         let key = format!("heat:{}", mark.reference);
         items.push(Item {
             svg: format!(
-                "<g class=\"{}\" data-key=\"{}\"><title>{}</title>{plate}</g>",
+                "<g class=\"{} listed\" data-key=\"{}\"><title>{}</title>{plate}</g>",
                 mark.classes("box", marks.stale),
                 esc(&key),
                 esc(&mark.text)
@@ -918,7 +1001,7 @@ pub fn heat(
         let key = format!("heat:away:{}:{}", away.what, away.name);
         items.push(Item {
             svg: format!(
-                "<g class=\"heat box {}{stale}\" data-key=\"{}\"><title>{}</title>{plate}</g>",
+                "<g class=\"heat box listed {}{stale}\" data-key=\"{}\"><title>{}</title>{plate}</g>",
                 away.state,
                 esc(&key),
                 esc(&away.text)

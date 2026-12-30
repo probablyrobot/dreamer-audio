@@ -393,3 +393,43 @@ pub fn output_stage() -> Circuit {
     assert!(problems.is_empty(), "{problems:?}");
     circuit
 }
+
+/// One that stays cool: a follower on 9 V, every part with a rating and
+/// none near it.
+#[allow(dead_code)]
+pub fn cool() -> Circuit {
+    let text = json!({
+        "format": 1,
+        "name": "A made follower",
+        "components": [
+            {"ref": "C1", "kind": "capacitor", "value": "100n", "pins": {"1": "in", "2": "base"}},
+            {"ref": "R1", "kind": "resistor", "value": "100k", "part": "R-MF-0.25W-1",
+             "pins": {"1": "plus", "2": "base"}},
+            {"ref": "R2", "kind": "resistor", "value": "100k", "part": "R-MF-0.25W-1",
+             "pins": {"1": "base", "2": "com"}},
+            {"ref": "Q1", "kind": "npn", "model": "QN_SMALL", "part": "2N3904",
+             "pins": {"c": "plus", "b": "base", "e": "emitter"}},
+            {"ref": "R3", "kind": "resistor", "value": "1k", "part": "R-MF-0.25W-1",
+             "pins": {"1": "emitter", "2": "com"}},
+            {"ref": "C2", "kind": "capacitor", "value": "10u", "pins": {"1": "emitter", "2": "out"}},
+            {"ref": "R4", "kind": "resistor", "value": "100k", "part": "R-MF-0.25W-1",
+             "pins": {"1": "out", "2": "com"}},
+        ],
+        "nets": [
+            {"name": "com", "class": "ground"},
+            {"name": "plus", "class": "supply"},
+        ],
+        "ports": [
+            {"name": "in", "kind": "input", "net": "in",
+             "source": {"kind": "line", "resistance": "600"}},
+            {"name": "out", "kind": "output", "net": "out",
+             "load": {"kind": "resistive", "resistance": "100k"}},
+            {"name": "9V", "kind": "supply", "net": "plus", "voltage": "9"},
+        ],
+    })
+    .to_string();
+    let circuit = Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"));
+    let problems: Vec<String> = circuit.problems().iter().map(ToString::to_string).collect();
+    assert!(problems.is_empty(), "{problems:?}");
+    circuit
+}

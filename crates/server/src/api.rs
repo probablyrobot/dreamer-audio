@@ -322,13 +322,7 @@ enum Over<'a> {
 /// view of the circuit as it is now, or null when none has run. `stale`
 /// when the circuit is no longer the one that was measured.
 fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Over<'_>) -> Value {
-    let Some(found) = shared
-        .at_rest
-        .lock()
-        .expect("results lock")
-        .get(project)
-        .cloned()
-    else {
+    let Some(found) = last_rest(shared, project) else {
         return Value::Null;
     };
     // The heat of its parts, from the same run, where the catalogue and
@@ -386,7 +380,14 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Ove
         }
         Over::Enclosure(enclosure, seen) => {
             if let (Some(thermal), Some(marks)) = (&thermal, &marks) {
-                items = daudio_core::enclosure::scene::heat(enclosure, thermal, marks, *seen);
+                let board = crate::enclosure::board(&directory);
+                items = daudio_core::enclosure::scene::heat(
+                    enclosure,
+                    board.as_ref(),
+                    thermal,
+                    marks,
+                    *seen,
+                );
             }
         }
     }
@@ -404,6 +405,54 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Ove
         "marks": marks,
         "items": items,
     })
+}
+
+/// What the last run at rest found of a project's circuit: what is held
+/// since it ran, or, in a backend started since, what the newest kept
+/// report of one says. The analysis pane shows the kept reports, and a
+/// drawing is not to say there was no run while it does. Whether the
+/// circuit is still the one it ran on is for whoever asks.
+fn last_rest(shared: &Shared, project: &ProjectPath) -> Option<crate::sim::AtRest> {
+    if let Some(found) = shared.at_rest.lock().expect("results lock").get(project) {
+        return Some(found.clone());
+    }
+    let found = {
+        let reports = kept(shared, project);
+        let had = reports.get(project)?;
+        let (one, point, stamp) = had
+            .iter()
+            .rev()
+            .find_map(|one| Some((one, one.report.at_rest()?, one.stamp.clone()?)))?;
+        // What a later run found under signal on the same circuit.
+        let under = had
+            .iter()
+            .rev()
+            .filter(|other| other.stamp.as_ref() == Some(&stamp))
+            .find_map(|other| crate::heat::under(&other.report));
+        crate::sim::AtRest {
+            name: one.report.name.clone(),
+            with: one
+                .settings
+                .iter()
+                .flat_map(|analysis| &analysis.controls)
+                .map(|(control, setting)| format!("{control} at {setting}"))
+                .collect(),
+            at: one.at,
+            stamp,
+            point,
+            warnings: one.report.warnings.clone(),
+            under,
+        }
+    };
+    Some(
+        shared
+            .at_rest
+            .lock()
+            .expect("results lock")
+            .entry(project.clone())
+            .or_insert(found)
+            .clone(),
+    )
 }
 
 /// What says whether a circuit is still the one a run measured: the hash

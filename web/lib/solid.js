@@ -163,6 +163,8 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
   let zoom = 1;
   let pan = [0, 0];
   let chosen = new Set();
+  // The colour the walls are tinted with, where the heat is shown.
+  let glow = null;
   let ground = [0.086, 0.094, 0.106];
   let mark = [0.36, 0.78, 1];
   let asked = false;
@@ -245,7 +247,9 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
       const at = (index) =>
         world(size, solid.points[index * 3], solid.points[index * 3 + 1], solid.points[index * 3 + 2]);
       const picked = solid.what !== null && chosen.has(solid.what);
-      const base = solid.colour.map((part) => part / 255);
+      const walls = solid.role === "wall" || solid.role === "lid";
+      const own = solid.colour.map((part) => part / 255);
+      const base = glow && walls ? own.map((part, index) => part * 0.4 + glow[index] * 0.6) : own;
       const tint = picked ? base.map((part, index) => part * 0.35 + mark[index] * 0.65) : base;
       const count = solid.triangles.length / 3;
       // Place, facing and colour for every corner of every face: each
@@ -602,6 +606,18 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
       build();
       ask();
     },
+    // The walls in a colour of the heat's scale (`#rrggbb`), or as they
+    // are with none.
+    warm(colour) {
+      const found = /^#([0-9a-f]{6})$/i.exec(colour ?? "");
+      const next = found
+        ? [0, 2, 4].map((at) => parseInt(found[1].slice(at, at + 2), 16) / 255)
+        : null;
+      if (String(next) === String(glow)) return;
+      glow = next;
+      build();
+      ask();
+    },
     under,
     // For a test and the console: what is drawn, and how.
     state: () => ({
@@ -613,6 +629,8 @@ export function mount(canvas, { picked = () => {}, moved = () => {} } = {}) {
       frames,
       api: typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext ? "webgl2" : "webgl",
       picked: [...chosen],
+      // The colour the walls are tinted with, as it was given.
+      warm: glow ? `#${glow.map((part) => Math.round(part * 255).toString(16).padStart(2, "0")).join("")}` : null,
       // The panels whose artwork is laid on.
       art: art.filter((one) => one.picture).map((one) => one.panel),
     }),

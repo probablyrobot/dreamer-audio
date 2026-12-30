@@ -390,7 +390,8 @@ pub(crate) async fn pictured(
     if wanted.overlays.heat {
         let ran = crate::heat::ran(projects, Some(&project), false, &[]).await?;
         if let Some(thermal) = &ran.thermal {
-            over = heat(&found, thermal, &ran.marks, seen);
+            let board = enclosure::board(&store.directory(&project));
+            over = heat(&found, board.as_ref(), thermal, &ran.marks, seen);
             // A file has only itself: the legend goes under the marks.
             let laid: Vec<&daudio_core::scene::Item> = over.iter().collect();
             if let Some(first) = laid.first() {

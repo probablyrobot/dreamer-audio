@@ -1386,7 +1386,7 @@ fn the_heat_of_a_box_is_laid_over_its_drawing() {
             false,
         )
     };
-    let flat = heat(&boxed, &found, &marks(2.0, &found), Seen::default());
+    let flat = heat(&boxed, None, &found, &marks(2.0, &found), Seen::default());
     let keys: Vec<&str> = flat.iter().map(|item| item.key.as_str()).collect();
     assert_eq!(
         keys,
@@ -1436,12 +1436,59 @@ fn the_heat_of_a_box_is_laid_over_its_drawing() {
         flat[9].svg
     );
     assert!(!flat[9].svg.contains("an estimate"));
+    // What it comes to is said first, in words: nothing is near what
+    // it may take, and the figures that matter.
+    let verdict = marks(2.0, &found).verdict;
+    assert_eq!(verdict.state, "fine");
+    assert_eq!(verdict.lead, "All cool: nothing is near what it may take");
+    assert_eq!(
+        verdict.figures,
+        [
+            "2.00 W in the box",
+            "air inside 44 °C, +19 K over the room",
+            "outside 31 °C of the 55 °C that may be touched",
+        ]
+    );
+    assert_eq!(verdict.outside, Some(0));
+    assert_eq!(
+        verdict.text,
+        "All cool: nothing is near what it may take · 2.00 W in the box · air inside 44 °C, \
+         +19 K over the room · outside 31 °C of the 55 °C that may be touched"
+    );
+    // A box at the room's temperature has nothing written on its
+    // panels: six times the room's says nothing.
+    let cold = warm(0.02);
+    let still = heat(&boxed, None, &cold, &marks(0.02, &cold), Seen::default());
+    for panel in &still[..6] {
+        assert!(panel.svg.contains("px\"></text></g>"), "{}", panel.svg);
+    }
+    assert_eq!(
+        marks(0.02, &cold).verdict.figures[1],
+        "air inside 25 °C, +0 K over the room"
+    );
+    // With its board, the board's outline is on the top, seen through
+    // it, where the box says where the board sits.
+    let board = Board::from_json(
+        &fs::read_to_string(fixtures().join("boards/placed/overdrive-125B.json")).unwrap(),
+    )
+    .unwrap();
+    let with = heat(
+        &boxed,
+        Some(&board),
+        &found,
+        &marks(2.0, &found),
+        Seen::default(),
+    );
+    assert_eq!(
+        with.iter().any(|item| item.key == "heat:board"),
+        boxed.board.is_some()
+    );
     // As a box, only on the panels that are seen.
     let turned = Seen {
         solid: true,
         turn: 0,
     };
-    let solid = heat(&boxed, &found, &marks(2.0, &found), turned);
+    let solid = heat(&boxed, None, &found, &marks(2.0, &found), turned);
     let keys: Vec<&str> = solid.iter().map(|item| item.key.as_str()).collect();
     assert_eq!(
         keys[..3],
@@ -1450,7 +1497,13 @@ fn the_heat_of_a_box_is_laid_over_its_drawing() {
     // Too hot to touch is said in the last step's colour, and with a
     // sign and a word.
     let burning = warm(12.0);
-    let hot = heat(&boxed, &burning, &marks(12.0, &burning), Seen::default());
+    let hot = heat(
+        &boxed,
+        None,
+        &burning,
+        &marks(12.0, &burning),
+        Seen::default(),
+    );
     assert!(
         hot[0].svg.starts_with("<g class=\"heat box b4 over\""),
         "{}",
@@ -1478,7 +1531,7 @@ fn the_heat_of_a_box_is_laid_over_its_drawing() {
     )
     .unwrap();
     // No material: no panel is coloured, and why is said.
-    let unknown = heat(&bare, &none, &marks(2.0, &none), Seen::default());
+    let unknown = heat(&bare, None, &none, &marks(2.0, &none), Seen::default());
     assert!(
         unknown
             .iter()

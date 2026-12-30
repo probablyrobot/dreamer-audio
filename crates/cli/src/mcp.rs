@@ -2303,8 +2303,9 @@ fn catalogue_tools() -> Value {
                 says each device's dissipation, temperature and state, and each heatsink's; and, where \
                 the project has a board or an enclosure, the air inside the box, its outside \
                 against what can be touched, how long it takes to warm up and each part's \
-                temperature there, ending with which of the two judgements of a part (in room \
-                air, or as mounted) a drawing shows. \
+                temperature there, then which of the two judgements of a part (in room \
+                air, or as mounted) a drawing shows, and last `in short:`, what it all comes \
+                to. \
                 `try` makes changes for this answer only and keeps nothing, to see what a \
                 heatsink, an ambient or a signal would do before deciding. {}", heat::ABOUT),
             "inputSchema": {
