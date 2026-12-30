@@ -22,6 +22,7 @@ use crate::build;
 use crate::buying;
 use crate::circuit;
 use crate::enclosure;
+use crate::generate;
 use crate::heat;
 use crate::import;
 use crate::live;
@@ -497,6 +498,17 @@ pub fn tools() -> Value {
         let at = all
             .iter()
             .position(|tool| tool["name"] == "import_spice")
+            .unwrap_or(all.len());
+        all.splice(at..at, more);
+    }
+    // An image model is asked only where a provider has a key: without
+    // one the tool is not offered.
+    if !generate::available().is_empty()
+        && let (Some(all), Value::Array(more)) = (tools.as_array_mut(), generate_tools())
+    {
+        let at = all
+            .iter()
+            .position(|tool| tool["name"] == "enclosure_art_candidates")
             .unwrap_or(all.len());
         all.splice(at..at, more);
     }
@@ -1703,6 +1715,118 @@ fn painting_tools() -> Value {
                 "additionalProperties": false,
             },
         },
+        {
+            "name": "enclosure_art_candidates",
+            "description": "The pictures an image model made for the box that are not on it \
+                yet: each candidate with who made it, with which model and when, how many \
+                pixels to an inch it comes to on its panel, and whether it is the one on the \
+                box. With `id`, look at that one: its panel with the candidate on it and what \
+                is on the panel drawn over, or with `shaded` the box as it would stand. This \
+                asks no model and changes nothing. Show the user the candidates and let them \
+                choose.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "id": { "type": "string", "description": "A candidate's name: g1." },
+                    "panel": { "enum": ["top", "bottom", "front", "back", "left", "right"],
+                        "description": "Which panel of one that wraps; its first unless said." },
+                    "shaded": { "type": "boolean" },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_art_choose",
+            "description": "Make a candidate the picture of its panel (the mark \
+                `generated-PANEL`), in place of the candidate chosen before; the others stay \
+                candidates. With `back`, take the chosen one off again. A chosen picture is \
+                held to the checks like any other: pixels to an inch, words over it, what it \
+                goes under. The answer is the panel as it now looks. Choose the one the user \
+                chose.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "id": { "type": "string", "description": "A candidate's name: g1." },
+                    "back": { "type": "boolean" },
+                },
+                "required": ["id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "enclosure_art_discard",
+            "description": "Forget candidates, by their names. One that is on the box stays \
+                on it as a picture like any other, and its file with the project; the pictures \
+                of the others are removed. Do not forget candidates the user has not seen.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                },
+                "required": ["ids"],
+                "additionalProperties": false,
+            },
+        },
+    ])
+}
+
+/// The tool that asks an image model: offered only where a provider
+/// has a key.
+pub(crate) fn generate_tools() -> Value {
+    let project = json!({ "type": "string", "description": PROJECT });
+    json!([
+        {
+            "name": "enclosure_art_generate",
+            "description": format!("Ask an image model for pictures for the box, only when the \
+                user asks for a picture. {} Without `send` nothing is sent: the answer is what \
+                would go where, the prompt whole. Before the first request of a project, call \
+                it so and tell the user what goes to whom; then call it again with `send`. \
+                With `send`, each picture that comes back is kept as a candidate and shown \
+                with the answer; choose with enclosure_art_choose what the user chooses.",
+                generate::ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": project,
+                    "panel": { "enum": ["top", "bottom", "front", "back", "left", "right"],
+                        "description": "The panel the picture is for." },
+                    "wrap": { "type": "array", "items":
+                        { "enum": ["top", "front", "back", "left", "right"] },
+                        "description": "In place of `panel`: one picture for the box unfolded \
+                            about its top, cut into a picture for each of these panels; an \
+                            empty list is all of them the box has." },
+                    "prompt": { "type": "string", "description":
+                        "What the picture is of, in place of the kept brief's words." },
+                    "exact": { "type": "boolean", "description":
+                        "Send the prompt as it is, with nothing of the box round it." },
+                    "by": { "enum": ["openai", "bfl", "both"], "description":
+                        "Who is asked; without it the settings' provider, else the first \
+                         that has a key." },
+                    "count": { "type": "integer", "minimum": 1, "maximum": 4, "description":
+                        "How many pictures of each provider; 1 without it." },
+                    "ppi": { "type": "number", "minimum": 50, "maximum": 600, "description":
+                        "Pixels to an inch of what it is for; 300 without it." },
+                    "more": { "type": "string", "description":
+                        "More like a candidate, by its name (`g3`): its picture goes with \
+                         the prompt, for its panel, and what is made is to keep its \
+                         composition and colours; `prompt` says what may differ. In place of \
+                         `panel`. A picture file cannot be given here: the user names one \
+                         themselves with `daudio enclosure art generate PANEL --like FILE`." },
+                    "like_artwork": { "type": "boolean", "description":
+                        "Like the panel's artwork as it is: a drawing of it goes with the \
+                         prompt. Refused here where the artwork holds a picture, a graphic \
+                         or a painting other than one a model made here, since any of those \
+                         may have come from a file: the user then asks themselves, \
+                         with `daudio enclosure art generate PANEL --like-artwork`." },
+                    "send": { "type": "boolean", "description":
+                        "Send the request. Without it, only what would be sent is said." },
+                },
+                "additionalProperties": false,
+            },
+        },
     ])
 }
 
@@ -1960,8 +2084,10 @@ fn catalogue_tools() -> Value {
                 is in lettering of ours drawn as strokes, with capitals, figures and a few \
                 signs only. `art_order` says which mark lies over which. `art_keep` keeps the \
                 artwork under a name, `art_take` makes a kept one the box's, `art_drop` \
-                forgets one. A graphic from an SVG file \
-                is enclosure_art_graphic. How it looks is `finish`: with `what`, the colour, \
+                forgets one. `art_choose` makes a candidate (a picture an image model made, \
+                kept by enclosure_art_generate) the picture of its panel, or with `back` \
+                takes it off again, and `art_discard` forgets candidates. A graphic from an \
+                SVG file is enclosure_art_graphic. How it looks is `finish`: with `what`, the colour, \
                 what it is made of (plastic, metal) and the gloss (matte, satin, gloss) of \
                 what of a thing stands out of its panel, a knob, a lever, a lamp's lens; \
                 without `what`, the box's colour and gloss; `none` is the usual again. It is \
@@ -2721,6 +2847,145 @@ async fn painting_tool(projects: &Path, name: &str, arguments: &Value) -> Result
             )
             .await
         }
+        "enclosure_art_candidates" => {
+            let Some(id) = text("id") else {
+                let (project, found, _, _) =
+                    enclosure::shown(projects, project.as_ref(), &[]).await?;
+                return Ok(json!([{ "type": "text", "text":
+                    format!("{project}:\n{}", found.candidates_text()) }]));
+            };
+            candidate_shown(
+                projects,
+                project.as_ref(),
+                id,
+                text("panel"),
+                arguments["shaded"].as_bool().unwrap_or(false),
+                String::new(),
+            )
+            .await
+        }
+        "enclosure_art_choose" => {
+            let id = needed("id")?;
+            let back = arguments["back"].as_bool().filter(|back| *back);
+            let op = daudio_core::enclosure::EnclosureOp::ArtChoose {
+                id: id.to_owned(),
+                back,
+            };
+            let (_, before, _, _) = enclosure::shown(projects, project.as_ref(), &[]).await?;
+            let panel = before
+                .candidate(id)?
+                .sides
+                .first()
+                .map_or_else(|| "top".to_owned(), |side| side.panel.clone());
+            let (project, said) = enclosure::edit(projects, project.as_ref(), &[op]).await?;
+            looked_at(
+                projects,
+                Some(&project),
+                &panel,
+                format!("{project}: {}\n", said.join("; ")),
+            )
+            .await
+        }
+        "enclosure_art_discard" => {
+            let ids: Vec<String> = arguments["ids"]
+                .as_array()
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let op = daudio_core::enclosure::EnclosureOp::ArtDiscard { ids };
+            let (project, said) = enclosure::edit(projects, project.as_ref(), &[op]).await?;
+            Ok(json!([{ "type": "text", "text": format!("{project}: {}\n", said.join("; ")) }]))
+        }
+        "enclosure_art_generate" => {
+            use daudio_core::enclosure::ask::Target;
+            let target = match (text("panel"), &arguments["wrap"]) {
+                (Some(panel), Value::Null) => Some(Target::Panel(panel.to_owned())),
+                (None, Value::Array(over)) => Some(Target::Wrap(
+                    over.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                )),
+                (None, Value::Null) if text("more").is_some() => None,
+                _ => {
+                    return Err(
+                        "say the `panel` the picture is for, or the panels it wraps \
+                                 (`wrap`)"
+                            .into(),
+                    );
+                }
+            };
+            let request = generate::Request {
+                target,
+                prompt: text("prompt").map(str::to_owned),
+                exact: arguments["exact"].as_bool().unwrap_or(false),
+                by: text("by").map(generate::By::named).transpose()?,
+                count: match &arguments["count"] {
+                    Value::Null => 1,
+                    count => count
+                        .as_u64()
+                        .and_then(|count| u32::try_from(count).ok())
+                        .ok_or("`count` is a number from 1 to 4")?,
+                },
+                ppi: match &arguments["ppi"] {
+                    Value::Null => None,
+                    ppi => Some(ppi.as_f64().ok_or("`ppi` is a number from 50 to 600")?),
+                },
+                like: match (
+                    text("more"),
+                    arguments["like_artwork"].as_bool().unwrap_or(false),
+                ) {
+                    // A file is not taken from a tool at all: tools can
+                    // put files into the repository themselves, so where
+                    // a file lies says nothing of who chose to send it.
+                    _ if !arguments["like"].is_null() => {
+                        return Err("a tool sends no file as the picture to be like: nothing \
+                                    was sent. Use `more` with a candidate's name, or \
+                                    `like_artwork`; a picture file is named by the user \
+                                    themselves, on the command line: `daudio enclosure art \
+                                    generate PANEL --like FILE`"
+                            .into());
+                    }
+                    (Some(_), true) => {
+                        return Err("give one of `more` and `like_artwork`".into());
+                    }
+                    (Some(id), false) => Some(generate::Like::Candidate(id.to_owned())),
+                    (None, true) => Some(generate::Like::Artwork { from_tool: true }),
+                    (None, false) => None,
+                },
+            };
+            let planned = generate::planned(projects, project.as_ref(), &request).await?;
+            let project = planned.project.clone();
+            let plan = generate::planned_text(&planned);
+            if !arguments["send"].as_bool().unwrap_or(false) {
+                return Ok(json!([{ "type": "text", "text": format!(
+                    "{project}: nothing was sent. What would be:\n{plan}Tell the user what \
+                     goes to whom, and call again with `send` to ask.\n"
+                ) }]));
+            }
+            let made = generate::generated(projects, &planned).await?;
+            let mut said = format!("{project}: {}\n", made.said.join("; "));
+            for note in &made.notes {
+                said.push_str(&format!("note: {note}\n"));
+            }
+            said.push_str(&format!("What was sent:\n{plan}"));
+            // Whoever asked sees what was made: each candidate on its
+            // panel.
+            let mut content = vec![json!({ "type": "text", "text": said })];
+            for id in &made.kept {
+                if let Value::Array(shown) =
+                    candidate_shown(projects, Some(&project), id, None, false, String::new())
+                        .await?
+                {
+                    content.extend(shown);
+                }
+            }
+            Ok(Value::Array(content))
+        }
         _ => {
             looked_at(
                 projects,
@@ -2731,6 +2996,29 @@ async fn painting_tool(projects: &Path, name: &str, arguments: &Value) -> Result
             .await
         }
     }
+}
+
+/// A candidate as a tool shows it: the picture, and what it is of.
+async fn candidate_shown(
+    projects: &Path,
+    project: Option<&ProjectPath>,
+    id: &str,
+    panel: Option<&str>,
+    shaded: bool,
+    said: String,
+) -> Result<Value, Failure> {
+    let (project, about, png) =
+        enclosure::candidate_looked(projects, project, id, panel, shaded).await?;
+    Ok(json!([
+        {
+            "type": "image",
+            "data": base64::engine::general_purpose::STANDARD.encode(&png.bytes),
+            "mimeType": "image/png",
+        },
+        { "type": "text", "text": format!(
+            "{said}{project}: {about}, {} by {} pixels\n", png.width, png.height
+        ) },
+    ]))
 }
 
 /// A picture of a project's enclosure, for `enclosure_picture`.
@@ -3778,6 +4066,17 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let ops: Vec<daudio_core::enclosure::EnclosureOp> =
                     serde_json::from_value(arguments["ops"].clone())
                         .map_err(|error| format!("`ops` is not a list of changes: {error}"))?;
+                // A candidate is a picture a model made here. Were a
+                // tool to name any picture of the project one, a file it
+                // brought in could go to a provider as "more like it".
+                if ops.iter().any(|op| {
+                    matches!(op, daudio_core::enclosure::EnclosureOp::ArtCandidate { .. })
+                }) {
+                    return Err("`art_candidate` is not given here: a candidate is kept by \
+                                enclosure_art_generate, from what a model made; nothing was \
+                                changed"
+                        .into());
+                }
                 let (project, said) = enclosure::edit(projects, project.as_ref(), &ops).await?;
                 format!("{project}: {}\n", said.join("; "))
             }
@@ -4177,7 +4476,11 @@ pub async fn handle(projects: &Path, message: &Value) -> Option<Value> {
                     | "enclosure_art_part"
                     | "enclosure_art_image"
                     | "enclosure_art_look"
-            ) {
+                    | "enclosure_art_candidates"
+                    | "enclosure_art_choose"
+                    | "enclosure_art_discard"
+            ) || (name == "enclosure_art_generate" && !generate::available().is_empty())
+            {
                 Some(painting_tool(projects, name, &arguments).await)
             } else {
                 call(projects, name, &arguments)
