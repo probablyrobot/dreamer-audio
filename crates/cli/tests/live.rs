@@ -22,7 +22,6 @@ impl Home {
             ("tone", "live/tone-stack.json"),
             ("booster", "circuits/booster.json"),
             ("tube", "circuits/tube-amp.json"),
-            ("power", "circuits/power-amp.json"),
             ("preamp", "live/preamp.json"),
             ("chain", "live/stages.json"),
         ] {
@@ -36,6 +35,23 @@ impl Home {
             )
             .unwrap();
         }
+        // One the live engine does not play: the booster with a MOSFET
+        // for its transistor.
+        home.run(&["projects", "new", "mosfet"]).unwrap();
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/");
+        let booster = fs::read_to_string(format!("{fixtures}circuits/booster.json")).unwrap();
+        let transistor = r#""kind": "npn", "model": "QN_SMALL", "part": "2N5088", "pins": {"c": "c", "b": "b", "e": "gnd"}"#;
+        assert!(booster.contains(transistor));
+        fs::write(
+            home.dir
+                .path()
+                .join("Devel/dreamer-audio-projects/projects/mosfet/circuit.json"),
+            booster.replace(
+                transistor,
+                r#""kind": "mosfet_n", "model": "MN_SMALL", "pins": {"d": "c", "g": "b", "s": "gnd"}"#,
+            ),
+        )
+        .unwrap();
         home
     }
 
@@ -294,13 +310,13 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         );
         home.run(&["live", "stop", "--project", "tone"]).unwrap();
 
-        // What cannot be played is refused with its reason: the power
-        // amplifier, by a node that only transistors hold.
+        // What cannot be played is refused with its reason: a MOSFET,
+        // by its name.
         let refused = home
-            .run(&["live", "start", "--native", "--project", "power"])
+            .run(&["live", "start", "--native", "--project", "mosfet"])
             .unwrap_err();
         assert!(
-            refused.contains("a node inside Q5 is held by nothing the live engine can solve for"),
+            refused.contains("Q1") && refused.contains("a MOSFET: the live engine does not play one yet"),
             "{refused}"
         );
 

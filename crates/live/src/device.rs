@@ -41,12 +41,15 @@ pub struct Diode {
     pub shunt: f64,
 }
 
-/// The conductance a diode's junction is split by where a node is held
-/// by diodes only, as between two in series: the engine solves the
-/// linear part of a circuit by itself, and such a node has nothing
-/// linear on it. This much is written across each diode's junction
-/// there and taken out of the diode's own current, so that the circuit
-/// is the same circuit and the linear part can be solved. The figure is
+/// The conductance a junction is split by where a node is held by
+/// junctions only, as between two diodes in series, or between a
+/// transistor and one stacked on it: the engine solves the linear part
+/// of a circuit by itself, and such a node has nothing linear on it.
+/// This much is written across each junction there (a diode's; a
+/// transistor's from its base to its emitter and to its collector, or
+/// from its gate to its source and to its drain) and taken out of the
+/// device's own currents, so that the circuit is the same circuit and
+/// the linear part can be solved. The figure is
 /// ours and changes no answer but by rounding: a megohm, which is
 /// neither lost beside a junction that conducts nor so slight that the
 /// node is all but free.
@@ -84,6 +87,11 @@ pub struct Bipolar {
     pub mjc: f64,
     pub tf: f64,
     pub tr: f64,
+    /// A conductance taken out of each junction's current, in siemens,
+    /// because the circuit's linear part has it across the junction
+    /// instead ([`HELD`]). Nothing where the linear part holds its
+    /// nodes without.
+    pub shunt: f64,
 }
 
 /// A junction field-effect transistor, as Shichman and Hodges have it.
@@ -101,6 +109,9 @@ pub struct Jfet {
     pub cgs: f64,
     pub cgd: f64,
     pub pb: f64,
+    /// A conductance taken out of each gate junction's current, as a
+    /// bipolar transistor's is ([`Bipolar::shunt`]).
+    pub shunt: f64,
 }
 
 /// A device of a compiled model.
@@ -372,8 +383,10 @@ impl Device {
                 if let Some((q, holds, memo)) = held {
                     let (kept, capacitance) =
                         depletion(diode.cjo, v[0], diode.vj, diode.m, &mut memo[..MEMO]);
-                    q[0] = kept + diode.tt * current;
-                    holds[0] = capacitance + diode.tt * slope;
+                    // The carriers in transit are of the whole current,
+                    // with what the linear part carries of it.
+                    q[0] = kept + diode.tt * (current + diode.shunt * v[0]);
+                    holds[0] = capacitance + diode.tt * (slope + diode.shunt);
                 }
             }
             Self::Bipolar(q) => {
@@ -394,6 +407,14 @@ impl Device {
                 slopes[1] = -gr / qb - through / qb * qb_c - gr / q.br - gc;
                 slopes[2] = gf / q.bf + ge;
                 slopes[3] = gr / q.br + gc;
+                // Without what the linear part carries across each
+                // junction: out of the base both ways, and into the
+                // collector the one way.
+                i[0] += q.shunt * vbc;
+                i[1] -= q.shunt * (vbe + vbc);
+                slopes[1] += q.shunt;
+                slopes[2] -= q.shunt;
+                slopes[3] -= q.shunt;
                 if let Some((held, holds, memo)) = held {
                     let (memo_e, memo_c) = memo.split_at_mut(MEMO);
                     let (kept_e, cap_e) = depletion(q.cje, vbe, q.vje, q.mje, memo_e);
@@ -455,6 +476,13 @@ impl Device {
                 slopes[1] = by_d - ggd;
                 slopes[2] = ggs;
                 slopes[3] = ggd;
+                // Without what the linear part carries across each
+                // gate junction.
+                i[0] += j.shunt * vgd;
+                i[1] -= j.shunt * (vgs + vgd);
+                slopes[1] += j.shunt;
+                slopes[2] -= j.shunt;
+                slopes[3] -= j.shunt;
                 if let Some((held, holds, memo)) = held {
                     let (memo_s, memo_d) = memo.split_at_mut(MEMO);
                     let (kept_s, cap_s) = depletion(j.cgs, vgs, j.pb, 0.5, memo_s);
@@ -551,11 +579,14 @@ impl Device {
                 vec![
                     q.sign, q.is, q.bf, q.br, q.nfvt, q.nrvt, q.ise, q.nevt, q.isc, q.ncvt, q.ivaf,
                     q.ivar, q.iikf, q.iikr, q.cje, q.vje, q.mje, q.cjc, q.vjc, q.mjc, q.tf, q.tr,
+                    q.shunt,
                 ],
             ),
             Self::Jfet(j) => (
                 2,
-                vec![j.sign, j.vto, j.beta, j.lambda, j.is, j.cgs, j.cgd, j.pb],
+                vec![
+                    j.sign, j.vto, j.beta, j.lambda, j.is, j.cgs, j.cgd, j.pb, j.shunt,
+                ],
             ),
             Self::Behaved(written) => (3, written.numbers()),
         }
@@ -565,8 +596,8 @@ impl Device {
     pub fn count(kind: u8) -> Option<usize> {
         match kind {
             0 => Some(8),
-            1 => Some(22),
-            2 => Some(8),
+            1 => Some(23),
+            2 => Some(9),
             3 => Some(Written::COUNT),
             _ => None,
         }
@@ -600,7 +631,7 @@ impl Device {
                     shunt,
                 }))
             }
-            (1, n) if n.len() == 22 => {
+            (1, n) if n.len() == 23 => {
                 let q = Bipolar {
                     sign: n[0],
                     is: n[1],
@@ -624,25 +655,29 @@ impl Device {
                     mjc: n[19],
                     tf: n[20],
                     tr: n[21],
+                    shunt: n[22],
                 };
                 (sign(q.sign)
                     && [q.is, q.bf, q.br, q.nfvt, q.nrvt, q.nevt, q.ncvt]
                         .iter()
                         .all(|x| positive(*x))
-                    && [q.ise, q.isc, q.ivaf, q.ivar, q.iikf, q.iikr, q.tf, q.tr]
-                        .iter()
-                        .all(|x| *x >= 0.0)
+                    && [
+                        q.ise, q.isc, q.ivaf, q.ivar, q.iikf, q.iikr, q.tf, q.tr, q.shunt,
+                    ]
+                    .iter()
+                    .all(|x| *x >= 0.0)
                     && held(q.cje, q.vje, q.mje)
                     && held(q.cjc, q.vjc, q.mjc))
                 .then_some(Self::Bipolar(q))
             }
-            (2, &[s, vto, beta, lambda, is, cgs, cgd, pb])
+            (2, &[s, vto, beta, lambda, is, cgs, cgd, pb, shunt])
                 if sign(s)
                     && positive(beta)
                     && positive(is)
                     && lambda >= 0.0
                     && held(cgs, pb, 0.5)
-                    && cgd >= 0.0 =>
+                    && cgd >= 0.0
+                    && shunt >= 0.0 =>
             {
                 Some(Self::Jfet(Jfet {
                     sign: s,
@@ -653,6 +688,7 @@ impl Device {
                     cgs,
                     cgd,
                     pb,
+                    shunt,
                 }))
             }
             (3, n) => Written::of_numbers(n).map(Self::Behaved),
@@ -746,6 +782,7 @@ impl Part {
                     mjc: get("mjc", 0.33),
                     tf: get("tf", 0.0),
                     tr: get("tr", 0.0),
+                    shunt: 0.0,
                 }),
                 [get("rc", 0.0), get("rb", 0.0), get("re", 0.0)],
             ),
@@ -760,6 +797,7 @@ impl Part {
                     cgs: get("cgs", 0.0),
                     cgd: get("cgd", 0.0),
                     pb: get("pb", 1.0),
+                    shunt: 0.0,
                 }),
                 [get("rd", 0.0), 0.0, get("rs", 0.0)],
             ),

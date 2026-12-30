@@ -327,15 +327,18 @@ fn groups(depends: &[Vec<bool>]) -> Vec<Vec<usize>> {
 /// junctions carry and hold is the runtime's to solve at each step.
 pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
     // As the circuit is; and where a node of it is held by nothing
-    // linear, once more with each diode's junction split
-    // (`device::HELD`), which holds a node that only diodes hold. What
-    // is still held by nothing then is refused as it was at first.
+    // linear, once more with each junction split (`device::HELD`),
+    // which holds a node that only junctions hold: between two diodes
+    // in series, or a transistor and one stacked on it. What is still
+    // held by nothing then is refused as it was at first.
     match compile_held(deck, wanted, false) {
         Err((problems, true))
-            if deck
-                .elements
-                .iter()
-                .any(|e| matches!(e, Element::Diode { .. })) =>
+            if deck.elements.iter().any(|e| {
+                matches!(
+                    e,
+                    Element::Diode { .. } | Element::Bipolar { .. } | Element::Jfet { .. }
+                )
+            }) =>
         {
             compile_held(deck, wanted, true).map_err(|_| problems)
         }
@@ -343,7 +346,7 @@ pub fn compile(deck: &Deck, wanted: &Wanted) -> Result<Compiled, Vec<String>> {
     }
 }
 
-/// Compiles a deck, with each diode's junction split or not. A refusal
+/// Compiles a deck, with each junction split or not. A refusal
 /// says whether it was of a node nothing holds.
 #[allow(clippy::too_many_lines)]
 fn compile_held(deck: &Deck, wanted: &Wanted, held: bool) -> Result<Compiled, (Vec<String>, bool)> {
@@ -634,8 +637,13 @@ fn compile_held(deck: &Deck, wanted: &Wanted, held: bool) -> Result<Compiled, (V
                         continue;
                     }
                 };
-                if let (true, crate::device::Device::Diode(diode)) = (held, &mut part.device) {
-                    diode.shunt = crate::device::HELD;
+                if held {
+                    match &mut part.device {
+                        crate::device::Device::Diode(diode) => diode.shunt = crate::device::HELD,
+                        crate::device::Device::Bipolar(q) => q.shunt = crate::device::HELD,
+                        crate::device::Device::Jfet(j) => j.shunt = crate::device::HELD,
+                        crate::device::Device::Behaved(_) => {}
+                    }
                 }
                 // Each pin, behind the resistance in series with it.
                 let mut inner = [None; 3];
@@ -653,15 +661,23 @@ fn compile_held(deck: &Deck, wanted: &Wanted, held: bool) -> Result<Compiled, (V
                         outer
                     };
                 }
-                // A junction that is split has the other half here.
-                if let crate::device::Device::Diode(diode) = &part.device
-                    && diode.shunt > 0.0
-                {
-                    stamps.push(Stamp::Conductance {
-                        a: inner[0],
-                        b: inner[1],
-                        siemens: diode.shunt,
-                    });
+                // A junction that is split has the other half here: a
+                // diode's between its two pins, a transistor's from the
+                // middle pin (base, gate) to each of the others.
+                let halves: (f64, &[(usize, usize)]) = match &part.device {
+                    crate::device::Device::Diode(diode) => (diode.shunt, &[(0, 1)]),
+                    crate::device::Device::Bipolar(q) => (q.shunt, &[(1, 2), (1, 0)]),
+                    crate::device::Device::Jfet(j) => (j.shunt, &[(1, 2), (1, 0)]),
+                    crate::device::Device::Behaved(_) => (0.0, &[]),
+                };
+                if halves.0 > 0.0 {
+                    for (a, b) in halves.1 {
+                        stamps.push(Stamp::Conductance {
+                            a: inner[*a],
+                            b: inner[*b],
+                            siemens: halves.0,
+                        });
+                    }
                 }
                 let size = part.device.size();
                 // The junctions: what each voltage is across, and where
