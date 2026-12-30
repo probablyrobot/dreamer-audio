@@ -27,6 +27,12 @@ pub const STEADY: u32 = 3;
 /// for a model to be taken to keep up again.
 pub const KEEPS: f64 = 0.95;
 
+/// How many seconds a model that was measured not to keep up is left
+/// before it is measured again, where nothing of it is being made: a
+/// signal's round that is whole is played without the model, and what
+/// its blocks take now is only known by making some that nobody hears.
+pub const AGAIN: f64 = 8.0;
+
 /// How many of the last windows the longest block is remembered over.
 const REMEMBERED: usize = 8;
 
@@ -150,12 +156,25 @@ impl Pace {
     /// took before any was played, by the first window of blocks, and
     /// after that only by [`STEADY`] windows one after the other. What
     /// the line holds is what the windows between are played from.
+    ///
+    /// The first of these are of a model that is still settling and of
+    /// a computer that has only begun on it, and may be wrong: a model
+    /// taken to be slower by them is played round at once, which is
+    /// late and is the model's own sound, and is measured again while
+    /// its round plays ([`Pace::spare`], [`AGAIN`]). Waiting three
+    /// windows to know would be sound that starts, stops and starts
+    /// again for a model that is slower.
     pub fn slow(&self) -> bool {
         if self.windows <= 1 {
             self.mean >= self.lasts
         } else {
             self.over >= STEADY
         }
+    }
+
+    /// Whether the last window of blocks left [`KEEPS`] spare.
+    pub fn spare(&self) -> bool {
+        self.under > 0
     }
 
     /// Whether a model that was slower than the sound keeps up now: its
@@ -245,6 +264,18 @@ mod tests {
         assert!(!unknown.slow());
         window(&mut unknown, 1.5);
         assert!(unknown.slow());
+        // One that is slow while it settles is taken to be slower at
+        // first, and to keep up again by three windows that leave time
+        // spare.
+        let mut settles = Pace::new(LASTS, Some(1.5 * LASTS));
+        assert!(settles.slow());
+        window(&mut settles, 1.5);
+        assert!(settles.slow() && !settles.spare());
+        window(&mut settles, 0.9);
+        assert!(settles.spare() && !settles.keeps());
+        window(&mut settles, 0.9);
+        window(&mut settles, 0.9);
+        assert!(!settles.slow() && settles.keeps());
     }
 
     #[test]

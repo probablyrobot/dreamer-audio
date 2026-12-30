@@ -873,9 +873,54 @@ struct Making {
     plan: Plan,
     turned: u64,
     taken: u64,
+    /// A copy of the model for blocks nobody hears, and where in the
+    /// signal it is; and until when none are made ([`Making::tries`]).
+    trial: Option<(Runtime, usize)>,
+    rests: Option<Instant>,
 }
 
 impl Making {
+    /// A round that is whole is played without the model: nothing is
+    /// made, so nothing says what a block takes now, and a model that
+    /// was slow only while it settled, or while the computer did
+    /// something else, would be played round for ever with its knobs
+    /// late. So a block is made that nobody hears, of a copy of the
+    /// model, and how long it took is said, for the pace: three seconds
+    /// of them that leave time spare, and the model is played in time
+    /// again. Nothing where none is made now: the round is not whole,
+    /// or a second of them left no time spare a while ago
+    /// ([`Making::rest`]).
+    fn tries(&mut self, voice: &Voice) -> Option<Duration> {
+        let current = voice.current.as_ref()?;
+        if !self.plan.whole() || voice.taken != self.taken {
+            self.trial = None;
+            return None;
+        }
+        if self.rests.is_some_and(|until| Instant::now() < until) {
+            return None;
+        }
+        self.rests = None;
+        let (runtime, at) = self
+            .trial
+            .get_or_insert_with(|| (current.runtime.clone(), current.at));
+        let mut into = [0.0; BLOCK];
+        for sample in &mut into {
+            *sample = current.input[*at % current.input.len()];
+            *at = (*at + 1) % current.input.len();
+        }
+        let mut out = [0.0; BLOCK];
+        let began = Instant::now();
+        runtime.process(&into, &mut out);
+        Some(began.elapsed())
+    }
+
+    /// A second of blocks nobody heard left no time spare: none are
+    /// made for a while.
+    fn rest(&mut self) {
+        self.trial = None;
+        self.rests = Some(Instant::now() + Duration::from_secs_f64(daudio_live::ahead::AGAIN));
+    }
+
     /// Does what is next for the round (`daudio_live::round`), with the
     /// pace as it is given, and makes a block of it where that is next.
     /// Says how long the block took, or nothing where none was made.
@@ -900,6 +945,8 @@ impl Making {
         if turned != self.turned {
             self.turned = turned;
             self.plan.turned();
+            // The copy that is timed is of the knobs as they were.
+            self.trial = None;
         }
         if voice.taken != self.taken {
             self.taken = voice.taken;
@@ -1058,6 +1105,8 @@ fn make(mut voice: Voice) {
                     plan: Plan::new(length, at, weighs),
                     turned: voice.seen,
                     taken: voice.taken,
+                    trial: None,
+                    rests: None,
                 });
             }
             // Until a second of blocks is measured nothing is known of
@@ -1106,7 +1155,14 @@ fn make(mut voice: Voice) {
                 Some(took) => {
                     pace.took(took.as_secs_f64());
                 }
-                None => std::thread::sleep(Duration::from_millis(1)),
+                None => match now.tries(&voice) {
+                    Some(took) => {
+                        if pace.took(took.as_secs_f64()) && !pace.spare() {
+                            now.rest();
+                        }
+                    }
+                    None => std::thread::sleep(Duration::from_millis(1)),
+                },
             }
         }
     });
@@ -2228,6 +2284,8 @@ mod tests {
             plan: Plan::new(LENGTH, 0, voice.current.as_ref().unwrap().runtime.weighs()),
             turned: 0,
             taken: voice.taken,
+            trial: None,
+            rests: None,
         };
         let mut taker = Taker::new(&desk);
         let (slack, late) = (2 * BLOCK, 4 * BLOCK);

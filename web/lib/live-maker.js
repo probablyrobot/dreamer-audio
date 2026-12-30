@@ -20,6 +20,12 @@
 // sound input goes through it nothing can be worked out ahead: nothing
 // is played, and that is said.
 //
+// Slower than the sound is said at once of the blocks before any sound
+// and of the first second, and after that of three seconds of blocks;
+// keeping up again of three seconds that leave time spare. While a
+// round that is whole is played and nothing is made, blocks nobody
+// hears are timed for that (`trialStep`).
+//
 // It is told, by the page:
 //   { module, rate }                      the engine, once
 //   { model, positions }                  a compiled circuit
@@ -97,6 +103,13 @@ let epoch = 0;
 // to the model when the engine says where.
 let round = null;
 let positions = [];
+// Where in the signal the blocks nobody hears are, by which a round
+// that is whole is measured; and until when none are made, after a
+// second of them that left no time spare.
+let tried = 0;
+let rests = 0;
+// How many seconds that is (daudio_live::ahead::AGAIN).
+const AGAIN = 8;
 // What the blocks took since the page was last told.
 let sum = 0;
 let count = 0;
@@ -145,6 +158,7 @@ function anew() {
   round = null;
   // The knobs that waited for their place in a round go to the model.
   engine?.round_end();
+  engine?.trial_end();
   if (loaded) positions.forEach((position, control) => engine.live_set_param(control, position));
   sent = 0;
   read = 0;
@@ -173,6 +187,9 @@ function decide() {
     if (round && keeps) anew();
     else if (slow && !round && input) {
       round = { length: input.length };
+      tried = at;
+      rests = 0;
+      engine.trial_end();
       engine.round_new(input.length, at);
       port.postMessage({ round: { length: input.length } });
     }
@@ -280,6 +297,40 @@ function tell() {
   worst = 0;
 }
 
+// A round that is whole is played without the model: nothing is made,
+// so nothing says what a block takes now, and a model that was slow
+// only while it settled, or while the computer did something else,
+// would be played round for ever with its knobs late. So blocks are
+// made that nobody hears, of a copy of the model, and timed as the
+// others are: three seconds of them that leave time spare, and the
+// model is played in time again (`decide`). A second of them that
+// leaves none, and it is left for a while. False where none is made
+// now.
+function trialStep() {
+  if (engine.round_whole() !== 1) {
+    engine.trial_end();
+    return false;
+  }
+  const now = clock();
+  if (now < rests) return false;
+  views();
+  for (let i = 0; i < BLOCK; i += 1) {
+    into[i] = input[tried];
+    tried = tried + 1 === input.length ? 0 : tried + 1;
+  }
+  const start = clock();
+  engine.trial_process(BLOCK);
+  const took = clock() - start;
+  if (engine.pace_took(took / 1000) === 1 && engine.pace_spare() !== 1) {
+    rests = clock() + AGAIN * 1000;
+    engine.trial_end();
+  }
+  sum += took;
+  count += 1;
+  if (took > worst) worst = took;
+  return true;
+}
+
 // Makes for a stretch, and then again once what it was told meanwhile
 // has been taken: a turn of a knob waits no longer than a stretch.
 const again = new MessageChannel();
@@ -295,7 +346,7 @@ function run() {
   decide();
   const began = clock();
   let more = true;
-  while (more && clock() - began < STRETCH) more = round ? roundStep() : lineStep();
+  while (more && clock() - began < STRETCH) more = round ? roundStep() || trialStep() : lineStep();
   tell();
   if (more) soon();
 }
@@ -352,7 +403,11 @@ self.onmessage = (event) => {
       for (const [control, position] of turned) positions[control] = position;
       // Where a round is worked out, the engine says where in it the
       // knobs go to the model.
-      if (round && turned.length > 0) engine.round_turned();
+      if (round && turned.length > 0) {
+        engine.round_turned();
+        // The copy that is timed is of the knobs as they were.
+        engine.trial_end();
+      }
       else if (!round) for (const [control, position] of turned) engine.live_set_param(control, position);
     }
     if (told.listen !== undefined) {
