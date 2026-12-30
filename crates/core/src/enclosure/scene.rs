@@ -800,7 +800,7 @@ pub fn heat(
             x + 2.0 * size,
             y + 2.0 * size,
         ];
-        let at = beside(about, tag_size(&mark.lines, size), size * 0.5, &taken);
+        let (at, _) = beside(about, tag_size(&mark.lines, size), size * 0.5, &taken);
         let (plate, bounds) = tag(&mark.lines, at, size);
         taken.push(bounds);
         let key = format!("heat:{}", mark.reference);
@@ -829,7 +829,7 @@ pub fn heat(
         if away.estimate {
             lines.push("an estimate of ours".to_owned());
         }
-        let at = beside(about, tag_size(&lines, size), size * 0.5, &taken);
+        let (at, _) = beside(about, tag_size(&lines, size), size * 0.5, &taken);
         let (plate, bounds) = tag(&lines, at, size);
         taken.push(bounds);
         items.push(Item {

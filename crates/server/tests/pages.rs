@@ -10262,7 +10262,9 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
              shown: getComputedStyle(mark).display !== 'none', \
              colour: getComputedStyle(mark).color, \
              edges: mark.querySelectorAll('.edge:not(.lead)').length, \
-             lines: [...mark.querySelectorAll('text')].map((line) => line.textContent) }}; }})()"
+             brief: mark.querySelector('.tag.brief')?.textContent ?? null, \
+             lines: [...(mark.querySelector('.tag.full') ?? mark).querySelectorAll('text')]\
+             .map((line) => line.textContent) }}; }})()"
         )
     };
 
@@ -10364,6 +10366,19 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
     assert!(of("R2")["classes"].as_str().unwrap().ends_with(" fine"));
     assert!(line.chars().next().unwrap().is_ascii_digit(), "{line}");
     assert!(line.contains(" % of "), "{line}");
+    // What is neither near nor over has one line where there is room,
+    // its watts and its share, and its whole tag is not shown; what is
+    // near, over or without a rating has no such line.
+    assert_eq!(of("R2")["brief"], line.split(" of ").next().unwrap());
+    for reference in ["Q2", "R1", "R5", "R6"] {
+        assert!(of(reference)["brief"].is_null(), "{reference}");
+    }
+    // Which judgement a mark is, is on its whole tag: R2 is cool in
+    // room air by its rating and warmer than that as it is mounted.
+    assert_eq!(
+        of("R2")["lines"].as_array().unwrap().last().unwrap(),
+        "judged as mounted in this box"
+    );
     // On a heatsink: which, and its temperature of what it may reach.
     let line = of("Q1")["lines"][1].as_str().unwrap();
     assert!(
@@ -10623,5 +10638,160 @@ async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
     assert_eq!(page.eval(LAID).await, laid);
     assert_eq!(page.eval(UNDER).await, json!([]));
     page.shot("heat-stale").await;
+    server.shutdown().await.unwrap();
+}
+
+/// On a crowded sheet the heat's marks do not cover the drawing: a part
+/// has one line beside it where there is room, never on another part,
+/// another part's words or another tag; what is near, over or without
+/// a rating has its whole tag; and the whole tag of any other comes
+/// when it is pointed at or picked.
+#[tokio::test]
+async fn the_heat_of_sixty_parts_is_marked_without_covering_the_drawing() {
+    if !ngspice() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "rows", &Start::Empty)
+        .unwrap();
+    let circuit = common::made::warm_rows(15);
+    assert_eq!(circuit.components.len(), 63);
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        circuit.to_json(),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(&info, "/api/project/select", &json!({ "project": "rows" }))
+        .await
+        .unwrap();
+    for (path, body) in [
+        (
+            "/api/circuit/edit",
+            json!({ "project": "rows", "ops": [{ "op": "tidy" }] }),
+        ),
+        (
+            "/api/board/start",
+            json!({ "project": "rows", "size": [120_000, 90_000] }),
+        ),
+        (
+            "/api/board/edit",
+            json!({ "project": "rows", "ops": [{ "op": "place_all" }] }),
+        ),
+        (
+            "/api/sim/run",
+            json!({ "settings": { "name": "rest", "kind": "op" } }),
+        ),
+    ] {
+        client::post(&info, path, &body)
+            .await
+            .unwrap_or_else(|error| panic!("{path}: {error}"));
+    }
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1100, 800).await;
+    page.wait_for("document.querySelector(\"[data-key='component:Q1']\") !== null")
+        .await;
+    page.click("[data-heat]").await;
+    page.wait_for("document.querySelector(\"[data-overlay] > .heat\") !== null")
+        .await;
+    // What the marks are, and which of what is shown of them lies on
+    // something it should not: another tag, a part's symbol or pads, or
+    // a part's name or value.
+    const MARKS: &str = "(async () => { \
+        for (let frame = 0; frame < 4; frame += 1) await new Promise(requestAnimationFrame); \
+        const shown = (node) => getComputedStyle(node).display !== 'none'; \
+        const box = (node) => node.getBoundingClientRect(); \
+        const marks = [...document.querySelectorAll('[data-overlay] > .heat')]; \
+        const tags = marks.flatMap((mark) => [...mark.querySelectorAll('.tag')].filter(shown) \
+          .map((tag) => ({ of: mark.dataset.key.slice(5), box: box(tag.querySelector('.plate')) }))); \
+        const lies = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 \
+          && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1; \
+        const things = [...document.querySelectorAll( \
+          \"[data-scene] [data-key^='component:'] .hit, [data-scene] [data-key^='component:'] text, \
+           [data-scene] [data-key^='part:'] .pad, [data-scene] [data-key^='part:'] text\")] \
+          .filter(shown).map((node) => ({ of: node.closest('[data-key]').dataset.key, box: box(node) })); \
+        const on = []; \
+        const block = document.querySelector('[data-sheet]'); \
+        if (block && !block.hidden) for (const tag of tags) \
+          if (lies(tag.box, box(block))) on.push([tag.of, 'the title block']); \
+        tags.forEach((tag, order) => { \
+          for (const other of tags.slice(order + 1)) if (lies(tag.box, other.box)) on.push([tag.of, other.of]); \
+          for (const thing of things) if (lies(tag.box, thing.box)) on.push([tag.of, thing.of]); \
+        }); \
+        const count = (selector) => marks.filter((mark) => \
+          [...mark.querySelectorAll(selector)].some(shown)).length; \
+        return { marks: marks.length, brief: count('.tag.brief'), full: count('.tag.full'), \
+          bare: marks.filter((mark) => ![...mark.querySelectorAll('.tag')].some(shown)).length, \
+          flagged: marks.filter((mark) => /warm|over|unknown/.test(mark.getAttribute('class'))).length, \
+          on }; })()";
+    for view in ["schematic", "board"] {
+        page.click(&format!("[data-view='{view}']")).await;
+        page.wait_for(&format!(
+            "window.daudioCanvas.view() === '{view}' && \
+             document.querySelector(\"[data-overlay] > .heat\") !== null"
+        ))
+        .await;
+        page.press("f").await;
+        let found = page.eval(MARKS).await;
+        // Many parts are marked, and of each kind there are some.
+        assert!(found["marks"].as_u64().unwrap() >= 20, "{view}: {found}");
+        assert!(found["brief"].as_u64().unwrap() >= 5, "{view}: {found}");
+        assert!(found["flagged"].as_u64().unwrap() >= 5, "{view}: {found}");
+        // The whole tag is shown for what is near, over or without a
+        // rating, and for nothing else until it is asked for.
+        assert_eq!(found["full"], found["flagged"], "{view}: {found}");
+        page.shot(&format!("heat-rows-{view}")).await;
+        assert_eq!(found["on"], json!([]), "{view}: a tag lies on something");
+    }
+    // Picked, a part that had one line has its whole tag, and the line
+    // gives way to it.
+    page.click("[data-view='schematic']").await;
+    page.wait_for("window.daudioCanvas.view() === 'schematic'")
+        .await;
+    let brief = "[...document.querySelectorAll('[data-overlay] > .heat')].find((mark) => \
+        mark.querySelector('.tag.brief') !== null)";
+    page.wait_for(&format!("{brief} !== undefined")).await;
+    let reference = page.eval(&format!("{brief}.dataset.key.slice(5)")).await;
+    let reference = reference.as_str().unwrap();
+    let tags = format!(
+        "(() => {{ const mark = document.querySelector(\"[data-key='heat:{reference}']\"); \
+         const shown = (selector) => getComputedStyle(mark.querySelector(selector)).display !== 'none'; \
+         return [mark.classList.contains('picked'), shown('.tag.brief'), shown('.tag.full'), \
+           mark.querySelector('.tag.brief').textContent, \
+           [...mark.querySelectorAll('.tag.full text')].map((line) => line.textContent)]; }})()"
+    );
+    let before = page.eval(&tags).await;
+    assert_eq!(
+        before.as_array().unwrap()[..3],
+        [json!(false), json!(true), json!(false)]
+    );
+    // One line: the watts and the share, and no more.
+    let line = before[3].as_str().unwrap();
+    assert!(line.contains("W · ") && line.ends_with(" %"), "{line}");
+    page.click(&format!("[data-key='component:{reference}'] .hit"))
+        .await;
+    page.wait_for(&format!(
+        "document.querySelector(\"[data-key='heat:{reference}']\").classList.contains('picked')"
+    ))
+    .await;
+    let picked = page.eval(&tags).await;
+    assert_eq!(
+        picked.as_array().unwrap()[..3],
+        [json!(true), json!(false), json!(true)]
+    );
+    assert!(
+        picked[4][0].as_str().unwrap().contains(" % of "),
+        "the whole tag says of how many watts: {picked}"
+    );
+    page.shot("heat-rows-picked").await;
     server.shutdown().await.unwrap();
 }

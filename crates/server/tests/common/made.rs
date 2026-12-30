@@ -273,3 +273,61 @@ pub fn warm() -> Circuit {
     assert!(problems.is_empty(), "{problems:?}");
     circuit
 }
+
+/// One for heat on a crowded sheet: `rows` followers on 24 V, each with
+/// its divider and its emitter resistor, whose values go from what
+/// leaves everything cool to what puts a part over its rating. A row is
+/// four parts; fifteen rows and the input's and output's parts are 63.
+#[allow(dead_code)]
+pub fn warm_rows(rows: usize) -> Circuit {
+    // Emitter resistors, from cool to over: the follower's emitter is
+    // near 11 V.
+    const LOADS: [&str; 5] = ["47k", "4.7k", "1.2k", "680", "330"];
+    let mut components = vec![json!(
+        {"ref": "C1", "kind": "capacitor", "value": "1u", "pins": {"1": "in", "2": "b1"}}
+    )];
+    for row in 1..=rows {
+        let load = LOADS[(row - 1) % LOADS.len()];
+        // Every third transistor has no part chosen, and so no rating.
+        let mut follower = json!({"ref": format!("Q{row}"), "kind": "npn", "model": "QN_SMALL",
+            "pins": {"c": "plus", "b": format!("b{row}"), "e": format!("e{row}")}});
+        if row % 3 != 0 {
+            follower["part"] = json!("2N3904");
+        }
+        components.extend([
+            json!({"ref": format!("R{}", 3 * row - 2), "kind": "resistor", "value": "100k",
+                "part": "R-MF-0.25W-1", "pins": {"1": "plus", "2": format!("b{row}")}}),
+            json!({"ref": format!("R{}", 3 * row - 1), "kind": "resistor", "value": "100k",
+                "part": "R-MF-0.25W-1", "pins": {"1": format!("b{row}"), "2": "com"}}),
+            follower,
+            json!({"ref": format!("R{}", 3 * row), "kind": "resistor", "value": load,
+                "part": "R-MF-0.25W-1", "pins": {"1": format!("e{row}"), "2": "com"}}),
+        ]);
+    }
+    components.extend([
+        json!({"ref": "C2", "kind": "capacitor", "value": "10u", "pins": {"1": "e1", "2": "out"}}),
+        json!({"ref": format!("R{}", 3 * rows + 1), "kind": "resistor", "value": "100k",
+            "part": "R-MF-0.25W-1", "pins": {"1": "out", "2": "com"}}),
+    ]);
+    let text = json!({
+        "format": 1,
+        "name": "A made supply of many rows",
+        "components": components,
+        "nets": [
+            {"name": "com", "class": "ground"},
+            {"name": "plus", "class": "supply"},
+        ],
+        "ports": [
+            {"name": "in", "kind": "input", "net": "in",
+             "source": {"kind": "line", "resistance": "600"}},
+            {"name": "out", "kind": "output", "net": "out",
+             "load": {"kind": "resistive", "resistance": "100k"}},
+            {"name": "24V", "kind": "supply", "net": "plus", "voltage": "24"},
+        ],
+    })
+    .to_string();
+    let circuit = Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"));
+    let problems: Vec<String> = circuit.problems().iter().map(ToString::to_string).collect();
+    assert!(problems.is_empty(), "{problems:?}");
+    circuit
+}
