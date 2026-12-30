@@ -7625,6 +7625,109 @@ async fn the_analysis_pane_stays_usable_under_random_presses() {
     }
 }
 
+/// The generator's lamp is the run's from the press to its end and
+/// after: what the settings make is asked of the backend a moment
+/// after they change, and an answer to that which comes late, while
+/// the run goes on or after it is over, does not say `ready` in the
+/// run's place. Settings changed after the run do.
+#[tokio::test]
+async fn the_analysis_pane_s_lamp_is_the_run_s_whatever_is_answered_late() {
+    if !ngspice() || !dsp_for_pages() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "booster", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("booster.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "booster" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 900, 1000).await;
+    let state = "document.querySelector('[data-signal-state]').textContent";
+    page.wait_for(&format!(
+        "Boolean(window.daudioAnalysis?.generator) && {state} === 'ready'"
+    ))
+    .await;
+    // What is asked about the settings waits here while `hold` is set,
+    // and is let through by the test.
+    page.eval(
+        "(() => { const real = window.fetch; window.held = []; window.hold = false; \
+         window.fetch = (input, init) => { \
+           const url = typeof input === 'string' ? input : input.url; \
+           if (window.hold && url.includes('/api/sim/signal')) { \
+             return new Promise((done) => window.held.push(() => done(real(input, init)))); \
+           } \
+           return real(input, init); }; \
+         window.letThrough = () => { window.hold = false; \
+           const all = window.held.length; window.held.splice(0).forEach((one) => one()); return all; }; \
+         return true; })()",
+    )
+    .await;
+    // A setting changed: a short run, so that what is held is the lamp.
+    let changed = |time: &str| {
+        format!(
+            "(() => {{ const one = document.querySelector('[data-time]'); one.value = '{time}'; \
+             one.dispatchEvent(new Event('input', {{ bubbles: true }})); return true; }})()"
+        )
+    };
+    let moment = "new Promise((done) => setTimeout(() => done(true), 400))";
+    page.eval(&changed("20ms")).await;
+    page.eval(moment).await;
+    page.wait_for(&format!("{state} === 'ready'")).await;
+
+    // Answered while the run goes on, or after it if the run is the
+    // quicker: either way the lamp is not `ready`.
+    page.eval("window.hold = true").await;
+    page.eval(&changed("21ms")).await;
+    page.wait_for("window.held.length === 1").await;
+    page.click("[data-run-signal]").await;
+    assert_eq!(page.eval(state).await, "running");
+    assert_eq!(page.eval("window.letThrough()").await, 1);
+    for _ in 0..8 {
+        let lamp = page.eval(state).await;
+        assert!(lamp == "running" || lamp == "ran", "{lamp}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    page.wait_for(&format!("{state} !== 'running'")).await;
+    assert_eq!(page.eval(state).await, "ran");
+
+    // Answered after the run is over.
+    page.eval("window.hold = true").await;
+    page.eval(&changed("22ms")).await;
+    page.wait_for("window.held.length === 1").await;
+    page.click("[data-run-signal]").await;
+    assert_eq!(page.eval(state).await, "running");
+    page.wait_for(&format!("{state} !== 'running'")).await;
+    assert_eq!(page.eval(state).await, "ran");
+    assert_eq!(page.eval("window.letThrough()").await, 1);
+    page.eval(moment).await;
+    assert_eq!(page.eval(state).await, "ran");
+
+    // Settings changed after the run are looked at, and say so.
+    page.eval(&changed("23ms")).await;
+    page.wait_for(&format!("{state} === 'ready'")).await;
+    server.shutdown().await.unwrap();
+}
+
 /// Every waveform's button and every preset gives a signal that runs
 /// as it is: one press, then Run, and no refusal on the way.
 #[tokio::test]
