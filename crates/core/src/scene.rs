@@ -1233,7 +1233,7 @@ const HEAT_TEXT: f64 = 0.8;
 /// its watts, the share of what it may take, and how warm it gets.
 /// Everything said of it is its title. They are hidden until asked for.
 pub fn heat(circuit: &Circuit, marks: &crate::mark::Marks) -> Vec<Item> {
-    use crate::mark::{beside, edge, tag, tag_size};
+    use crate::mark::{edge, tags};
     let (_, geometry) = Scene::with_geometry(circuit);
     let mut taken: Vec<[f64; 4]> = geometry
         .shapes
@@ -1241,7 +1241,8 @@ pub fn heat(circuit: &Circuit, marks: &crate::mark::Marks) -> Vec<Item> {
         .filter(|shape| shape.kind != ShapeKind::Frame)
         .map(|shape| {
             let [x1, y1, x2, y2] = shape.bounds;
-            grown([x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)], 0.1)
+            // A tag keeps half a step off everything.
+            grown([x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)], 0.5)
         })
         .collect();
     let mut items = Vec::new();
@@ -1289,14 +1290,8 @@ pub fn heat(circuit: &Circuit, marks: &crate::mark::Marks) -> Vec<Item> {
                     about
                 }
             });
-        let size = tag_size(&mark.lines, HEAT_TEXT);
-        let at = beside(about, size, 0.4, &taken);
-        let (plate, mut bounds) = tag(&mark.lines, at, HEAT_TEXT);
-        taken.push(grown(bounds, 0.1));
+        let (plate, mut bounds) = tags(mark, about, HEAT_TEXT, 0.4, &mut taken);
         let mut body = format!("<title>{}</title>", esc(&mark.text));
-        if let Some(line) = crate::mark::lead(about, bounds, 1.0) {
-            body.push_str(&line);
-        }
         for symbol in &symbols {
             let frame = grown(*symbol, 0.3);
             body.push_str(&edge(mark, frame, 0.3));

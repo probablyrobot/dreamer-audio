@@ -1290,7 +1290,7 @@ pub fn heat(
     marks: &crate::mark::Marks,
     seen: Seen<'_>,
 ) -> Vec<Item> {
-    use crate::mark::{beside, edge, tag, tag_size};
+    use crate::mark::{edge, tags};
     let pen = Pen { back: seen.back };
     let pads = board.pads(circuit, catalogue);
     // What a tag is to keep clear of: every pad, and the tags before it.
@@ -1314,6 +1314,14 @@ pub fn heat(
         ];
     }
     taken.extend(bodies.values().copied());
+    // And everything a part is drawn as: its outline and its name.
+    let drawn: BTreeMap<String, [f64; 4]> = drawing(board, circuit, catalogue, seen)
+        .items
+        .into_iter()
+        .filter(|item| item.key.starts_with("part:"))
+        .map(|item| (item.key, item.bounds))
+        .collect();
+    taken.extend(drawn.values().copied());
     let mut items = Vec::new();
     for mark in &marks.parts {
         let placed = board
@@ -1337,17 +1345,17 @@ pub fn heat(
             about[2] + 1.6,
             about[3] + 1.6,
         ];
-        let size = tag_size(&mark.lines, HEAT_TEXT);
-        let at = beside(frame, size, 0.6, &taken);
-        let (plate, tag_bounds) = tag(&mark.lines, at, HEAT_TEXT);
-        taken.push(tag_bounds);
+        // Beside all the part is drawn as, not only its pads.
+        let whole = drawn
+            .get(&format!("part:{}", mark.reference))
+            .map_or(frame, |drawn| join(frame, *drawn));
+        let (plate, tag_bounds) = tags(mark, whole, HEAT_TEXT, 0.6, &mut taken);
         let svg = format!(
-            "<g class=\"{}\" data-key=\"heat:{}\"><title>{}</title>{}{}{plate}</g>",
+            "<g class=\"{}\" data-key=\"heat:{}\"><title>{}</title>{}{plate}</g>",
             mark.classes("pcb", marks.stale),
             esc(&mark.reference),
             esc(&mark.text),
             edge(mark, frame, 0.6),
-            crate::mark::lead(frame, tag_bounds, 1.5).unwrap_or_default(),
         );
         items.push(Item {
             key: format!("heat:{}", mark.reference),
