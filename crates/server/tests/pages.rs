@@ -7594,11 +7594,27 @@ async fn the_analysis_pane_stays_usable_under_random_presses() {
             // is pressed after: the run shares the computer with that,
             // and when it is over is the computer's time, not the
             // page's.
-            page.wait_for_within(
-                "document.querySelector('[data-signal-state]').textContent === 'ran'",
-                HELD_WITHIN,
-            )
-            .await;
+            let ran = std::time::Instant::now();
+            loop {
+                let says = page
+                    .eval(
+                        "[document.querySelector('[data-signal-state]').textContent, \
+                         document.querySelector('[data-signal-says]').textContent, \
+                         document.querySelector('[data-source-state]').textContent]",
+                    )
+                    .await;
+                if says[0] == "ran" {
+                    break;
+                }
+                // It says what it is doing for as long as it is doing
+                // it; anything else it will not get past by waiting.
+                assert!(
+                    says[0] == "running" && ran.elapsed() < HELD_WITHIN,
+                    "seed {seed}, the backend {part}: the signal has not run after the \
+                     presses: {says}"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
             assert_eq!(
                 page.eval(&format!("window.fuzz.check({BUSY})")).await,
                 json!([]),
