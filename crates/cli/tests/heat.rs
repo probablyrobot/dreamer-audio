@@ -616,6 +616,32 @@ fn the_heat_in_the_box_is_said_and_the_board_shows_it() {
         shown.contains("\non the board, in the room's air:\n"),
         "{shown}"
     );
+    // Where a part is judged twice, in room air and as it is mounted,
+    // the text says which judgement a drawing shows, in the tag's words.
+    for line in shown
+        .split(
+            "as marked on the drawings, the worse for each part of in room air and as mounted:\n",
+        )
+        .nth(1)
+        .into_iter()
+        .flat_map(str::lines)
+    {
+        assert!(
+            line.ends_with(", judged in room air")
+                || line.ends_with(", judged as mounted on this board"),
+            "{line}"
+        );
+        let reference = line.split_whitespace().nth(1).unwrap();
+        let mark = warm
+            .split(&format!("data-key=\"heat:{reference}\""))
+            .nth(1)
+            .unwrap_or_else(|| panic!("no mark of {reference}"));
+        let judged = &line[line.find("judged ").unwrap()..];
+        assert!(
+            mark[..mark.find("</g></g>").unwrap_or(mark.len())].contains(judged),
+            "{reference}: the drawing and the text say the same"
+        );
+    }
     // The scale is in the file whatever there is to mark, and a mark
     // for each part the heat speaks of.
     assert!(warm.contains("data-key=\"heat:legend\""));

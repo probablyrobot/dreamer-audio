@@ -117,23 +117,31 @@ The heat is marked the same wherever a part is shown: on the schematic, on the b
 
 ![The heat of a made supply on its schematic](look/heat-schematic.png)
 
+On a crowded sheet, here one of 63 parts, a part has one line and only what is near its rating has more:
+
+![The heat of a made circuit of 63 parts on its schematic](look/heat-crowded.png)
+
 The same circuit on its board and in its box are `look/heat-board.png` and `look/heat-enclosure.png`, and after a change to it `look/heat-stale.png`; the page test `the_heat_of_a_made_circuit_is_marked_the_same_in_every_view` makes them, with `DAUDIO_PAGE_SHOTS` naming where.
 
-A part that dissipates gets an outline and a tag:
+A part that dissipates gets an outline and a tag. The whole tag is:
 
 ```text
 ▲ over 1.70 W · 130 % of 1.31 W
 187 °C of 150 °C
+judged as mounted in this box
 ```
+
+A part that is near or over what it may take, or has no rating, has its whole tag always. Any other has one line, its watts and its share (`117 mW · 56 %`), and its whole tag in the same place when it is pointed at or picked; in a picture file it has the line. Where the drawing has no room for the line, a part under 25 % has its outline alone, and any other has its line where it covers least. The enclosure's list of parts has the whole tag for each.
 
 - **The watts**, then **the share** of what the part may dissipate as it is mounted, and that figure: its power rating (less in warm air where its record says so), or what brings its junction to its limit through the resistances on record, on its heatsink if it has one. Where the project has a board or a box, the share is the larger of that and its rise there over the rise it may have.
 - A second line where a temperature is found: the heatsink it is on (`→ main`), and its temperature of the most it may reach.
+- **Which judgement it is**, where the project has a board or a box and the part is therefore judged twice: `judged in room air`, by its record alone as the first part of `daudio heat` says it, or `judged as mounted in this box` (`on this board`), by the heat there. The worse of the two is the one shown. `daudio heat` and `heat_show` end with the same, a line a part: `over    Q2 1.70 W, 130 % of 1.31 W, judged as mounted in this box`.
 - **The colour is the share**, in five steps: under 25 %, 25–50 %, 50–75 %, 75–100 % and over 100 %. It is one scale for every part of every circuit: the stylesheet's `--heat-0` to `--heat-4` on the display, and darker colours of the same hues on a white sheet.
 - **Near or over its rating is also said without colour**: `△ near` before the watts of a part that is `warm` by the rules above (a junction within 25 K of its limit, or a part held to a power rating that uses more than half of it), `▲ over` and a second outline for one that is `over`. A part that is merely warm has neither. The sign follows the state and the colour the share, so a resistor at 60 % of its rating is `△ near` in the third step's colour.
 - **No rating**: `? 262 mW · no rating`, in grey with a dashed outline, where no part is chosen or its record says nothing to hold it to. It has no share and no step.
 - A part that is `fine` and takes under 1 % of what it may is not marked, and the legend says how many are left out for that (`1 part under 1 % of what it may take is not marked`). `daudio heat` still lists it.
 
-On the schematic and the board the tag stands beside its part, clear of the others, with a line to the part where it had to go further off. In the enclosure the panels are tinted by the outside's rise against what a hand may touch, on the same steps, with its temperature and the same signs; the parts, which are inside, are listed beside the panels, each tag starting with its reference.
+On the schematic and the board a tag stands beside its part where the drawing has room: on no other part, no part's name or value, no wire and no other tag, with a line to its part where it had to go further off. Only where there is no such place within reach does it lie on something, on a backing that hides it. In the enclosure the panels are tinted by the outside's rise against what a hand may touch, on the same steps, with its temperature and the same signs; the parts, which are inside, are listed beside the panels, each tag starting with its reference.
 
 **The legend** lies along the top of the pane while the heat is on, and under the drawing in a picture. In the pane it is folded until **More** is pressed: one line with the scale, its signs, how many parts are near, over and without a rating, and how many are left unmarked. Open, it also says what the scale is of and what the figures are for: the run, whether at rest or under which signal and at which shares of its level, each supply and its voltage, and the air's temperature. Whether it is open is kept with how the project was last looked at. A picture's legend is always whole.
 

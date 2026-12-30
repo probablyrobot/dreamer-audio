@@ -84,7 +84,14 @@ pub struct Mark {
     pub sink: Option<String>,
     /// `fine`, `warm` (near what it may take), `over` or `unknown`.
     pub state: &'static str,
-    /// What its mark says, a line each.
+    /// Which judgement its share and its state are: `in room air`, as
+    /// the heat of the parts finds it, or `as mounted in this box` or
+    /// `as mounted on this board`, as the heat there does. The worse of
+    /// the two is the one that is shown.
+    pub judged: &'static str,
+    /// Its mark in one line: its sign, its watts and its share.
+    pub brief: String,
+    /// What its whole mark says, a line each.
     pub lines: Vec<String>,
     /// Everything said of it, for whoever points at it.
     pub text: String,
@@ -261,16 +268,32 @@ pub fn marks(
             .or(part.junction)
             .or(part.case);
         let limit = part.limit.or(there.and_then(|there| there.limit));
+        // Two judgements of one part: in the room's air, by its record
+        // alone, and as it is mounted, by the heat on the board and in
+        // the box. The worse is shown, and which it was is said.
+        let mounted = if thermal.is_some_and(|thermal| thermal.enclosure.is_some()) {
+            "as mounted in this box"
+        } else {
+            "as mounted on this board"
+        };
+        let mut judged = "in room air";
         let mut share = part.share;
         if let (Some(there), Some(limit)) = (there.and_then(|there| there.temperature), limit)
             && limit > room
         {
             let by_rise = (there - room) / (limit - room);
+            if share.is_none_or(|share| by_rise > share) {
+                judged = mounted;
+            }
             share = Some(share.map_or(by_rise, |share| share.max(by_rise)));
         }
         let mut state = part.state;
         if let Some(there) = there {
-            state = worse(state, there.state);
+            let both = worse(state, there.state);
+            if both != state {
+                judged = mounted;
+            }
+            state = both;
         }
         // A share is of a rating: with none there is none.
         let allowed = share
@@ -315,6 +338,18 @@ pub fn marks(
         if !second.is_empty() {
             lines.push(second);
         }
+        // Which judgement it is, where there are two to tell apart.
+        if there.is_some() && share.is_some() {
+            lines.push(format!("judged {judged}"));
+        }
+        let mut brief = String::new();
+        if !sign.is_empty() {
+            let _ = write!(brief, "{sign} ");
+        }
+        let _ = write!(brief, "{was}{}", eng(part.power, "W"));
+        if let Some(share) = share {
+            let _ = write!(brief, " · {}", percent(share));
+        }
         let mut text = part.text.clone();
         if let Some(there) = there {
             let _ = write!(text, "\n{}", there.text);
@@ -335,6 +370,8 @@ pub fn marks(
             limit,
             sink: part.sink.clone(),
             state,
+            judged,
+            brief,
             lines,
             text,
         });
@@ -520,6 +557,37 @@ impl Marks {
     pub fn of(&self, reference: &str) -> Option<&Mark> {
         self.parts.iter().find(|mark| mark.reference == reference)
     }
+
+    /// The marks in words, a line each, for where a part has two
+    /// judgements (in room air, and as it is mounted): the one a drawing
+    /// shows, and which it is. Nothing where no part has two.
+    pub fn text(&self) -> String {
+        let two: Vec<&Mark> = self
+            .parts
+            .iter()
+            .filter(|mark| mark.lines.iter().any(|line| line.starts_with("judged ")))
+            .collect();
+        if two.is_empty() {
+            return String::new();
+        }
+        let mut text =
+            "as marked on the drawings, the worse for each part of in room air and as mounted:\n"
+                .to_owned();
+        for mark in two {
+            let _ = write!(
+                text,
+                "{:<8}{} {}",
+                mark.state,
+                mark.reference,
+                eng(mark.power, "W")
+            );
+            if let (Some(share), Some(allowed)) = (mark.share, mark.allowed) {
+                let _ = write!(text, ", {} of {}", percent(share), eng(allowed, "W"));
+            }
+            let _ = writeln!(text, ", judged {}", mark.judged);
+        }
+        text
+    }
 }
 
 impl Mark {
@@ -567,6 +635,25 @@ macro_rules! heat_style {
             ".unknown .edge{stroke-dasharray:",
             $dashes,
             "}",
+            ".heat.",
+            $drawing,
+            " .full{display:none}",
+            ".heat.",
+            $drawing,
+            ".warm .full,.heat.",
+            $drawing,
+            ".over .full,.heat.",
+            $drawing,
+            ".unknown .full,.heat.",
+            $drawing,
+            ":hover .full,.heat.",
+            $drawing,
+            ".picked .full{display:inline}",
+            ".heat.",
+            $drawing,
+            ":hover .brief,.heat.",
+            $drawing,
+            ".picked .brief{display:none}",
             ".heat.",
             $drawing,
             " .lead{stroke-width:",
@@ -676,6 +763,48 @@ pub fn tag(lines: &[String], at: [f64; 2], size: f64) -> (String, [f64; 4]) {
     (svg, [at[0], at[1], at[0] + wide, at[1] + tall])
 }
 
+/// A part's tags beside it, clear of `taken`, to which what is always
+/// shown of them is added. A part that is near or over what it may
+/// take, or has no rating, has its whole tag always. Any other has one
+/// line (its watts and its share), and its whole tag in the same place
+/// only for whoever points at it or picks it (`.full`, which the style
+/// shows under `:hover` and `.picked`). Where the drawing has no room
+/// for the line, a part under a quarter of what it may take has its
+/// outline alone, and any other has its line where it covers least.
+pub fn tags(
+    mark: &Mark,
+    about: [f64; 4],
+    size: f64,
+    gap: f64,
+    taken: &mut Vec<[f64; 4]>,
+) -> (String, [f64; 4]) {
+    let whole = |at: [f64; 2], class: &str| {
+        let (svg, bounds) = tag(&mark.lines, at, size);
+        (svg.replacen("class=\"tag\"", class, 1), bounds)
+    };
+    if mark.state != "fine" {
+        let (at, _) = beside(about, tag_size(&mark.lines, size), gap, taken);
+        let (svg, bounds) = whole(at, "class=\"tag full\"");
+        taken.push(bounds);
+        let lead = lead(about, bounds, gap * 2.5).unwrap_or_default();
+        return (format!("{lead}{svg}"), bounds);
+    }
+    let line = [mark.brief.clone()];
+    let (at, on) = beside(about, tag_size(&line, size), gap, taken);
+    let crowded = on > 0.0 && mark.band == Some(0);
+    let mut svg = String::new();
+    let mut shown = about;
+    if !crowded {
+        let (brief, bounds) = tag(&line, at, size);
+        svg.push_str(&lead(about, bounds, gap * 2.5).unwrap_or_default());
+        svg.push_str(&brief.replacen("class=\"tag\"", "class=\"tag brief\"", 1));
+        taken.push(bounds);
+        shown = bounds;
+    }
+    svg.push_str(&whole(at, "class=\"tag full\"").0);
+    (svg, shown)
+}
+
 /// The outline about a part: one rectangle, and a second about it for a
 /// part that is over, which no colour is needed to tell.
 pub fn edge(mark: &Mark, [left, top, right, bottom]: [f64; 4], round: f64) -> String {
@@ -719,6 +848,11 @@ pub fn legend(marks: &Marks, drawing: &str, at: [f64; 2], size: f64) -> crate::s
     for sign in &marks.signs {
         lines.push(format!("{} {}: {}", sign.sign, sign.word, sign.said));
     }
+    lines.push(
+        "beside a part: its watts and that share; the whole tag where it is near, over or \
+         without a rating; under 25 %, the outline alone where there is no room"
+            .to_owned(),
+    );
     lines.push(format!("for: {}", marks.conditions.join(" · ")));
     lines.extend(marks.quiet_said.clone());
     for away in &marks.away {
@@ -835,13 +969,14 @@ pub fn lead(of: [f64; 4], tag: [f64; 4], near: f64) -> Option<String> {
 /// Where a tag of this size goes about a box: to its right, under it,
 /// over it or to its left, near and then further off, at the first place
 /// that lies on nothing of `taken`; and where there is none, at the one
-/// that lies on the least.
+/// that lies on the least. With the place, how much of `taken` it lies
+/// on there: nothing where the drawing had room.
 pub fn beside(
     [left, top, right, bottom]: [f64; 4],
     [wide, tall]: [f64; 2],
     gap: f64,
     taken: &[[f64; 4]],
-) -> [f64; 2] {
+) -> ([f64; 2], f64) {
     let middle = (left + right) / 2.0 - wide / 2.0;
     let level = (top + bottom) / 2.0 - tall / 2.0;
     let mut places = Vec::new();
@@ -862,6 +997,33 @@ pub fn beside(
             [left - off - wide, top - off - tall],
         ]);
     }
+    // Then anywhere about it, the nearest first: a tag further off has
+    // a line to its part.
+    let centre = [(left + right) / 2.0, (top + bottom) / 2.0];
+    let reach = 6.0 * tall.max(gap * 4.0) + (bottom - top) / 2.0;
+    let (across, down) = ((wide / 3.0).max(gap), tall.max(gap));
+    let mut about: Vec<([f64; 2], f64)> = Vec::new();
+    let columns = ((reach + wide) / across).ceil() as i32;
+    let rows = (reach / down).ceil() as i32;
+    for row in -rows..=rows {
+        for column in -columns..=columns {
+            let at = [
+                centre[0] - wide / 2.0 + f64::from(column) * across,
+                centre[1] - tall / 2.0 + f64::from(row) * down,
+            ];
+            // Not on the part itself.
+            let clear = at[0] >= right + gap
+                || at[0] + wide <= left - gap
+                || at[1] >= bottom + gap
+                || at[1] + tall <= top - gap;
+            if clear {
+                let far = (at[0] + wide / 2.0 - centre[0]).hypot(at[1] + tall / 2.0 - centre[1]);
+                about.push((at, far));
+            }
+        }
+    }
+    about.sort_by(|a, b| a.1.total_cmp(&b.1));
+    places.extend(about.into_iter().map(|(at, _)| at));
     let on = |at: &[f64; 2]| -> f64 {
         taken
             .iter()
@@ -880,13 +1042,13 @@ pub fn beside(
     for place in &places {
         let lies = on(place);
         if lies == 0.0 {
-            return *place;
+            return (*place, 0.0);
         }
         if lies < best.1 {
             best = (*place, lies);
         }
     }
-    best.0
+    best
 }
 
 #[cfg(test)]
@@ -940,5 +1102,73 @@ mod tests {
         assert!(bounds[2] - bounds[0] > 30.0 * 0.6);
         assert_eq!(svg.matches("<text").count(), 2);
         assert!(svg.contains("class=\"watts\""), "{svg}");
+    }
+
+    fn mark(state: &'static str, share: f64) -> Mark {
+        Mark {
+            reference: "R1".to_owned(),
+            power: share,
+            allowed: Some(1.0),
+            share: Some(share),
+            band: Some(band(share)),
+            temperature: None,
+            limit: None,
+            sink: None,
+            state,
+            judged: "in room air",
+            brief: format!("{} · {}", eng(share, "W"), percent(share)),
+            lines: vec![format!(
+                "{} · {} of 1.00 W",
+                eng(share, "W"),
+                percent(share)
+            )],
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_part_has_one_line_where_there_is_room_and_its_whole_tag_when_it_matters() {
+        let about = [0.0, 0.0, 4.0, 2.0];
+        // Room: one line beside it, on nothing, and the whole tag kept
+        // for whoever asks.
+        let mut taken = vec![[-50.0, 3.0, 50.0, 50.0]];
+        let (svg, bounds) = tags(&mark("fine", 0.4), about, 1.0, 0.4, &mut taken);
+        assert_eq!(svg.matches("class=\"tag brief\"").count(), 1, "{svg}");
+        assert_eq!(svg.matches("class=\"tag full\"").count(), 1, "{svg}");
+        assert!(svg.contains(">400 mW · 40 %</text>"), "{svg}");
+        assert!(bounds[3] <= 3.0 || bounds[0] >= 50.0 || bounds[2] <= -50.0);
+        assert_eq!(taken.len(), 2, "the line is in the next one's way");
+        // No room anywhere: a part under a quarter of what it may take
+        // has its outline alone, and takes nobody's place.
+        let full = vec![[-500.0, -500.0, 500.0, 500.0]];
+        let mut taken = full.clone();
+        let (svg, bounds) = tags(&mark("fine", 0.1), about, 1.0, 0.4, &mut taken);
+        assert!(!svg.contains("tag brief"), "{svg}");
+        assert!(svg.contains("class=\"tag full\""), "{svg}");
+        assert_eq!((bounds, taken.len()), (about, 1));
+        // One that takes more keeps its line, where it covers least.
+        let mut taken = full.clone();
+        let (svg, _) = tags(&mark("fine", 0.4), about, 1.0, 0.4, &mut taken);
+        assert!(svg.contains("tag brief"), "{svg}");
+        // Near, over or without a rating: the whole tag always, and no
+        // line besides.
+        for state in ["warm", "over", "unknown"] {
+            let mut taken = full.clone();
+            let (svg, bounds) = tags(&mark(state, 0.9), about, 1.0, 0.4, &mut taken);
+            assert!(!svg.contains("tag brief"), "{state}: {svg}");
+            assert!(svg.contains("class=\"tag full\""), "{state}: {svg}");
+            assert_ne!(bounds, about);
+            assert_eq!(taken.len(), 2);
+        }
+        // The style shows the whole tag for those, and for what is
+        // pointed at or picked.
+        for rule in [
+            ".heat.sch .full{display:none}",
+            ".heat.sch.warm .full,.heat.sch.over .full,.heat.sch.unknown .full,\
+             .heat.sch:hover .full,.heat.sch.picked .full{display:inline}",
+            ".heat.sch:hover .brief,.heat.sch.picked .brief{display:none}",
+        ] {
+            assert!(SCHEMATIC_STYLE.contains(rule), "{rule}");
+        }
     }
 }
