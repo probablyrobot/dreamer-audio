@@ -40,16 +40,19 @@ function inTime(by, said) {
   }
   if (said.round) {
     const { togo, takes, sounding } = said.round;
+    // Under a second in milliseconds: a knob may be heard a twentieth
+    // of a second later, and that is not 0.1 s.
+    const lasts = (seconds) => (seconds < 0.9995 ? `${(1e3 * seconds).toFixed(0)} ms` : `${seconds.toFixed(1)} s`);
     if (togo !== null && togo !== undefined) {
       return [
         "warn",
         sounding
-          ? `catching up${by}: what is heard is the knobs as they were, and as they are in about ${togo.toFixed(1)} s`
-          : `catching up${by}: nothing is heard yet, and the first round is in about ${togo.toFixed(1)} s`,
+          ? `catching up${by}: what is heard is the knobs as they were, and as they are in about ${lasts(togo)}`
+          : `catching up${by}: nothing is heard yet, and the first sound is in about ${lasts(togo)}`,
         "catching up",
       ];
     }
-    return ["run", `playing live${by}, worked out ahead: a knob turned is heard ${takes.toFixed(1)} s later`, "playing"];
+    return ["run", `playing live${by}, worked out ahead: a knob turned is heard ${lasts(takes)} later`, "playing"];
   }
   if (said.ahead !== null && said.ahead !== undefined) {
     const gaps = said.gaps > 0 ? `, ${said.gaps} ${said.gaps === 1 ? "gap" : "gaps"}` : "";

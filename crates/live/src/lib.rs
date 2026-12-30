@@ -27,7 +27,9 @@
 //! out of a circuit silently.
 //!
 //! A model is not played from the audio callback but ahead of it, by as
-//! much as its blocks were measured to need ([`ahead`]).
+//! much as its blocks were measured to need ([`ahead`]); one that is
+//! slower than the sound has a signal's whole round worked out ahead
+//! ([`round`]).
 //!
 //! The crate has no dependencies, no threads, no files and no clocks,
 //! so it builds for `wasm32-unknown-unknown` as it is.
@@ -43,6 +45,7 @@ pub mod ends;
 pub mod linear;
 pub mod model;
 pub mod over;
+pub mod round;
 pub mod runtime;
 pub mod split;
 pub mod written;
@@ -53,6 +56,7 @@ pub use deck::{Card, Cut, Deck, Element, Hints};
 pub use device::{Device, Part};
 pub use ends::{CEILING, Ends, Seen};
 pub use model::{Compiled, Control, KNOBS, LARGEST, Law, OVER, Taper};
+pub use round::{Heard, Plan};
 pub use runtime::{CAP, Runtime, Solved, WITHIN};
 pub use split::{Split, propose};
 pub use written::{Term, Written};
