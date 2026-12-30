@@ -59,7 +59,7 @@ pub struct Item {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Scene {
-    /// Everything, with a margin.
+    /// Everything, with a margin: every piece and every text.
     pub bounds: [f64; 4],
     /// In drawing order: frames, then nets, components, ports and probes.
     pub items: Vec<Item>,
@@ -136,6 +136,9 @@ pub fn text_box(class: &str, at: [f64; 2], anchor: &str, content: &str) -> [f64;
     };
     [left, at[1] - size / 2.0, left + width, at[1] + size / 2.0]
 }
+
+/// The room kept between a text and the edge of the drawing.
+const TEXT_MARGIN: f64 = 1.0;
 
 pub(crate) const NOTHING: [f64; 4] = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
 
@@ -348,16 +351,7 @@ impl<'a> Builder<'a> {
     /// The symbol a component is drawn with: its kind's, or the variant
     /// that has the optional pins it uses.
     fn symbol_of(&self, component: &Component) -> Option<&Symbol> {
-        let has = |pin: &str| component.pins.contains_key(pin);
-        let id = match component.kind.as_str() {
-            "transformer" if has("pct") => "transformer_output",
-            "transformer" if has("sct") => "transformer_power",
-            "triode" if has("h1") => "triode_heater",
-            "pentode" if has("g3") => "pentode_g3",
-            "pentode" if has("h1") => "pentode_heater",
-            "rectifier_tube" if has("h1") => "rectifier_tube_heater",
-            kind => kind,
-        };
+        let id = symbol::drawn_as(&component.kind, |pin| component.pins.contains_key(pin));
         self.library
             .iter()
             .find(|symbol| {
@@ -988,12 +982,21 @@ impl Scene {
         let bounds = items
             .iter()
             .fold(NOTHING, |all, item| join(all, item.bounds));
+        let geometry = builder.geometry.into_inner();
         let bounds = if bounds == NOTHING {
             [-10.0, -10.0, 10.0, 10.0]
         } else {
-            grown(bounds, 3.0)
+            // Every text is inside too, however long it is: a net's name
+            // at a pin on the edge, a port's above its jack.
+            geometry
+                .shapes
+                .iter()
+                .filter(|shape| shape.kind == ShapeKind::Label)
+                .fold(grown(bounds, 3.0), |all, shape| {
+                    join(all, grown(shape.bounds, TEXT_MARGIN))
+                })
         };
-        (Self { bounds, items }, builder.geometry.into_inner())
+        (Self { bounds, items }, geometry)
     }
 
     /// The item with this key.

@@ -311,21 +311,30 @@ pub fn lint(circuit: &Circuit) -> Vec<Finding> {
         }
     }
 
-    // Ground points down and a rail points up.
+    // Ground points down and a rail points up, but the rail of a supply
+    // under the ground, which points down.
+    let below = circuit.supplies_under();
     for net in &circuit.nets {
+        let under = net.class == "supply" && below.contains(&net.name);
         for flag in &net.flags {
-            let wrong = match (net.class.as_str(), flag.rot) {
-                ("ground", 180) => Some("the ground symbol points up"),
-                ("ground", 90 | 270) => Some("the ground symbol points sideways"),
-                ("supply", 180) => Some("the rail points down"),
-                ("supply", 90 | 270) => Some("the rail points sideways"),
+            let wrong = match (net.class.as_str(), flag.rot, under) {
+                ("ground", 180, _) => Some("the ground symbol points up"),
+                ("ground", 90 | 270, _) => Some("the ground symbol points sideways"),
+                ("supply", 180, false) => Some("the rail points down"),
+                ("supply", 0, true) => Some("the rail of a supply under the ground points up"),
+                ("supply", 90 | 270, _) => Some("the rail points sideways"),
                 _ => None,
             };
             if let Some(wrong) = wrong {
                 find(
                     "upside-down",
                     format!("nets.{}", net.name),
-                    format!("at {}, {} {wrong}; turn it to 0", flag.at[0], flag.at[1]),
+                    format!(
+                        "at {}, {} {wrong}; turn it to {}",
+                        flag.at[0],
+                        flag.at[1],
+                        if under { 180 } else { 0 }
+                    ),
                 );
             }
         }

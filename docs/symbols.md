@@ -25,7 +25,7 @@ Labels are placed by a rule (`place`): on sides of the drawing that have no pins
 
 ## The symbols
 
-Resistor, potentiometer, trimmer, capacitor, polarized capacitor, inductor, transformer (plain, output with a primary centre tap, power with a secondary centre tap), diode, LED, zener, NPN, PNP, N and P JFET, N and P MOSFET, op-amp (with supply pins, and as a section of a dual without), triode and pentode (each also with heater; the pentode also with a suppressor pin), rectifier tube (also with heater), switches SPST and SPDT, voltage and current source.
+Resistor, potentiometer, trimmer, capacitor, polarized capacitor, inductor, transformer (plain, output with a primary centre tap, power with a secondary centre tap, and with both), diode, LED, zener, NPN, PNP, N and P JFET, N and P MOSFET, op-amp (with supply pins, and as a section of a dual without), triode and pentode (each also with heater; the pentode also with a suppressor pin, and with both), rectifier tube (also with heater), switches SPST and SPDT, voltage and current source.
 
 Not components, so with no kind: DPDT switch and 3PDT footswitch drawn whole with a dashed link, jack, speaker, signal ground, chassis ground, supply rail, probe. In the circuit file a multi-pole switch is one `switch_spdt` section per pole; whether the canvas draws the sections apart or as one of these is its decision (M2-03).
 

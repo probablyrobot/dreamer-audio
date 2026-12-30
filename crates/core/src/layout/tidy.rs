@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::place::{Foot, feet};
-use super::route::{route, route_across};
+use super::route::{beyond_reach, route, route_across};
 use super::{Box4, NOTHING, join};
 use crate::circuit::{Circuit, Component, natural_order};
 use crate::symbol::symbol_for;
@@ -28,7 +28,7 @@ fn class_of<'a>(circuit: &'a Circuit, net: &str) -> &'a str {
 /// How a component is turned, and where in its column it goes: 0 above
 /// the signal (it hangs from a supply), 2 below (it stands on ground),
 /// 1 in it.
-fn turned(circuit: &Circuit, component: &Component) -> (u16, bool, u8) {
+fn turned(circuit: &Circuit, under: &BTreeSet<String>, component: &Component) -> (u16, bool, u8) {
     let flat = symbol_for(&component.kind)
         .filter(|symbol| symbol.pins.len() == 2 && symbol.pins.iter().all(|pin| pin.y == 0));
     let Some(symbol) = flat else {
@@ -36,23 +36,29 @@ fn turned(circuit: &Circuit, component: &Component) -> (u16, bool, u8) {
     };
     let mut pins = symbol.pins.clone();
     pins.sort_by_key(|pin| pin.x);
-    let class = |index: usize| {
-        component
-            .pins
-            .get(pins[index].name)
-            .and_then(Option::as_deref)
-            .map_or("none", |net| class_of(circuit, net))
+    // How high the net an end is on is drawn: a supply at the top, the
+    // ground under it, a supply under the ground at the bottom. An end
+    // on none of them is in the signal's line.
+    let height = |index: usize| {
+        let net = component.pins.get(pins[index].name)?.as_deref()?;
+        match class_of(circuit, net) {
+            "supply" if under.contains(net) => Some(0),
+            "ground" => Some(1),
+            "supply" => Some(2),
+            _ => None,
+        }
     };
-    match (class(0), class(1)) {
-        // Between a supply and ground: the supply is up.
-        ("supply", "ground") => (270, false, 1),
-        ("ground", "supply") => (90, false, 1),
-        ("supply", "supply") | ("ground", "ground") => (0, false, 1),
-        ("supply", _) => (270, false, 0),
-        (_, "supply") => (90, false, 0),
-        (_, "ground") => (270, false, 2),
-        ("ground", _) => (90, false, 2),
-        _ => (0, false, 1),
+    match (height(0), height(1)) {
+        // Between two of them: the higher is up.
+        (Some(first), Some(second)) if first > second => (270, false, 1),
+        (Some(first), Some(second)) if first < second => (90, false, 1),
+        (Some(_), Some(_)) | (None, None) => (0, false, 1),
+        // From a supply over the ground it hangs.
+        (Some(2), None) => (270, false, 0),
+        (None, Some(2)) => (90, false, 0),
+        // On the ground, or on a supply under it, it stands.
+        (None, Some(_)) => (270, false, 2),
+        (Some(_), None) => (90, false, 2),
     }
 }
 
@@ -296,18 +302,22 @@ pub(crate) fn draw(circuit: &mut Circuit) -> Result<String, String> {
         }
     }
     let asked = wanted.len();
-    let drawn = route(circuit, &wanted);
-    let left = named + asked - drawn.len();
-    Ok(format!(
+    let routed = route(circuit, &wanted);
+    let left = named + asked - routed.drawn.len();
+    let mut said = format!(
         "drew {} as wires; {} named at {} pins",
-        count(drawn.len(), "net"),
+        count(routed.drawn.len(), "net"),
         if left == 1 {
             "1 is".to_owned()
         } else {
             format!("{left} are")
         },
         if left == 1 { "its" } else { "their" },
-    ))
+    );
+    if let Some(why) = beyond_reach(&routed.beyond) {
+        said.push_str(&format!("; {why}"));
+    }
+    Ok(said)
 }
 
 /// Lays out the whole circuit, or with `stage` only that stage, where it
@@ -322,10 +332,11 @@ pub(crate) fn tidy(circuit: &mut Circuit, stage: Option<&str>) -> Result<String,
     {
         return Err(format!("there is no stage \"{stage}\""));
     }
+    let under = was.supplies_under();
     let poses: BTreeMap<String, (u16, bool, u8)> = was
         .components
         .iter()
-        .map(|component| (component.reference.clone(), turned(was, component)))
+        .map(|component| (component.reference.clone(), turned(was, &under, component)))
         .collect();
     let turns = poses
         .iter()
@@ -541,14 +552,17 @@ pub(crate) fn tidy(circuit: &mut Circuit, stage: Option<&str>) -> Result<String,
             wanted.push(net);
         }
     }
-    let drawn = route(circuit, &wanted);
+    let routed = route(circuit, &wanted);
 
     let mut said = format!(
         "laid out {} in {}; drew {} as wires",
         count(moved.len(), "component"),
         count(groups.len(), "stage"),
-        count(drawn.len(), "net"),
+        count(routed.drawn.len(), "net"),
     );
+    if let Some(why) = beyond_reach(&routed.beyond) {
+        said.push_str(&format!("; {why}"));
+    }
     if unplaced > 0 {
         said.push_str(&format!(
             "; {} lost {} place",
@@ -587,10 +601,11 @@ fn kept_because(why: &str, nets: &[String]) -> Option<String> {
 pub(crate) fn tidy_single(circuit: &mut Circuit) -> Result<String, String> {
     let was = circuit.clone();
     let was = &was;
+    let under = was.supplies_under();
     let poses: BTreeMap<String, (u16, bool, u8)> = was
         .components
         .iter()
-        .map(|component| (component.reference.clone(), turned(was, component)))
+        .map(|component| (component.reference.clone(), turned(was, &under, component)))
         .collect();
     let turns = poses
         .iter()
@@ -739,13 +754,14 @@ pub(crate) fn tidy_single(circuit: &mut Circuit) -> Result<String, String> {
         crate::circuit::Arrangement::Single,
     );
     let mut crossed: Vec<String> = Vec::new();
-    let (drawn, crossings) = loop {
+    let (drawn, crossings, beyond) = loop {
         for net in &mut circuit.nets {
             net.wires.clear();
         }
-        let (drawn, mut crossings) = route_across(circuit, &wanted, true);
+        let routed = route_across(circuit, &wanted, true);
+        let (drawn, mut crossings) = (routed.drawn, routed.crossings);
         if crossings.len() <= allowed {
-            break (drawn, crossings);
+            break (drawn, crossings, routed.beyond);
         }
         while crossings.len() > allowed {
             let mut count: BTreeMap<&str, usize> = BTreeMap::new();
@@ -765,7 +781,7 @@ pub(crate) fn tidy_single(circuit: &mut Circuit) -> Result<String, String> {
     };
     let mut none: Vec<String> = wanted
         .iter()
-        .filter(|net| !drawn.contains(net))
+        .filter(|net| !drawn.contains(net) && !beyond.contains(net))
         .cloned()
         .collect();
     let wires = drawn.len();
@@ -789,6 +805,7 @@ pub(crate) fn tidy_single(circuit: &mut Circuit) -> Result<String, String> {
         kept_because(&format!("join more than {FEW} pins"), &many),
         kept_because("would run more than half the sheet", &long),
         kept_because("have no way through nothing", &none),
+        beyond_reach(&beyond),
         kept_because("crossed the most", &crossed),
     ]
     .into_iter()
@@ -810,8 +827,8 @@ pub(crate) fn tidy_single(circuit: &mut Circuit) -> Result<String, String> {
 /// A rail: its net, its wires, its end, and whether it is along the top.
 type Rail = (String, Vec<[i32; 4]>, Option<[i32; 2]>, bool);
 
-/// Draws the ground along the bottom, and the supply most pins hang
-/// from along the top: a line outside everything, and a straight piece
+/// Draws the ground along the bottom, and the supply over the ground
+/// that most pins hang from along the top: a line outside everything, and a straight piece
 /// to it from each pin that faces it with nothing in between. A pin
 /// with something in between keeps its symbol. Returns the nets drawn
 /// so.
@@ -909,6 +926,7 @@ fn rails(circuit: &mut Circuit) -> Vec<String> {
     }
     // The supply with the most pins to hang from the rail; of two with
     // as many, the first by name.
+    let under = circuit.supplies_under();
     let mut best: Option<(String, Vec<[i32; 4]>, [i32; 2])> = None;
     let mut supplies: Vec<&str> = circuit
         .nets
@@ -918,6 +936,10 @@ fn rails(circuit: &mut Circuit) -> Vec<String> {
         .collect();
     supplies.sort_by(|a, b| natural_order(a, b));
     for supply in supplies {
+        // A supply under the ground has no rail along the top.
+        if under.contains(supply) {
+            continue;
+        }
         if let Some((wires, end)) = lay(supply, true)
             && best
                 .as_ref()

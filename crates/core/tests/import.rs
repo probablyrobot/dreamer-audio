@@ -103,7 +103,8 @@ fn the_overdrive_comes_in_whole_and_drawn() {
     has(
         &read.notes,
         "vref is taken as a rail of the supply: fed from a supply through a resistor or a \
-         choke, and held by a capacitor to the ground",
+         choke, and held by a capacitor to the ground (a capacitor of 1 µF or more, or a smaller one that turns with what feeds the net \
+         below 20 Hz: the rule is ours)",
     );
     has(&read.notes, "the input is taken to be in, by its name");
     let circuit = made(&read);
@@ -233,7 +234,9 @@ fn the_tube_amplifier_comes_in_with_its_transformer_and_its_rails() {
     has(
         &read.notes,
         "bias, bp, lch, pi, pre and sc are taken as rails of the supply: fed from a supply \
-         through a resistor or a choke, and held by a capacitor to the ground",
+         through a resistor or a choke, and held by a capacitor to the ground (a capacitor \
+         of 1 µF or more, or a smaller one that turns with what feeds the net below 20 Hz: \
+         the rule is ours)",
     );
     let circuit = made(&read);
     assert_eq!(circuit.problems(), Vec::new());
@@ -1025,8 +1028,8 @@ fn what_a_kicad_schematic_does_not_settle_is_said_and_never_guessed() {
     );
     has(
         &read.left,
-        "VCC has a power symbol and no voltage in its name: give it a supply port with the \
-         voltage it has, unless the circuit feeds it itself",
+        "VCC has a power symbol and no voltage in its name: it is a rail here; give it a supply \
+         port with the voltage it has, unless the circuit feeds it itself",
     );
     has(
         &read.left,

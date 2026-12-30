@@ -522,17 +522,32 @@ fn canonical_projects(path: &Path) -> Result<PathBuf, ServeError> {
     }
 }
 
+/// How long a remembered port that is taken is tried for before another
+/// is taken in its place.
+const REMEMBERED: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Loopback only. An asked-for port must be free; a remembered one is only
-/// a preference.
+/// a preference, tried for [`REMEMBERED`].
 async fn bind(asked: Option<u16>, previous: Option<u16>) -> io::Result<TcpListener> {
     let loopback = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     if let Some(port) = asked {
         return TcpListener::bind(loopback(port)).await;
     }
-    if let Some(port) = previous
-        && let Ok(listener) = TcpListener::bind(loopback(port)).await
-    {
-        return Ok(listener);
+    if let Some(port) = previous {
+        // A backend that has only just stopped may not have let the
+        // port go: a process it was starting as it stopped has its
+        // listening socket too until it becomes its program. So the
+        // port is tried for a moment before another is taken.
+        let until = tokio::time::Instant::now() + REMEMBERED;
+        loop {
+            if let Ok(listener) = TcpListener::bind(loopback(port)).await {
+                return Ok(listener);
+            }
+            if tokio::time::Instant::now() >= until {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
     TcpListener::bind(loopback(0)).await
 }
