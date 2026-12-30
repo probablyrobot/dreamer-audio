@@ -1481,7 +1481,8 @@ async fn an_under_rated_resistor_is_reported() {
     assert_eq!((of("R1").state, of("R1").allowed), ("over", Some(0.25)));
     assert_eq!(
         of("R1").text,
-        "R1 dissipates 810 mW at rest; it may dissipate 250 mW: under-rated"
+        "R1 dissipates 810 mW at rest, 324 % of what it may take; it may dissipate 250 mW: \
+         under-rated"
     );
     near("R2", of("R2").power, 9.0 * 9.0 / 1000.0, 1e-6);
     assert_eq!(of("R2").state, "fine");

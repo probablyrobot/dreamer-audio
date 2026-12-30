@@ -33,10 +33,10 @@ An overlay is laid over a view when it is asked for, and stays on from view to v
 | Overlay | Key | On the schematic | On the board | On the enclosure |
 | --- | --- | --- | --- | --- |
 | `voltages` | `V` | every net's voltage at rest, beside it | each net's, beside the first pad that is on it | not offered: a box has no nets |
-| `heat` | `H` | a frame about each part that dissipates, with its watts and its temperature | a spot on each part, larger the more it rises over the room, with its temperature | each panel in the state's colour of the outside, with that temperature, and the air inside in words |
+| `heat` | `H` | an outline about each part that dissipates and a tag beside it: its watts, the share of what it may dissipate, and its temperature | the same outline and tag on each part | each panel tinted by the outside's rise, with its temperature; the parts' tags beside the panels; the heatsinks, the box and the vents with what they take away |
 | `classes` | `C` | signal nets fainter, so that supplies and the ground stand out in their colours | copper, vias and the connections still to make of a supply and of the ground in their colours, a signal's in the ink | not offered |
 
-Voltages and heat come from a run of the circuit at rest ([heat](heat.md)); they are stale, and dimmed, once the circuit is no longer the one that was measured. The schematic shows a part's current and what it dissipates in its panel; no current is drawn on the board. The classes are the circuit's own (`signal`, `supply`, `ground`) and need no run.
+Voltages and heat come from a run of the circuit at rest. The heat is marked by one scale in every view, with a legend that says the scale and what the figures are for ([heat](heat.md#how-it-is-marked-on-a-drawing)); a picture has the legend under the drawing. Once the circuit is no longer the one that was measured the voltages are dimmed, and the heat's marks turn grey with each figure said to be what it was. With no run yet, **Heat** says that nothing has been worked out. The schematic shows a part's current and what it dissipates in its panel; no current is drawn on the board. The classes are the circuit's own (`signal`, `supply`, `ground`) and need no run.
 
 The pieces of an overlay and its style are made by the backend for the view that asks; the pane only shows them or not.
 

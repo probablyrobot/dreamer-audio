@@ -1051,13 +1051,15 @@ pub(crate) async fn pictured(
     }
     let circuit = circuit.arranged(wanted.arrangement);
     let mut items = Vec::new();
+    let mut marks = None;
     if wanted.overlays.needs_a_run() {
         let ran = crate::heat::ran(projects, Some(&project), false, &[]).await?;
         let warnings = daudio_core::results::warnings(&circuit, &ran.rest);
         items = scene::overlay(&circuit, &ran.rest, &warnings);
-        items.extend(scene::heat(&circuit, &ran.heat));
+        items.extend(scene::heat(&circuit, &ran.marks));
+        marks = Some(ran.marks);
     }
-    picture_of(&store, &project, &circuit, wanted, &items)
+    picture_of(&store, &project, &circuit, wanted, &items, marks.as_ref())
 }
 
 /// A project's circuit as its file has it, read here. A running backend
@@ -1098,6 +1100,7 @@ fn picture_of(
     circuit: &Circuit,
     wanted: Wanted<'_>,
     items: &[scene::Item],
+    marks: Option<&daudio_core::mark::Marks>,
 ) -> Result<(ProjectPath, Picture), Failure> {
     let stage = match wanted.stage {
         None => None,
@@ -1145,6 +1148,7 @@ fn picture_of(
             items,
             voltages: wanted.overlays.voltages,
             heat: wanted.overlays.heat,
+            marks,
             classes: wanted.overlays.classes,
         },
     )?;

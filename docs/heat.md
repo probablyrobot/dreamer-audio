@@ -1,6 +1,6 @@
 # Heat
 
-What each part dissipates, how warm that makes it, and the heatsink it needs. `daudio heat` says it, the `heat_show` tool says the same, and the schematic pane lays it over the drawing (**Heat**, or `H`).
+What each part dissipates, how warm that makes it, and the heatsink it needs. `daudio heat` says it, the `heat_show` tool says the same, and the pane lays it over the schematic, the board and the enclosure (**Heat**, or `H`): [how it is marked](#how-it-is-marked-on-a-drawing).
 
 The code is `crates/core/src/heat.rs` (the arithmetic, with no I/O) and `crates/server/src/heat.rs` (the one writer of `heat.json`). It runs nothing itself.
 
@@ -111,7 +111,37 @@ What is said:
 
 Only what the circuit's parts dissipate is counted: a mains transformer or a regulator that is not in the schematic warms the box too, and that is said. `daudio heat` ends with 1 when a part or the outside is `over`.
 
-`daudio board render --overlay heat` lays where the board is warm over its picture: a spot on each part with a temperature, larger the more it rises over the room, in its state's colour, drawn by `board::scene::heat`. `daudio enclosure render --overlay heat` does the same for the box: each panel in the state's colour of the outside, with that temperature, and the air inside in words, drawn by `enclosure::scene::heat`. The pane shows both with **Heat**, in whichever view it is ([views](views.md)).
+## How it is marked on a drawing
+
+The heat is marked the same wherever a part is shown: on the schematic, on the board and with the enclosure, in the pane (**Heat**, `H`) and in a picture (`--overlay heat`, [views](views.md)). The marks are made once, by `mark::marks` (`crates/core/src/mark.rs`), from the heat of the parts and, where the project has a board or a box, from the heat there; each drawing only places them (`scene::heat`, `board::scene::heat`, `enclosure::scene::heat`). `daudio heat --json` gives them as `marks`.
+
+![The heat of a made supply on its schematic](look/heat-schematic.png)
+
+The same circuit on its board and in its box are `look/heat-board.png` and `look/heat-enclosure.png`, and after a change to it `look/heat-stale.png`; the page test `the_heat_of_a_made_circuit_is_marked_the_same_in_every_view` makes them, with `DAUDIO_PAGE_SHOTS` naming where.
+
+A part that dissipates gets an outline and a tag:
+
+```text
+▲ over 1.70 W · 130 % of 1.31 W
+187 °C of 150 °C
+```
+
+- **The watts**, then **the share** of what the part may dissipate as it is mounted, and that figure: its power rating (less in warm air where its record says so), or what brings its junction to its limit through the resistances on record, on its heatsink if it has one. Where the project has a board or a box, the share is the larger of that and its rise there over the rise it may have.
+- A second line where a temperature is found: the heatsink it is on (`→ main`), and its temperature of the most it may reach.
+- **The colour is the share**, in five steps: under 25 %, 25–50 %, 50–75 %, 75–100 % and over 100 %. It is one scale for every part of every circuit: the stylesheet's `--heat-0` to `--heat-4` on the display, and darker colours of the same hues on a white sheet.
+- **Near or over its rating is also said without colour**: `△ near` before the watts of a part that is `warm` by the rules above (a junction within 25 K of its limit, or a part held to a power rating that uses more than half of it), `▲ over` and a second outline for one that is `over`. A part that is merely warm has neither. The sign follows the state and the colour the share, so a resistor at 60 % of its rating is `△ near` in the third step's colour.
+- **No rating**: `? 262 mW · no rating`, in grey with a dashed outline, where no part is chosen or its record says nothing to hold it to. It has no share and no step.
+- A part that is `fine` and takes under 1 % of what it may is not marked, and the legend says how many are left out for that (`1 part under 1 % of what it may take is not marked`). `daudio heat` still lists it.
+
+On the schematic and the board the tag stands beside its part, clear of the others, with a line to the part where it had to go further off. In the enclosure the panels are tinted by the outside's rise against what a hand may touch, on the same steps, with its temperature and the same signs; the parts, which are inside, are listed beside the panels, each tag starting with its reference.
+
+**The legend** lies along the top of the pane while the heat is on, and under the drawing in a picture. It says the scale and its signs, and what the figures are for: the run, whether at rest or under which signal and at which shares of its level, each supply and its voltage, and the air's temperature.
+
+**What takes the heat away** is in the legend and, in the enclosure, drawn: each heatsink with what is on it, its watts, its K/W and the rise that gives; the box with its material and finish, the watts that end up in it, the air inside and its outside; the vents at their holes with what they carry to the room. Each figure that is worked out from a thermal resistance and not measured is marked `estimate`. A box of no material, or a project with none, is said so in place of a figure.
+
+**Nothing old is shown as current.** Before the circuit has run at rest the legend says that no dissipation has been worked out and no part is marked. Once the circuit is no longer the one that ran, every mark turns grey and dashed, each figure reads `was ...`, and the legend says which run they are from and to run it again.
+
+The marks are laid over the drawing and move nothing in it: the **Heat** button is there with or without a run and keeps its width (it counts what is over: `▲2`), the legend lies over the top of the drawing, and the view stays where it is when they come and go. **Fit** (`F`) takes them in when it is asked for with the heat on.
 
 ## What a project keeps
 
@@ -158,7 +188,7 @@ daudio heat sink drivers Q24 Q25 --rth 12 --interface 1
 daudio heat unsink drivers
 daudio heat fix U3                            # the wall is its heatsink
 daudio heat unfix U3
-daudio board render --overlay heat --png warm.png      # where the board is warm
+daudio board render --overlay heat --png warm.png      # each part's heat marked, with the legend
 daudio enclosure render --overlay heat --png box.png   # and how warm the box is
 ```
 

@@ -352,12 +352,19 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Ove
         _ => None,
     };
     let thermal_said = thermal.as_ref().map(daudio_core::thermal::Thermal::text);
+    let stale =
+        stamp(shared, &shared.tried(project, circuit)).as_deref() != Some(found.stamp.as_str());
+    // How the heat is marked, the same in every view.
+    let marks = heat
+        .as_ref()
+        .zip(kept.as_ref())
+        .map(|(heat, kept)| daudio_core::mark::marks(circuit, heat, thermal.as_ref(), kept, stale));
     let mut items = Vec::new();
     match over {
         Over::Schematic => {
             items = scene::overlay(circuit, &found.point, &found.warnings);
-            if let Some(heat) = &heat {
-                items.extend(scene::heat(circuit, heat));
+            if let Some(marks) = &marks {
+                items.extend(scene::heat(circuit, marks));
             }
         }
         Over::Board(board, seen) => {
@@ -369,16 +376,16 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Ove
                     &found.point,
                     *seen,
                 );
-                if let Some(thermal) = &thermal {
+                if let Some(marks) = &marks {
                     items.extend(daudio_core::board::scene::heat(
-                        board, circuit, catalogue, thermal, *seen,
+                        board, circuit, catalogue, marks, *seen,
                     ));
                 }
             }
         }
         Over::Enclosure(enclosure, seen) => {
-            if let Some(thermal) = &thermal {
-                items = daudio_core::enclosure::scene::heat(enclosure, thermal, *seen);
+            if let (Some(thermal), Some(marks)) = (&thermal, &marks) {
+                items = daudio_core::enclosure::scene::heat(enclosure, thermal, marks, *seen);
             }
         }
     }
@@ -386,14 +393,14 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Ove
         "name": found.name,
         "with": found.with,
         "at": found.at,
-        "stale": stamp(shared, &shared.tried(project, circuit)).as_deref()
-            != Some(found.stamp.as_str()),
+        "stale": stale,
         "nets": found.point.nets,
         "components": found.point.components,
         "warnings": found.warnings,
         "heat": heat,
         "thermal": thermal,
         "thermal_said": thermal_said,
+        "marks": marks,
         "items": items,
     })
 }
