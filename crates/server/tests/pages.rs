@@ -10820,9 +10820,17 @@ async fn the_heat_of_sixty_parts_is_marked_without_covering_the_drawing() {
 /// along the line under it: of a model played in time, of one worked
 /// out ahead, and of one whose line already says something worse.
 /// Nothing is said where every step had an answer.
+///
+/// The count is of a made circuit played by the page's engine: an
+/// output stage of two beam tetrodes into a transformer and a
+/// loudspeaker, driven far past cutoff by a square of 20 V, for a
+/// quarter of a second (`common::made::output_stage`). Its plates move
+/// by kilovolts within a step there, and some steps have no answer.
+/// Once such a step is taken in shorter ones this circuit loses none,
+/// and is then the known answer for that.
 #[tokio::test]
 async fn the_analysis_pane_says_in_its_lamp_that_steps_had_no_answer() {
-    if !ngspice() || !dsp_for_pages() {
+    if !ngspice() || !dsp_for_pages() || !live_built() {
         return;
     }
     let Some(mut browser) = Browser::start().await else {
@@ -10837,40 +10845,82 @@ async fn the_analysis_pane_says_in_its_lamp_that_steps_had_no_answer() {
     );
     let mut page = browser.open(&url, 1000, 800).await;
     page.wait_for("window.daudioAnalysis !== undefined").await;
-    page.eval(
-        "import('/live.js').then(({ kept }) => { window.keptFound = [
-           kept(['run', 'playing live', 'playing'], 0),
-           kept(['run', 'playing live', 'playing'], undefined),
-           kept(['run', 'playing live in time, 8 ms after the model made it', 'playing'], 1),
-           kept(['run', 'playing live, worked out ahead: a knob turned is heard 41.5 s later', 'playing'], 2635),
-           kept(['bad', 'cannot keep up', 'cannot keep up'], 3),
-         ]; }, (error) => { window.keptFound = String(error?.stack ?? error); }); true",
+    let made = daudio_server::live::compile(
+        &common::made::output_stage(),
+        daudio_core::models::Library::generic(),
+        48_000.0,
+        None,
+        None,
     )
+    .unwrap();
+    let model: String = made
+        .model
+        .to_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    page.eval(&format!(
+        "(async () => {{
+           const {{ kept }} = await import('/live.js');
+           const wasm = await (await fetch('/pkg/daudio_live.wasm')).arrayBuffer();
+           const engine = new WebAssembly.Instance(new WebAssembly.Module(wasm), {{}}).exports;
+           const model = Uint8Array.from('{model}'.match(/../g), (pair) => parseInt(pair, 16));
+           engine.live_init();
+           new Uint8Array(engine.memory.buffer, engine.live_model(model.length), model.length).set(model);
+           if (engine.live_load() !== 0) throw new Error('the compiled circuit was not taken');
+           // A quarter of a second of a 220 Hz square of 20 V, a block
+           // at a time, and how many steps had no answer.
+           let lost = 0, peak = 0;
+           for (let from = 0; from < 12000; from += 128) {{
+             const input = new Float64Array(engine.memory.buffer, engine.live_input(), 128);
+             for (let n = 0; n < 128; n += 1) input[n] = Math.sin(2 * Math.PI * 220 * (from + n) / 48000) < 0 ? -20 : 20;
+             engine.live_process(128);
+             lost += new Float64Array(engine.memory.buffer, engine.live_solved(), 4)[3];
+             for (const volts of new Float64Array(engine.memory.buffer, engine.live_output(), 128)) peak = Math.max(peak, Math.abs(volts));
+           }}
+           return {{ lost, peak, words: [
+             kept(['run', 'playing live', 'playing'], 0),
+             kept(['run', 'playing live', 'playing'], undefined),
+             kept(['run', 'playing live in time, 8 ms after the model made it', 'playing'], 1),
+             kept(['run', 'playing live, worked out ahead: a knob turned is heard 41.5 s later', 'playing'], lost),
+             kept(['bad', 'cannot keep up', 'cannot keep up'], 3),
+           ] }};
+         }})().then((found) => {{ window.keptFound = found; }},
+                    (error) => {{ window.keptFound = {{ failed: String(error?.stack ?? error) }}; }}); true"
+    ))
     .await;
     page.wait_for("window.keptFound !== undefined").await;
     let found = page.eval("window.keptFound").await;
+    eprintln!("a made output stage driven past cutoff, in the test browser: {found}");
+    assert_eq!(found["failed"], json!(null), "{found}");
+    // It loses steps, more than one, and what comes out stays what
+    // such a stage can give: tens of volts, not the plates' kilovolts.
+    let lost = found["lost"].as_u64().unwrap();
+    assert!(lost > 1, "{found}");
+    assert!(found["peak"].as_f64().unwrap() < 100.0, "{found}");
+    let kept = "of the model had no answer and kept the last: what is heard there is not the \
+                circuit";
     assert_eq!(
-        found,
+        found["words"],
         json!([
             ["run", "playing live", "playing"],
             ["run", "playing live", "playing"],
             [
                 "warn",
-                "playing live in time, 8 ms after the model made it · 1 step of the model had no \
-                 answer and kept the last: what is heard there is not the circuit",
+                format!("playing live in time, 8 ms after the model made it · 1 step {kept}"),
                 "playing"
             ],
             [
                 "warn",
-                "playing live, worked out ahead: a knob turned is heard 41.5 s later · 2635 steps \
-                 of the model had no answer and kept the last: what is heard there is not the \
-                 circuit",
+                format!(
+                    "playing live, worked out ahead: a knob turned is heard 41.5 s later · {lost} \
+                     steps {kept}"
+                ),
                 "playing"
             ],
             [
                 "bad",
-                "cannot keep up · 3 steps of the model had no answer and kept the last: what is \
-                 heard there is not the circuit",
+                format!("cannot keep up · 3 steps {kept}"),
                 "cannot keep up"
             ],
         ]),
