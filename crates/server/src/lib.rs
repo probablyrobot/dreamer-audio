@@ -20,6 +20,7 @@ pub mod generator;
 pub mod git;
 mod guard;
 pub mod heat;
+pub mod imagegen;
 pub mod live;
 pub(crate) mod live_native;
 pub mod measure;

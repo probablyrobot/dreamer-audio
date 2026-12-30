@@ -2373,6 +2373,41 @@ body.pane {
   box-shadow: inset 2px 0 0 var(--mark);
 }
 
+/* The candidates for the artwork, side by side. */
+.chassis-candidates [data-candidates] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.chassis-candidates figure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  width: 11rem;
+  margin: 0;
+  padding: 0.3rem;
+  border: 1px solid var(--line);
+  box-sizing: border-box;
+}
+
+.chassis-candidates figure[data-chosen="true"] {
+  border-color: var(--ok);
+}
+
+.chassis-candidates img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: var(--well);
+}
+
+.chassis-candidates figcaption {
+  flex-basis: 100%;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+
 .chassis-check ul {
   margin: 0.2rem 0;
   padding-left: 1.1rem;

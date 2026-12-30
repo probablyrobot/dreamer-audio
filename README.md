@@ -351,6 +351,8 @@ daudio enclosure art pattern waves top waves --clear 1.5   # a ground of waves, 
 daudio enclosure art wrap head box.svg       # a painting: one drawing over the top and the sides
 daudio enclosure art look top --png top.png  # the face with what is on it drawn over, to look at
 daudio enclosure art measure                 # how much of what is seen is which colour, and the brief held to it
+daudio enclosure art generate top --by both  # pictures from OpenAI and FLUX, kept as candidates (needs their keys)
+daudio enclosure art choose g2               # one of them becomes the picture of its panel
 daudio enclosure finish --colour '#7a1f1f' --gloss gloss      # the look of the box
 daudio enclosure finish RV1 --colour '#f2e8c9' --made-of plastic   # and of a knob, a lever, a lamp's lens
 daudio enclosure hardware                    # the knobs and shafts there are, and whose figures they are
@@ -359,6 +361,8 @@ daudio enclosure render --shaded --orbit top --png face.png   # the box as a sha
 daudio enclosure view --orbit front --ghost  # turn the solid in the pane
 daudio enclosure export ~/made/overdrive     # templates at full size, artwork for a printer, STL and STEP, the flat pattern
 ```
+
+With a key for OpenAI or Black Forest Labs in the environment (`OPENAI_API_KEY`, `BFL_API_KEY`), `daudio enclosure art generate` asks an image model for artwork for a panel or the whole box, from a prompt built round where the real knobs and jacks are; what comes back is kept as candidates, shown side by side on the box in the chassis pane, and one is chosen there or with `art choose`. Only the prompt goes to the provider, only when you ask for a picture, and the provider charges your account for it; `--dry` says what would be sent and sends nothing. Without a key the command says so and nothing else changes. Who is asked and with which model is `[images]` in the settings file (`docs/enclosures.md`).
 
 It says what does not fit, what is in another's way behind the panels, a box that screens nothing, and what a build fed from the mains is missing. The hole sizes are the usual ones for such parts: measure the parts in hand before drilling. The box and its hardware are lines of the bill of materials.
 
@@ -454,7 +458,7 @@ Text is set in a sans-serif font found on the computer, so a PNG or PDF made on 
 
 ## The agent's tools
 
-`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `sounds_rename`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `bom_buy`, `bom_sellers`, `bom_offers`, `bom_offer`, `enclosure_show`, `enclosure_edit`, `enclosure_picture`, `enclosure_art`, `enclosure_art_graphic`, `enclosure_art_painting`, `enclosure_art_part`, `enclosure_art_image`, `enclosure_art_look`, `enclosure_view`, `enclosure_boxes`, `enclosure_kinds`, `enclosure_hardware`, `enclosure_export`, `heat_show`, `heat_edit`, `import_spice`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo`, `circuit_show`, `board_read`, `board_left`, `board_new`, `board_edit`, `board_footprints`, `board_picture` and `board_import`, and `web_search`, `web_read`, `bom_source` and `parts_confirm` where a search provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
+`daudio mcp` serves the workbench to an agent as tools, over the Model Context Protocol: `projects_list`, `project_select`, `circuit_read`, `circuit_check`, `circuit_lint`, `circuit_picture`, `sim_netlist`, `sim_list`, `sim_run`, `sim_cancel`, `audio_list`, `audio_add`, `audio_make`, `sim_generator`, `measure`, `measure_history`, `measure_compare`, `measure_targets`, `measure_target_set`, `measure_target_remove`, `measure_check`, `sounds_list`, `sounds_show`, `sounds_add`, `sounds_fetch`, `sounds_get`, `sounds_make`, `sounds_copy`, `sounds_remove`, `sounds_rename`, `play_list`, `play_start`, `play_stop`, `play_status`, `sim_set`, `sim_remove`, `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`, `parts_search`, `parts_show`, `parts_add`, `parts_edit`, `parts_remove`, `bom_show`, `bom_edit`, `bom_buy`, `bom_sellers`, `bom_offers`, `bom_offer`, `enclosure_show`, `enclosure_edit`, `enclosure_picture`, `enclosure_art`, `enclosure_art_graphic`, `enclosure_art_painting`, `enclosure_art_part`, `enclosure_art_image`, `enclosure_art_look`, `enclosure_art_candidates`, `enclosure_art_choose`, `enclosure_art_discard`, `enclosure_view`, `enclosure_boxes`, `enclosure_kinds`, `enclosure_hardware`, `enclosure_export`, `heat_show`, `heat_edit`, `import_spice`, `ref_add`, `ref_list`, `ref_show`, `ref_remove`, `circuit_kinds`, `circuit_edit`, `circuit_undo`, `circuit_redo`, `circuit_show`, `board_read`, `board_left`, `board_new`, `board_edit`, `board_footprints`, `board_picture` and `board_import`, and `web_search`, `web_read`, `bom_source` and `parts_confirm` where a search provider has a key, and `enclosure_art_generate` where an image provider has a key. Each does what the command of the same name does, through the same code, and every answer starts with the project it acted on. `circuit_picture` answers with an image, at most 1568 pixels on its longest side, and a line saying what it shows.
 
 A projects repository tells a harness about them itself, so nothing in your own configuration changes:
 
@@ -470,7 +474,7 @@ A projects repository tells a harness about them itself, so nothing in your own 
   | `live-play` | playing the circuit live and holding the live model to ngspice |
   | `heat` | dissipation, heatsinks, how warm the box gets |
   | `board` | footprints and which are not verified, placing, routing, the rules, the files for a maker, stripboard |
-  | `chassis` | the box, what goes through its panels, holes over the parts on the board, knobs, artwork, its files |
+  | `chassis` | the box, what goes through its panels, holes over the parts on the board, knobs, artwork drawn or made by an image model, its files |
   | `production` | the production plan and its gates, the design package, built units |
   | `circuit-import` | a circuit from a SPICE netlist, LTspice, KiCad or a published schematic |
 

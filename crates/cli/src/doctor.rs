@@ -101,6 +101,7 @@ pub fn examine(projects: &Path, harness: &str) -> Report {
         wasm_target(),
         wasm_bindgen(),
         web_search(),
+        image_models(),
     ];
     Report {
         ok: checks
@@ -372,6 +373,37 @@ fn web_search() -> Check {
         .map(|provider| format!("{} ({} is set)", provider.name(), provider.variable()))
         .collect();
     Check::ok("web search", found.join(", ")).optional()
+}
+
+/// Which image models `daudio enclosure art generate` can ask: by
+/// whether a key is in the environment, never by what it is.
+fn image_models() -> Check {
+    use daudio_core::imagegen::Provider;
+    let available = crate::generate::available();
+    if available.is_empty() {
+        // Not something to fix: a box is drawn without a model.
+        return Check::ok(
+            "image models",
+            "no provider has a key, so `daudio enclosure art generate` is off; OPENAI_API_KEY \
+             or BFL_API_KEY turns it on",
+        )
+        .optional();
+    }
+    let found: Vec<String> = Provider::ALL
+        .into_iter()
+        .map(|provider| {
+            if available.contains(&provider) {
+                format!("{} ({} is set)", provider.name(), provider.variable())
+            } else {
+                format!(
+                    "{} is not asked ({} is not set)",
+                    provider.name(),
+                    provider.variable()
+                )
+            }
+        })
+        .collect();
+    Check::ok("image models", found.join(", ")).optional()
 }
 
 fn wasm_target() -> Check {

@@ -929,13 +929,22 @@ fn the_schema_lists_what_the_code_knows() {
     // An enclosure with one of everything: every key the writer writes
     // is a property of the schema, at each level, and the schema has no
     // other.
-    let (circuit, catalogue, found) = overdrive_box();
+    let (circuit, catalogue, mut found) = overdrive_box();
+    // A picture is the project's: whoever reads the project gives it.
+    found.images.insert(
+        "00112233445566aa.png".to_owned(),
+        std::sync::Arc::new(Vec::new()),
+    );
     let full = made(
         &circuit,
         None,
         &catalogue,
         &found,
         json!([
+            { "op": "art_candidate", "sides": [
+                { "panel": "top", "file": "00112233445566aa.png", "pixels": [800, 1480] } ],
+              "by": "openai", "model": "a-model", "prompt": "a heron", "like": "sketch.png",
+              "made": "2026-12-29T14:03:11Z" },
             { "op": "mains", "powered": false },
             { "op": "place", "what": "vent", "kind": "vent", "panel": "bottom", "at": [33000, 60000],
               "drill": 3000, "size": [40000, 20000], "pitch": 8000, "body": 0, "behind": 0 },
@@ -949,6 +958,20 @@ fn the_schema_lists_what_the_code_knows() {
     let written: Value = serde_json::from_str(&full.to_json()).unwrap();
     assert_eq!(keys(&written), keys(&schema["properties"]));
     assert_eq!(keys(&written["board"]), keys(&defs["board"]["properties"]));
+    let candidate = &written["candidates"][0];
+    assert_eq!(keys(candidate), keys(&defs["candidate"]["properties"]));
+    assert_eq!(
+        keys(&candidate["sides"][0]),
+        keys(&defs["candidate_side"]["properties"])
+    );
+    assert_eq!(
+        schema["properties"]["candidates"]["maxItems"],
+        daudio_core::enclosure::candidate::MOST
+    );
+    assert_eq!(
+        defs["candidate"]["properties"]["prompt"]["maxLength"],
+        daudio_core::enclosure::candidate::PROMPT_MOST
+    );
     let vent = written["items"]
         .as_array()
         .unwrap()
@@ -1067,6 +1090,12 @@ fn the_schema_of_operations_names_every_operation() {
           "shapes": [ { "d": "M0 0L65.5 0L0 121.2Z", "fill": "#c8102e" } ] },
         { "op": "art_brief", "said": "a red box", "subject": "a head", "mood": "psychedelic",
           "dominant": "red" },
+        { "op": "art_candidate", "sides": [
+            { "panel": "top", "file": "00112233445566aa.png", "pixels": [800, 1480] } ],
+          "by": "bfl", "model": "a-model", "prompt": "a heron", "made": "2026-12-29T14:03:11Z",
+          "like": "sketch.png" },
+        { "op": "art_choose", "id": "g1", "back": true },
+        { "op": "art_discard", "ids": ["g1"] },
     ]);
     let examples = Value::Array(
         [examples, painted]
@@ -3891,4 +3920,237 @@ fn a_painting_covers_a_panel_and_is_worked_on_in_parts() {
     // A painting is colour all over: not for a way that makes one ink.
     let fine = painted.art_fine(daudio_core::enclosure::art::Process::Etch);
     assert!(fine.iter().any(|said| said.contains("head")), "{fine:?}");
+}
+
+/// A box that is none of the program's own: an extrusion of a size made
+/// up here, with three controls, a switch and a lamp on its top.
+fn a_box_of_its_own() -> (Circuit, Vec<Part>, Enclosure) {
+    let circuit = circuit("overdrive.json");
+    let catalogue = parts::seed();
+    let mut found = made(
+        &circuit,
+        None,
+        &catalogue,
+        &Enclosure::new(),
+        json!([
+            { "op": "shape", "kind": "extrusion", "size": [110000, 80000, 42000], "thickness": 2000 },
+            { "op": "material", "id": "AL-EXTRUDED", "finish": "anodised" },
+            { "op": "place", "what": "depth", "kind": "control", "panel": "top", "at": [25000, 28000] },
+            { "op": "place", "what": "tone", "kind": "control", "panel": "top", "at": [55000, 28000] },
+            { "op": "place", "what": "level", "kind": "control", "panel": "top", "at": [85000, 28000] },
+            { "op": "place", "what": "mode", "kind": "switch", "panel": "top", "at": [55000, 60000] },
+            { "op": "place", "what": "on", "kind": "lamp", "panel": "top", "at": [85000, 60000] },
+            { "op": "place", "what": "out", "kind": "jack", "panel": "back", "at": [55000, 21000] },
+            { "op": "art_colours", "colour": "#1d2a3a", "ink": "#f4ead2" },
+        ]),
+    );
+    for name in [
+        "00000000000000a1.png",
+        "00000000000000a2.png",
+        "00000000000000a3.png",
+    ] {
+        found
+            .images
+            .insert(name.to_owned(), std::sync::Arc::new(Vec::new()));
+    }
+    (circuit, catalogue, found)
+}
+
+fn candidate_of(panel: &str, file: &str, pixels: [u32; 2], by: &str) -> Value {
+    json!({ "op": "art_candidate", "sides": [{ "panel": panel, "file": file, "pixels": pixels }],
+        "by": by, "model": "a-model", "prompt": "a heron in reeds",
+        "made": "2026-12-29T14:03:11Z" })
+}
+
+/// A picture a model made is kept beside the design and is on no panel
+/// until it is chosen; choosing one puts it on its panel in place of the
+/// one chosen before, taking it back leaves the panel as it was, and a
+/// discarded candidate that is on the box stays on it.
+#[test]
+fn a_candidate_is_on_no_panel_until_it_is_chosen() {
+    let (circuit, catalogue, found) = a_box_of_its_own();
+    let change = |from: &Enclosure, list: Value| made(&circuit, None, &catalogue, from, list);
+    let kept = change(
+        &found,
+        json!([
+            candidate_of("top", "00000000000000a1.png", [1312, 960], "openai"),
+            candidate_of("top", "00000000000000a2.png", [1300, 945], "bfl"),
+        ]),
+    );
+    assert_eq!(
+        kept.candidates
+            .iter()
+            .map(|one| one.id.as_str())
+            .collect::<Vec<_>>(),
+        ["g1", "g2"]
+    );
+    assert_eq!(kept.artwork.marks, found.artwork.marks);
+    assert!(kept.candidates.iter().all(|one| !kept.is_chosen(one)));
+    // 1312 pixels over 110 mm.
+    let fine = kept.candidate_ppi(&kept.candidates[0].sides[0]).unwrap();
+    assert!((fine - 1312.0 / (110.0 / 25.4)).abs() < 0.01, "{fine}");
+    let text = kept.candidates_text();
+    assert!(
+        text.contains("g1: for the top, by openai (a-model), 2026-12-29T14:03:11Z; 1312 by 960 pixels, 303 to an inch on the top"),
+        "{text}"
+    );
+
+    let file_on_top = |now: &Enclosure| -> Vec<String> {
+        now.artwork
+            .marks
+            .iter()
+            .filter(|mark| mark.id == "generated-top")
+            .map(|mark| match &mark.mark {
+                daudio_core::enclosure::art::Drawn::Image { file, .. } => file.clone(),
+                other => panic!("not a picture: {other:?}"),
+            })
+            .collect()
+    };
+    let first = change(&kept, json!([{ "op": "art_choose", "id": "g1" }]));
+    assert_eq!(file_on_top(&first), ["00000000000000a1.png"]);
+    assert!(first.is_chosen(&first.candidates[0]));
+    assert!(!first.is_chosen(&first.candidates[1]));
+    assert_eq!(first.candidates, kept.candidates);
+    // Another takes its place: one picture of a model's on a panel.
+    let second = change(&first, json!([{ "op": "art_choose", "id": "g2" }]));
+    assert_eq!(file_on_top(&second), ["00000000000000a2.png"]);
+    assert!(second.is_chosen(&second.candidates[1]));
+    // Back: the panel is as it was, and the candidate is still kept.
+    let back = change(
+        &second,
+        json!([{ "op": "art_choose", "id": "g2", "back": true }]),
+    );
+    assert_eq!(back.artwork.marks, found.artwork.marks);
+    assert_eq!(back.candidates, kept.candidates);
+    // Discarded while on the box: its picture stays there.
+    let gone = change(
+        &second,
+        json!([{ "op": "art_discard", "ids": ["g2", "g1"] }]),
+    );
+    assert!(gone.candidates.is_empty());
+    assert_eq!(file_on_top(&gone), ["00000000000000a2.png"]);
+    // A new one's name is one past the highest there is.
+    let again = change(
+        &change(&kept, json!([{ "op": "art_discard", "ids": ["g1"] }])),
+        json!([candidate_of(
+            "top",
+            "00000000000000a3.png",
+            [1300, 945],
+            "bfl"
+        )]),
+    );
+    assert_eq!(again.candidates[1].id, "g3");
+
+    for (op, why) in [
+        (
+            json!({ "op": "art_choose", "id": "g9" }),
+            "there is no candidate `g9`; there are: g1, g2",
+        ),
+        (
+            json!({ "op": "art_choose", "id": "g1", "back": true }),
+            "the candidate g1 is not the one on the box: there is nothing to take off",
+        ),
+        (
+            candidate_of("top", "00000000000000ff.png", [10, 10], "bfl"),
+            "the picture 00000000000000ff.png is not among the project's: a candidate is \
+             kept by `daudio enclosure art generate`",
+        ),
+    ] {
+        let op: EnclosureOp = serde_json::from_value(op).unwrap();
+        let refused = kept
+            .changed_by(&circuit, None, &catalogue, &op)
+            .map(|(_, said)| said)
+            .unwrap_err();
+        assert_eq!(refused, why);
+    }
+}
+
+/// A chosen picture is held to the checks like any other: one too
+/// coarse for its panel is said to be.
+#[test]
+fn a_chosen_candidate_is_checked_like_any_picture() {
+    let (circuit, catalogue, found) = a_box_of_its_own();
+    let coarse = made(
+        &circuit,
+        None,
+        &catalogue,
+        &found,
+        json!([
+            candidate_of("top", "00000000000000a1.png", [440, 320], "openai"),
+            { "op": "art_choose", "id": "g1" },
+        ]),
+    );
+    let check = coarse.check(&circuit, None, &catalogue);
+    let said = [
+        check.faults.clone(),
+        check.left.clone(),
+        check.notes.clone(),
+    ]
+    .concat();
+    assert!(
+        said.iter().any(|line| line.starts_with(
+            "the image `generated-top` comes to 102 pixels to an inch at full size: under"
+        )),
+        "{said:?}"
+    );
+}
+
+/// What a model is asked says what the box is: the face and its size,
+/// how the box is made and its colour, and each thing that stands on the
+/// face with how wide it is and where, in parts of the face.
+#[test]
+fn the_prompt_is_built_from_the_box() {
+    use daudio_core::enclosure::ask::Target;
+    let (_, _, found) = a_box_of_its_own();
+    let asked = found
+        .asked(&Target::Panel("top".to_owned()), "a heron in reeds")
+        .unwrap();
+    assert_eq!(asked.size, [110_000, 80_000]);
+    assert_eq!(asked.panels, ["top"]);
+    for part in [
+        "a heron in reeds",
+        "110 mm by 80 mm, wider than tall",
+        "anodised",
+        "#1d2a3a",
+        "a place 15 mm across for a control's knob, its middle 23 % across from the left and 35 % down from the top",
+        "a place 10 mm across for a lamp's flange, its middle 77 % across from the left and 75 % down from the top",
+        "No letters, words, figures or logos",
+    ] {
+        assert!(asked.prompt.contains(part), "{part}\n{}", asked.prompt);
+    }
+    // What is on another panel is none of this face's.
+    assert!(!asked.prompt.contains("jack"), "{}", asked.prompt);
+    // A wrap is the box unfolded about its top: the panels it has, on
+    // one sheet.
+    let wrap = found
+        .asked(&Target::Wrap(Vec::new()), "a heron in reeds")
+        .unwrap();
+    assert_eq!(wrap.panels, ["top", "front", "back", "left", "right"]);
+    assert_eq!(wrap.size, [110_000 + 2 * 42_000, 80_000 + 2 * 42_000]);
+    let wrap = found
+        .asked(
+            &Target::Wrap(vec!["top".to_owned(), "front".to_owned()]),
+            "a heron in reeds",
+        )
+        .unwrap();
+    assert_eq!(wrap.size, [110_000, 80_000 + 42_000]);
+    assert!(
+        wrap.prompt
+            .contains("the front is the part from 0 % to 100 % across and from 66 % to 100 % down"),
+        "{}",
+        wrap.prompt
+    );
+    // Nothing to say is nothing to send.
+    assert_eq!(
+        found
+            .asked(&Target::Panel("top".to_owned()), " ")
+            .unwrap_err(),
+        "say what the picture is of: with --prompt, or keep a brief first (`daudio enclosure \
+         art brief --said \"...\"`)"
+    );
+    assert!(
+        found
+            .asked(&Target::Panel("lid".to_owned()), "a heron")
+            .is_err()
+    );
 }
