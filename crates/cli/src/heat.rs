@@ -226,6 +226,8 @@ pub(crate) fn shown_text(
         text.push('\n');
         text.push_str(&marked);
     }
+    // What it comes to, as a drawing says it first.
+    text.push_str(&format!("\nin short: {}\n", marks.verdict.text));
     text
 }
 

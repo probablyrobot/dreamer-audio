@@ -474,9 +474,21 @@ fn the_heat_in_the_box_is_said_and_the_board_shows_it() {
         home.project("tube-amp").join("enclosure.json"),
     )
     .unwrap();
+    // It ends with what it comes to, as a drawing says it first: with
+    // no box, the watts in all and the room.
+    let (alone, short) = alone.split_once("\nin short: ").unwrap();
+    assert!(short.contains(" in all · room 25 °C"), "{short}");
+    let alone = alone.trim_end();
     let shown = home.on(&["heat"]).unwrap();
-    assert!(shown.starts_with(&alone), "the parts are said as before");
+    assert!(shown.starts_with(alone), "the parts are said as before");
     let boxed = &shown[alone.len()..];
+    // In a box, the figures of the box.
+    let short = shown.split_once("\nin short: ").unwrap().1;
+    assert!(
+        short.contains(" in the box · air inside ") && short.contains(" that may be touched"),
+        "{short}"
+    );
+    assert_eq!(short.lines().count(), 1, "it is the last line");
     // After the parts' last line and an empty one.
     assert!(boxed.starts_with("\n\nin the box"), "{boxed}");
     let lines: Vec<&str> = boxed.lines().skip(1).collect();

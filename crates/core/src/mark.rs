@@ -133,9 +133,30 @@ pub struct Sign {
     pub said: String,
 }
 
+/// What the heat comes to, in words: said before anything is marked.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Verdict {
+    /// `fine`, `warm` or `over`: the worst of the parts, the heatsinks
+    /// and the box.
+    pub state: &'static str,
+    /// What leads: that all is cool, or what is over and what is near.
+    pub lead: String,
+    /// The figures that matter, a few words each: the watts, the air
+    /// inside against the room, the outside against what may be
+    /// touched, the hottest part and its share.
+    pub figures: Vec<String>,
+    /// All of it in a line.
+    pub text: String,
+    /// The step of the scale the box's outside is drawn in, where there
+    /// is a box: its rise, of the rise to what may be touched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside: Option<usize>,
+}
+
 /// The heat of a circuit as it is marked.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Marks {
+    pub verdict: Verdict,
     /// The parts that dissipate, the warmest first.
     pub parts: Vec<Mark>,
     pub away: Vec<Away>,
@@ -155,6 +176,152 @@ pub struct Marks {
     /// Whether the circuit has changed since the run these are from:
     /// every figure is then said to be what it was.
     pub stale: bool,
+}
+
+/// A rise over the room as it is said: `+18 K`, and `+0 K` for none.
+fn rise_said(rise: f64) -> String {
+    let rise = rise.round();
+    format!("{:+.0} K", if rise == 0.0 { 0.0 } else { rise })
+}
+
+/// The verdict: what is over and what is near where anything is, and
+/// that all is cool where nothing is; then the figures either way.
+fn verdict(
+    heat: &Heat,
+    thermal: Option<&Thermal>,
+    shares: &[(String, f64, f64, f64, &'static str)],
+    unrated: usize,
+    away: &[Away],
+    stale: bool,
+) -> Verdict {
+    let room = heat.ambient;
+    let mut ranked: Vec<&(String, f64, f64, f64, &'static str)> = shares.iter().collect();
+    ranked.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let one = |(reference, power, share, allowed, _): &(String, f64, f64, f64, &'static str)| {
+        format!(
+            "{reference} {}, {} of {}",
+            eng(*power, "W"),
+            percent(*share),
+            eng(*allowed, "W")
+        )
+    };
+    // The few worst of a state, and how many more there are.
+    let listed = |state: &str| -> Option<String> {
+        let of: Vec<String> = ranked
+            .iter()
+            .filter(|part| part.4 == state)
+            .map(|part| one(part))
+            .collect();
+        if of.is_empty() {
+            return None;
+        }
+        let mut said = of.iter().take(3).cloned().collect::<Vec<_>>().join("; ");
+        if of.len() > 3 {
+            let _ = write!(said, "; and {} more", of.len() - 3);
+        }
+        Some(said)
+    };
+    let enclosure = thermal.and_then(|thermal| thermal.enclosure.as_ref());
+    let mut over: Vec<String> = Vec::new();
+    let mut near: Vec<String> = Vec::new();
+    if let Some(warm) = enclosure {
+        let said = format!(
+            "the box's outside {} of the {} that may be touched",
+            degrees(warm.surface),
+            degrees(warm.touch)
+        );
+        match warm.state {
+            "over" => over.push(said),
+            "warm" => near.push(said),
+            _ => {}
+        }
+    }
+    for sink in away.iter().filter(|away| away.what == "heatsink") {
+        let said = format!("heatsink {} ({})", sink.name, sink.short);
+        match sink.state {
+            "over" => over.push(said),
+            "warm" => near.push(said),
+            _ => {}
+        }
+    }
+    over.extend(listed("over"));
+    near.extend(listed("warm"));
+    let state = if !over.is_empty() {
+        "over"
+    } else if !near.is_empty() {
+        "warm"
+    } else {
+        "fine"
+    };
+    let mut lead = String::new();
+    if !over.is_empty() {
+        let _ = write!(lead, "▲ over: {}", over.join("; "));
+    }
+    if !near.is_empty() {
+        if !lead.is_empty() {
+            lead.push_str(". ");
+        }
+        let _ = write!(lead, "△ near: {}", near.join("; "));
+    }
+    if lead.is_empty() {
+        lead = if stale {
+            "All was cool: nothing was near what it may take".to_owned()
+        } else {
+            "All cool: nothing is near what it may take".to_owned()
+        };
+    }
+    if unrated > 0 {
+        let _ = write!(
+            lead,
+            "{} {unrated} part{} without a rating {} not judged",
+            if state == "fine" { ";" } else { "." },
+            if unrated == 1 { "" } else { "s" },
+            if unrated == 1 { "is" } else { "are" },
+        );
+    }
+    let mut figures = Vec::new();
+    match enclosure {
+        Some(warm) => {
+            figures.push(format!("{} in the box", eng(warm.power, "W")));
+            figures.push(format!(
+                "air inside {}, {} over the room",
+                degrees(warm.air),
+                rise_said(warm.air - room)
+            ));
+            figures.push(format!(
+                "outside {} of the {} that may be touched",
+                degrees(warm.surface),
+                degrees(warm.touch)
+            ));
+        }
+        None => {
+            figures.push(format!("{} in all", eng(heat.total, "W")));
+            figures.push(format!("room {}", degrees(room)));
+        }
+    }
+    if let Some(hottest) = ranked.first() {
+        figures.push(format!("hottest {}", one(hottest)));
+    }
+    let mut text = lead.clone();
+    for figure in &figures {
+        let _ = write!(text, " · {figure}");
+    }
+    if stale {
+        text = format!("Before the circuit was changed: {text}");
+    }
+    Verdict {
+        state,
+        lead,
+        figures,
+        text,
+        outside: enclosure.map(|warm| {
+            band(if warm.touch > room {
+                ((warm.surface - room) / (warm.touch - room)).max(0.0)
+            } else {
+                0.0
+            })
+        }),
+    }
 }
 
 /// The sign before a part's watts, and the word after it.
@@ -255,6 +422,10 @@ pub fn marks(
     let was = if stale { "was " } else { "" };
     let mut parts = Vec::new();
     let mut quiet = 0;
+    // Every part with a share, marked or not: its reference, watts,
+    // share, what it may take and its state.
+    let mut shares: Vec<(String, f64, f64, f64, &'static str)> = Vec::new();
+    let mut unrated = 0;
     for part in &heat.parts {
         let there = thermal.and_then(|thermal| {
             thermal
@@ -300,6 +471,12 @@ pub fn marks(
             .filter(|share| *share > 0.0)
             .map(|share| part.power / share)
             .or(part.allowed);
+        match (share, allowed) {
+            (Some(share), Some(allowed)) => {
+                shares.push((part.reference.clone(), part.power, share, allowed, state));
+            }
+            _ => unrated += 1,
+        }
         // A part that takes next to nothing of what it may has nothing
         // to say.
         if state == "fine" && share.is_some_and(|share| share < QUIET) {
@@ -532,7 +709,9 @@ pub fn marks(
                 .to_owned(),
         },
     ];
+    let verdict = verdict(heat, thermal, &shares, unrated, &away, stale);
     Marks {
+        verdict,
         parts,
         away,
         scale: "the share of what each part may dissipate as it is mounted",

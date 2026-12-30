@@ -926,6 +926,183 @@ body.pane {
   font-size: 0.9em;
 }
 
+/* The verdict: the legend's first line, all of its width. */
+.canvas-pane .heat-legend .verdict {
+  flex: 1 1 calc(100% - 8rem);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.6ch;
+  color: var(--ink);
+}
+
+.canvas-pane .heat-legend .verdict b {
+  font-weight: 700;
+}
+
+.canvas-pane .heat-legend .verdict.fine b {
+  color: var(--heat-1);
+}
+
+.canvas-pane .heat-legend .verdict.warm b {
+  color: var(--heat-3);
+}
+
+.canvas-pane .heat-legend .verdict.over b {
+  color: var(--heat-4);
+}
+
+.canvas-pane .heat-legend.stale .verdict b {
+  color: var(--faint);
+}
+
+.canvas-pane .heat-legend .verdict span {
+  color: var(--faint);
+}
+
+/* The heat of an enclosure in a list at the pane's right, under the
+   legend, at the pane's own text size. What it says the drawing does
+   not draw again. */
+.canvas-pane .heat-list {
+  position: absolute;
+  top: var(--legend-tall, 0);
+  right: 0;
+  bottom: 0;
+  width: min(23rem, 42%);
+  overflow: auto;
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  border-left: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  font: 1em/1.45 var(--mono);
+}
+
+.canvas-pane .heat-list[hidden] {
+  display: none;
+}
+
+.canvas-pane .heat-list h2 {
+  margin: 0 0 0.3rem;
+  color: var(--faint);
+  font: 600 1em var(--mono);
+}
+
+.canvas-pane .heat-list * + h2 {
+  margin-top: 0.9rem;
+}
+
+.canvas-pane .heat-list .parts {
+  display: grid;
+  grid-template-columns: max-content 5rem 1fr;
+  gap: 0.15rem 1ch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.canvas-pane .heat-list .parts li {
+  display: contents;
+  color: var(--faint);
+}
+
+.canvas-pane .heat-list .parts li.b0 {
+  color: var(--heat-0);
+}
+
+.canvas-pane .heat-list .parts li.b1 {
+  color: var(--heat-1);
+}
+
+.canvas-pane .heat-list .parts li.b2 {
+  color: var(--heat-2);
+}
+
+.canvas-pane .heat-list .parts li.b3 {
+  color: var(--heat-3);
+}
+
+.canvas-pane .heat-list .parts li.b4 {
+  color: var(--heat-4);
+}
+
+.canvas-pane .heat-list.stale .parts li {
+  color: var(--faint);
+}
+
+.canvas-pane .heat-list .parts b {
+  color: var(--ink);
+}
+
+.canvas-pane .heat-list .parts .bar {
+  align-self: center;
+  height: 0.55em;
+  border: 1px solid currentColor;
+}
+
+.canvas-pane .heat-list .parts .bar i {
+  display: block;
+  height: 100%;
+  min-width: 1px;
+  background: currentColor;
+}
+
+.canvas-pane .heat-list .parts .said {
+  color: var(--ink);
+}
+
+.canvas-pane .heat-list .parts li.warm .said,
+.canvas-pane .heat-list .parts li.over .said {
+  color: inherit;
+  font-weight: 700;
+}
+
+.canvas-pane .heat-list p {
+  margin: 0.2rem 0 0;
+}
+
+.canvas-pane .heat-list .rest {
+  color: var(--faint);
+}
+
+.canvas-pane .heat-list .away {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.4ch;
+  margin-top: 0.4rem;
+  padding-left: 0.6ch;
+  border-left: 0.25rem solid var(--faint);
+}
+
+.canvas-pane .heat-list .away.warm {
+  border-left-color: var(--heat-3);
+}
+
+.canvas-pane .heat-list .away.over {
+  border-left-color: var(--heat-4);
+}
+
+.canvas-pane .heat-list .away b {
+  flex-basis: 100%;
+}
+
+.canvas-pane .heat-list .estimate {
+  padding: 0 0.3rem;
+  border: 1px dashed var(--faint);
+  color: var(--faint);
+  font-size: 0.9em;
+}
+
+.canvas .overlay.heat .heat.listed {
+  display: none;
+}
+
+/* The solid is drawn in what the legend and the list leave of the pane. */
+.sheet-area canvas.solid {
+  top: var(--legend-tall, 0);
+  right: var(--list-wide, 0);
+  width: calc(100% - var(--list-wide, 0px));
+  height: calc(100% - var(--legend-tall, 0px));
+}
+
 .canvas-top .results {
   cursor: help;
 }

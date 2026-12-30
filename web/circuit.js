@@ -53,6 +53,7 @@ const projectName = root.querySelector("[data-project]");
 const problems = root.querySelector("[data-problems]");
 const state = root.querySelector("[data-state]");
 const info = root.querySelector("[data-info]");
+const listOfHeat = root.querySelector("[data-heat-list]");
 const sceneStyle = document.querySelector("[data-scene-style]");
 const sheetArea = root.querySelector("[data-sheet-area]");
 const sheet = root.querySelector("[data-sheet]");
@@ -97,15 +98,11 @@ let turn = 30;
 const canShade =
   !new URLSearchParams(location.hash.slice(1)).has("no3d") && shadedAvailable();
 let shaded = canShade;
-// Whether the solid is what is seen: in the enclosure view, wanted, and
-// with nothing laid over the view, which only the drawing can show.
+// Whether the solid is what is seen: in the enclosure view and wanted.
+// The heat does not take it away: the solid's walls are tinted, and
+// the verdict and the list are beside it.
 function inThree() {
-  return (
-    viewName === "enclosure" &&
-    boxed &&
-    shaded &&
-    !VIEWS.enclosure.overlays.some((name) => overlays.has(name) && OVERLAYS[name].has())
-  );
+  return viewName === "enclosure" && boxed && shaded;
 }
 let viewer = null;
 let solidSize = null;
@@ -354,6 +351,8 @@ function fitAll(asked = fittedWithMarks) {
   if (heat && fittedWithMarks) {
     for (const item of results?.items ?? []) {
       if (!item.key.startsWith("heat:")) continue;
+      // What the list beside the drawing says is not drawn.
+      if (laid.get(item.key)?.node.classList.contains("listed")) continue;
       // A little off the pane's edge, as the drawing's own bounds are.
       left = Math.min(left, item.bounds[0] - 1);
       top = Math.min(top, item.bounds[1] - 1);
@@ -367,10 +366,14 @@ function fitAll(asked = fittedWithMarks) {
   if (strip >= size.height * 0.6) strip = 0;
   // The drawing with so many pixels of the pane kept free of it over
   // it, under it and at its sides.
+  // The list of an enclosure's heat is at the pane's right, and the
+  // drawing has the room beside it.
+  const aside = listOfHeat.hidden ? 0 : listOfHeat.getBoundingClientRect().width + 8;
   const kept = (over, under, before, after) => {
     const down = (bottom - top) / Math.max(size.height - over - under, 1);
-    const across = (right - left) / Math.max(size.width - before - after, 1);
-    return fit([left - before * across, top - over * down, right + after * across, bottom + under * down], size);
+    const beside = after + aside;
+    const across = (right - left) / Math.max(size.width - before - beside, 1);
+    return fit([left - before * across, top - over * down, right + beside * across, bottom + under * down], size);
   };
   let next = kept(strip, 0, 0, 0);
   // The title block and the panel of what is picked are in the pane's
@@ -435,8 +438,19 @@ new ResizeObserver(() => {
   const now = heatLegend.hidden ? 0 : Math.round(heatLegend.getBoundingClientRect().height);
   if (now === legendHeight) return;
   legendHeight = now;
+  room();
   if (scene && !moved) fitAll();
 }).observe(heatLegend);
+
+// The list beside an enclosure comes and goes the same way.
+let listWidth = 0;
+new ResizeObserver(() => {
+  const now = listOfHeat.hidden ? 0 : Math.round(listOfHeat.getBoundingClientRect().width);
+  if (now === listWidth) return;
+  listWidth = now;
+  room();
+  if (scene && !moved) fitAll();
+}).observe(listOfHeat);
 
 function flash(node) {
   node.classList.add("changed");
@@ -567,6 +581,13 @@ function legend() {
         ),
       );
     }
+    // The verdict first, in words: what is over or near, or that all
+    // is cool, and the figures that matter.
+    const verdict = piece("p", `verdict ${marks.verdict.state}`);
+    verdict.dataset.verdict = marks.verdict.state;
+    verdict.append(piece("b", "", marks.verdict.lead));
+    for (const figure of marks.verdict.figures) verdict.append(piece("span", "", figure));
+    first.push(verdict);
     const scale = piece("ol", "scale");
     scale.title = `The colour of a mark is ${marks.scale}.`;
     for (const step of marks.steps) {
@@ -633,6 +654,8 @@ function legend() {
   heatLegend.replaceChildren(...nodes);
   heatLegend.classList.toggle("stale", marks?.stale === true);
   heatLegend.classList.toggle("open", legendOpen && more.length > 0);
+  heatList();
+  warmSolid();
 }
 
 // The sheet's corner: what a picture file of this circuit says in its
@@ -797,6 +820,83 @@ function showOverlays() {
   sceneGroup.classList.toggle("classes", on("classes"));
 }
 
+// Whether the heat is shown in this view.
+function heatOn() {
+  return overlays.has("heat") && VIEWS[viewName].overlays.includes("heat");
+}
+
+// The solid's walls in the colour of the box's outside, where the heat
+// is shown and has one; grey as what is stale is.
+function warmSolid() {
+  if (!viewer) return;
+  const marks = results?.marks ?? null;
+  const step = marks?.steps[marks.verdict.outside];
+  viewer.warm(heatOn() && step ? (marks.stale ? "#8b97a5" : step.colour) : null);
+}
+
+// The heat of an enclosure in a list beside it, at the pane's own text
+// size: the parts inside by their share of what they may take, the
+// most first, each with a bar of that share in its step's colour; then
+// what takes the heat away. The drawing and the solid have the room
+// beside it.
+const LISTED = 8;
+function heatList() {
+  const marks = results?.marks ?? null;
+  const shown = heatOn() && viewName === "enclosure" && marks !== null;
+  listOfHeat.hidden = !shown;
+  listOfHeat.classList.toggle("stale", marks?.stale === true);
+  if (!shown) {
+    listOfHeat.replaceChildren();
+    room();
+    return;
+  }
+  const boxed = marks.away.some((away) => away.what === "box");
+  const parts = [...marks.parts].sort((a, b) => (b.share ?? -1) - (a.share ?? -1));
+  const nodes = [piece("h2", "", boxed ? "Inside the box" : "The parts")];
+  const rows = piece("ol", "parts");
+  for (const mark of parts.slice(0, LISTED)) {
+    const row = piece("li", `${mark.state} ${mark.band === undefined || mark.band === null ? "" : `b${mark.band}`}`);
+    row.dataset.ref = mark.ref;
+    row.title = mark.text;
+    const bar = piece("span", "bar");
+    const fill = piece("i", "");
+    fill.style.width = `${Math.round(Math.min(mark.share ?? 0, 1) * 100)}%`;
+    bar.append(fill);
+    row.append(piece("b", "", mark.ref), bar, piece("span", "said", mark.lines[0]));
+    rows.append(row);
+  }
+  if (parts.length > 0) nodes.push(rows);
+  const rest = [];
+  if (parts.length > LISTED) rest.push(`${parts.length - LISTED} more that take less`);
+  if (marks.quiet_said) rest.push(marks.quiet_said.replace(" not marked", " not listed"));
+  if (parts.length === 0 && !marks.quiet_said) rest.push("no part dissipates anything on record");
+  if (rest.length > 0) nodes.push(piece("p", "rest", rest.join("; ")));
+  if (marks.away.length > 0) {
+    nodes.push(piece("h2", "", "What takes the heat away"));
+    for (const away of marks.away) {
+      const one = piece("p", `away ${away.state}`);
+      one.title = away.text;
+      one.dataset.away = away.what;
+      one.append(piece("b", "", `${away.what} ${away.name}`));
+      for (const said of away.short.split(" · ")) one.append(piece("span", "", said));
+      if (away.estimate) one.append(piece("span", "estimate", "estimate"));
+      nodes.push(one);
+    }
+  }
+  listOfHeat.replaceChildren(...nodes);
+  room();
+}
+
+// The room the legend and the list take of the pane, for the solid,
+// which is drawn in what is left.
+function room() {
+  const area = heatLegend.parentElement;
+  const tall = heatLegend.hidden ? 0 : heatLegend.getBoundingClientRect().height;
+  const wide = listOfHeat.hidden ? 0 : listOfHeat.getBoundingClientRect().width;
+  area.style.setProperty("--legend-tall", `${Math.round(tall)}px`);
+  area.style.setProperty("--list-wide", `${Math.round(wide)}px`);
+}
+
 function setOverlay(name, now) {
   if (!OVERLAYS[name] || overlays.has(name) === now) return;
   if (now) overlays.add(name);
@@ -804,13 +904,8 @@ function setOverlay(name, now) {
   if (name === "heat" && !now) fittedWithMarks = false;
   showOverlays();
   remember();
-  // An overlay is laid on the drawing: the solid gives way to it, and
-  // comes back when it is taken off.
-  if (viewName === "enclosure" && shaded) {
-    showControls();
-    if (inThree()) loadSolid(false);
-    else settle();
-  }
+  heatList();
+  warmSolid();
 }
 
 for (const [name, view] of Object.entries(VIEWS)) {
@@ -1017,6 +1112,7 @@ async function loadSolid(take) {
   solidSize = answer.model.size;
   if (take || first) viewer.setLook(take ? answer.look : { ...viewer.look() }, take || first);
   viewer.show(answer.model);
+  warmSolid();
   shadePicked();
   showControls();
   sayLook();
