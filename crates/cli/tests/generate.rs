@@ -1791,8 +1791,9 @@ fn a_tool_does_not_send_on_artwork_that_was_brought_in_from_a_file() {
     assert!(
         said[1].error
             && said[1].text.contains(
-                "the top's artwork holds `photo`, which was brought in from a file, and a tool \
-                 does not send that on to a provider: nothing was sent"
+                "the top's artwork holds `photo`, a picture or a drawing that may have been \
+                 brought in from a file, and a tool does not send that on to a provider: \
+                 nothing was sent"
             )
             && said[1]
                 .text
@@ -1828,9 +1829,8 @@ fn a_tool_does_not_send_on_artwork_that_was_brought_in_from_a_file() {
         "{}",
         said[1].text
     );
-    // A drawing made in the call is the harness's own, and goes; so
-    // does the artwork once the user asks themselves.
     assert!(openai.sent().is_empty());
+    // The user's own command sends it.
     let ran = home.on(&[
         "enclosure",
         "art",
@@ -1841,20 +1841,79 @@ fn a_tool_does_not_send_on_artwork_that_was_brought_in_from_a_file() {
     ]);
     assert!(ran.ok, "{}", ran.err);
     assert!(home.on(&["enclosure", "art", "remove", "photo"]).ok);
+
+    // No painting or graphic goes from a tool either, however it says
+    // it came: shapes can be brought in from a file by the painting's
+    // tool, by the one that draws a part of it again, or by the
+    // graphic's, and what a mark says of its source an operation can
+    // write too. A drawing outside, read as a part of a painting that
+    // was drawn in the call:
+    let drawing = home.dir.path().join("private.svg");
+    fs::write(
+        &drawing,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 110 80\"><g id=\"sky\">\
+         <rect width=\"110\" height=\"40\" fill=\"#203060\"/></g></svg>",
+    )
+    .unwrap();
+    let inline = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 110 80\">\
+        <g id=\"sky\"><rect width=\"110\" height=\"80\" fill=\"#1d3a6e\"/></g></svg>";
+    let ask = json!({ "panel": "top", "like_artwork": true, "send": true });
     let (_, said, _) = home.tools(&[
         (
             "enclosure_art_painting",
-            json!({ "id": "sky", "panel": "top", "svg":
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 110 80\"><g id=\"sky\">\
-                 <rect width=\"110\" height=\"80\" fill=\"#1d3a6e\"/></g></svg>" }),
+            json!({ "id": "scene", "panel": "top", "svg": inline }),
         ),
+        ("enclosure_art_generate", ask.clone()),
         (
-            "enclosure_art_generate",
-            json!({ "panel": "top", "like_artwork": true, "send": true }),
+            "enclosure_art_part",
+            json!({ "id": "scene", "part": "sky", "file": drawing.to_str().unwrap() }),
         ),
+        ("enclosure_art_generate", ask.clone()),
     ]);
     assert!(!said[0].error, "{}", said[0].text);
-    assert!(!said[1].error, "{}", said[1].text);
+    assert!(!said[2].error, "{}", said[2].text);
+    for at in [1, 3] {
+        assert!(
+            said[at].error && said[at].text.contains("the top's artwork holds `scene`"),
+            "{}",
+            said[at].text
+        );
+    }
+    // An operation that writes the mark again, saying it was drawn
+    // here, clears nothing: there is nothing to clear.
+    let kept: Value = serde_json::from_str(&home.kept()).unwrap();
+    let mut mark = kept["artwork"]["marks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|mark| mark["id"] == "scene")
+        .unwrap()
+        .clone();
+    mark["mark"]["source"] = json!("drawn here");
+    let (_, said, _) = home.tools(&[
+        (
+            "enclosure_edit",
+            json!({ "ops": [{ "op": "art", "id": "scene", "panel": "top",
+                "mark": mark["mark"] }] }),
+        ),
+        ("enclosure_art_generate", ask.clone()),
+    ]);
+    assert!(!said[0].error, "{}", said[0].text);
+    assert!(
+        said[1].error && said[1].text.contains("the top's artwork holds `scene`"),
+        "{}",
+        said[1].text
+    );
+    assert!(openai.sent().is_empty());
+
+    // Artwork of lettering and scales alone is nobody's file, and goes.
+    assert!(home.on(&["enclosure", "art", "remove", "scene"]).ok);
+    assert!(
+        home.on(&["enclosure", "art", "first", "--title", "HERON"])
+            .ok
+    );
+    let (_, said, _) = home.tools(&[("enclosure_art_generate", ask)]);
+    assert!(!said[0].error, "{}", said[0].text);
     assert_eq!(openai.sent().len(), 1);
     assert_eq!(openai.sent()[0].path, "/v1/images/edits");
 }

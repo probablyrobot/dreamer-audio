@@ -74,10 +74,6 @@ pub(crate) struct Request {
     pub like: Option<Like>,
 }
 
-/// What a drawing is said to be from when a tool was given its shapes
-/// in the call and read no file for it.
-pub(crate) const DRAWN_HERE: &str = "drawn here";
-
 /// The picture a new one is to be like.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Like {
@@ -87,10 +83,12 @@ pub(crate) enum Like {
     File { file: PathBuf, from_tool: bool },
     /// A candidate, by its name: more like that one.
     Candidate(String),
-    /// The panel's artwork as it is. A tool sends it only where nothing
-    /// of it was brought in from a file: a picture or a drawing that a
-    /// tool laid on the panel from anywhere on the computer would
-    /// otherwise go to a provider by this way round.
+    /// The panel's artwork as it is. A tool sends it only where it
+    /// holds no picture, graphic or painting but what a model made
+    /// here: any of those may have come from a file anywhere on the
+    /// computer, by a tool, and would go to a provider by this way
+    /// round. Nothing kept with a mark says where it came from that an
+    /// operation could not also write, so none of them is trusted.
     Artwork { from_tool: bool },
 }
 
@@ -228,17 +226,16 @@ fn reference_of(
                     .filter(|mark| &mark.panel == panel)
                     .find(|mark| match &mark.mark {
                         Drawn::Image { file, .. } => !made_here(file),
-                        Drawn::Graphic { source, .. } | Drawn::Painting { source, .. } => {
-                            source != DRAWN_HERE
-                        }
+                        Drawn::Graphic { .. } | Drawn::Painting { .. } => true,
                         _ => false,
                     });
                 if let Some(mark) = brought {
                     return Err(format!(
-                        "the {panel}'s artwork holds `{}`, which was brought in from a file, \
-                         and a tool does not send that on to a provider: nothing was sent. \
-                         The user asks for it themselves, on the command line: `daudio \
-                         enclosure art generate {panel} --like-artwork`",
+                        "the {panel}'s artwork holds `{}`, a picture or a drawing that may \
+                         have been brought in from a file, and a tool does not send that on \
+                         to a provider: nothing was sent. The user asks for it themselves, on \
+                         the command line: `daudio enclosure art generate {panel} \
+                         --like-artwork`",
                         mark.id
                     )
                     .into());

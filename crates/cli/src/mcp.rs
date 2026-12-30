@@ -1822,8 +1822,9 @@ pub(crate) fn generate_tools() -> Value {
                          `panel` and `like`." },
                     "like_artwork": { "type": "boolean", "description":
                         "Like the panel's artwork as it is: a drawing of it goes with the \
-                         prompt. Refused here where the artwork holds a picture or a drawing \
-                         that was brought in from a file: the user then asks themselves, \
+                         prompt. Refused here where the artwork holds a picture, a graphic \
+                         or a painting other than one a model made here, since any of those \
+                         may have come from a file: the user then asks themselves, \
                          with `daudio enclosure art generate PANEL --like-artwork`." },
                     "send": { "type": "boolean", "description":
                         "Send the request. Without it, only what would be sent is said." },
@@ -2724,7 +2725,7 @@ async fn painting_tool(projects: &Path, name: &str, arguments: &Value) -> Result
     let drawn = || -> Result<Option<(String, String)>, Failure> {
         Ok(match (text("svg"), text("file")) {
             (Some(_), Some(_)) => return Err("give `svg` or `file`, not both".into()),
-            (Some(svg), None) => Some((svg.to_owned(), generate::DRAWN_HERE.to_owned())),
+            (Some(svg), None) => Some((svg.to_owned(), "drawn here".to_owned())),
             (None, Some(file)) => Some(enclosure::drawing(Path::new(file))?),
             (None, None) => None,
         })
