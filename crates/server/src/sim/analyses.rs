@@ -244,6 +244,41 @@ fn input_port<'a>(circuit: &'a Circuit, named: Option<&str>) -> Result<&'a Port,
     })
 }
 
+/// The sine an analysis drives the input with where it is given no
+/// `signal`, and what is said of it: 1 kHz at the largest the input's
+/// source gives where the circuit states that (the port's `level`), and
+/// at [`USUAL_LEVEL`] where it does not, which is ours and said to be.
+fn usual_signal(circuit: &Circuit, input: Option<&str>) -> (Signal, String) {
+    let (volts, said) = match circuit.stated_level(input) {
+        Some((volts, port)) => (
+            volts,
+            format!(
+                "no `signal` was given: a sine of 1 kHz and {} peak, the largest the source of \
+                 the input `{port}` gives, as the circuit states (its `level`)",
+                eng(volts, "V")
+            ),
+        ),
+        None => (
+            USUAL_LEVEL,
+            format!(
+                "no `signal` was given: a sine of 1 kHz and {} peak, the usual, which is ours \
+                 and about what a guitar's pickup gives, not what the circuit says it is for: \
+                 its input states no `level`",
+                eng(USUAL_LEVEL, "V")
+            ),
+        ),
+    };
+    let signal = Signal::Sine {
+        frequency: "1kHz".into(),
+        amplitude: format!("{volts}").as_str().into(),
+    };
+    (signal, said)
+}
+
+/// The peak voltage of the sine an analysis is run with where neither
+/// it nor the circuit's input says one. Ours, and a guitar's.
+const USUAL_LEVEL: f64 = 0.1;
+
 /// Whether the circuit has an input that a signal can be put into.
 fn has_input(circuit: &Circuit) -> bool {
     circuit
@@ -1894,10 +1929,7 @@ impl Bench<'_> {
     /// half.
     async fn dissipation(&self, circuit: &Circuit) -> Result<Part, RunError> {
         let analysis = self.analysis;
-        let usual = Signal::Sine {
-            frequency: "1kHz".into(),
-            amplitude: "100mV".into(),
-        };
+        let (usual, usual_said) = usual_signal(circuit, analysis.input.as_deref());
         let Signal::Sine {
             frequency,
             amplitude,
@@ -1944,11 +1976,7 @@ impl Bench<'_> {
             .collect();
         let mut part = Part::new();
         if analysis.signal.is_none() {
-            part.note(
-                "no `signal` was given: a sine of 1 kHz and 100 mV peak, the usual, which is \
-                 about what a guitar's pickup gives and not what the circuit says it is for"
-                    .to_owned(),
-            );
+            part.note(usual_said);
         }
         let mut columns: Vec<Vec<f64>> = Vec::new();
         for share in &levels {
@@ -2227,10 +2255,7 @@ impl Bench<'_> {
         if analysis.signal.is_none() && analysis.input.is_none() && !has_input(circuit) {
             return self.started(circuit).await;
         }
-        let usual = Signal::Sine {
-            frequency: "1kHz".into(),
-            amplitude: "100mV".into(),
-        };
+        let (usual, usual_said) = usual_signal(circuit, analysis.input.as_deref());
         let signal = analysis.signal.as_ref().unwrap_or(&usual);
         let asked = match &analysis.time {
             Some(time) => Some(self.quantity("time", Some(time), Unit::Second, 0.0)?),
@@ -2251,11 +2276,7 @@ impl Bench<'_> {
             ));
         }
         if analysis.signal.is_none() {
-            part.note(
-                "no `signal` was given: a sine of 1 kHz and 100 mV peak, the usual, which is \
-                 about what a guitar's pickup gives and not what the circuit says it is for"
-                    .to_owned(),
-            );
+            part.note(usual_said);
         }
         let input = waves.input();
         let (name, unit, out) = waves.output();

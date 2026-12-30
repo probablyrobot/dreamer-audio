@@ -317,6 +317,26 @@ impl fmt::Display for ReadError {
 impl std::error::Error for ReadError {}
 
 impl Circuit {
+    /// The largest the source of an input gives, as a peak voltage,
+    /// where the input states it (`level`), with the input's name: the
+    /// input named, or the first that has a source. Nothing where that
+    /// input states none.
+    pub fn stated_level(&self, input: Option<&str>) -> Option<(f64, &str)> {
+        let mut inputs = self
+            .ports
+            .iter()
+            .filter(|port| port.kind == "input" && port.source.is_some());
+        let port = match input {
+            Some(name) => inputs.find(|port| port.name == name),
+            None => inputs.next(),
+        }?;
+        port.level
+            .as_deref()
+            .and_then(|text| parse_quantity(text, Unit::Volt))
+            .filter(|volts| *volts > 0.0 && volts.is_finite())
+            .map(|volts| (volts, port.name.as_str()))
+    }
+
     /// The supply nets that are under the ground, for a drawing, which
     /// has such a rail at the bottom where the supplies over the ground
     /// are at the top. One is a net a supply port holds at a negative

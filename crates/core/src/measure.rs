@@ -361,7 +361,8 @@ impl Conditions {
 
     /// The one way they are written, to keep them by: the same
     /// conditions are the same text, however they were given. The usual
-    /// values said outright are left out, and amounts are in base units.
+    /// values said outright are left out, but for the level, and amounts
+    /// are in base units.
     pub fn key(&self) -> String {
         let amount = |value: f64| Amount(format!("{value}"));
         let plain = Self {
@@ -370,9 +371,11 @@ impl Conditions {
                 .map(amount),
             level: match self.power() {
                 Some(_) => None,
-                None => Some(self.level())
-                    .filter(|volts| *volts != Self::LEVEL)
-                    .map(amount),
+                // A level that is given is kept, the usual one too:
+                // with none given the sine is the circuit's input's
+                // own where it states one, and that is another
+                // measuring.
+                None => self.level.as_ref().map(|_| amount(self.level())),
             },
             power: self.power().map(amount),
             clips_at: Some(self.clips_at())
@@ -383,12 +386,33 @@ impl Conditions {
         serde_json::to_string(&plain).expect("conditions are plain data")
     }
 
-    /// In words: `1 kHz, 100 mV peak, RV1 at 0.5`.
+    /// The sine's peak voltage at the source: the one given, else the
+    /// one the circuit's input states (`stated`), else [`Self::LEVEL`],
+    /// which is ours.
+    pub fn level_at(&self, stated: Option<f64>) -> f64 {
+        match &self.level {
+            Some(_) => self.level(),
+            None => stated.unwrap_or(Self::LEVEL),
+        }
+    }
+
+    /// In words: `1 kHz, 100 mV peak, RV1 at 0.5`. Where they give no
+    /// level it is the circuit's to say, and they cannot.
     pub fn said(&self) -> String {
+        self.said_at(None)
+    }
+
+    /// In words, for a measuring whose sine was `sine` at its peak.
+    pub fn said_at(&self, sine: Option<f64>) -> String {
         let mut said = vec![eng(self.frequency(), "Hz")];
-        said.push(match self.power() {
-            Some(watts) => format!("{} into the load", eng(watts, "W")),
-            None => format!("{} peak", eng(self.level(), "V")),
+        said.push(match (self.power(), &self.level, sine) {
+            (Some(watts), ..) => format!("{} into the load", eng(watts, "W")),
+            (None, Some(_), _) => format!("{} peak", eng(self.level(), "V")),
+            (None, None, Some(sine)) => format!("{} peak", eng(sine, "V")),
+            (None, None, None) => format!(
+                "the level the input states, or {} peak where it states none",
+                eng(Self::LEVEL, "V")
+            ),
         });
         if self.clips_at() != Self::CLIPS_AT {
             said.push(format!("clipping at {} %", self.clips_at()));
@@ -505,7 +529,10 @@ impl Measurement {
         if !self.day.is_empty() {
             heading.push_str(&format!(", {}", self.day));
         }
-        heading.push_str(&format!(": {}", self.conditions.said()));
+        // The sine's level where the conditions give none: what was
+        // measured going in, which is the input's own or the usual.
+        let sine = self.value("input_level").map(|input| input.value);
+        heading.push_str(&format!(": {}", self.conditions.said_at(sine)));
         heading
     }
 
@@ -1074,9 +1101,22 @@ mod tests {
         let usual = Conditions::default();
         assert_eq!(usual.key(), "{}");
         let said: Conditions =
-            serde_json::from_str(r#"{"frequency": "1kHz", "level": "100mV", "clips_at": "1%"}"#)
-                .unwrap();
+            serde_json::from_str(r#"{"frequency": "1kHz", "clips_at": "1%"}"#).unwrap();
         assert_eq!(said.key(), "{}");
+        // A level that is given is not the same as none: with none the
+        // sine is as large as the circuit's input says its source is.
+        let level: Conditions = serde_json::from_str(r#"{"level": "100mV"}"#).unwrap();
+        assert_eq!(level.key(), r#"{"level":"0.1"}"#);
+        assert_eq!(level.said(), "1.00 kHz, 100 mV peak");
+        assert_eq!(
+            usual.said(),
+            "1.00 kHz, the level the input states, or 100 mV peak where it states none"
+        );
+        assert_eq!(usual.said_at(Some(2.0)), "1.00 kHz, 2.00 V peak");
+        assert_eq!(level.said_at(Some(2.0)), "1.00 kHz, 100 mV peak");
+        assert_eq!(usual.level_at(Some(2.0)), 2.0);
+        assert_eq!(usual.level_at(None), 0.1);
+        assert_eq!(level.level_at(Some(2.0)), 0.1);
         let other: Conditions = serde_json::from_str(
             r#"{"frequency": "10k", "level": 0.5, "controls": {"RV2": 0.5, "RV1": 1}}"#,
         )
