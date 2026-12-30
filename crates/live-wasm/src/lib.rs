@@ -27,6 +27,11 @@ struct Held {
     /// What the solver did, as `live_solved` writes it.
     solved: [f64; 4],
     playing: Option<Runtime>,
+    /// A copy of the model that plays, for blocks nobody hears: what a
+    /// block takes now, where a round that is whole is played without
+    /// the model (`trial_process`).
+    trial: Option<Runtime>,
+    spent: Vec<f64>,
     /// The two ends of what is played: what comes in made volts and
     /// metered, what goes out held under full scale.
     ends: Ends,
@@ -53,6 +58,8 @@ thread_local! {
         output: vec![0.0; MOST],
         solved: [0.0; 4],
         playing: None,
+        trial: None,
+        spent: vec![0.0; MOST],
         ends: Ends::new(48_000.0),
         seen: [0.0; 4],
         pace: Pace::new(128.0 / 48_000.0, None),
@@ -73,6 +80,7 @@ pub extern "C" fn live_init() {
         held.input.fill(0.0);
         held.output.fill(0.0);
         held.playing = None;
+        held.trial = None;
         held.plan = None;
         held.heard = None;
     });
@@ -100,6 +108,7 @@ pub extern "C" fn live_load() -> i32 {
         match Compiled::from_bytes(&held.model) {
             Ok(model) => {
                 held.playing = Some(Runtime::new(model));
+                held.trial = None;
                 0
             }
             Err(_) => 1,
@@ -228,6 +237,39 @@ pub extern "C" fn live_process(frames: usize) -> usize {
     })
 }
 
+/// Plays so many samples of what was written through a copy of the
+/// model that plays, as the model is when the copy is first asked for,
+/// and keeps nothing of what comes out: for whoever wants to know what
+/// a block takes now without the model that plays moving on. Answers
+/// how many were played. `trial_end` lets the copy go: the next is of
+/// the model as it is then.
+#[unsafe(no_mangle)]
+pub extern "C" fn trial_process(frames: usize) -> usize {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let frames = frames.min(MOST);
+        let Held {
+            input,
+            spent,
+            playing,
+            trial,
+            ..
+        } = &mut *held;
+        if trial.is_none() {
+            trial.clone_from(playing);
+        }
+        if let Some(runtime) = trial {
+            runtime.process(&input[..frames], &mut spent[..frames]);
+        }
+        frames
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn trial_end() {
+    HELD.with(|held| held.borrow_mut().trial = None);
+}
+
 /// How many times a sample the model that plays steps, and how many
 /// samples later a sound comes out than it went in; -1 with none loaded.
 #[unsafe(no_mangle)]
@@ -315,6 +357,32 @@ pub extern "C" fn pace_keeps() -> i32 {
     HELD.with(|held| i32::from(held.borrow().pace.keeps()))
 }
 
+/// 1 where the last window of blocks left the time spare that a model
+/// which keeps up leaves.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_spare() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().pace.spare()))
+}
+
+/// The least and the most a second of blocks took of what it lasts,
+/// over the last few: one number for each (`pace_most` the most), -1
+/// until a second of them was measured.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_least() -> f64 {
+    HELD.with(|held| held.borrow().pace.swing().map_or(-1.0, |(least, _)| least))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_most() -> f64 {
+    HELD.with(|held| held.borrow().pace.swing().map_or(-1.0, |(_, most)| most))
+}
+
+/// How many blocks a second of them is, as the pace counts one.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_window() -> u32 {
+    HELD.with(|held| held.borrow().pace.window())
+}
+
 /// How many seconds of what is made should wait before it is heard.
 #[unsafe(no_mangle)]
 pub extern "C" fn pace_depth() -> f64 {
@@ -365,6 +433,13 @@ pub extern "C" fn round_new(length: usize, at: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn round_end() {
     HELD.with(|held| held.borrow_mut().plan = None);
+}
+
+/// 1 where the round is whole with the knobs as they are, and nothing
+/// more is made of it.
+#[unsafe(no_mangle)]
+pub extern "C" fn round_whole() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().plan.as_ref().is_some_and(Plan::whole)))
 }
 
 /// What the output said: the side it is on (2 for none), where in the

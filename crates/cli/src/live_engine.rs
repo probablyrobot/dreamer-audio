@@ -500,6 +500,12 @@ struct Desk {
     togo: AtomicU64,
     later: AtomicU64,
     sounding: AtomicBool,
+    /// What a second of its blocks took of what it lasts, the least and
+    /// the most of the last few, and how many seconds until blocks
+    /// nobody hears are timed again: numbers as bits, none where not
+    /// known or not so.
+    swing: [AtomicU64; 2],
+    again: AtomicU64,
     /// What a block took of late, in nanoseconds, for when none is made.
     lately: AtomicU64,
     /// A circuit to play next, and whether the callback has yet to take
@@ -556,6 +562,11 @@ impl Desk {
             togo: AtomicU64::new(0),
             later: AtomicU64::new(0),
             sounding: AtomicBool::new(false),
+            swing: [
+                AtomicU64::new(f64::NAN.to_bits()),
+                AtomicU64::new(f64::NAN.to_bits()),
+            ],
+            again: AtomicU64::new(f64::NAN.to_bits()),
             lately: AtomicU64::new(0),
             door: Mutex::new((false, None)),
             positions: std::array::from_fn(|_| AtomicU64::new(0)),
@@ -873,9 +884,73 @@ struct Making {
     plan: Plan,
     turned: u64,
     taken: u64,
+    /// A copy of the model for blocks nobody hears, and where in the
+    /// signal it is; and until when none are made ([`Making::tries`]).
+    trial: Option<(Runtime, usize)>,
+    rests: Option<Instant>,
+    /// How many blocks nobody hears are yet to be made and not counted,
+    /// after a while in which none was (`daudio_live::ahead::AGAIN`).
+    cold: u32,
 }
 
 impl Making {
+    /// A round that is whole is played without the model: nothing is
+    /// made, so nothing says what a block takes now, and a model that
+    /// was slow only while it settled, or while the computer did
+    /// something else, would be played round for ever with its knobs
+    /// late. So a block is made that nobody hears, of a copy of the
+    /// model, and how long it took is said, for the pace: three seconds
+    /// of them that leave time spare, and the model is played in time
+    /// again. Nothing where none is made now: the round is not whole,
+    /// or a second of them left no time spare a while ago
+    /// ([`Making::rest`]).
+    fn tries(&mut self, voice: &Voice) -> Option<Duration> {
+        let current = voice.current.as_ref()?;
+        if !self.plan.whole() || voice.taken != self.taken {
+            self.trial = None;
+            return None;
+        }
+        if self.rests.is_some_and(|until| Instant::now() < until) {
+            return None;
+        }
+        self.rests = None;
+        let (runtime, at) = self
+            .trial
+            .get_or_insert_with(|| (current.runtime.clone(), current.at));
+        let mut into = [0.0; BLOCK];
+        for sample in &mut into {
+            *sample = current.input[*at % current.input.len()];
+            *at = (*at + 1) % current.input.len();
+        }
+        let mut out = [0.0; BLOCK];
+        let began = Instant::now();
+        runtime.process(&into, &mut out);
+        Some(began.elapsed())
+    }
+
+    /// How many seconds until blocks nobody hears are timed again, where
+    /// the round is whole and they are not timed now; no number
+    /// otherwise.
+    fn again(&self) -> f64 {
+        match self.rests {
+            Some(until) if self.plan.whole() => {
+                let left = until
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f64();
+                if left > 0.0 { left } else { f64::NAN }
+            }
+            _ => f64::NAN,
+        }
+    }
+
+    /// A second of blocks nobody heard left no time spare: none are
+    /// made for a while, and the first `cold` after it are not counted.
+    fn rest(&mut self, cold: u32) {
+        self.cold = cold;
+        self.trial = None;
+        self.rests = Some(Instant::now() + Duration::from_secs_f64(daudio_live::ahead::AGAIN));
+    }
+
     /// Does what is next for the round (`daudio_live::round`), with the
     /// pace as it is given, and makes a block of it where that is next.
     /// Says how long the block took, or nothing where none was made.
@@ -900,6 +975,8 @@ impl Making {
         if turned != self.turned {
             self.turned = turned;
             self.plan.turned();
+            // The copy that is timed is of the knobs as they were.
+            self.trial = None;
         }
         if voice.taken != self.taken {
             self.taken = voice.taken;
@@ -1058,6 +1135,9 @@ fn make(mut voice: Voice) {
                     plan: Plan::new(length, at, weighs),
                     turned: voice.seen,
                     taken: voice.taken,
+                    trial: None,
+                    cold: 0,
+                    rests: None,
                 });
             }
             // Until a second of blocks is measured nothing is known of
@@ -1102,11 +1182,23 @@ fn make(mut voice: Voice) {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let late = BLOCK * (2 + share.clamp(0.0, 64.0).ceil() as usize)
                 + line.asks.load(Ordering::Relaxed);
+            let (least, most) = pace.swing().unwrap_or((f64::NAN, f64::NAN));
+            desk.swing[0].store(least.to_bits(), Ordering::Relaxed);
+            desk.swing[1].store(most.to_bits(), Ordering::Relaxed);
+            desk.again.store(now.again().to_bits(), Ordering::Relaxed);
             match now.step(&mut voice, share, slack, late) {
                 Some(took) => {
                     pace.took(took.as_secs_f64());
                 }
-                None => std::thread::sleep(Duration::from_millis(1)),
+                None => match now.tries(&voice) {
+                    Some(_) if now.cold > 0 => now.cold -= 1,
+                    Some(took) => {
+                        if pace.took(took.as_secs_f64()) && !pace.spare() {
+                            now.rest(pace.window());
+                        }
+                    }
+                    None => std::thread::sleep(Duration::from_millis(1)),
+                },
             }
         }
     });
@@ -1504,11 +1596,19 @@ pub fn run(device: &str) -> ExitCode {
                         json!(seconds(desk.line.depth.load(Ordering::Relaxed) as u64))
                     },
                     "round": if round > 0 {
+                        // A number that is none is said as nothing.
+                        let known = |bits: &AtomicU64| {
+                            let number = f64::from_bits(bits.load(Ordering::Relaxed));
+                            if number.is_finite() { json!(number) } else { json!(null) }
+                        };
                         json!({
                             "length": seconds(round),
                             "takes": seconds(desk.later.load(Ordering::Relaxed)),
                             "togo": if togo > 0 { json!(seconds(togo)) } else { json!(null) },
                             "sounding": desk.sounding.load(Ordering::Relaxed),
+                            "least": known(&desk.swing[0]),
+                            "most": known(&desk.swing[1]),
+                            "again": known(&desk.again),
                         })
                     } else {
                         json!(null)
@@ -1633,8 +1733,13 @@ pub fn run(device: &str) -> ExitCode {
                 Some("set") => {
                     let control: usize = number(words.next(), "the control")?;
                     let position: f64 = number(words.next(), "the position")?;
-                    if control < KNOBS && position.is_finite() {
-                        desk.positions[control].store(position.to_bits(), Ordering::Relaxed);
+                    // A knob set to where it stands was not turned:
+                    // nothing is made again for it.
+                    if control < KNOBS
+                        && position.is_finite()
+                        && desk.positions[control].swap(position.to_bits(), Ordering::Relaxed)
+                            != position.to_bits()
+                    {
                         desk.turned.fetch_add(1, Ordering::Release);
                     }
                     Ok(None)
@@ -2223,6 +2328,9 @@ mod tests {
             plan: Plan::new(LENGTH, 0, voice.current.as_ref().unwrap().runtime.weighs()),
             turned: 0,
             taken: voice.taken,
+            trial: None,
+            rests: None,
+            cold: 0,
         };
         let mut taker = Taker::new(&desk);
         let (slack, late) = (2 * BLOCK, 4 * BLOCK);

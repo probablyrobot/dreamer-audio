@@ -1035,7 +1035,8 @@ pub const CLASSES_STYLE: &str = ".classes .net.signal{opacity:0.35}";
 
 /// How what a run found is styled over the drawing. Apart from `STYLE`,
 /// so that a picture file carries it only when results are asked for.
-pub const OVERLAY_STYLE: &str = "\
+pub const OVERLAY_STYLE: &str = concat!(
+    "\
 .scene .reading path.reach{fill:none;stroke:transparent;stroke-width:0.9;stroke-linecap:round;\
 pointer-events:stroke}\
 .scene .reading rect.reach{fill:transparent;stroke:none}\
@@ -1043,18 +1044,11 @@ pointer-events:stroke}\
 font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;\
 stroke:var(--paper,#11151a);stroke-width:0.3px;stroke-linejoin:round}\
 .scene .warning .sign{fill:var(--changed,#e0a458);stroke:none}\
-.scene .warning .bang{font-size:0.8px;font-weight:700;fill:var(--paper,#11151a)}\
-.scene .heat{display:none}\
-.scene .heat rect{fill:none;stroke-width:0.16;stroke:var(--ok,#6fd08c);pointer-events:stroke}\
-.scene .heat .watts{font-size:0.9px;fill:var(--ok,#6fd08c);paint-order:stroke;\
-font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;\
-stroke:var(--paper,#11151a);stroke-width:0.3px;stroke-linejoin:round}\
-.scene .heat.warm rect{stroke:var(--changed,#e8a23d)}\
-.scene .heat.warm .watts{fill:var(--changed,#e8a23d)}\
-.scene .heat.over rect{stroke:var(--bad,#ff7b6e);stroke-width:0.24}\
-.scene .heat.over .watts{fill:var(--bad,#ff7b6e)}\
-.scene .heat.unknown rect{stroke:var(--faint,#8b97a5);stroke-dasharray:0.4 0.3}\
-.scene .heat.unknown .watts{fill:var(--faint,#8b97a5)}";
+.scene .warning .bang{font-size:0.8px;font-weight:700;fill:var(--paper,#11151a)}",
+    crate::mark::heat_style!(
+        "sch", thin "0.14", thick "0.28", hair "0.1", dashes "0.42 0.35", stale "0.2 0.28"
+    )
+);
 
 /// What a run at rest found, as pieces to lay over the drawing of the
 /// circuit as it is now: `reading:net:NAME` for the voltage of each net
@@ -1229,30 +1223,35 @@ pub fn overlay(
     items
 }
 
+/// The size of the letters of a part's heat on the schematic.
+const HEAT_TEXT: f64 = 0.8;
+
 /// The heat of a circuit's parts as pieces to lay over its drawing:
-/// `heat:REF` for each device that dissipates, a frame about its symbol
-/// in its state's colour, and beside it what it dissipates and how warm
-/// it gets, with its state in a word where that is not `fine`. Its whole
-/// sentence is its title. They are hidden until asked for.
-pub fn heat(circuit: &Circuit, heat: &crate::heat::Heat) -> Vec<Item> {
+/// `heat:REF` for each device that dissipates, the mark every drawing
+/// gives it ([`crate::mark`]): an outline about each of its sections in
+/// its step's colour, and a tag clear of the symbols and the texts with
+/// its watts, the share of what it may take, and how warm it gets.
+/// Everything said of it is its title. They are hidden until asked for.
+pub fn heat(circuit: &Circuit, marks: &crate::mark::Marks) -> Vec<Item> {
+    use crate::mark::{edge, tags};
     let (_, geometry) = Scene::with_geometry(circuit);
     let mut taken: Vec<[f64; 4]> = geometry
         .shapes
         .iter()
-        .filter(|shape| shape.kind != ShapeKind::Frame && shape.kind != ShapeKind::Wire)
+        .filter(|shape| shape.kind != ShapeKind::Frame)
         .map(|shape| {
             let [x1, y1, x2, y2] = shape.bounds;
-            grown([x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)], 0.1)
+            // A tag keeps half a step off everything.
+            grown([x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)], 0.5)
         })
         .collect();
-    let free = |taken: &[[f64; 4]], [l, t, r, b]: [f64; 4]| {
-        !taken
-            .iter()
-            .any(|[tl, tt, tr, tb]| l < *tr && r > *tl && t < *tb && b > *tt)
-    };
     let mut items = Vec::new();
-    for part in &heat.parts {
-        // Every section of the device is framed; the words go by the
+    // What is near, over or without a rating is placed first: its tag
+    // is the larger and matters the more, and has the nearest free place.
+    let mut parts: Vec<&crate::mark::Mark> = marks.parts.iter().collect();
+    parts.sort_by_key(|mark| mark.state == "fine");
+    for mark in parts {
+        // Every section of the device is outlined; the tag goes by the
         // first.
         let symbols: Vec<[f64; 4]> = geometry
             .shapes
@@ -1261,58 +1260,67 @@ pub fn heat(circuit: &Circuit, heat: &crate::heat::Heat) -> Vec<Item> {
             .filter(|shape| {
                 shape.owner.strip_prefix("component:").is_some_and(|own| {
                     crate::circuit::split_reference(own).map_or(own, |(device, _)| device)
-                        == part.reference
+                        == mark.reference
                 })
             })
             .map(|shape| shape.bounds)
             .collect();
-        let Some(&[left, top, right, bottom]) = symbols.first() else {
+        let Some(&first) = symbols.first() else {
             continue;
         };
-        let mut said = crate::results::eng(part.power, "W");
-        if let Some(junction) = part.junction {
-            said.push_str(&format!(" {}", crate::heat::degrees(junction)));
+        // Clear of its own name and value too, which stand beside it.
+        let own = format!("component:{}", mark.reference);
+        let about = geometry
+            .shapes
+            .iter()
+            .filter(|shape| shape.kind == ShapeKind::Label)
+            .filter(|shape| {
+                shape.owner == own
+                    || crate::circuit::split_reference(&shape.owner[shape.owner.len().min(10)..])
+                        .is_some_and(|(device, _)| {
+                            shape.owner.starts_with("component:") && device == mark.reference
+                        })
+            })
+            .fold(grown(first, 0.3), |about, shape| {
+                let [x1, y1, x2, y2] = shape.bounds;
+                // Only what stands beside this section of it.
+                let near = x1.min(x2) < first[2] + 8.0
+                    && x1.max(x2) > first[0] - 8.0
+                    && y1.min(y2) < first[3] + 2.0
+                    && y1.max(y2) > first[1] - 2.0;
+                if near {
+                    join(about, [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)])
+                } else {
+                    about
+                }
+            });
+        let (plate, mut bounds) = tags(mark, about, HEAT_TEXT, 0.4, &mut taken);
+        let mut body = format!("<title>{}</title>", esc(&mark.text));
+        for symbol in &symbols {
+            let frame = grown(*symbol, 0.3);
+            body.push_str(&edge(mark, frame, 0.3));
+            bounds = join(bounds, grown(frame, 0.3));
         }
-        if part.state != "fine" {
-            said = format!("{} {said}", part.state);
-        }
-        let places = [
-            ([(left + right) / 2.0, bottom + 0.9], "middle"),
-            ([(left + right) / 2.0, top - 0.9], "middle"),
-            ([right + 0.5, bottom + 0.3], "start"),
-            ([left - 0.5, bottom + 0.3], "end"),
-        ];
-        let (at, anchor) = places
-            .into_iter()
-            .find(|(at, anchor)| free(&taken, text_box("watts", *at, anchor, &said)))
-            .unwrap_or(places[0]);
-        let words = text_box("watts", at, anchor, &said);
-        taken.push(grown(words, 0.1));
-        let mut body = format!("<title>{}</title>", esc(&part.text));
-        let mut bounds = words;
-        for [left, top, right, bottom] in &symbols {
-            let frame = grown([*left, *top, *right, *bottom], 0.3);
-            body.push_str(&format!(
-                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"0.3\"/>",
-                n(frame[0]),
-                n(frame[1]),
-                n(frame[2] - frame[0]),
-                n(frame[3] - frame[1])
-            ));
-            bounds = join(bounds, frame);
-        }
-        body.push_str(&text("watts", at, anchor, &said));
-        let key = format!("heat:{}", part.reference);
+        body.push_str(&plate);
+        let key = format!("heat:{}", mark.reference);
         items.push(Item {
             svg: format!(
-                "<g class=\"heat {}\" data-key=\"{}\">{body}</g>",
-                part.state,
+                "<g class=\"{}\" data-key=\"{}\">{body}</g>",
+                mark.classes("sch", marks.stale),
                 esc(&key)
             ),
             key,
             bounds,
         });
     }
+    // In the marks' own order, whatever order they were placed in.
+    items.sort_by_key(|item: &Item| {
+        marks
+            .parts
+            .iter()
+            .position(|mark| item.key.strip_prefix("heat:") == Some(mark.reference.as_str()))
+            .unwrap_or(usize::MAX)
+    });
     items
 }
 
@@ -1434,6 +1442,20 @@ pub(crate) fn style_in(style: &str, palette: &Palette) -> String {
             "ok" | "changed" | "bad" => rest[start + 6..end]
                 .split_once(',')
                 .map_or(palette.ink, |(_, colour)| colour),
+            // A step of the heat's scale: the stylesheet's on the
+            // display, a darker one on a white sheet.
+            name if name.starts_with("heat-") => name[5..]
+                .parse::<usize>()
+                .ok()
+                .and_then(|order| {
+                    if palette.paper == PAPER.paper {
+                        crate::mark::ON_PAPER.get(order)
+                    } else {
+                        crate::mark::COLOURS.get(order)
+                    }
+                })
+                .copied()
+                .unwrap_or(palette.ink),
             name if name.starts_with("copper-") => COPPER_NAMES
                 .iter()
                 .position(|layer| name[7..] == **layer)
@@ -1466,6 +1488,9 @@ pub struct Over<'a> {
     pub voltages: bool,
     /// The heat of the parts.
     pub heat: bool,
+    /// How the heat is marked: with it, the picture has the marks'
+    /// legend under it.
+    pub marks: Option<&'a crate::mark::Marks>,
     /// Signal nets fainter than supplies and the ground.
     pub classes: bool,
 }
@@ -1518,7 +1543,7 @@ pub fn picture_with(
             ".scene .reading .volts{display:none}"
         });
         if over.heat {
-            style.push_str(".scene .heat{display:inline}");
+            style.push_str(".heat.sch{display:inline}");
         }
     }
     if over.classes {
@@ -1538,11 +1563,21 @@ pub fn picture_with(
                     .any(|c| c.reference == reference && c.stage.as_deref() == Some(only))
             })
     };
+    // With the heat, room for its marks and their legend.
+    let over_items: Vec<&Item> = over.items.iter().filter(laid).collect();
+    let (view, legend) = match over.marks.filter(|_| over.heat) {
+        Some(marks) => {
+            let (view, legend) = crate::mark::in_view(marks, "sch", view, &over_items, 0.9);
+            (view, Some(legend))
+        }
+        None => (view, None),
+    };
     let pieces = scene
         .items
         .iter()
         .filter(|item| shown(item))
-        .chain(over.items.iter().filter(laid))
+        .chain(over_items)
+        .chain(legend.as_ref())
         .map(|item| item.svg.as_str());
     Ok(on_sheet(view, &style, &sheet.palette, sheet.title, pieces))
 }

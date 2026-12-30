@@ -24,6 +24,10 @@ const overlayGroup = root.querySelector("[data-overlay]");
 const resultsLine = root.querySelector("[data-results]");
 const voltages = root.querySelector("[data-voltages]");
 const heatButton = root.querySelector("[data-heat]");
+const heatOver = root.querySelector("[data-heat-over]");
+const heatLegend = root.querySelector("[data-heat-legend]");
+// Whether the legend is open, and not folded to its scale.
+let legendOpen = false;
 const classesButton = root.querySelector("[data-classes]");
 const classesStyle = document.querySelector("[data-classes-style]");
 const boxStyle = document.querySelector("[data-box-style]");
@@ -332,11 +336,107 @@ function limits() {
   };
 }
 
-function fitAll() {
+// The drawing fitted to the pane. With the heat on, the legend lies
+// along the top of the pane and the drawing is fitted under it, so that
+// nothing is behind it. Asked for (the Fit button, F), the fit also
+// takes in the heat's marks, which in a box stand beside the panels,
+// and goes on doing so while the heat is on; until it is asked for, the
+// drawing alone is fitted, so that marks which come with a run change
+// nothing.
+let fittedWithMarks = false;
+function fitAll(asked = fittedWithMarks) {
   if (!scene) return;
   moved = false;
-  show(fit(scene.bounds, pane()));
+  fittedWithMarks = asked === true;
+  let [left, top, right, bottom] = scene.bounds;
+  const size = pane();
+  const heat = overlays.has("heat") && VIEWS[viewName].overlays.includes("heat");
+  if (heat && fittedWithMarks) {
+    for (const item of results?.items ?? []) {
+      if (!item.key.startsWith("heat:")) continue;
+      // A little off the pane's edge, as the drawing's own bounds are.
+      left = Math.min(left, item.bounds[0] - 1);
+      top = Math.min(top, item.bounds[1] - 1);
+      right = Math.max(right, item.bounds[2] + 1);
+      bottom = Math.max(bottom, item.bounds[3] + 1);
+    }
+  }
+  // Room over the drawing for the legend: as much of the drawing's own
+  // measure as the legend takes of the pane, and a little more.
+  let strip = heat && !heatLegend.hidden ? heatLegend.getBoundingClientRect().height + 6 : 0;
+  if (strip >= size.height * 0.6) strip = 0;
+  // The drawing with so many pixels of the pane kept free of it over
+  // it, under it and at its sides.
+  const kept = (over, under, before, after) => {
+    const down = (bottom - top) / Math.max(size.height - over - under, 1);
+    const across = (right - left) / Math.max(size.width - before - after, 1);
+    return fit([left - before * across, top - over * down, right + after * across, bottom + under * down], size);
+  };
+  let next = kept(strip, 0, 0, 0);
+  // The title block and the panel of what is picked are in the pane's
+  // lower corners, over the drawing. A tag of the heat is not left
+  // behind either: where one would be, room is kept for it under the
+  // drawing or beside it, whichever leaves the drawing largest.
+  const corners = [sheet, info].filter((node) => !node.hidden).map((node) => node.getBoundingClientRect());
+  const tags = heat && corners.length > 0 ? shownTags() : [];
+  if (tags.length > 0) {
+    const at = place();
+    const behind = (view) => {
+      const unit = view.w / Math.max(size.width, 1);
+      return corners.some((corner) => {
+        const x = view.x + (corner.left - at.left - 4) * unit;
+        const y = view.y + (corner.top - at.top - 4) * unit;
+        const wide = (corner.width + 8) * unit;
+        const tall = (corner.height + 8) * unit;
+        return tags.some(
+          (tag) => tag.x < x + wide && tag.x + tag.width > x && tag.y < y + tall && tag.y + tag.height > y,
+        );
+      });
+    };
+    if (behind(next)) {
+      // Each corner is left as it is, or has room under the drawing, or
+      // room at its side of it.
+      let ways = [[0, 0, 0]];
+      for (const corner of corners) {
+        const under = at.bottom - corner.top + 8;
+        const atLeft = corner.left + corner.width / 2 < at.left + size.width / 2;
+        const side = atLeft ? corner.right - at.left + 8 : at.right - corner.left + 8;
+        ways = ways.flatMap(([low, before, after]) => [
+          [low, before, after],
+          [Math.max(low, under), before, after],
+          atLeft ? [low, Math.max(before, side), after] : [low, before, Math.max(after, side)],
+        ]);
+      }
+      const clear = ways
+        .map(([low, before, after]) => kept(strip, low, before, after))
+        .filter((view) => !behind(view))
+        .sort((a, b) => a.w - b.w);
+      const lowest = Math.max(...corners.map((corner) => at.bottom - corner.top + 8));
+      next = clear[0] ?? kept(strip, lowest, 0, 0);
+    }
+  }
+  show(next);
 }
+
+// The heat's tags that are shown, each as its box in the drawing's own
+// measure.
+function shownTags() {
+  return [...overlayGroup.querySelectorAll(".heat .tag")]
+    .filter((tag) => getComputedStyle(tag).display !== "none")
+    .map((tag) => tag.querySelector(".plate")?.getBBox())
+    .filter((found) => found && found.width > 0);
+}
+
+// The legend comes, goes, folds and wraps: a view that was fitted is
+// fitted again under it as it now is. A view the user has moved is
+// theirs and stays.
+let legendHeight = 0;
+new ResizeObserver(() => {
+  const now = heatLegend.hidden ? 0 : Math.round(heatLegend.getBoundingClientRect().height);
+  if (now === legendHeight) return;
+  legendHeight = now;
+  if (scene && !moved) fitAll();
+}).observe(heatLegend);
 
 function flash(node) {
   node.classList.add("changed");
@@ -387,19 +487,29 @@ function when(at) {
 function lay(found) {
   results = found ?? null;
   draw(results?.items ?? [], false, overlayGroup, laid);
+  markPicked();
   overlayGroup.classList.toggle("stale", results?.stale === true);
   showOverlays();
-  // The heat of the parts comes with the run; the button says how many
-  // are too hot, in words the backend's states are.
-  const warm = results?.heat?.parts ?? [];
-  const over = warm.filter((part) => part.state === "over").length;
-  heatButton.textContent = over === 0 ? "Heat" : `Heat · ${over} over`;
+  // The heat of the parts comes with the run. The button says how many
+  // are over, in a place it always has, so that nothing beside it moves
+  // when a run comes; the legend says the rest.
+  const marked = results?.marks?.parts ?? [];
+  const over = marked.filter((part) => part.state === "over").length;
+  heatOver.textContent = over === 0 ? "" : `▲${over}`;
+  // Of a circuit that has changed since, the count is what it was.
+  const old = results?.marks?.stale === true;
+  heatOver.classList.toggle("stale", old);
+  heatOver.title =
+    over === 0
+      ? ""
+      : `${over} ${old ? (over === 1 ? "was" : "were") : over === 1 ? "is" : "are"} over what ${over === 1 ? "it" : "they"} may take${old ? ", before the circuit changed" : ""}`;
   heatButton.title = [
-    "Show what each part dissipates and how warm it gets (H)",
+    "Show what each part dissipates, how much of what it may take that is, and how warm it gets (H)",
     ...(results?.heat?.assumptions ?? []),
     // On the board and in the box, as the backend says it.
     ...(results?.thermal_said ? ["", results.thermal_said.trimEnd()] : []),
   ].join("\n");
+  legend();
   if (results === null) {
     resultsLine.textContent = "";
     resultsLine.title = "";
@@ -415,6 +525,114 @@ function lay(found) {
     : `from ${results.name}${held}, ${when(results.at)}${warned}`;
   resultsLine.classList.toggle("stale", results.stale);
   resultsLine.title = results.warnings.map((warning) => warning.message).join("\n");
+}
+
+// A piece of the legend: an element with a class and words.
+function piece(tag, name, words = "") {
+  const node = document.createElement(tag);
+  if (name) node.className = name;
+  node.textContent = words;
+  return node;
+}
+
+// The legend of the heat, along the top of the pane. Folded, which it is
+// until it is opened, it is one line: the scale, its signs and how many
+// parts are over, near and without a rating. Open, it also says what
+// the figures are for and what takes the heat away. With no run, or
+// with a stale one, that is said first, folded or not. Which it is, is
+// kept with how the project was looked at.
+function legend() {
+  const marks = results?.marks ?? null;
+  const first = [];
+  const more = [];
+  if (results === null) {
+    first.push(
+      piece(
+        "p",
+        "none",
+        "No dissipation has been worked out: nothing has run at rest. Run the operating point (op) and the heat comes with it.",
+      ),
+    );
+  } else if (marks === null) {
+    first.push(
+      piece("p", "none", "The heat could not be worked out: the parts catalogue or heat.json could not be read."),
+    );
+  } else {
+    if (marks.stale) {
+      first.push(
+        piece(
+          "p",
+          "stale",
+          `Stale: the circuit has changed since the run ${results.name} of ${when(results.at)}. Every figure is what it was then. Run it again.`,
+        ),
+      );
+    }
+    const scale = piece("ol", "scale");
+    scale.title = `The colour of a mark is ${marks.scale}.`;
+    for (const step of marks.steps) {
+      const item = piece("li", "", step.said);
+      item.style.setProperty("--step", step.colour);
+      scale.append(item);
+    }
+    first.push(scale);
+    // The signs in a line, each with how many parts have it: what each
+    // means in full is its title.
+    const signs = piece("p", "signs");
+    for (const sign of marks.signs) {
+      const count = marks.parts.filter((part) => part.state === sign.state).length;
+      const one = piece("span", sign.state, `${sign.sign} ${sign.word}`);
+      one.append(piece("i", "", ` ${count}`));
+      one.title = sign.said;
+      signs.append(one);
+    }
+    first.push(signs);
+    // What is left unmarked is said, folded or not, so that no part is
+    // silently absent.
+    const unmarked = marks.quiet_said ?? (marks.parts.length === 0 ? "no part dissipates anything on record" : null);
+    if (unmarked) first.push(piece("p", "unmarked", unmarked));
+    // What the figures are for, and what takes the heat away: each a
+    // word and what is said of it, kept together.
+    const pair = (state, word, words) => {
+      const one = piece("p", "pair");
+      one.append(piece("b", state, word), " ", words);
+      return one;
+    };
+    more.push(
+      piece(
+        "p",
+        "of",
+        `The colour is ${marks.scale}. Beside a part: its watts and that share. A part that is near, over or without a rating has its whole tag; point at any other, or pick it, for its own. Under 25 %, a part has its outline alone where the drawing has no room for more.`,
+      ),
+    );
+    const held = results.with.length === 0 ? "" : ` with ${results.with.join(", ")}`;
+    more.push(pair("", "for", [`run ${results.name}${held}, ${when(results.at)}`, ...marks.conditions].join(" · ")));
+    for (const away of marks.away) {
+      const one = pair(away.state, away.what, `${away.name} · ${away.short}`);
+      one.title = away.text;
+      if (away.estimate) one.append(" ", piece("span", "estimate", "estimate"));
+      more.push(one);
+    }
+  }
+  const head = piece("h2", "", "Heat");
+  const nodes = [head, ...first];
+  if (more.length > 0) {
+    const fold = piece("button", "fold", legendOpen ? "Less" : "More");
+    fold.type = "button";
+    fold.setAttribute("aria-expanded", String(legendOpen));
+    fold.title = legendOpen
+      ? "Fold the legend to its scale"
+      : "What the figures are for, and what takes the heat away";
+    fold.addEventListener("click", () => {
+      legendOpen = !legendOpen;
+      legend();
+      remember();
+    });
+    nodes.push(fold);
+    if (legendOpen) nodes.push(...more);
+  }
+  heatLegend.replaceChildren(...nodes);
+  heatLegend.classList.toggle("stale", marks?.stale === true);
+  heatLegend.classList.toggle("open", legendOpen && more.length > 0);
 }
 
 // The sheet's corner: what a picture file of this circuit says in its
@@ -557,7 +775,8 @@ const OVERLAYS = {
   heat: {
     button: heatButton,
     letter: "h",
-    has: () => (results?.heat?.parts ?? []).length > 0 || Boolean(results?.thermal),
+    // Always: with nothing worked out, that is what it says.
+    has: () => true,
   },
   classes: { button: classesButton, letter: "c", has: () => scene !== null },
 };
@@ -574,6 +793,7 @@ function showOverlays() {
   const on = (name) => overlays.has(name) && offered.includes(name);
   overlayGroup.classList.toggle("all", on("voltages"));
   overlayGroup.classList.toggle("heat", on("heat"));
+  heatLegend.hidden = !on("heat");
   sceneGroup.classList.toggle("classes", on("classes"));
 }
 
@@ -581,6 +801,7 @@ function setOverlay(name, now) {
   if (!OVERLAYS[name] || overlays.has(name) === now) return;
   if (now) overlays.add(name);
   else overlays.delete(name);
+  if (name === "heat" && !now) fittedWithMarks = false;
   showOverlays();
   remember();
   // An overlay is laid on the drawing: the solid gives way to it, and
@@ -692,6 +913,7 @@ function remember() {
     solid,
     turn,
     shaded,
+    legend: legendOpen,
   };
   const names = Object.keys(remembered);
   // The oldest go first: an object keeps the order things were put in.
@@ -716,6 +938,8 @@ function recall() {
   solid = kept?.solid === true;
   turn = Number.isInteger(kept?.turn) ? ((kept.turn % 360) + 360) % 360 : 30;
   shaded = canShade && kept?.shaded !== false;
+  legendOpen = kept?.legend === true;
+  legend();
   showControls();
 }
 
@@ -1160,11 +1384,24 @@ function rows(pairs) {
   info.hidden = kept.length === 0;
 }
 
+// The heat's mark of the part that is pointed at or picked shows its
+// whole tag: `RV1a` and `part:RV1` are both RV1's.
+function markPicked() {
+  for (const node of overlayGroup.querySelectorAll(".heat.picked")) node.classList.remove("picked");
+  const found = /^(?:component|part|warning|heat):(.+)$/.exec(shown ?? "");
+  if (!found) return;
+  const marks = results?.marks?.parts ?? [];
+  const mark =
+    marks.find((one) => one.ref === found[1]) ?? marks.find((one) => one.ref === found[1].replace(/[a-z]$/, ""));
+  if (mark) laid.get(`heat:${mark.ref}`)?.node.classList.add("picked");
+}
+
 // What is known about a component or, where a run measured it, a net, for
 // the panel.
 function describe(key) {
   shown = key ?? null;
   shadePicked();
+  markPicked();
   for (const node of sceneGroup.querySelectorAll(".selected")) node.classList.remove("selected");
   for (const node of sceneGroup.querySelectorAll(".on-net")) node.classList.remove("on-net");
   if (viewName !== "schematic") {
@@ -1440,7 +1677,7 @@ document.addEventListener("keydown", (event) => {
     ArrowUp: [0, -step],
     ArrowDown: [0, step],
   };
-  if (event.key === "f" || event.key === "0") fitAll();
+  if (event.key === "f" || event.key === "0") fitAll(true);
   else if (event.key === "+" || event.key === "=") show(zoom(view, 1.25, centre, limits()));
   else if (event.key === "-") show(zoom(view, 0.8, centre, limits()));
   else if (Object.values(OVERLAYS).some((overlay) => overlay.letter === event.key)) {
@@ -1465,7 +1702,7 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
 });
 
-fitButton.addEventListener("click", fitAll);
+fitButton.addEventListener("click", () => fitAll(true));
 singleButton.addEventListener("click", () => setSingle(!single));
 flip.addEventListener("click", () => setFlipped(!flipped));
 for (const [name, overlay] of Object.entries(OVERLAYS)) {

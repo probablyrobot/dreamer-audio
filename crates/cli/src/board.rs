@@ -355,8 +355,9 @@ pub enum BoardCommand {
         #[arg(long)]
         no_title: bool,
         /// Lay this over it: `voltages` (each net's at rest, beside a
-        /// pad of it), `heat` (a spot on each part with its temperature,
-        /// as `daudio heat` finds it) or `classes` (supplies and the
+        /// pad of it), `heat` (each part's watts, the share of its
+        /// rating and its temperature beside it, as `daudio heat` finds
+        /// them, with the scale's legend) or `classes` (supplies and the
         /// ground in their colours, signals in the ink). May be given
         /// more than once. Voltages and heat run the circuit.
         #[arg(long, value_name = "NAME")]
@@ -428,19 +429,21 @@ pub(crate) async fn pictured(
     // Voltages and where it is warm come from a run, as `daudio heat`
     // makes it.
     let mut over = Vec::new();
+    let mut marks = None;
     if wanted.overlays.needs_a_run() {
         let ran = crate::heat::ran(projects, Some(&project), false, &[]).await?;
         if wanted.overlays.voltages {
             over = board::scene::readings(&view.board, &circuit, &catalogue, &ran.rest, sheet.seen);
         }
-        if let Some(thermal) = ran.thermal.as_ref().filter(|_| wanted.overlays.heat) {
+        if wanted.overlays.heat {
             over.extend(board::scene::heat(
                 &view.board,
                 &circuit,
                 &catalogue,
-                thermal,
+                &ran.marks,
                 sheet.seen,
             ));
+            marks = Some(ran.marks);
         }
     }
     let picture = board::scene::picture_with(
@@ -449,6 +452,7 @@ pub(crate) async fn pictured(
         &catalogue,
         &sheet,
         &over,
+        marks.as_ref(),
         wanted.overlays.classes,
     );
     Ok((project, picture))

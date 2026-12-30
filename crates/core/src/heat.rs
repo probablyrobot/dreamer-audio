@@ -456,6 +456,12 @@ pub struct PartHeat {
     /// air may be for this device alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<f64>,
+    /// The share of what it may take that it uses: its rise over the air
+    /// against the rise to its limit where its junction is found, and
+    /// else its power against what it may dissipate. None where no record
+    /// says what it may.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share: Option<f64>,
     /// `fine`, `warm` (within [`HEADROOM`] of its limit, or with little
     /// margin to its rating), `over`, or `unknown` (no record to hold it
     /// to).
@@ -759,6 +765,7 @@ pub fn derive(
             case: None,
             sink: on.map(|sink| sink.name.clone()),
             needs: None,
+            share: None,
             state: "unknown",
             text: String::new(),
         };
@@ -899,7 +906,17 @@ pub fn derive(
                 None => "no part is chosen for it, so there is no rating to hold it to".to_owned(),
             },
         };
-        heat.text = format!("{said_power}; {rest_of}");
+        heat.share = match (heat.junction, of.tj_max, heat.allowed) {
+            (Some(junction), Some(tj_max), _) if tj_max > ambient => {
+                Some(((junction - ambient) / (tj_max - ambient)).max(0.0))
+            }
+            (_, _, Some(allowed)) if allowed > 0.0 => Some(power.max(0.0) / allowed),
+            _ => None,
+        };
+        let used = heat.share.map_or_else(String::new, |share| {
+            format!(", {} of what it may take", crate::mark::percent(share))
+        });
+        heat.text = format!("{said_power}{used}; {rest_of}");
         // What is unknown is said only where it matters.
         if heat.state == "unknown" && power < WORTH_SAYING && on.is_none() {
             continue;
@@ -1097,7 +1114,8 @@ mod tests {
         assert!((q1.allowed.unwrap() - 125.0 / 35.0).abs() < 1e-12);
         assert_eq!(
             q1.text,
-            "Q1 dissipates 2.00 W at rest; in free air: its junction at about 95 °C of 150 °C"
+            "Q1 dissipates 2.00 W at rest, 56 % of what it may take; in free air: its junction at \
+             about 95 °C of 150 °C"
         );
         // Q3: 25 + 0.3 x 200 = 85 °C: fine. At 0.55 W it is 135 °C, which
         // is within 25 K of 150: warm, and it is told the sink it needs:
@@ -1111,9 +1129,9 @@ mod tests {
         assert!((q3.needs.unwrap() - (100.0 / 0.55 - 83.5)).abs() < 1e-9);
         assert_eq!(
             q3.text,
-            "Q3 dissipates 550 mW at rest; in free air: its junction at about 135 °C of 150 °C, \
-             with little to spare; it needs a heatsink of 98.32 K/W or less: HS-5 (5 K/W), \
-             HS-1.5 (1.5 K/W), HS-0.8 (0.8 K/W)"
+            "Q3 dissipates 550 mW at rest, 88 % of what it may take; in free air: its junction at \
+             about 135 °C of 150 °C, with little to spare; it needs a heatsink of 98.32 K/W or \
+             less: HS-5 (5 K/W), HS-1.5 (1.5 K/W), HS-0.8 (0.8 K/W)"
         );
         // And at 0.7 W it is over: 165 °C.
         let hot = at_rest(&[("Q3", 0.7)]);
@@ -1232,9 +1250,61 @@ mod tests {
         );
         assert_eq!(
             q1.text,
-            "Q1 dissipates 20.0 W under signal at 0.64 of its level (2.00 W at rest); on main: \
-             its case at about 100 °C, its junction at about 114 °C of 150 °C"
+            "Q1 dissipates 20.0 W under signal at 0.64 of its level (2.00 W at rest), 70 % of what \
+             it may take; on main: its case at about 100 °C, its junction at about 114 °C of \
+             150 °C"
         );
+        // As it is marked on a drawing: the share is the junction's rise
+        // of the rise it may have, (114 - 30) / (150 - 30), in the third
+        // step, with the sink it is on; and the sink is among what takes
+        // the heat away, its rise an estimate.
+        let signal = Kept {
+            signal: Some(Signal::Sine {
+                frequency: "1k".into(),
+                amplitude: "3.5".into(),
+            }),
+            levels: vec![1.0, 0.64],
+            ..kept.clone()
+        };
+        let marks = crate::mark::marks(&circuit, &heat, None, &signal, false);
+        let mark = marks.of("Q1").unwrap();
+        assert_eq!((mark.band, mark.state), (Some(2), "fine"));
+        assert_eq!(
+            mark.lines,
+            ["20.0 W · 70 % of 28.6 W", "→ main · 114 °C of 150 °C"]
+        );
+        assert_eq!(mark.classes("sch", false), "heat sch b2 fine");
+        let away = &marks.away[0];
+        assert_eq!((away.what, away.name.as_str()), ("heatsink", "main"));
+        assert_eq!(away.short, "Q1, Q2 · 40.0 W · 1.5 K/W · +60 K → 90 °C");
+        assert!(away.estimate);
+        // What the figures are for: the signal and its levels, the
+        // supply, the air.
+        assert_eq!(
+            marks.conditions,
+            [
+                "at rest and under signal, the more of the two: a sine of 3.5 V peak at 1k Hz, \
+                 at 100 %, 64 % of its level, the worst for each part",
+                "no supply",
+                "air at 30 °C"
+            ]
+        );
+        // From a run of a circuit that has changed since, every figure
+        // is what it was.
+        let old = crate::mark::marks(&circuit, &heat, None, &signal, true);
+        assert!(old.stale);
+        assert_eq!(
+            old.of("Q1").unwrap().lines,
+            [
+                "was 20.0 W · 70 % of 28.6 W",
+                "→ main · was 114 °C of 150 °C"
+            ]
+        );
+        assert_eq!(
+            old.of("Q1").unwrap().classes("pcb", true),
+            "heat pcb b2 fine stale"
+        );
+        assert!(old.away[0].short.ends_with("was +60 K → 90 °C"));
         // A sink of 2.5 K/W is not enough: 30 + 100 = 130, junction 154.
         let mut small = kept.clone();
         small.sinks[0].rth = Some(2.5);

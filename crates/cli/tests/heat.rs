@@ -314,7 +314,8 @@ fn the_heat_of_the_parts_is_said_and_a_change_is_tried() {
         .unwrap_or_else(|| panic!("{shown}"));
     assert!(
         line.starts_with("over    Q24 dissipates 2.")
-            && line.contains(" W at rest; in free air: its junction at about 1")
+            && line.contains(" W at rest, 1")
+            && line.contains(" % of what it may take; in free air: its junction at about 1")
             && line.contains(" °C of 150 °C: too hot; it needs a heatsink of ")
             && line.ends_with(
                 " K/W or less: HS-20 (20 K/W), HS-10 (10 K/W), HS-5 (5 K/W), HS-2.5 (2.5 K/W)"
@@ -346,7 +347,7 @@ fn the_heat_of_the_parts_is_said_and_a_change_is_tried() {
     let line = shown.lines().find(|line| line.contains(" Q24 ")).unwrap();
     assert!(
         line.starts_with("fine    Q24 dissipates 2.")
-            && line.contains(" W at rest; on drivers: its case at about 4")
+            && line.contains(" % of what it may take; on drivers: its case at about 4")
             && line.ends_with(" °C of 150 °C"),
         "{line}"
     );
@@ -553,7 +554,10 @@ fn the_heat_in_the_box_is_said_and_the_board_shows_it() {
         ])
         .unwrap();
     assert!(warm.contains("data-key=\"heat:panel:top\"") && warm.contains("data-key=\"heat:air\""));
-    assert!(warm.contains(".box.heat{display:inline}"));
+    assert!(warm.contains(".heat.box{display:inline}"));
+    // A file has only itself: the scale and what it is for are in it.
+    assert!(warm.contains("data-key=\"heat:legend\""), "the legend");
+    assert!(warm.contains("under 25 %") && warm.contains("air at 25 °C"));
 
     // The overdrive's board with where it is warm laid over it.
     let home = Home::with("overdrive");
@@ -587,8 +591,6 @@ fn the_heat_in_the_box_is_said_and_the_board_shows_it() {
         fs::read_to_string(warm).unwrap(),
     );
     assert!(!plain.contains("data-key=\"heat:"));
-    // Nothing on it dissipates enough for a spot: the picture is the
-    // board's, and says so by holding none.
     // The voltages of the run, on the board and on the schematic.
     let volts = home
         .on(&[
@@ -614,8 +616,37 @@ fn the_heat_in_the_box_is_said_and_the_board_shows_it() {
         shown.contains("\non the board, in the room's air:\n"),
         "{shown}"
     );
+    // Where a part is judged twice, in room air and as it is mounted,
+    // the text says which judgement a drawing shows, in the tag's words.
+    for line in shown
+        .split(
+            "as marked on the drawings, the worse for each part of in room air and as mounted:\n",
+        )
+        .nth(1)
+        .into_iter()
+        .flat_map(str::lines)
+    {
+        assert!(
+            line.ends_with(", judged in room air")
+                || line.ends_with(", judged as mounted on this board"),
+            "{line}"
+        );
+        let reference = line.split_whitespace().nth(1).unwrap();
+        let mark = warm
+            .split(&format!("data-key=\"heat:{reference}\""))
+            .nth(1)
+            .unwrap_or_else(|| panic!("no mark of {reference}"));
+        let judged = &line[line.find("judged ").unwrap()..];
+        assert!(
+            mark[..mark.find("</g></g>").unwrap_or(mark.len())].contains(judged),
+            "{reference}: the drawing and the text say the same"
+        );
+    }
+    // The scale is in the file whatever there is to mark, and a mark
+    // for each part the heat speaks of.
+    assert!(warm.contains("data-key=\"heat:legend\""));
     assert_eq!(
-        warm.contains("data-key=\"heat:"),
+        warm.matches("data-key=\"heat:").count() > 1,
         shown.contains(" into the room's air"),
         "{shown}"
     );

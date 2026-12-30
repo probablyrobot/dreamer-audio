@@ -92,6 +92,96 @@ fn a_model_is_remembered_by_all_it_is_made_of() {
     assert!(scale(1.0) > scale(0.1));
 }
 
+/// Where a circuit's knobs stand is known without making its model,
+/// and so is whether a model that plays is still its model: what is
+/// said so is what the model made says, for every circuit here. A knob
+/// turned or a switch thrown leaves what the model is made of as it
+/// was, and the model made after, stepping as often, is the one before
+/// with its knobs turned; a value changed does not.
+#[test]
+fn where_the_knobs_stand_is_known_without_making_the_model() {
+    use daudio_core::circuit::Setting;
+    let library = Library::generic();
+    let stand = |circuit: &Circuit| live::stand(circuit, library, 48_000.0, None, None).unwrap();
+    let mut turned = 0;
+    for name in [
+        "booster",
+        "tone-stack",
+        "clipper",
+        "distortion",
+        "equaliser",
+        "fuzz",
+        "preamp",
+        "stages",
+    ] {
+        let circuit = fixture(name);
+        let was = compiled(name);
+        let stood = stand(&circuit);
+        assert_eq!(stood.controls, was.controls, "{name}");
+        for index in 0..circuit.controls.len() {
+            let mut other = circuit.clone();
+            match &mut other.controls[index].setting {
+                Setting::Rotation(turn) => *turn = if *turn < 0.5 { 0.83 } else { 0.17 },
+                Setting::Position(position) => {
+                    let reference = &circuit.controls[index].reference;
+                    let all = &was
+                        .controls
+                        .iter()
+                        .find(|control| control.reference == *reference)
+                        .unwrap_or_else(|| panic!("{name}: {reference} is no knob of the model"))
+                        .positions;
+                    *position = all.iter().find(|one| *one != position).unwrap().clone();
+                }
+            }
+            let now = stand(&other);
+            assert_eq!(now.still, stood.still, "{name}, control {index}");
+            assert_ne!(now.controls, stood.controls, "{name}, control {index}");
+            let made = live::compile_stepping(&other, library, 48_000.0, Some(was.model.over))
+                .unwrap_or_else(|said| panic!("{name}: {said:?}"));
+            assert_eq!(made.controls, now.controls, "{name}, control {index}");
+            assert_eq!(made.shape, was.shape, "{name}, control {index}");
+            // The model before with its knobs turned is the model
+            // made after, to the last byte.
+            let mut before = was.model.clone();
+            for (control, stands) in before.controls.iter_mut().zip(&now.controls) {
+                control.at = stands.at;
+            }
+            assert_eq!(
+                before.to_bytes(),
+                made.model.to_bytes(),
+                "{name}, control {index}"
+            );
+            turned += 1;
+        }
+        // How often it is asked to step, and the rate, are of what it
+        // is made of.
+        assert_ne!(
+            live::stand(&circuit, library, 48_000.0, Some(8), None)
+                .unwrap()
+                .still,
+            stood.still,
+            "{name}"
+        );
+        assert_ne!(
+            live::stand(&circuit, library, 44_100.0, None, None)
+                .unwrap()
+                .still,
+            stood.still,
+            "{name}"
+        );
+    }
+    assert!(turned >= 12, "{turned}");
+    // A value changed is another model.
+    let text = text("booster");
+    let (ours, theirs) = (
+        r#""ref": "R2", "kind": "resistor", "value": "10k""#,
+        r#""ref": "R2", "kind": "resistor", "value": "12k""#,
+    );
+    assert_eq!(text.matches(ours).count(), 1);
+    let other = Circuit::from_json(&text.replace(ours, theirs)).unwrap();
+    assert_ne!(stand(&other).still, stand(&fixture("booster")).still);
+}
+
 fn compiled(name: &str) -> live::Live {
     live::compile(&fixture(name), Library::generic(), 48_000.0, None, None)
         .unwrap_or_else(|said| panic!("{name}: {said:?}"))
@@ -191,20 +281,27 @@ fn the_reference_circuits_compile_with_their_knobs() {
         "{:?}",
         amp.left_out
     );
-    // What it cannot play it says: the power amplifier has nodes that
-    // only transistors hold, between one and the one stacked on it.
-    let said = live::compile(
-        &fixture("power-amp"),
-        Library::generic(),
-        48_000.0,
-        None,
-        None,
-    )
-    .unwrap_err();
-    eprintln!("the power amplifier: {said:?}");
+    // The power amplifier compiles: it has nodes that only transistors
+    // hold, between one and the one stacked on it, and was refused by
+    // the name of the first of them. Its 61 devices are one group.
+    let amp = compiled("power-amp");
+    eprintln!("the power amplifier: {}", amp.advice);
+    assert_eq!((amp.model.states, amp.model.devices.len()), (17, 61));
+    assert_eq!(amp.model.blocks.len(), 1);
+    // What the engine cannot play it says, by the part's name.
+    let text = text("booster");
+    let transistor = r#""kind": "npn", "model": "QN_SMALL", "part": "2N5088", "pins": {"c": "c", "b": "b", "e": "gnd"}"#;
+    assert!(text.contains(transistor));
+    let mosfet = Circuit::from_json(&text.replace(
+        transistor,
+        r#""kind": "mosfet_n", "model": "MN_SMALL", "pins": {"d": "c", "g": "b", "s": "gnd"}"#,
+    ))
+    .unwrap();
+    let said = live::compile(&mosfet, Library::generic(), 48_000.0, None, None).unwrap_err();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
-        said[0].starts_with("a node inside Q5 is held by nothing the live engine can solve for"),
+        said[0].contains("Q1")
+            && said[0].contains("a MOSFET: the live engine does not play one yet"),
         "{said:?}"
     );
 }
@@ -1020,4 +1117,61 @@ async fn a_split_is_held_to_ngspice_with_the_knobs_turned() {
         small > live::LIMIT,
         "the overdrive's split meets the limit now: {small}"
     );
+}
+
+/// The power amplifier against ngspice, whole: a small signal from
+/// 20 Hz to 20 kHz, and a 1 kHz sine at three levels, the hottest of
+/// which it clips. Each meets the limit the product states. It has
+/// nodes that only transistors hold and was refused for them; its 61
+/// devices are one group, and a second of its sound takes some twenty,
+/// so that this is ten minutes of an optimised build and is run when
+/// it is asked for. Found on 30 December 2026: 0.000 dB to 10 kHz and
+/// 0.013 dB from there to 20 kHz; at 0.1, 1 and 10 V in, the
+/// fundamental within 0.001 dB and every harmonic to 20 kHz within
+/// 0.013 dB, with 30.39 % of distortion at 10 V where ngspice has
+/// 30.39 %.
+#[tokio::test]
+#[ignore = "ten minutes of an optimised build: `cargo test --release -p daudio-server --test live -- --ignored`"]
+async fn the_power_amplifier_is_within_the_limits_of_ngspice() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let circuit = fixture("power-amp");
+    let held = live::check(
+        &runner,
+        Library::generic(),
+        &daudio_server::sounds::Library::starter_only(),
+        &circuit,
+        Path::new(directory.path()),
+        &ProjectPath::root(),
+        48_000.0,
+        None,
+    )
+    .await
+    .unwrap_or_else(|said| panic!("{said:?}"));
+    assert!(!held.is_empty());
+    for one in &held {
+        eprintln!(
+            "the power amplifier, {} at {}: {:.3} dB to 10 kHz, {:.3} dB to 20 kHz",
+            one.control, one.position, one.to_10k, one.to_20k
+        );
+        assert!(one.meets, "{one:?}");
+    }
+    let found = bent(&runner, &directory, &circuit).await;
+    assert!(found.len() >= 3);
+    for one in &found {
+        eprintln!(
+            "  {} V: {:.3} dB of the fundamental, {:.3} dB of the harmonics, distortion {:.3} % \
+             and ngspice's {:.3} %",
+            one.level,
+            one.fundamental,
+            one.harmonics,
+            100.0 * one.thd_live,
+            100.0 * one.thd_ngspice
+        );
+        assert!(one.meets, "{one:?}");
+    }
+    assert!(found[2].thd_ngspice > 0.02, "{:?}", found[2]);
 }

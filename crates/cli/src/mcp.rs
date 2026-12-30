@@ -157,7 +157,8 @@ pub fn tools() -> Value {
                     "sheet": sheet,
                     "overlays": overlays_schema("schematic",
                         "What to lay over it: `voltages` (every net's at rest), `heat` (what \
-                         each part dissipates and how warm it gets), `classes` (signal nets \
+                         each part dissipates, the share of its rating and how warm it gets, \
+                         with the scale's legend), `classes` (signal nets \
                          fainter than supplies and the ground). Voltages and heat run the \
                          circuit."),
                 },
@@ -1024,8 +1025,9 @@ fn board_tools(project: &Value) -> Value {
                          layer's." },
                     "overlays": overlays_schema("board",
                         "What to lay over it: `voltages` (each net's at rest, beside a pad of \
-                         it), `heat` (a spot on each part with its temperature, as heat_show \
-                         finds it), `classes` (supplies and the ground in their colours, \
+                         it), `heat` (each part's watts, the share of its rating and its \
+                         temperature beside it, as heat_show finds them, with the scale's \
+                         legend), `classes` (supplies and the ground in their colours, \
                          signals in the ink). Voltages and heat run the circuit."),
                 },
                 "additionalProperties": false,
@@ -2145,7 +2147,8 @@ fn catalogue_tools() -> Value {
                          said." },
                     "overlays": overlays_schema("enclosure",
                         "What to lay over it: `heat` (how warm the outside and the air inside \
-                         get, as heat_show finds it), which runs the circuit."),
+                         get, each part's heat and what takes it away, as heat_show finds it, \
+                         with the scale's legend), which runs the circuit."),
                 },
                 "additionalProperties": false,
             },
@@ -2300,7 +2303,8 @@ fn catalogue_tools() -> Value {
                 says each device's dissipation, temperature and state, and each heatsink's; and, where \
                 the project has a board or an enclosure, the air inside the box, its outside \
                 against what can be touched, how long it takes to warm up and each part's \
-                temperature there. \
+                temperature there, ending with which of the two judgements of a part (in room \
+                air, or as mounted) a drawing shows. \
                 `try` makes changes for this answer only and keeps nothing, to see what a \
                 heatsink, an ambient or a signal would do before deciding. {}", heat::ABOUT),
             "inputSchema": {
@@ -4105,9 +4109,14 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     tries => serde_json::from_value(tries.clone())
                         .map_err(|error| format!("`try` is not a list of changes: {error}"))?,
                 };
-                let (project, found, thermal, tried) =
-                    heat::shown(projects, project.as_ref(), at_rest, &tries).await?;
-                heat::shown_text(&project, &found, thermal.as_ref(), &tried)
+                let ran = heat::ran(projects, project.as_ref(), at_rest, &tries).await?;
+                heat::shown_text(
+                    &ran.project,
+                    &ran.heat,
+                    ran.thermal.as_ref(),
+                    &ran.marks,
+                    &ran.tried,
+                )
             }
             "build_plan" => {
                 let project = project_of(arguments)?;

@@ -27,6 +27,19 @@ pub const STEADY: u32 = 3;
 /// for a model to be taken to keep up again.
 pub const KEEPS: f64 = 0.95;
 
+/// How many seconds a model that was measured not to keep up is left
+/// before it is measured again, where nothing of it is being made: a
+/// signal's round that is whole is played without the model, and what
+/// its blocks take now is only known by making some that nobody hears.
+///
+/// The first second of blocks after such a wait is made and not
+/// counted ([`Pace::window`] of them): the thread that makes them has
+/// done nothing for eight seconds and the copy of the model is new,
+/// and blocks then take longer than the ones after them, by what the
+/// computer does and not by the model. Counted, that second alone
+/// would send a model back to wait each time it was tried.
+pub const AGAIN: f64 = 8.0;
+
 /// How many of the last windows the longest block is remembered over.
 const REMEMBERED: usize = 8;
 
@@ -66,6 +79,7 @@ pub struct Pace {
     mean: f64,
     spread: f64,
     longest: [f64; REMEMBERED],
+    means: [f64; REMEMBERED],
     windows: usize,
     /// The least the line is, in seconds: twice what it was each time it
     /// ran dry.
@@ -92,6 +106,7 @@ impl Pace {
             mean: before.filter(|took| took.is_finite()).unwrap_or(0.0),
             spread: 0.0,
             longest: [0.0; REMEMBERED],
+            means: [0.0; REMEMBERED],
             windows: 0,
             least: 0.0,
             over: 0,
@@ -115,6 +130,7 @@ impl Pace {
         self.mean = self.sum / count;
         self.spread = (self.squares / count - self.mean * self.mean).max(0.0);
         self.longest[self.windows % REMEMBERED] = self.worst;
+        self.means[self.windows % REMEMBERED] = self.mean;
         self.windows += 1;
         if self.mean >= self.lasts {
             self.over += 1;
@@ -134,6 +150,11 @@ impl Pace {
         true
     }
 
+    /// How many blocks a window is: a second of them.
+    pub fn window(&self) -> u32 {
+        self.window
+    }
+
     /// Whether a whole window of blocks was measured: until then the
     /// pace is what one took before any was played, if that is known.
     pub fn measured(&self) -> bool {
@@ -150,12 +171,37 @@ impl Pace {
     /// took before any was played, by the first window of blocks, and
     /// after that only by [`STEADY`] windows one after the other. What
     /// the line holds is what the windows between are played from.
+    ///
+    /// The first of these are of a model that is still settling and of
+    /// a computer that has only begun on it, and may be wrong: a model
+    /// taken to be slower by them is played round at once, which is
+    /// late and is the model's own sound, and is measured again while
+    /// its round plays ([`Pace::spare`], [`AGAIN`]). Waiting three
+    /// windows to know would be sound that starts, stops and starts
+    /// again for a model that is slower.
     pub fn slow(&self) -> bool {
         if self.windows <= 1 {
             self.mean >= self.lasts
         } else {
             self.over >= STEADY
         }
+    }
+
+    /// The least and the most a window of blocks took of what it
+    /// lasts, over the last few windows: what a block takes follows
+    /// the signal, since the devices' equations take more solving
+    /// where it is loud, and a model may keep up in one second of it
+    /// and not in the next. Nothing until a window was measured.
+    pub fn swing(&self) -> Option<(f64, f64)> {
+        let known = &self.means[..self.windows.min(REMEMBERED)];
+        let least = known.iter().copied().fold(f64::INFINITY, f64::min);
+        let most = known.iter().copied().fold(0.0, f64::max);
+        (!known.is_empty()).then(|| (least / self.lasts, most / self.lasts))
+    }
+
+    /// Whether the last window of blocks left [`KEEPS`] spare.
+    pub fn spare(&self) -> bool {
+        self.under > 0
     }
 
     /// Whether a model that was slower than the sound keeps up now: its
@@ -238,6 +284,11 @@ mod tests {
         window(&mut pace, 0.9);
         assert!(pace.keeps());
 
+        // What the last windows took, the least and the most.
+        let (least, most) = pace.swing().unwrap();
+        assert!((least - 0.5).abs() < 1e-9 && (most - 0.97).abs() < 1e-9);
+        assert_eq!(Pace::new(LASTS, Some(LASTS)).swing(), None);
+
         // A model that is slower from the start is so at once: before
         // any sound, and by its first second.
         assert!(Pace::new(LASTS, Some(1.004 * LASTS)).slow());
@@ -245,6 +296,18 @@ mod tests {
         assert!(!unknown.slow());
         window(&mut unknown, 1.5);
         assert!(unknown.slow());
+        // One that is slow while it settles is taken to be slower at
+        // first, and to keep up again by three windows that leave time
+        // spare.
+        let mut settles = Pace::new(LASTS, Some(1.5 * LASTS));
+        assert!(settles.slow());
+        window(&mut settles, 1.5);
+        assert!(settles.slow() && !settles.spare());
+        window(&mut settles, 0.9);
+        assert!(settles.spare() && !settles.keeps());
+        window(&mut settles, 0.9);
+        window(&mut settles, 0.9);
+        assert!(!settles.slow() && settles.keeps());
     }
 
     #[test]

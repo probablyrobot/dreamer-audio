@@ -53,6 +53,7 @@ fn part(reference: &str, chosen: &str, power: f64, sink: Option<&str>) -> PartHe
         case: None,
         sink: sink.map(str::to_owned),
         needs: None,
+        share: None,
         state: "unknown",
         text: String::new(),
     }
@@ -723,10 +724,11 @@ fn record_less(circuit: &Circuit, boxed: &Enclosure) {
     assert_eq!(r1.state, "fine");
 }
 
-/// Where the board is warm, as pieces over its drawing.
+/// The heat of the parts on a board, as pieces over its drawing: the
+/// mark every drawing gives a part.
 #[test]
-fn the_board_shows_where_it_is_warm() {
-    use daudio_core::board::scene::{Seen, Sheet, drawing, heat as spots, picture, picture_with};
+fn the_board_marks_the_heat_of_its_parts() {
+    use daudio_core::board::scene::{Seen, Sheet, drawing, heat as marked, picture, picture_with};
     let circuit = circuit("overdrive.json");
     let catalogue = parts::seed();
     let board = Board::from_json(
@@ -752,68 +754,125 @@ fn the_board_shows_where_it_is_warm() {
         None,
     )
     .unwrap();
-    let pieces = spots(&board, &circuit, &catalogue, &found, Seen::default());
+    let marks = daudio_core::mark::marks(&circuit, &power, Some(&found), &Kept::default(), false);
+    let pieces = marked(&board, &circuit, &catalogue, &marks, Seen::default());
     let keys: Vec<&str> = pieces.iter().map(|piece| piece.key.as_str()).collect();
-    assert_eq!(keys, ["heat:Q1", "heat:R1", "heat:Q2"]);
+    assert_eq!(keys, ["heat:R1", "heat:Q1", "heat:Q2"]);
     let of = |key: &str| pieces.iter().find(|piece| piece.key == key).unwrap();
-    assert!(of("heat:Q1").svg.starts_with("<g class=\"pcb heat over\" data-key=\"heat:Q1\"><title>Q1 puts 1.00 W into the room's air and is at "), "{}", of("heat:Q1").svg);
-    assert!(of("heat:R1").svg.contains("class=\"pcb heat fine\""));
-    assert!(of("heat:Q2").svg.contains("class=\"pcb heat unknown\""));
+    // Its step and its state are its classes, and everything said of it
+    // its title.
+    assert!(
+        of("heat:Q1")
+            .svg
+            .starts_with("<g class=\"heat pcb b4 over\" data-key=\"heat:Q1\"><title>"),
+        "{}",
+        of("heat:Q1").svg
+    );
+    assert!(
+        of("heat:Q1")
+            .svg
+            .contains("Q1 puts 1.00 W into the room's air and is at "),
+        "{}",
+        of("heat:Q1").svg
+    );
+    assert!(of("heat:R1").svg.contains("class=\"heat pcb b"));
+    assert!(of("heat:R1").svg.contains(" fine\""));
+    assert!(of("heat:Q2").svg.contains("class=\"heat pcb unknown\""));
+    // What is over says so with a sign and a word and has two outlines;
+    // what has no rating says that, with its watts.
+    let q1 = marks.of("Q1").unwrap();
+    assert!(
+        q1.lines[0].starts_with("▲ over 1.00 W · "),
+        "{:?}",
+        q1.lines
+    );
+    assert!(q1.share.unwrap() > 1.0);
+    assert_eq!(of("heat:Q1").svg.matches("class=\"edge\"").count(), 2);
+    assert_eq!(of("heat:R1").svg.matches("class=\"edge\"").count(), 1);
+    assert_eq!(marks.of("Q2").unwrap().lines, ["? 300 mW · no rating"]);
+    // Q1 is judged twice, in room air by its record and as it is mounted
+    // on this board, and the worse is shown: which that is, is on its
+    // tag and in the text in the same words.
+    let said = marks.text();
+    let line = said
+        .lines()
+        .find(|line| line.starts_with("over    Q1 1.00 W, "))
+        .unwrap_or_else(|| panic!("{said}"));
+    let judged = &line[line.find("judged ").unwrap()..];
+    assert!(
+        ["judged in room air", "judged as mounted on this board"].contains(&judged),
+        "{line}"
+    );
+    assert_eq!(q1.lines.last().unwrap(), judged);
+    assert!(of("heat:Q1").svg.contains(&format!(">{judged}</text>")));
+    assert!(said.starts_with(
+        "as marked on the drawings, the worse for each part of in room air and as mounted:\n"
+    ));
     // The temperature is written where there is one.
-    let q1 = found
+    let warm = found
         .parts
         .iter()
         .find(|part| part.reference == "Q1")
         .unwrap();
-    let said = format!(">{} °C</text>", q1.temperature.unwrap().round());
+    let said = format!("{} °C of ", warm.temperature.unwrap().round());
     assert!(of("heat:Q1").svg.contains(&said), "{}", of("heat:Q1").svg);
-    assert!(!of("heat:Q2").svg.contains("<text"));
-    // Each spot lies on its part: inside the piece the part is drawn as.
+    // Each mark is about its part: the piece the part is drawn as has
+    // its middle inside it.
     let drawn = drawing(&board, &circuit, &catalogue, Seen::default());
-    for (spot, part) in [("heat:Q1", "part:Q1"), ("heat:R1", "part:R1")] {
-        let (spot, part) = (of(spot).bounds, drawn.item(part).unwrap().bounds);
-        let middle = [(spot[0] + spot[2]) / 2.0, (spot[1] + spot[3]) / 2.0];
+    for (mark, part) in [("heat:Q1", "part:Q1"), ("heat:R1", "part:R1")] {
+        let (mark, part) = (of(mark).bounds, drawn.item(part).unwrap().bounds);
+        let middle = [(part[0] + part[2]) / 2.0, (part[1] + part[3]) / 2.0];
         assert!(
-            middle[0] > part[0]
-                && middle[0] < part[2]
-                && middle[1] > part[1]
-                && middle[1] < part[3],
-            "{middle:?} is not in {part:?}"
+            middle[0] > mark[0]
+                && middle[0] < mark[2]
+                && middle[1] > mark[1]
+                && middle[1] < mark[3],
+            "{middle:?} is not in {mark:?}"
         );
     }
-    // The warmer, the larger.
-    let wide = |key: &str| of(key).bounds[2] - of(key).bounds[0];
-    assert!(wide("heat:Q1") > wide("heat:R1"));
-    // Seen from the back it is mirrored with the board.
-    let behind = spots(
+    // Seen from the back there is a mark for each all the same.
+    let behind = marked(
         &board,
         &circuit,
         &catalogue,
-        &found,
+        &marks,
         Seen {
             back: true,
             layers: None,
         },
     );
-    let front = of("heat:Q1").bounds;
-    assert!((behind[0].bounds[0] + front[2]).abs() < 1e-9);
+    assert_eq!(behind.len(), pieces.len());
 
     // A picture shows them only when they are laid over it, in the
-    // states' colours written out.
+    // steps' colours written out, with the legend under them.
     let sheet = Sheet {
         seen: Seen::default(),
         palette: daudio_core::scene::PAPER,
         title: None,
     };
     let plain = picture(&board, &circuit, &catalogue, &sheet);
-    let warm = picture_with(&board, &circuit, &catalogue, &sheet, &pieces, false);
+    let warm = picture_with(
+        &board,
+        &circuit,
+        &catalogue,
+        &sheet,
+        &pieces,
+        Some(&marks),
+        false,
+    );
     assert!(!plain.svg.contains("data-key=\"heat:"));
     assert!(warm.svg.contains("data-key=\"heat:Q1\""));
-    assert!(warm.svg.contains(".pcb.heat{display:inline}"));
+    assert!(warm.svg.contains(".heat.pcb{display:inline}"));
     assert!(
-        warm.svg.contains(".pcb.heat.over{color:#ff7b6e}"),
-        "the colour of what is over"
+        warm.svg.contains(".heat.pcb.b4{color:#c8281e}"),
+        "the colour of what is over, on a white sheet"
     );
     assert!(!warm.svg.contains("var(--"));
-    assert_eq!(plain.size, warm.size);
+    assert!(warm.svg.contains("data-key=\"heat:legend\""));
+    assert!(warm.svg.contains("under 25 %"), "the scale is in the file");
+    assert!(warm.svg.contains("air at 25 °C"), "and what it is for");
+    assert!(
+        warm.size[1] > plain.size[1],
+        "the legend is under the board"
+    );
 }

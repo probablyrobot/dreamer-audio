@@ -72,6 +72,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/api/play/sound", get(play_sound))
         .route("/api/live", get(live_state).post(live_change))
         .route("/api/live/model", get(live_model))
+        .route("/api/live/stand", get(live_stand))
         .route("/api/live/made", get(live_made_of))
         .route("/api/live/input", get(live_input))
         .route("/api/live/heard", post(live_heard))
@@ -352,12 +353,19 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Ove
         _ => None,
     };
     let thermal_said = thermal.as_ref().map(daudio_core::thermal::Thermal::text);
+    let stale =
+        stamp(shared, &shared.tried(project, circuit)).as_deref() != Some(found.stamp.as_str());
+    // How the heat is marked, the same in every view.
+    let marks = heat
+        .as_ref()
+        .zip(kept.as_ref())
+        .map(|(heat, kept)| daudio_core::mark::marks(circuit, heat, thermal.as_ref(), kept, stale));
     let mut items = Vec::new();
     match over {
         Over::Schematic => {
             items = scene::overlay(circuit, &found.point, &found.warnings);
-            if let Some(heat) = &heat {
-                items.extend(scene::heat(circuit, heat));
+            if let Some(marks) = &marks {
+                items.extend(scene::heat(circuit, marks));
             }
         }
         Over::Board(board, seen) => {
@@ -369,16 +377,16 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Ove
                     &found.point,
                     *seen,
                 );
-                if let Some(thermal) = &thermal {
+                if let Some(marks) = &marks {
                     items.extend(daudio_core::board::scene::heat(
-                        board, circuit, catalogue, thermal, *seen,
+                        board, circuit, catalogue, marks, *seen,
                     ));
                 }
             }
         }
         Over::Enclosure(enclosure, seen) => {
-            if let Some(thermal) = &thermal {
-                items = daudio_core::enclosure::scene::heat(enclosure, thermal, *seen);
+            if let (Some(thermal), Some(marks)) = (&thermal, &marks) {
+                items = daudio_core::enclosure::scene::heat(enclosure, thermal, marks, *seen);
             }
         }
     }
@@ -386,14 +394,14 @@ fn results(shared: &Shared, project: &ProjectPath, circuit: &Circuit, over: &Ove
         "name": found.name,
         "with": found.with,
         "at": found.at,
-        "stale": stamp(shared, &shared.tried(project, circuit)).as_deref()
-            != Some(found.stamp.as_str()),
+        "stale": stale,
         "nets": found.point.nets,
         "components": found.point.components,
         "warnings": found.warnings,
         "heat": heat,
         "thermal": thermal,
         "thermal_said": thermal_said,
+        "marks": marks,
         "items": items,
     })
 }
@@ -1415,7 +1423,9 @@ async fn live_change(
             let engine = crate::live_native::start().await.map_err(refused)?;
             let made = crate::live::made(&shared, &project, &file, asked, engine.rate, true)
                 .map_err(|unmade| refused(unmade.problems.join("\n")))?;
-            Some((engine, made))
+            let still = crate::live::stands(&shared, &project, &file, asked, engine.rate, true)
+                .map(|stand| stand.still);
+            Some((engine, made, still))
         }
         _ => {
             crate::live_native::stop(&shared, None).await;
@@ -1429,9 +1439,9 @@ async fn live_change(
         *live = Some(next.clone());
         next
     };
-    if let Some((engine, (made, source))) = native
+    if let Some((engine, (made, source), still)) = native
         && let Err(problem) = engine
-            .play(&shared, &project, next.serial, &made, &source)
+            .play(&shared, &project, next.serial, &made, &source, still)
             .await
     {
         let mut live = shared.live.lock().expect("live lock");
@@ -1774,7 +1784,24 @@ async fn live_model(
         ));
     };
     let rate = live_rate(of.rate)?;
-    let (live, source) = live_made(&shared, &project, &file, &asked, rate)?;
+    // Making a model plays sines through it, which for a large circuit
+    // takes a second: not on a thread that answers other requests.
+    let (live, source, stand) = {
+        let (shared, project, asked) = (Arc::clone(&shared), project.clone(), asked.clone());
+        tokio::task::spawn_blocking(move || {
+            let made = live_made(&shared, &project, &file, &asked, rate)?;
+            let stand = crate::live::stands(&shared, &project, &file, &asked, rate, false);
+            Ok::<_, Response>((made.0, made.1, stand))
+        })
+        .await
+        .map_err(|error| {
+            refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "io",
+                &format!("the model was not made: {error}"),
+            )
+        })??
+    };
     let bytes: Vec<u8> = source
         .volts
         .iter()
@@ -1823,6 +1850,48 @@ async fn live_model(
         // longer: whoever asks for one waits as long.
         "held_within": crate::live::HELD_WITHIN,
         "shape": live.shape.clone(),
+        // What it is made of apart from where its controls stand, as
+        // `/api/live/stand` says it without making a model.
+        "still": stand.map(|stand| stand.still),
+    })))
+}
+
+/// Where the controls of what is asked stand as its live model counts
+/// them, and what the model is made of apart from that: no model is
+/// made, so it is answered in the time a netlist takes to write. A
+/// model that plays, made of the same and stepping as often, is this
+/// circuit's with its controls turned to these.
+async fn live_stand(
+    State(shared): State<Arc<Shared>>,
+    Query(of): Query<LiveModel>,
+) -> Result<Json<Value>, Response> {
+    let (project, file) = circuit_file(&shared, of.project)?;
+    let state = shared
+        .live
+        .lock()
+        .expect("live lock")
+        .clone()
+        .filter(|state| state.project == project);
+    let Some((state, asked)) = state.and_then(|state| Some((state.clone(), state.asked?))) else {
+        return Err(refuse(
+            StatusCode::NOT_FOUND,
+            "nothing",
+            "Nothing is asked to be played live.",
+        ));
+    };
+    let rate = live_rate(of.rate)?;
+    let Some(stand) = crate::live::stands(&shared, &project, &file, &asked, rate, false) else {
+        return Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "refused",
+            "The circuit cannot be played live as it is.",
+        ));
+    };
+    Ok(Json(json!({
+        "project": project,
+        "serial": state.serial,
+        "still": stand.still,
+        "controls": stand.controls,
     })))
 }
 

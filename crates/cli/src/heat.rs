@@ -134,20 +134,6 @@ pub enum HeatCommand {
     },
 }
 
-/// The heat of a project's parts. The circuit is run at rest, and under
-/// the kept signal unless `at_rest`: in the backend if it is running, so
-/// that the window shows what was found, or here. `tries` are changes
-/// to what is kept that are made for this answer only.
-pub(crate) async fn shown(
-    projects: &Path,
-    chosen: Option<&ProjectPath>,
-    at_rest: bool,
-    tries: &[HeatOp],
-) -> Result<(ProjectPath, Heat, Option<Thermal>, Vec<String>), Failure> {
-    let ran = ran(projects, chosen, at_rest, tries).await?;
-    Ok((ran.project, ran.heat, ran.thermal, ran.tried))
-}
-
 /// What a run of a project's circuit found.
 pub(crate) struct Ran {
     pub project: ProjectPath,
@@ -155,11 +141,17 @@ pub(crate) struct Ran {
     pub rest: daudio_core::results::OperatingPoint,
     pub heat: Heat,
     pub thermal: Option<Thermal>,
+    /// How the heat is marked on a drawing: the same wherever a part is
+    /// shown.
+    pub marks: daudio_core::mark::Marks,
     pub tried: Vec<String>,
 }
 
-/// Runs a project's circuit as [`shown`] says, and keeps the circuit at
-/// rest with the heat: what is laid over a picture.
+/// The heat of a project's parts. The circuit is run at rest, and under
+/// the kept signal unless `at_rest`: in the backend if it is running, so
+/// that the window shows what was found, or here. `tries` are changes
+/// to what is kept that are made for this answer only. The circuit at
+/// rest is kept with the heat: it is what is laid over a picture.
 pub(crate) async fn ran(
     projects: &Path,
     chosen: Option<&ProjectPath>,
@@ -187,11 +179,14 @@ pub(crate) async fn ran(
     };
     let found = heat::of(&circuit, &catalogue, &kept, &rest, under.as_ref());
     let thermal = heat::thermal(&directory, &circuit, &catalogue, &kept, &found);
+    // A run made for this answer is of the circuit as it is.
+    let marks = daudio_core::mark::marks(&circuit, &found, thermal.as_ref(), &kept, false);
     Ok(Ran {
         project,
         rest,
         heat: found,
         thermal,
+        marks,
         tried,
     })
 }
@@ -213,6 +208,7 @@ pub(crate) fn shown_text(
     project: &ProjectPath,
     found: &Heat,
     thermal: Option<&Thermal>,
+    marks: &daudio_core::mark::Marks,
     tried: &[String],
 ) -> String {
     let mut text = format!("{project}:\n");
@@ -223,6 +219,12 @@ pub(crate) fn shown_text(
     if let Some(thermal) = thermal {
         text.push('\n');
         text.push_str(&thermal.text());
+    }
+    // Where a part is judged twice, which judgement a drawing shows.
+    let marked = marks.text();
+    if !marked.is_empty() {
+        text.push('\n');
+        text.push_str(&marked);
     }
     text
 }
@@ -246,16 +248,25 @@ pub async fn run(
                         .map_err(|error| format!("`{text}` is not a change to try: {error}"))
                 })
                 .collect::<Result<_, _>>()?;
-            let (project, found, thermal, tried) =
-                shown(&projects, chosen, at_rest, &tries).await?;
+            let Ran {
+                project,
+                heat: found,
+                thermal,
+                marks,
+                tried,
+                ..
+            } = ran(&projects, chosen, at_rest, &tries).await?;
             if target.json {
                 println!(
                     "{:#}",
                     json!({ "project": project, "heat": found, "thermal": thermal,
-                        "tried": tried })
+                        "marks": marks, "tried": tried })
                 );
             } else {
-                print!("{}", shown_text(&project, &found, thermal.as_ref(), &tried));
+                print!(
+                    "{}",
+                    shown_text(&project, &found, thermal.as_ref(), &marks, &tried)
+                );
             }
             // Something too hot is an answer, and also a failure to a
             // script that asks.
