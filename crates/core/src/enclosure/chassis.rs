@@ -68,6 +68,20 @@ pub struct Thing {
     pub shaft_said: bool,
 }
 
+/// One mark of the artwork.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Marked {
+    pub id: String,
+    /// The piece of the drawing it is: `art:title`.
+    pub key: String,
+    pub kind: &'static str,
+    pub panel: String,
+    /// Whether it is said to be a picture that may be cut, and whether
+    /// its kind can be said to be one.
+    pub may_be_cut: bool,
+    pub can_be_cut: bool,
+}
+
 /// A panel there is, with its size in micrometres and in words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Panel {
@@ -83,6 +97,8 @@ pub struct Chassis {
     pub look: BoxLook,
     pub panels: Vec<Panel>,
     pub things: Vec<Thing>,
+    /// The artwork's marks, in the order they are printed.
+    pub marks: Vec<Marked>,
 }
 
 /// What a pane may choose among: the names the operations take.
@@ -193,6 +209,19 @@ impl Enclosure {
                 })
                 .collect(),
             things,
+            marks: self
+                .artwork
+                .marks
+                .iter()
+                .map(|mark| Marked {
+                    id: mark.id.clone(),
+                    key: format!("art:{}", mark.id),
+                    kind: mark.mark.kind(),
+                    panel: mark.panel.clone(),
+                    may_be_cut: mark.is_cut(),
+                    can_be_cut: mark.mark.may_be_cut(),
+                })
+                .collect(),
         })
     }
 

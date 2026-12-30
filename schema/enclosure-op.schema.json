@@ -957,6 +957,33 @@
    }
   },
   {
+   "description": "Say of marks that each is a picture that may be cut, or with `may` false that it is not: one meant to run off its panel or to lie partly under a knob, a nut or a washer. It is cut at the panel's edge wherever it is drawn, and the check says what of it is cut off or hidden in place of calling that a fault. Only a graphic, or a rectangle or a circle that is filled.",
+   "type": "object",
+   "required": [
+    "op",
+    "ids",
+    "may"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "op": {
+     "const": "art_cut"
+    },
+    "ids": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string"
+     },
+     "description": "Marks, by their names."
+    },
+    "may": {
+     "type": "boolean",
+     "description": "Whether they may be cut."
+    }
+   }
+  },
+  {
    "description": "Line marks up with each other.",
    "type": "object",
    "required": [

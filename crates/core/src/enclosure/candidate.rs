@@ -181,6 +181,7 @@ impl Enclosure {
         for side in &candidate.sides {
             let name = mark_of(&side.panel);
             let made = Mark {
+                may_be_cut: false,
                 id: name.clone(),
                 panel: side.panel.clone(),
                 colour: None,

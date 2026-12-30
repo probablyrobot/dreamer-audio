@@ -1,7 +1,7 @@
 // The chassis pane: the box as a solid that turns, its panels side by
 // side, the pictures an image model made for it as candidates, and a
-// list of what is on them. Everything shown is the
-// backend's: the pieces of the drawing, the solid's triangles, each
+// list of what is on them and of the artwork's marks. Everything shown
+// is the backend's: the pieces of the drawing, the solid's triangles, each
 // thing's place and finish in words. A change made here is an
 // enclosure operation, the same a command gives; the pane asks again
 // and draws what comes back.
@@ -44,6 +44,8 @@ const newKind = part("new-kind");
 const newPanel = part("new-panel");
 const add = part("add");
 const checkTitle = part("check-title");
+const marks = part("marks");
+const marksTable = part("marks-table");
 const candidates = part("candidates");
 const candidatesTitle = part("candidates-title");
 const sceneStyle = document.querySelector("[data-scene-style]");
@@ -178,6 +180,51 @@ function drawThings() {
       return row;
     }),
   );
+}
+
+// The artwork's marks, each with whether it is a picture that may be
+// cut: one meant to run off its panel or to lie partly under what is on
+// it. A row is kept while its mark is, so that a press on its box is
+// not lost to a draw.
+const marked = new Map();
+const CUT =
+  "It may be cut: it runs off the panel or lies partly under a knob or a nut, is cut at the panel's edge, and the check says what is cut off or hidden";
+
+function drawMarks() {
+  const list = answer?.exists ? (answer.chassis?.marks ?? []) : [];
+  marksTable.hidden = list.length === 0;
+  const ids = new Set(list.map((one) => one.id));
+  for (const [id, row] of marked) {
+    if (ids.has(id)) continue;
+    row.node.remove();
+    marked.delete(id);
+  }
+  let before = null;
+  for (const one of list) {
+    let row = marked.get(one.id);
+    if (!row) {
+      const node = element("tr", { "data-mark": one.id });
+      const cells = [element("td", { class: "fig" }, one.id), element("td"), element("td"), element("td")];
+      const box = element("input", { type: "checkbox", "data-cut": one.id, "aria-label": `${one.id} may be cut` });
+      cells[3].append(box);
+      node.append(...cells);
+      row = { node, kind: cells[1], panel: cells[2], box };
+      marked.set(one.id, row);
+    }
+    if (row.kind.textContent !== one.kind) row.kind.textContent = one.kind;
+    if (row.panel.textContent !== one.panel) row.panel.textContent = one.panel;
+    row.box.checked = one.may_be_cut;
+    able(
+      row.box,
+      one.can_be_cut
+        ? ""
+        : `This is a ${one.kind}, to be seen whole: a graphic may be cut, and a rectangle or a circle that is filled.`,
+      CUT,
+    );
+    const next = before ? before.nextSibling : marks.firstChild;
+    if (row.node !== next) marks.insertBefore(row.node, next);
+    before = row.node;
+  }
 }
 
 // The candidates for the artwork, side by side: each on the box as it
@@ -421,6 +468,7 @@ function draw() {
 
   drawFaces();
   drawThings();
+  drawMarks();
   drawCandidates();
   drawCheck();
   root.dataset.doing = !there && project !== null && !failed ? "reading" : "shown";
@@ -614,6 +662,10 @@ gloss.addEventListener("change", () => thing() && finishOf(picked)({ gloss: glos
 knob.addEventListener("change", () => thing() && change([{ op: "knob", what: picked, knob: knob.value }]));
 shaft.addEventListener("change", () => thing() && change([{ op: "knob", what: picked, shaft: shaft.value }]));
 remove.addEventListener("click", () => thing() && change([{ op: "remove", what: picked }]));
+marks.addEventListener("change", (event) => {
+  const box = event.target.closest("input[data-cut]");
+  if (box) change([{ op: "art_cut", ids: [box.dataset.cut], may: box.checked }]);
+});
 
 newName.addEventListener("input", draw);
 add.addEventListener("click", () => {

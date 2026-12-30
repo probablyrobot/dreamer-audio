@@ -1726,3 +1726,171 @@ fn the_overdrive_is_painted_from_a_description_by_commands_alone() {
         format!("{} cannot be read", photo.display())
     );
 }
+
+/// A picture that is meant to run off its panel and under a lamp is
+/// said to be one by a command or a tool, and unsaid: the check goes
+/// from two faults to two notes and back, the artwork's listing says
+/// it, and every file written for a maker has the mark cut at the
+/// panel's edge.
+#[test]
+fn a_picture_that_may_be_cut_is_said_by_a_command_and_by_the_tools() {
+    let home = Home::with("overdrive");
+    let file = home.project("overdrive").join("enclosure.json");
+    for arguments in [
+        &["enclosure", "box", "125b"][..],
+        &["enclosure", "material", "al-diecast", "--finish", "powder"],
+        &["enclosure", "place-all"],
+        &["enclosure", "place", "lamp", "top", "54,108"],
+        &["enclosure", "art", "first", "--title", "OVERDRIVE"],
+    ] {
+        home.on(arguments).unwrap();
+    }
+    let figure = home.dir.path().join("figure.svg");
+    fs::write(
+        &figure,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">\
+         <path d=\"M0 12L12 0L24 12L12 24Z\"/></svg>\n",
+    )
+    .unwrap();
+    let lay = |more: &[&str]| {
+        let mut arguments = vec![
+            "enclosure",
+            "art",
+            "graphic",
+            "figure",
+            "top",
+            "56,111.2",
+            "30",
+            figure.to_str().unwrap(),
+            "--colour",
+            "#e8a23d",
+        ];
+        arguments.extend(more);
+        home.on(&arguments).unwrap()
+    };
+    let of_it = || -> Vec<String> {
+        // Whatever the check finds: with a fault the command exits 1.
+        let output = home
+            .command()
+            .args(["enclosure", "--project", "overdrive"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| line.contains("`figure`"))
+            .map(|line| line.trim().to_owned())
+            .collect()
+    };
+    let wrong = [
+        "the mark `figure` is within 1.5 mm of the edge of the top, or over it",
+        "the mark `figure` on the top is under lamp's flange",
+    ];
+    let known = [
+        "the mark `figure` runs over the right and bottom edges of the top and is cut there: \
+         about 33 % of the rectangle it takes is off the panel",
+        "the mark `figure` on the top goes under lamp's flange: about 13 % of the rectangle it \
+         takes on the panel is not seen",
+    ];
+
+    // Laid as any mark: wrong twice.
+    assert_eq!(lay(&[]), "overdrive: the graphic `figure` is on the top");
+    assert_eq!(of_it(), wrong);
+    assert!(!fs::read_to_string(&file).unwrap().contains("may_be_cut"));
+
+    // Said by the command, and unsaid.
+    assert_eq!(
+        home.on(&["enclosure", "art", "cut", "figure"]).unwrap(),
+        "overdrive: may be cut by the panel's edge and lie partly under what is on the panel: \
+         figure"
+    );
+    assert_eq!(of_it(), known);
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("\"may_be_cut\": true")
+    );
+    let listed = home.on(&["enclosure", "art"]).unwrap();
+    assert!(
+        listed.contains("figure (graphic on the top, #e8a23d, may be cut)"),
+        "{listed}"
+    );
+    assert_eq!(
+        home.on(&["enclosure", "art", "cut", "figure", "--not"])
+            .unwrap(),
+        "overdrive: to be whole, clear of the edge and of what is on the panel: figure"
+    );
+    assert_eq!(of_it(), wrong);
+    // Letters are to be read whole.
+    assert_eq!(
+        home.on(&["enclosure", "art", "cut", "title"]).unwrap_err(),
+        "daudio: the mark `title` is a text, which is not a picture that may be cut: a graphic \
+         is, and a rectangle or a circle that is filled"
+    );
+
+    // Said with the laying of it, and kept when it is laid again.
+    assert_eq!(
+        lay(&["--may-be-cut"]),
+        "overdrive: the graphic `figure` on the top is changed; may be cut by the panel's edge \
+         and lie partly under what is on the panel: figure"
+    );
+    assert_eq!(of_it(), known);
+    lay(&[]);
+    assert_eq!(of_it(), known);
+
+    // By the tools: unsaid and said with `enclosure_edit`, and said
+    // where a graphic is laid.
+    let said = home.tools(&[
+        (
+            "enclosure_edit",
+            json!({ "project": "overdrive", "ops": [
+                { "op": "art_cut", "ids": ["figure"], "may": false } ] }),
+        ),
+        ("enclosure_show", json!({ "project": "overdrive" })),
+        (
+            "enclosure_art_graphic",
+            json!({ "project": "overdrive", "id": "figure", "panel": "top",
+                    "at": [56000, 111200], "width": 30000, "file": figure.to_str().unwrap(),
+                    "colour": "#e8a23d", "may_be_cut": true }),
+        ),
+        ("enclosure_show", json!({ "project": "overdrive" })),
+    ]);
+    let shown = |index: usize| -> &str { said[index].as_deref().unwrap() };
+    assert!(
+        wrong.iter().all(|line| shown(1).contains(line)),
+        "{}",
+        shown(1)
+    );
+    assert!(
+        shown(2).contains("may be cut by the panel's edge"),
+        "{}",
+        shown(2)
+    );
+    assert!(
+        known.iter().all(|line| shown(3).contains(line)),
+        "{}",
+        shown(3)
+    );
+    assert!(
+        !wrong.iter().any(|line| shown(3).contains(line)),
+        "{}",
+        shown(3)
+    );
+
+    // Every file for a maker has it drawn through a clip the size of
+    // the panel, which cuts it at the panel's edge: each time it is in
+    // the file, under its ink too where a printer lays white.
+    let clip = "<rect width=\"65.5\" height=\"121.2\"/></clipPath><g clip-path=\"url(#cut-figure-";
+    for (way, times) in [
+        ("uv", 2),
+        ("waterslide", 1),
+        ("waterslide-mirrored", 1),
+        ("etch", 1),
+        ("screen", 1),
+    ] {
+        let out = home.dir.path().join(format!("out-{way}"));
+        home.on(&["enclosure", "export", out.to_str().unwrap(), "--art", way])
+            .unwrap();
+        let art = fs::read_to_string(out.join(format!("overdrive-art-top-{way}.svg"))).unwrap();
+        assert_eq!(art.matches(clip).count(), times, "{way}");
+    }
+}

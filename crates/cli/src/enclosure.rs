@@ -745,6 +745,22 @@ pub enum ArtCommand {
         file: PathBuf,
         #[arg(long, value_name = "COLOUR")]
         colour: Option<String>,
+        /// It is a picture that may be cut: see `art cut`.
+        #[arg(long)]
+        may_be_cut: bool,
+    },
+    /// Say of marks that each is a picture that may be cut: one meant
+    /// to run off its panel or to lie partly under a knob, a nut or a
+    /// washer. It is cut at the panel's edge wherever it is drawn, and
+    /// the check says what of it is cut off or hidden in place of
+    /// calling that a fault; nothing of it left to see is still one.
+    /// Only a graphic, or a rectangle or a circle that is filled. With
+    /// --not it is to be whole again.
+    Cut {
+        #[arg(required = true)]
+        ids: Vec<String>,
+        #[arg(long)]
+        not: bool,
     },
     /// Move marks by so much, across and down.
     Move {
@@ -1295,13 +1311,14 @@ fn art_head(found: &Enclosure) -> String {
             ),
         };
         text.push_str(&format!(
-            "  {} ({} on the {}{}): {what}\n",
+            "  {} ({} on the {}{}{}): {what}\n",
             mark.id,
             mark.mark.kind(),
             mark.panel,
             mark.colour
                 .as_deref()
-                .map_or_else(String::new, |colour| format!(", {colour}"))
+                .map_or_else(String::new, |colour| format!(", {colour}")),
+            if mark.is_cut() { ", may be cut" } else { "" }
         ));
     }
     text
@@ -1784,6 +1801,8 @@ pub async fn run(
             use daudio_core::enclosure::art::Drawn;
             let place = |text: &str| lengths::<2>(text, "a place across and down: 30,20");
             let mut left = Vec::new();
+            // What is said of a mark with the laying of it.
+            let mut after: Option<EnclosureOp> = None;
             let art =
                 |id: String, panel: String, colour: Option<String>, mark: Drawn| EnclosureOp::Art {
                     id,
@@ -2267,11 +2286,19 @@ pub async fn run(
                     size,
                     file,
                     colour,
+                    may_be_cut,
                 } => {
                     let (op, not_taken) = graphic(&id, &panel, place(&at)?, &size, &file, colour)?;
                     left = not_taken;
+                    if may_be_cut {
+                        after = Some(EnclosureOp::ArtCut {
+                            ids: vec![id],
+                            may: true,
+                        });
+                    }
                     op
                 }
+                ArtCommand::Cut { ids, not } => EnclosureOp::ArtCut { ids, may: !not },
                 ArtCommand::Move { by, ids } => EnclosureOp::ArtMove {
                     ids,
                     by: lengths(&by, "how far across and down: 2,-1.5")?,
@@ -2281,7 +2308,8 @@ pub async fn run(
                 ArtCommand::First { title, font } => EnclosureOp::ArtFirst { title, font },
                 ArtCommand::Remove { ids } => EnclosureOp::Unart { ids },
             };
-            let (project, mut said) = edit(&projects, chosen, &[op]).await?;
+            let ops: Vec<EnclosureOp> = std::iter::once(op).chain(after).collect();
+            let (project, mut said) = edit(&projects, chosen, &ops).await?;
             said.extend(left);
             if target.json {
                 println!("{:#}", json!({ "project": project, "result": said }));
