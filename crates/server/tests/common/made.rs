@@ -331,3 +331,65 @@ pub fn warm_rows(rows: usize) -> Circuit {
     assert!(problems.is_empty(), "{problems:?}");
     circuit
 }
+
+/// An output stage as a valve amplifier's, alone: two beam tetrodes
+/// into an output transformer and a loudspeaker with its coil, the one
+/// grid driven and nothing across the plates. Driven past cutoff by a
+/// square (20 V at the grid), the transformer's leakage and the coil
+/// throw the plates by kilovolts within a step of a live model, in
+/// ngspice as well: a circuit whose steps the solver may have no
+/// answer for.
+pub fn output_stage() -> Circuit {
+    let at = |n: i64| json!([12 * (n / 8), 12 * (n % 8)]);
+    let tetrode = |reference: &str, letter: &str, place: i64| {
+        json!({
+            "ref": reference, "kind": "pentode", "model": "PENTODE_6L6", "at": at(place),
+            "pins": {
+                "p": format!("p{letter}"), "g2": format!("s{letter}"),
+                "g1": format!("g{letter}"), "k": "com",
+            },
+        })
+    };
+    let two = |reference: &str, kind: &str, value: &str, from: &str, to: &str, place: i64| {
+        json!({
+            "ref": reference, "kind": kind, "value": value, "at": at(place),
+            "pins": {"1": from, "2": to},
+        })
+    };
+    let net = |name: &str, class: &str| json!({"name": name, "class": class});
+    let text = json!({
+        "format": 1,
+        "name": "A made output stage",
+        "components": [
+            two("C1", "capacitor", "100n", "in", "ga", 0),
+            two("R1", "resistor", "220k", "ga", "bias", 1),
+            two("R2", "resistor", "220k", "gb", "bias", 2),
+            two("R3", "resistor", "1k", "high", "sa", 3),
+            two("R4", "resistor", "1k", "high", "sb", 4),
+            tetrode("V1", "a", 5),
+            tetrode("V2", "b", 6),
+            {"ref": "T1", "kind": "transformer", "value": "8k:8 rp=200", "at": at(9),
+             "pins": {"p1": "pa", "p2": "pb", "s1": "spk", "s2": "com", "pct": "high"}},
+        ],
+        "nets": [
+            net("com", "ground"), net("high", "supply"), net("bias", "supply"),
+            net("in", "signal"), net("ga", "signal"), net("gb", "signal"),
+            net("sa", "signal"), net("sb", "signal"), net("pa", "signal"),
+            net("pb", "signal"), net("spk", "signal"),
+        ],
+        "controls": [],
+        "ports": [
+            {"name": "in", "kind": "input", "net": "in", "at": [-12, 0],
+             "source": {"kind": "line", "resistance": "10k"}},
+            {"name": "out", "kind": "output", "net": "spk", "at": [-12, 12],
+             "load": {"kind": "speaker", "resistance": "8"}},
+            {"name": "HT", "kind": "supply", "net": "high", "voltage": "450", "at": [-12, 24]},
+            {"name": "bias", "kind": "supply", "net": "bias", "voltage": "-40", "at": [-12, 36]},
+        ],
+    })
+    .to_string();
+    let circuit = Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"));
+    let problems: Vec<String> = circuit.problems().iter().map(ToString::to_string).collect();
+    assert!(problems.is_empty(), "{problems:?}");
+    circuit
+}

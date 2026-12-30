@@ -520,8 +520,15 @@ impl Heard {
         if let Some(solver) = self.solver {
             let held = match self.held {
                 0 => "none of them without an answer".to_owned(),
-                1 => "1 of them without an answer, which kept the last".to_owned(),
-                n => format!("{n} of them without an answer, which kept the last"),
+                // Said so that it is not read past: a step that kept
+                // the last answer is not the circuit's.
+                1 => "1 of them WITHOUT AN ANSWER, which kept the last: what is heard there is \
+                      not the circuit"
+                    .to_owned(),
+                n => format!(
+                    "{n} of them WITHOUT AN ANSWER, which kept the last: what is heard there is \
+                     not the circuit"
+                ),
             };
             told.push_str(&format!(
                 "; the devices' equations take {solver:.2} steps of the solver for a step of the \
@@ -1114,8 +1121,8 @@ mod tests {
             "playing at 48000 Hz by wasm: a block of 128 samples takes 3.1 us of the 2667 us it \
              lasts (0.12 %), the longest 40 us; no overruns; 2.9 us before it started; the \
              model steps 4 times a sample; the devices' equations take 1.23 steps of the solver \
-             for a step of the model, 6 at most, 1 of them without an answer, which kept the \
-             last"
+             for a step of the model, 6 at most, 1 of them WITHOUT AN ANSWER, which kept the \
+             last: what is heard there is not the circuit"
         );
         let mut waiting = said(1);
         waiting.state = "waiting for a click".to_owned();
