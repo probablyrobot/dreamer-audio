@@ -888,6 +888,9 @@ struct Making {
     /// signal it is; and until when none are made ([`Making::tries`]).
     trial: Option<(Runtime, usize)>,
     rests: Option<Instant>,
+    /// How many blocks nobody hears are yet to be made and not counted,
+    /// after a while in which none was (`daudio_live::ahead::AGAIN`).
+    cold: u32,
 }
 
 impl Making {
@@ -941,8 +944,9 @@ impl Making {
     }
 
     /// A second of blocks nobody heard left no time spare: none are
-    /// made for a while.
-    fn rest(&mut self) {
+    /// made for a while, and the first `cold` after it are not counted.
+    fn rest(&mut self, cold: u32) {
+        self.cold = cold;
         self.trial = None;
         self.rests = Some(Instant::now() + Duration::from_secs_f64(daudio_live::ahead::AGAIN));
     }
@@ -1132,6 +1136,7 @@ fn make(mut voice: Voice) {
                     turned: voice.seen,
                     taken: voice.taken,
                     trial: None,
+                    cold: 0,
                     rests: None,
                 });
             }
@@ -1186,9 +1191,10 @@ fn make(mut voice: Voice) {
                     pace.took(took.as_secs_f64());
                 }
                 None => match now.tries(&voice) {
+                    Some(_) if now.cold > 0 => now.cold -= 1,
                     Some(took) => {
                         if pace.took(took.as_secs_f64()) && !pace.spare() {
-                            now.rest();
+                            now.rest(pace.window());
                         }
                     }
                     None => std::thread::sleep(Duration::from_millis(1)),
@@ -2324,6 +2330,7 @@ mod tests {
             taken: voice.taken,
             trial: None,
             rests: None,
+            cold: 0,
         };
         let mut taker = Taker::new(&desk);
         let (slack, late) = (2 * BLOCK, 4 * BLOCK);

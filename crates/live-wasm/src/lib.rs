@@ -377,6 +377,12 @@ pub extern "C" fn pace_most() -> f64 {
     HELD.with(|held| held.borrow().pace.swing().map_or(-1.0, |(_, most)| most))
 }
 
+/// How many blocks a second of them is, as the pace counts one.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_window() -> u32 {
+    HELD.with(|held| held.borrow().pace.window())
+}
+
 /// How many seconds of what is made should wait before it is heard.
 #[unsafe(no_mangle)]
 pub extern "C" fn pace_depth() -> f64 {

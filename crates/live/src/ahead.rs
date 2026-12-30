@@ -31,6 +31,13 @@ pub const KEEPS: f64 = 0.95;
 /// before it is measured again, where nothing of it is being made: a
 /// signal's round that is whole is played without the model, and what
 /// its blocks take now is only known by making some that nobody hears.
+///
+/// The first second of blocks after such a wait is made and not
+/// counted ([`Pace::window`] of them): the thread that makes them has
+/// done nothing for eight seconds and the copy of the model is new,
+/// and blocks then take longer than the ones after them, by what the
+/// computer does and not by the model. Counted, that second alone
+/// would send a model back to wait each time it was tried.
 pub const AGAIN: f64 = 8.0;
 
 /// How many of the last windows the longest block is remembered over.
@@ -141,6 +148,11 @@ impl Pace {
         self.worst = 0.0;
         self.count = 0;
         true
+    }
+
+    /// How many blocks a window is: a second of them.
+    pub fn window(&self) -> u32 {
+        self.window
     }
 
     /// Whether a whole window of blocks was measured: until then the

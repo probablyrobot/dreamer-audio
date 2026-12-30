@@ -108,6 +108,7 @@ let positions = [];
 // second of them that left no time spare.
 let tried = 0;
 let rests = 0;
+let cold = 0;
 // How many seconds that is (daudio_live::ahead::AGAIN).
 const AGAIN = 8;
 // What the blocks took since the page was last told.
@@ -190,6 +191,7 @@ function decide() {
       round = { length: input.length };
       tried = at;
       rests = 0;
+      cold = 0;
       engine.trial_end();
       engine.round_new(input.length, at);
       port.postMessage({ round: { length: input.length } });
@@ -313,7 +315,8 @@ function tell() {
 // made that nobody hears, of a copy of the model, and timed as the
 // others are: three seconds of them that leave time spare, and the
 // model is played in time again (`decide`). A second of them that
-// leaves none, and it is left for a while. False where none is made
+// leaves none, and it is left for a while; the first second after
+// that while is not counted. False where none is made
 // now.
 function trialStep() {
   if (engine.round_whole() !== 1) {
@@ -330,8 +333,12 @@ function trialStep() {
   const start = clock();
   engine.trial_process(BLOCK);
   const took = clock() - start;
-  if (engine.pace_took(took / 1000) === 1 && engine.pace_spare() !== 1) {
+  // The first second of them after a wait is made and not counted:
+  // the thread and the copy start cold (daudio_live::ahead::AGAIN).
+  if (cold > 0) cold -= 1;
+  else if (engine.pace_took(took / 1000) === 1 && engine.pace_spare() !== 1) {
     rests = clock() + AGAIN * 1000;
+    cold = engine.pace_window();
     engine.trial_end();
   }
   sum += took;
