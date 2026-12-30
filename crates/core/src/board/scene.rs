@@ -25,7 +25,8 @@ use crate::symbol::n;
 
 /// How the pieces are styled. The colours are custom properties with dark
 /// defaults, as the circuit's are.
-pub const STYLE: &str = "\
+pub const STYLE: &str = concat!(
+    "\
 .pcb{color:var(--ink,#dde3e9)}\
 .pcb text{fill:currentColor;stroke:none;dominant-baseline:central;\
 font-family:ui-monospace,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace}\
@@ -66,16 +67,12 @@ stroke-width:0.1;stroke-linejoin:round}\
 stroke-dasharray:0.3 0.5}\
 .pcb.keepout text{font-size:1.1px}\
 .pcb.tray rect{fill:none;stroke:var(--line,#303843);stroke-width:0.12;stroke-dasharray:0.8 0.6}\
-.pcb.heat{display:none;color:var(--ok,#6fd08c)}\
-.pcb.heat.warm{color:var(--changed,#e8a23d)}\
-.pcb.heat.over{color:var(--bad,#ff7b6e)}\
-.pcb.heat.unknown{color:var(--faint,#8b97a5)}\
-.pcb.heat circle{fill:currentColor;fill-opacity:0.22;stroke:currentColor;stroke-width:0.15}\
-.pcb.heat.unknown circle{fill:none;stroke-dasharray:0.5 0.4}\
-.pcb.heat text{font-size:1.5px;fill:currentColor;text-anchor:middle;paint-order:stroke;\
-stroke:var(--paper,#11151a);stroke-width:0.35px}\
 .pcb.reading .volts{display:none;font-size:1.1px;fill:var(--mark,#5cc8ff);text-anchor:middle;\
-paint-order:stroke;stroke:var(--paper,#11151a);stroke-width:0.35px}";
+paint-order:stroke;stroke:var(--paper,#11151a);stroke-width:0.35px}",
+    crate::mark::heat_style!(
+        "pcb", thin "0.18", thick "0.36", hair "0.12", dashes "0.6 0.5", stale "0.3 0.4"
+    )
+);
 
 /// What colours a board's nets by their class when the scene is of the
 /// class `classes`: the copper, the vias and the connections still to
@@ -1171,7 +1168,7 @@ pub struct Sheet<'a> {
 /// The picture of a board: the canvas's pieces, text for text, with the
 /// colours written out. Its size is in millimetres.
 pub fn picture(board: &Board, circuit: &Circuit, catalogue: &[Part], sheet: &Sheet<'_>) -> Picture {
-    picture_with(board, circuit, catalogue, sheet, &[], false)
+    picture_with(board, circuit, catalogue, sheet, &[], None, false)
 }
 
 /// The same with pieces laid over it, which are then shown (the warm
@@ -1183,19 +1180,30 @@ pub fn picture_with(
     catalogue: &[Part],
     sheet: &Sheet<'_>,
     over: &[Item],
+    marks: Option<&crate::mark::Marks>,
     classes: bool,
 ) -> Picture {
     let drawing = drawing(board, circuit, catalogue, sheet.seen);
     let mut style = STYLE.to_owned();
     if !over.is_empty() {
-        style.push_str(".pcb.heat{display:inline}.pcb.reading .volts{display:inline}");
+        style.push_str(".heat.pcb{display:inline}.pcb.reading .volts{display:inline}");
     }
+    // With the heat, room for its marks and their legend.
+    let laid: Vec<&Item> = over.iter().collect();
+    let (view, legend) = match marks {
+        Some(marks) => {
+            let (view, legend) =
+                crate::mark::in_view(marks, "pcb", drawing.bounds, &laid, HEAT_TEXT);
+            (view, Some(legend))
+        }
+        None => (drawing.bounds, None),
+    };
     if classes {
         // On a sheet nothing is of the class: the rules hold as they are.
         style.push_str(&classes_style(circuit).replace(".classes ", ""));
     }
     on_sheet(
-        drawing.bounds,
+        view,
         &style_in(&style, &sheet.palette),
         &sheet.palette,
         sheet.title,
@@ -1203,6 +1211,7 @@ pub fn picture_with(
             .items
             .iter()
             .chain(over)
+            .chain(legend.as_ref())
             .map(|item| item.svg.as_str()),
     )
 }
@@ -1265,72 +1274,89 @@ pub fn picture_marked(
     )
 }
 
-/// Where the board is warm, as pieces to lay over its drawing: a spot on
-/// each part that has a temperature in the network, larger the more it
-/// rises over the room, in its state's colour, with its temperature and
-/// its whole sentence as its title. A part whose temperature is not
-/// found is a dashed ring. They are hidden until asked for.
+/// The size of the letters of a part's heat on the board, in mm.
+const HEAT_TEXT: f64 = 1.1;
+
+/// The heat of the parts on the board, as pieces to lay over its
+/// drawing: for each part that is placed the mark every drawing gives it
+/// ([`crate::mark`]), an outline about its pads in its step's colour and
+/// a tag beside them, clear of the other parts' pads, with its watts,
+/// the share of what it may take, and how warm it gets. Everything said
+/// of it is its title. They are hidden until asked for.
 pub fn heat(
     board: &Board,
     circuit: &Circuit,
     catalogue: &[Part],
-    thermal: &crate::thermal::Thermal,
+    marks: &crate::mark::Marks,
     seen: Seen<'_>,
 ) -> Vec<Item> {
+    use crate::mark::{beside, edge, tag, tag_size};
     let pen = Pen { back: seen.back };
     let pads = board.pads(circuit, catalogue);
+    // What a tag is to keep clear of: every pad, and the tags before it.
+    let mut taken: Vec<[f64; 4]> = pads
+        .iter()
+        .map(|pad| {
+            let [x, y] = pen.at(pad.at);
+            [x - 1.0, y - 1.0, x + 1.0, y + 1.0]
+        })
+        .collect();
+    // And the body between a part's pads, where its name is.
+    let mut bodies: BTreeMap<&str, [f64; 4]> = BTreeMap::new();
+    for pad in &pads {
+        let [x, y] = pen.at(pad.at);
+        let body = bodies.entry(pad.of.as_str()).or_insert([x, y, x, y]);
+        *body = [
+            body[0].min(x),
+            body[1].min(y),
+            body[2].max(x),
+            body[3].max(y),
+        ];
+    }
+    taken.extend(bodies.values().copied());
     let mut items = Vec::new();
-    for part in &thermal.parts {
+    for mark in &marks.parts {
         let placed = board
-            .placed(Key::Part(&part.reference))
+            .placed(Key::Part(&mark.reference))
             .is_some_and(|placed| placed.at.is_some());
         let own: Vec<[f64; 2]> = pads
             .iter()
-            .filter(|pad| pad.of == part.reference)
+            .filter(|pad| pad.of == mark.reference)
             .map(|pad| pen.at(pad.at))
             .collect();
         if !placed || own.is_empty() {
             continue;
         }
-        let count = own.len() as f64;
-        let middle = [
-            own.iter().map(|at| at[0]).sum::<f64>() / count,
-            own.iter().map(|at| at[1]).sum::<f64>() / count,
-        ];
-        // A millimetre and a half, and one more for every twenty kelvin
-        // of rise.
-        let rise = part
-            .temperature
-            .map_or(0.0, |temperature| (temperature - thermal.ambient).max(0.0));
-        let radius = (1.5 + rise / 20.0).min(crate::thermal::REACH);
-        let mut svg = format!(
-            "<g class=\"pcb heat {}\" data-key=\"heat:{}\"><title>{}</title>\
-             <circle cx=\"{}\" cy=\"{}\" r=\"{}\"/>",
-            part.state,
-            esc(&part.reference),
-            esc(&part.text),
-            n(middle[0]),
-            n(middle[1]),
-            n(radius)
+        let about = own.iter().fold(
+            [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+            |[l, t, r, b], at| [l.min(at[0]), t.min(at[1]), r.max(at[0]), b.max(at[1])],
         );
-        if let Some(temperature) = part.temperature {
-            let _ = write!(
-                svg,
-                "<text x=\"{}\" y=\"{}\">{}</text>",
-                n(middle[0]),
-                n(middle[1] + 0.5),
-                esc(&crate::heat::degrees(temperature))
-            );
-        }
-        svg.push_str("</g>");
+        let frame = [
+            about[0] - 1.6,
+            about[1] - 1.6,
+            about[2] + 1.6,
+            about[3] + 1.6,
+        ];
+        let size = tag_size(&mark.lines, HEAT_TEXT);
+        let at = beside(frame, size, 0.6, &taken);
+        let (plate, tag_bounds) = tag(&mark.lines, at, HEAT_TEXT);
+        taken.push(tag_bounds);
+        let svg = format!(
+            "<g class=\"{}\" data-key=\"heat:{}\"><title>{}</title>{}{}{plate}</g>",
+            mark.classes("pcb", marks.stale),
+            esc(&mark.reference),
+            esc(&mark.text),
+            edge(mark, frame, 0.6),
+            crate::mark::lead(frame, tag_bounds, 1.5).unwrap_or_default(),
+        );
         items.push(Item {
-            key: format!("heat:{}", part.reference),
+            key: format!("heat:{}", mark.reference),
             svg,
             bounds: [
-                middle[0] - radius,
-                middle[1] - radius,
-                middle[0] + radius,
-                middle[1] + radius,
+                frame[0].min(tag_bounds[0]) - 0.6,
+                frame[1].min(tag_bounds[1]) - 0.6,
+                frame[2].max(tag_bounds[2]) + 0.6,
+                frame[3].max(tag_bounds[3]) + 0.6,
             ],
         });
     }

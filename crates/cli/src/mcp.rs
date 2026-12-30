@@ -157,7 +157,8 @@ pub fn tools() -> Value {
                     "sheet": sheet,
                     "overlays": overlays_schema("schematic",
                         "What to lay over it: `voltages` (every net's at rest), `heat` (what \
-                         each part dissipates and how warm it gets), `classes` (signal nets \
+                         each part dissipates, the share of its rating and how warm it gets, \
+                         with the scale's legend), `classes` (signal nets \
                          fainter than supplies and the ground). Voltages and heat run the \
                          circuit."),
                 },
@@ -1024,8 +1025,9 @@ fn board_tools(project: &Value) -> Value {
                          layer's." },
                     "overlays": overlays_schema("board",
                         "What to lay over it: `voltages` (each net's at rest, beside a pad of \
-                         it), `heat` (a spot on each part with its temperature, as heat_show \
-                         finds it), `classes` (supplies and the ground in their colours, \
+                         it), `heat` (each part's watts, the share of its rating and its \
+                         temperature beside it, as heat_show finds them, with the scale's \
+                         legend), `classes` (supplies and the ground in their colours, \
                          signals in the ink). Voltages and heat run the circuit."),
                 },
                 "additionalProperties": false,
@@ -2145,7 +2147,8 @@ fn catalogue_tools() -> Value {
                          said." },
                     "overlays": overlays_schema("enclosure",
                         "What to lay over it: `heat` (how warm the outside and the air inside \
-                         get, as heat_show finds it), which runs the circuit."),
+                         get, each part's heat and what takes it away, as heat_show finds it, \
+                         with the scale's legend), which runs the circuit."),
                 },
                 "additionalProperties": false,
             },

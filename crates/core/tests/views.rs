@@ -58,6 +58,7 @@ fn a_schematics_picture_shows_results_only_when_asked() {
             items: &items,
             voltages,
             heat,
+            marks: None,
             classes,
         };
         scene::picture_with(&circuit, &sheet, &over).unwrap().svg
@@ -77,7 +78,7 @@ fn a_schematics_picture_shows_results_only_when_asked() {
     // Only the heat: the voltages are in it and are not shown.
     let warm = over(false, true, false);
     assert!(warm.contains(".scene .reading .volts{display:none}"));
-    assert!(warm.contains(".scene .heat{display:inline}"));
+    assert!(warm.contains(".heat.sch{display:inline}"));
     // The classes need no run.
     let none = scene::Over {
         classes: true,
@@ -172,10 +173,10 @@ fn a_board_has_each_nets_voltage_beside_a_pad_of_it_and_its_nets_by_class() {
     };
     let plain = picture(&board, &circuit, &catalogue, &sheet);
     assert_eq!(
-        picture_with(&board, &circuit, &catalogue, &sheet, &[], false),
+        picture_with(&board, &circuit, &catalogue, &sheet, &[], None, false),
         plain
     );
-    let coloured = picture_with(&board, &circuit, &catalogue, &sheet, &front, true);
+    let coloured = picture_with(&board, &circuit, &catalogue, &sheet, &front, None, true);
     assert!(!coloured.svg.contains("var(--") && !coloured.svg.contains(".classes"));
     assert!(coloured.svg.contains(&format!(
         ".pcb.air[data-net=\"vcc\"]{{color:{}}}",

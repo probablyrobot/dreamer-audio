@@ -226,3 +226,50 @@ pub fn follower() -> Circuit {
     making.two("R", "resistor", "1M", "out", "com");
     making.circuit("A made follower", "out")
 }
+
+/// One for heat: a follower on a heatsink, another in free air, and
+/// resistors that are cool, near their rating, over it and of no part
+/// at all, so that every state a part's heat has is in it. On 24 V.
+pub fn warm() -> Circuit {
+    let text = json!({
+        "format": 1,
+        "name": "A made supply",
+        "components": [
+            {"ref": "C1", "kind": "capacitor", "value": "1u", "pins": {"1": "in", "2": "base"}},
+            {"ref": "R1", "kind": "resistor", "value": "1k", "part": "R-MF-0.25W-1",
+             "pins": {"1": "plus", "2": "base"}},
+            {"ref": "R2", "kind": "resistor", "value": "1k", "part": "R-MF-0.6W-1",
+             "pins": {"1": "base", "2": "com"}},
+            {"ref": "Q1", "kind": "npn", "model": "QN_POWER", "part": "MJE15032",
+             "pins": {"c": "plus", "b": "base", "e": "one"}},
+            {"ref": "R3", "kind": "resistor", "value": "68", "part": "R-WW-5W-5",
+             "pins": {"1": "one", "2": "com"}},
+            {"ref": "Q2", "kind": "npn", "model": "QN_POWER", "part": "MJE15032",
+             "pins": {"c": "plus", "b": "base", "e": "two"}},
+            {"ref": "R4", "kind": "resistor", "value": "82", "part": "R-WW-5W-5",
+             "pins": {"1": "two", "2": "com"}},
+            {"ref": "R5", "kind": "resistor", "value": "1.5k", "part": "R-MF-0.25W-1",
+             "pins": {"1": "plus", "2": "com"}},
+            {"ref": "R6", "kind": "resistor", "value": "2.2k", "pins": {"1": "plus", "2": "com"}},
+            {"ref": "C2", "kind": "capacitor", "value": "100u", "pins": {"1": "one", "2": "out"}},
+            {"ref": "R7", "kind": "resistor", "value": "100k", "part": "R-MF-0.25W-1",
+             "pins": {"1": "out", "2": "com"}},
+        ],
+        "nets": [
+            {"name": "com", "class": "ground"},
+            {"name": "plus", "class": "supply"},
+        ],
+        "ports": [
+            {"name": "in", "kind": "input", "net": "in",
+             "source": {"kind": "line", "resistance": "600"}},
+            {"name": "out", "kind": "output", "net": "out",
+             "load": {"kind": "resistive", "resistance": "100k"}},
+            {"name": "24V", "kind": "supply", "net": "plus", "voltage": "24"},
+        ],
+    })
+    .to_string();
+    let circuit = Circuit::from_json(&text).unwrap_or_else(|said| panic!("{said}"));
+    let problems: Vec<String> = circuit.problems().iter().map(ToString::to_string).collect();
+    assert!(problems.is_empty(), "{problems:?}");
+    circuit
+}

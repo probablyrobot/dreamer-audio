@@ -39,13 +39,11 @@
         </button>
         <button
           type="button"
+          class="heat-button"
           data-heat
           aria-pressed="false"
-          title="Show what each part dissipates and how warm it gets (H)"
-          hidden
-        >
-          Heat
-        </button>
+          title="Show what each part dissipates, how much of what it may take that is, and how warm it gets (H)"
+        >Heat<span class="over" data-heat-over></span></button>
         <button
           type="button"
           data-classes
@@ -87,6 +85,7 @@
         </svg>
         <canvas class="solid" data-solid-canvas tabindex="0" aria-label="The enclosure as a solid" hidden></canvas>
         <p class="state" data-state role="status"></p>
+        <aside class="heat-legend" data-heat-legend aria-label="How the heat is marked" hidden></aside>
         <dl class="info" data-info hidden></dl>
         <dl class="sheet" data-sheet hidden></dl>
       </div>

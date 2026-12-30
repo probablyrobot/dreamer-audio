@@ -24,6 +24,10 @@ const overlayGroup = root.querySelector("[data-overlay]");
 const resultsLine = root.querySelector("[data-results]");
 const voltages = root.querySelector("[data-voltages]");
 const heatButton = root.querySelector("[data-heat]");
+const heatOver = root.querySelector("[data-heat-over]");
+const heatLegend = root.querySelector("[data-heat-legend]");
+// Whether the legend is open, and not folded to its scale.
+let legendOpen = false;
 const classesButton = root.querySelector("[data-classes]");
 const classesStyle = document.querySelector("[data-classes-style]");
 const boxStyle = document.querySelector("[data-box-style]");
@@ -332,11 +336,46 @@ function limits() {
   };
 }
 
-function fitAll() {
+// The drawing fitted to the pane. With the heat on, the legend lies
+// along the top of the pane and the drawing is fitted under it, so that
+// nothing is behind it. Asked for (the Fit button, F), the fit also
+// takes in the heat's marks, which in a box stand beside the panels;
+// left to itself it fits the drawing alone, so that marks which come
+// with a run change nothing.
+let fittedWithMarks = false;
+function fitAll(asked = false) {
   if (!scene) return;
   moved = false;
-  show(fit(scene.bounds, pane()));
+  fittedWithMarks = asked === true;
+  let [left, top, right, bottom] = scene.bounds;
+  const size = pane();
+  const heat = overlays.has("heat") && VIEWS[viewName].overlays.includes("heat");
+  if (heat && fittedWithMarks) {
+    for (const item of results?.items ?? []) {
+      if (!item.key.startsWith("heat:")) continue;
+      left = Math.min(left, item.bounds[0]);
+      top = Math.min(top, item.bounds[1]);
+      right = Math.max(right, item.bounds[2]);
+      bottom = Math.max(bottom, item.bounds[3]);
+    }
+  }
+  // Room over the drawing for the legend: as much of the drawing's own
+  // measure as the legend takes of the pane, and a little more.
+  const strip = heat && !heatLegend.hidden ? heatLegend.getBoundingClientRect().height + 6 : 0;
+  if (strip > 0 && strip < size.height * 0.6) top -= ((bottom - top) * strip) / (size.height - strip);
+  show(fit([left, top, right, bottom], size));
 }
+
+// The legend comes, goes, folds and wraps: a view that was fitted is
+// fitted again under it as it now is. A view the user has moved is
+// theirs and stays.
+let legendHeight = 0;
+new ResizeObserver(() => {
+  const now = heatLegend.hidden ? 0 : Math.round(heatLegend.getBoundingClientRect().height);
+  if (now === legendHeight) return;
+  legendHeight = now;
+  if (scene && !moved) fitAll(fittedWithMarks);
+}).observe(heatLegend);
 
 function flash(node) {
   node.classList.add("changed");
@@ -389,17 +428,26 @@ function lay(found) {
   draw(results?.items ?? [], false, overlayGroup, laid);
   overlayGroup.classList.toggle("stale", results?.stale === true);
   showOverlays();
-  // The heat of the parts comes with the run; the button says how many
-  // are too hot, in words the backend's states are.
-  const warm = results?.heat?.parts ?? [];
-  const over = warm.filter((part) => part.state === "over").length;
-  heatButton.textContent = over === 0 ? "Heat" : `Heat · ${over} over`;
+  // The heat of the parts comes with the run. The button says how many
+  // are over, in a place it always has, so that nothing beside it moves
+  // when a run comes; the legend says the rest.
+  const marked = results?.marks?.parts ?? [];
+  const over = marked.filter((part) => part.state === "over").length;
+  heatOver.textContent = over === 0 ? "" : `▲${over}`;
+  // Of a circuit that has changed since, the count is what it was.
+  const old = results?.marks?.stale === true;
+  heatOver.classList.toggle("stale", old);
+  heatOver.title =
+    over === 0
+      ? ""
+      : `${over} ${old ? (over === 1 ? "was" : "were") : over === 1 ? "is" : "are"} over what ${over === 1 ? "it" : "they"} may take${old ? ", before the circuit changed" : ""}`;
   heatButton.title = [
-    "Show what each part dissipates and how warm it gets (H)",
+    "Show what each part dissipates, how much of what it may take that is, and how warm it gets (H)",
     ...(results?.heat?.assumptions ?? []),
     // On the board and in the box, as the backend says it.
     ...(results?.thermal_said ? ["", results.thermal_said.trimEnd()] : []),
   ].join("\n");
+  legend();
   if (results === null) {
     resultsLine.textContent = "";
     resultsLine.title = "";
@@ -415,6 +463,108 @@ function lay(found) {
     : `from ${results.name}${held}, ${when(results.at)}${warned}`;
   resultsLine.classList.toggle("stale", results.stale);
   resultsLine.title = results.warnings.map((warning) => warning.message).join("\n");
+}
+
+// A piece of the legend: an element with a class and words.
+function piece(tag, name, words = "") {
+  const node = document.createElement(tag);
+  if (name) node.className = name;
+  node.textContent = words;
+  return node;
+}
+
+// The legend of the heat, along the top of the pane. Folded, which it is
+// until it is opened, it is one line: the scale, its signs and how many
+// parts are over, near and without a rating. Open, it also says what
+// the figures are for and what takes the heat away. With no run, or
+// with a stale one, that is said first, folded or not. Which it is, is
+// kept with how the project was looked at.
+function legend() {
+  const marks = results?.marks ?? null;
+  const first = [];
+  const more = [];
+  if (results === null) {
+    first.push(
+      piece(
+        "p",
+        "none",
+        "No dissipation has been worked out: nothing has run at rest. Run the operating point (op) and the heat comes with it.",
+      ),
+    );
+  } else if (marks === null) {
+    first.push(
+      piece("p", "none", "The heat could not be worked out: the parts catalogue or heat.json could not be read."),
+    );
+  } else {
+    if (marks.stale) {
+      first.push(
+        piece(
+          "p",
+          "stale",
+          `Stale: the circuit has changed since the run ${results.name} of ${when(results.at)}. Every figure is what it was then. Run it again.`,
+        ),
+      );
+    }
+    const scale = piece("ol", "scale");
+    scale.title = `The colour of a mark is ${marks.scale}.`;
+    for (const step of marks.steps) {
+      const item = piece("li", "", step.said);
+      item.style.setProperty("--step", step.colour);
+      scale.append(item);
+    }
+    first.push(scale);
+    // The signs in a line, each with how many parts have it: what each
+    // means in full is its title.
+    const signs = piece("p", "signs");
+    for (const sign of marks.signs) {
+      const count = marks.parts.filter((part) => part.state === sign.state).length;
+      const one = piece("span", sign.state, `${sign.sign} ${sign.word}`);
+      one.append(piece("i", "", ` ${count}`));
+      one.title = sign.said;
+      signs.append(one);
+    }
+    first.push(signs);
+    // What is left unmarked is said, folded or not, so that no part is
+    // silently absent.
+    const unmarked = marks.quiet_said ?? (marks.parts.length === 0 ? "no part dissipates anything on record" : null);
+    if (unmarked) first.push(piece("p", "unmarked", unmarked));
+    // What the figures are for, and what takes the heat away: each a
+    // word and what is said of it, kept together.
+    const pair = (state, word, words) => {
+      const one = piece("p", "pair");
+      one.append(piece("b", state, word), " ", words);
+      return one;
+    };
+    more.push(piece("p", "of", `The colour is ${marks.scale}.`));
+    const held = results.with.length === 0 ? "" : ` with ${results.with.join(", ")}`;
+    more.push(pair("", "for", [`run ${results.name}${held}, ${when(results.at)}`, ...marks.conditions].join(" · ")));
+    for (const away of marks.away) {
+      const one = pair(away.state, away.what, `${away.name} · ${away.short}`);
+      one.title = away.text;
+      if (away.estimate) one.append(" ", piece("span", "estimate", "estimate"));
+      more.push(one);
+    }
+  }
+  const head = piece("h2", "", "Heat");
+  const nodes = [head, ...first];
+  if (more.length > 0) {
+    const fold = piece("button", "fold", legendOpen ? "Less" : "More");
+    fold.type = "button";
+    fold.setAttribute("aria-expanded", String(legendOpen));
+    fold.title = legendOpen
+      ? "Fold the legend to its scale"
+      : "What the figures are for, and what takes the heat away";
+    fold.addEventListener("click", () => {
+      legendOpen = !legendOpen;
+      legend();
+      remember();
+    });
+    nodes.push(fold);
+    if (legendOpen) nodes.push(...more);
+  }
+  heatLegend.replaceChildren(...nodes);
+  heatLegend.classList.toggle("stale", marks?.stale === true);
+  heatLegend.classList.toggle("open", legendOpen && more.length > 0);
 }
 
 // The sheet's corner: what a picture file of this circuit says in its
@@ -557,7 +707,8 @@ const OVERLAYS = {
   heat: {
     button: heatButton,
     letter: "h",
-    has: () => (results?.heat?.parts ?? []).length > 0 || Boolean(results?.thermal),
+    // Always: with nothing worked out, that is what it says.
+    has: () => true,
   },
   classes: { button: classesButton, letter: "c", has: () => scene !== null },
 };
@@ -574,6 +725,7 @@ function showOverlays() {
   const on = (name) => overlays.has(name) && offered.includes(name);
   overlayGroup.classList.toggle("all", on("voltages"));
   overlayGroup.classList.toggle("heat", on("heat"));
+  heatLegend.hidden = !on("heat");
   sceneGroup.classList.toggle("classes", on("classes"));
 }
 
@@ -692,6 +844,7 @@ function remember() {
     solid,
     turn,
     shaded,
+    legend: legendOpen,
   };
   const names = Object.keys(remembered);
   // The oldest go first: an object keeps the order things were put in.
@@ -716,6 +869,8 @@ function recall() {
   solid = kept?.solid === true;
   turn = Number.isInteger(kept?.turn) ? ((kept.turn % 360) + 360) % 360 : 30;
   shaded = canShade && kept?.shaded !== false;
+  legendOpen = kept?.legend === true;
+  legend();
   showControls();
 }
 
@@ -1440,7 +1595,7 @@ document.addEventListener("keydown", (event) => {
     ArrowUp: [0, -step],
     ArrowDown: [0, step],
   };
-  if (event.key === "f" || event.key === "0") fitAll();
+  if (event.key === "f" || event.key === "0") fitAll(true);
   else if (event.key === "+" || event.key === "=") show(zoom(view, 1.25, centre, limits()));
   else if (event.key === "-") show(zoom(view, 0.8, centre, limits()));
   else if (Object.values(OVERLAYS).some((overlay) => overlay.letter === event.key)) {
@@ -1465,7 +1620,7 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
 });
 
-fitButton.addEventListener("click", fitAll);
+fitButton.addEventListener("click", () => fitAll(true));
 singleButton.addEventListener("click", () => setSingle(!single));
 flip.addEventListener("click", () => setFlipped(!flipped));
 for (const [name, overlay] of Object.entries(OVERLAYS)) {

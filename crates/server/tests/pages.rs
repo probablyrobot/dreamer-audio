@@ -1645,23 +1645,18 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
         "{about}"
     );
     page.shot("results-hover").await;
-    // The heat of the parts comes with the run. It is the backend's, word
-    // for word, and lies over the drawing only when asked for.
-    let heat = "document.querySelector(\"[data-overlay] > [data-key='heat:Q1']\")";
-    page.wait_for(&format!("{heat} !== null")).await;
-    assert_eq!(
-        page.eval(&format!("getComputedStyle({heat}).display"))
-            .await,
-        "none"
-    );
+    // The heat of the parts comes with the run, and is said only when
+    // asked for. The booster's transistor takes next to nothing of what
+    // it may: it gets no mark, and the legend says that one is left out.
+    let legend = "document.querySelector('[data-heat-legend]')";
     assert_eq!(
         page.eval("document.querySelector('[data-heat]').hidden")
             .await,
         false
     );
+    assert_eq!(page.eval(&format!("{legend}.hidden")).await, true);
     page.click("[data-heat]").await;
-    page.wait_for(&format!("getComputedStyle({heat}).display !== 'none'"))
-        .await;
+    page.wait_for(&format!("{legend}.hidden === false")).await;
     let drawn = client::get(&info, "/api/circuit").await.unwrap();
     let of_q1 = drawn["results"]["heat"]["parts"]
         .as_array()
@@ -1673,26 +1668,32 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
     // held to the power, and no temperature is made up for it.
     assert_eq!(of_q1["state"], "fine");
     assert!(of_q1["junction"].is_null(), "{of_q1}");
+    assert!(
+        of_q1["text"]
+            .as_str()
+            .unwrap()
+            .contains(" at rest, under 1 % of what it may take; it may dissipate 625 mW"),
+        "{of_q1}"
+    );
     let shown_heat = page
         .eval(&format!(
-            "({{ class: {heat}.getAttribute('class'), title: {heat}.querySelector('title').textContent, \
-             watts: {heat}.querySelector('.watts').textContent, \
-             frames: {heat}.querySelectorAll('rect').length, \
+            "({{ said: {legend}.textContent, \
+             marks: document.querySelectorAll(\"[data-overlay] > .heat\").length, \
              pressed: document.querySelector('[data-heat]').getAttribute('aria-pressed') }})"
         ))
         .await;
-    assert_eq!(shown_heat["class"], "heat fine");
-    assert_eq!(shown_heat["title"], of_q1["text"]);
     assert!(
-        shown_heat["watts"].as_str().unwrap().ends_with('W'),
+        shown_heat["said"]
+            .as_str()
+            .unwrap()
+            .contains("1 part under 1 % of what it may take is not marked"),
         "{shown_heat}"
     );
-    assert_eq!(shown_heat["frames"], 1);
+    assert_eq!(shown_heat["marks"], 0);
     assert_eq!(shown_heat["pressed"], "true");
     page.shot("heat").await;
     page.click("[data-heat]").await;
-    page.wait_for(&format!("getComputedStyle({heat}).display === 'none'"))
-        .await;
+    page.wait_for(&format!("{legend}.hidden")).await;
     page.click("[data-voltages]").await;
     page.wait_for(&format!("{} !== 'none'", shown("vcc"))).await;
     assert_eq!(
@@ -10156,4 +10157,471 @@ async fn nothing_of_one_projects_box_or_board_is_shown_for_the_next() {
         .await;
     page.wait_for("!document.body.textContent.includes('125B')")
         .await;
+}
+
+/// The heat of a circuit made for this is marked the same wherever a
+/// part is shown: one scale and one tag on the schematic, on the board
+/// and beside the box, a legend that says the scale and what the
+/// figures are for, what is near or over its rating said with a sign
+/// and a word, what has no rating said so, what takes the heat away
+/// shown, nothing old shown as current, and nothing moved by any of it.
+#[tokio::test]
+async fn the_heat_of_a_made_circuit_is_marked_the_same_in_every_view() {
+    if !ngspice() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "supply", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    fs::write(
+        directory.join("circuit.json"),
+        common::made::warm().to_json(),
+    )
+    .unwrap();
+    fs::write(
+        directory.join("heat.json"),
+        r#"{"format": 1, "sinks": [{"name": "main", "devices": ["Q1"], "part": "HS-10"}]}"#,
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "supply" }),
+    )
+    .await
+    .unwrap();
+    for (path, body) in [
+        (
+            "/api/circuit/edit",
+            json!({ "project": "supply", "ops": [{ "op": "tidy" }] }),
+        ),
+        (
+            "/api/board/start",
+            json!({ "project": "supply", "size": [80_000, 60_000] }),
+        ),
+        (
+            "/api/board/edit",
+            json!({ "project": "supply", "ops": [{ "op": "place_all" }] }),
+        ),
+        (
+            "/api/enclosure/edit",
+            json!({ "project": "supply", "ops": [
+                { "op": "box", "name": "1590BB" },
+                { "op": "material", "id": "AL-DIECAST", "finish": "powder" },
+                { "op": "place_all" },
+                { "op": "place", "what": "vent", "kind": "vent", "panel": "left",
+                  "at": [60_000, 17_000], "size": [40_000, 12_000] } ] }),
+        ),
+    ] {
+        client::post(&info, path, &body)
+            .await
+            .unwrap_or_else(|error| panic!("{path}: {error}"));
+    }
+    let url = format!(
+        "http://127.0.0.1:{}/circuit#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1300, 850).await;
+    page.wait_for("document.querySelector(\"[data-key='component:Q1']\") !== null")
+        .await;
+
+    // Where things are: the Heat button, the drawing's pane, and a part.
+    const PLACES: &str = "JSON.stringify(['[data-heat]', '.sheet-area', \
+        \"[data-key='component:Q1']\"].map((selector) => { \
+        const box = document.querySelector(selector).getBoundingClientRect(); \
+        return [box.left, box.top, box.width, box.height].map(Math.round); }))";
+    // The same of what is laid out only: the button and the pane.
+    const LAID: &str = "JSON.stringify(['[data-heat]', '.sheet-area'].map((selector) => { \
+        const box = document.querySelector(selector).getBoundingClientRect(); \
+        return [box.left, box.top, box.width, box.height].map(Math.round); }))";
+    // Which pieces of the drawing, and which marks that are shown, have
+    // any of their box behind the legend, once the view has been set.
+    const UNDER: &str = "(async () => { \
+        for (let frame = 0; frame < 4; frame += 1) await new Promise(requestAnimationFrame); \
+        const legend = document.querySelector('[data-heat-legend]').getBoundingClientRect(); \
+        return [...document.querySelectorAll('[data-canvas] [data-key]')].filter((piece) => { \
+          if (getComputedStyle(piece).display === 'none') return false; \
+          const box = piece.getBoundingClientRect(); \
+          return box.width > 0 && box.height > 0 && box.top < legend.bottom - 0.5; \
+        }).map((piece) => piece.dataset.key); })()";
+    const LEGEND: &str = "document.querySelector('[data-heat-legend]').hidden ? null : \
+        document.querySelector('[data-heat-legend]').textContent";
+    // What a part's mark says: its classes and its lines.
+    let mark = |reference: &str| {
+        format!(
+            "(() => {{ const mark = document.querySelector(\"[data-key='heat:{reference}']\"); \
+             return mark === null ? null : {{ classes: mark.getAttribute('class'), \
+             shown: getComputedStyle(mark).display !== 'none', \
+             colour: getComputedStyle(mark).color, \
+             edges: mark.querySelectorAll('.edge:not(.lead)').length, \
+             lines: [...mark.querySelectorAll('text')].map((line) => line.textContent) }}; }})()"
+        )
+    };
+
+    // Nothing has run: the button is there all the same, and pressed it
+    // says that no dissipation has been worked out. No part is marked.
+    assert_eq!(
+        page.eval("document.querySelector('[data-heat]').hidden")
+            .await,
+        false
+    );
+    // The view is set on a frame of its own, which is waited for.
+    const SETTLED: &str = "window.daudioCanvas.view() === 'schematic' && \
+        document.querySelector('[data-zoom]').textContent.endsWith('px/step')";
+    page.wait_for(SETTLED).await;
+    let bare = page.eval(PLACES).await;
+    assert_eq!(page.eval(LEGEND).await, serde_json::Value::Null);
+    page.click("[data-heat]").await;
+    page.wait_for("document.querySelector('[data-heat-legend]').hidden === false")
+        .await;
+    let said = page.eval(LEGEND).await;
+    assert!(
+        said.as_str()
+            .unwrap()
+            .contains("No dissipation has been worked out: nothing has run at rest."),
+        "{said}"
+    );
+    assert_eq!(page.eval(&mark("Q2")).await, serde_json::Value::Null);
+    // The legend lies over the top of the pane and the drawing is fitted
+    // under it: nothing is laid out anew, and nothing is behind it.
+    let laid = page.eval(LAID).await;
+    assert_eq!(page.eval(UNDER).await, json!([]));
+    assert_eq!(page.eval(LAID).await, laid);
+    page.shot("heat-none").await;
+
+    // At rest: each part that dissipates has its mark.
+    client::post(
+        &info,
+        "/api/sim/run",
+        &json!({ "settings": { "name": "rest", "kind": "op" } }),
+    )
+    .await
+    .unwrap();
+    page.wait_for("document.querySelector(\"[data-key='heat:Q2']\") !== null")
+        .await;
+    assert_eq!(page.eval(LAID).await, laid, "the marks moved the button");
+    assert_eq!(page.eval(UNDER).await, json!([]));
+    assert_eq!(
+        page.eval("document.querySelector('[data-heat-over]').textContent")
+            .await,
+        "▲2",
+        "how many are over is on the button"
+    );
+    let schematic: Vec<(&str, serde_json::Value)> = {
+        let mut found = Vec::new();
+        for reference in ["Q1", "Q2", "R1", "R2", "R3", "R5", "R6"] {
+            found.push((reference, page.eval(&mark(reference)).await));
+        }
+        found
+    };
+    let of = |reference: &str| {
+        &schematic
+            .iter()
+            .find(|(known, _)| *known == reference)
+            .unwrap()
+            .1
+    };
+    // Over its rating: the last step's colour, and also a sign, a word
+    // and a second outline.
+    assert_eq!(of("Q2")["classes"], "heat sch b4 over");
+    assert_eq!(of("Q2")["shown"], true);
+    assert_eq!(of("Q2")["edges"], 2);
+    let line = of("Q2")["lines"][0].as_str().unwrap();
+    assert!(
+        line.starts_with("▲ over 1.") && line.contains(" W · 1") && line.contains(" % of 1."),
+        "{line}"
+    );
+    assert_eq!(of("R5")["classes"], "heat sch b4 over");
+    assert!(
+        of("R5")["lines"][0]
+            .as_str()
+            .unwrap()
+            .ends_with(" % of 250 mW"),
+        "the rating it is held to: {}",
+        of("R5")
+    );
+    // Near it: a sign and a word of its own, and one outline.
+    assert_eq!(of("R1")["classes"], "heat sch b3 warm");
+    assert_eq!(of("R1")["edges"], 1);
+    assert!(
+        of("R1")["lines"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("△ near "),
+        "{}",
+        of("R1")
+    );
+    // Merely warm: no sign.
+    let line = of("R2")["lines"][0].as_str().unwrap();
+    assert!(of("R2")["classes"].as_str().unwrap().ends_with(" fine"));
+    assert!(line.chars().next().unwrap().is_ascii_digit(), "{line}");
+    assert!(line.contains(" % of "), "{line}");
+    // On a heatsink: which, and its temperature of what it may reach.
+    let line = of("Q1")["lines"][1].as_str().unwrap();
+    assert!(
+        line.starts_with("→ main · ") && line.ends_with(" °C of 150 °C"),
+        "{line}"
+    );
+    // No part chosen: no rating, and that is said.
+    assert_eq!(of("R6")["classes"], "heat sch unknown");
+    let line = of("R6")["lines"][0].as_str().unwrap();
+    assert!(
+        line.starts_with("? ") && line.ends_with(" · no rating"),
+        "{line}"
+    );
+
+    // The legend is folded until it is opened: one line with the scale,
+    // its signs and how many parts have each.
+    let folded = page.eval(LEGEND).await;
+    let folded = folded.as_str().unwrap();
+    for said in [
+        "under 25 %",
+        "over 100 %",
+        "△ near 1",
+        "▲ over 2",
+        "? no rating 1",
+        "More",
+    ] {
+        assert!(folded.contains(said), "`{said}` is not in: {folded}");
+    }
+    assert!(!folded.contains("run rest"), "{folded}");
+    // One line: every piece of it starts in the same row.
+    let apart = "(() => { const tops = [...document.querySelector('[data-heat-legend]')\
+        .children].map((piece) => piece.getBoundingClientRect().top); \
+        return Math.max(...tops) - Math.min(...tops); })()";
+    let apart = page.eval(apart).await.as_f64().unwrap();
+    assert!(apart < 12.0, "folded, it is one line: {apart}");
+    page.shot("heat-folded").await;
+    // Opened, it says what the scale is of, what the figures are for,
+    // and what takes the heat away, each said to be an estimate. The
+    // drawing is fitted under it again.
+    page.click("[data-heat-legend] .fold").await;
+    page.wait_for("document.querySelector('[data-heat-legend]').classList.contains('open')")
+        .await;
+    assert_eq!(page.eval(UNDER).await, json!([]));
+    let legend = page.eval(LEGEND).await;
+    let legend = legend.as_str().unwrap();
+    for said in [
+        "The colour is the share of what each part may dissipate as it is mounted.",
+        "Less",
+        "under 25 %",
+        "25–50 %",
+        "50–75 %",
+        "75–100 %",
+        "over 100 %",
+        "△ near",
+        "▲ over",
+        "? no rating",
+        "run rest",
+        "at rest only: no signal is said",
+        "supply 24V at 24 V",
+        "air at 25 °C",
+        "heatsink main · Q1 · ",
+        "box AL-DIECAST, powder · ",
+        "vents ",
+        "estimate",
+    ] {
+        assert!(legend.contains(said), "`{said}` is not in: {legend}");
+    }
+    // The colour of a mark is its step's in the legend.
+    assert_eq!(
+        page.eval(
+            "getComputedStyle(document.querySelector('[data-heat-legend] .scale li:last-child'))\
+             .borderTopColor"
+        )
+        .await,
+        of("Q2")["colour"]
+    );
+    page.shot("heat-schematic").await;
+
+    // Taken off, the drawing is where it was before there was any heat
+    // to show: the marks that came with the run moved nothing. Put back,
+    // the button and the pane are where they were.
+    page.click("[data-heat]").await;
+    page.wait_for("document.querySelector('[data-heat-legend]').hidden")
+        .await;
+    assert_eq!(page.eval(&mark("Q2")).await["shown"], false);
+    page.wait_for(&format!("{PLACES} === {}", json!(bare.as_str().unwrap())))
+        .await;
+    page.click("[data-heat]").await;
+    page.wait_for("document.querySelector('[data-heat-legend]').hidden === false")
+        .await;
+    assert_eq!(page.eval(LAID).await, laid);
+    assert_eq!(page.eval(UNDER).await, json!([]));
+
+    // On the board each part has the same mark: its step, its state and
+    // its lines.
+    page.click("[data-view='board']").await;
+    page.wait_for("document.querySelector(\"[data-key='heat:Q2'].pcb\") !== null")
+        .await;
+    for (reference, drawn) in &schematic {
+        let board = page.eval(&mark(reference)).await;
+        assert_eq!(
+            board["classes"].as_str().unwrap(),
+            drawn["classes"].as_str().unwrap().replace(" sch", " pcb"),
+            "{reference}"
+        );
+        assert_eq!(board["lines"], drawn["lines"], "{reference}");
+        assert_eq!(board["colour"], drawn["colour"], "{reference}");
+        assert_eq!(board["edges"], drawn["edges"], "{reference}");
+    }
+    assert_eq!(page.eval(LEGEND).await, legend, "the legend is the same");
+    assert_eq!(page.eval(UNDER).await, json!([]));
+    page.shot("heat-board").await;
+
+    // And beside the box, where the parts are inside it: the same again,
+    // with what takes the heat away drawn where the design has it.
+    page.click("[data-view='enclosure']").await;
+    page.wait_for("document.querySelector(\"[data-key='heat:Q2'].box\") !== null")
+        .await;
+    for (reference, drawn) in &schematic {
+        let boxed = page.eval(&mark(reference)).await;
+        assert_eq!(
+            boxed["classes"].as_str().unwrap(),
+            drawn["classes"].as_str().unwrap().replace(" sch", " box"),
+            "{reference}"
+        );
+        // Beside the box a mark is not on its part: it says whose it is.
+        let mut lines = drawn["lines"].clone();
+        lines[0] = json!(format!("{reference} {}", lines[0].as_str().unwrap()));
+        assert_eq!(boxed["lines"], lines, "{reference}");
+        assert_eq!(boxed["colour"], drawn["colour"], "{reference}");
+    }
+    assert_eq!(page.eval(LEGEND).await, legend);
+    let text =
+        |key: &str| format!("document.querySelector(\"[data-key='{key}']\")?.textContent ?? null");
+    let panel = page.eval(&text("heat:panel:top")).await;
+    assert!(
+        panel
+            .as_str()
+            .unwrap()
+            .contains(" °C, of 55 °C at most where it is touched: an estimate"),
+        "a panel's outside, of what may be touched: {panel}"
+    );
+    let vents = page.eval(&text("heat:vents")).await;
+    assert!(
+        vents.as_str().unwrap().contains("to the room")
+            && vents.as_str().unwrap().contains("an estimate of ours"),
+        "{vents}"
+    );
+    let sink = page.eval(&text("heat:away:heatsink:main")).await;
+    assert!(
+        sink.as_str().unwrap().contains("10 K/W")
+            && sink.as_str().unwrap().contains(" K → ")
+            && sink.as_str().unwrap().contains("an estimate of ours"),
+        "{sink}"
+    );
+    page.press("f").await;
+    assert_eq!(page.eval(UNDER).await, json!([]));
+    page.shot("heat-enclosure").await;
+    // As a box, turned, the heat is on the panels that are seen.
+    page.click("[data-solid]").await;
+    page.wait_for("window.daudioCanvas.look().solid === true")
+        .await;
+    page.wait_for(
+        "document.querySelector('[data-count]').textContent.includes('turned') && \
+         document.querySelector(\"[data-key='heat:panel:top']\") !== null && \
+         document.querySelector(\"[data-key='heat:panel:bottom']\") === null",
+    )
+    .await;
+    page.press("f").await;
+    assert_eq!(page.eval(UNDER).await, json!([]));
+    page.shot("heat-enclosure-solid").await;
+    page.click("[data-solid]").await;
+    page.wait_for("window.daudioCanvas.look().solid === false")
+        .await;
+
+    // Nothing of the drawing is behind the legend after Fit, in a narrow
+    // pane where the legend wraps to more lines and in a wide one,
+    // folded and open, in every view. Which it is, is remembered.
+    for (width, height) in [(620, 700), (1500, 900)] {
+        page.resize(width, height).await;
+        for view in ["schematic", "board", "enclosure"] {
+            page.click(&format!("[data-view='{view}']")).await;
+            page.wait_for(&format!(
+                "window.daudioCanvas.view() === '{view}' && \
+                 document.querySelector(\"[data-key='heat:Q2']\") !== null"
+            ))
+            .await;
+            for open in [false, true] {
+                page.wait_for(&format!(
+                    "document.querySelector('[data-heat-legend]').classList.contains('open') \
+                     === {}",
+                    !open
+                ))
+                .await;
+                page.click("[data-heat-legend] .fold").await;
+                page.wait_for(&format!(
+                    "document.querySelector('[data-heat-legend]').classList.contains('open') \
+                     === {open}"
+                ))
+                .await;
+                page.press("f").await;
+                assert_eq!(
+                    page.eval(UNDER).await,
+                    json!([]),
+                    "{view} at {width} px, the legend open: {open}"
+                );
+            }
+            if width == 620 && view == "board" {
+                page.shot("heat-board-narrow").await;
+            }
+        }
+    }
+    page.resize(1300, 850).await;
+    page.reload().await;
+    page.wait_for("document.querySelector('[data-heat-legend]').classList.contains('open')")
+        .await;
+
+    // The circuit changes: every figure is then what it was, said so on
+    // each mark and in the legend, and none in a step's colour.
+    page.click("[data-view='schematic']").await;
+    client::post(
+        &info,
+        "/api/circuit/edit",
+        &json!({ "project": "supply", "ops": [
+            { "op": "set", "ref": "R3", "field": "value", "value": "100" }] }),
+    )
+    .await
+    .unwrap();
+    page.wait_for("document.querySelector('[data-heat-legend] .stale') !== null")
+        .await;
+    page.wait_for("document.querySelector(\"[data-key='heat:Q2'].sch.stale\") !== null")
+        .await;
+    page.wait_for(SETTLED).await;
+    let stale = page.eval(&mark("Q2")).await;
+    assert_eq!(stale["classes"], "heat sch b4 over stale");
+    assert_ne!(stale["colour"], of("Q2")["colour"]);
+    assert!(
+        stale["lines"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("▲ over was 1."),
+        "{stale}"
+    );
+    let said = page.eval(LEGEND).await;
+    assert!(
+        said.as_str()
+            .unwrap()
+            .contains("Stale: the circuit has changed since the run rest"),
+        "{said}"
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-heat-over]').className")
+            .await,
+        "over stale",
+        "the count on the button is what it was, too"
+    );
+    assert_eq!(page.eval(LAID).await, laid);
+    assert_eq!(page.eval(UNDER).await, json!([]));
+    page.shot("heat-stale").await;
+    server.shutdown().await.unwrap();
 }

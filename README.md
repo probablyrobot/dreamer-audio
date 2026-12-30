@@ -328,11 +328,11 @@ daudio heat sink main Q28 Q29 --part HS-0.6  # devices on one heatsink
 daudio heat fix U3                           # a device on a wall of the enclosure
 daudio heat                                  # each device's watts, temperature and state;
                                              # with a board or a box, the air inside and the outside
-daudio board render --overlay heat --png warm.png  # where the board is warm
+daudio board render --overlay heat --png warm.png  # each part's heat marked, with the legend
 daudio heat show --try '{"op": "ambient", "celsius": 45}'
 ```
 
-A device is `fine`, `warm`, `over` or `unknown`; what no record states is said, not guessed. The schematic pane shows the same over the drawing (**Heat**, `H`). It is a chain of thermal resistances, good to some ten kelvin, and every answer says what it rests on.
+A device is `fine`, `warm`, `over` or `unknown`; what no record states is said, not guessed. The pane marks the same on the schematic, the board and the enclosure (**Heat**, `H`): one scale of colour for the share of its rating a part uses, the watts and the rating beside it, a sign for what is near or over, and a legend with the signal, the supply and the air the figures are for. It is a chain of thermal resistances, good to some ten kelvin, and every answer says what it rests on.
 
 ## Enclosures
 
