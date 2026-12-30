@@ -115,6 +115,7 @@ let sum = 0;
 let count = 0;
 let worst = 0;
 let lately = 0;
+let longest = 0;
 let held = 0;
 let since = 0;
 let before = null;
@@ -264,7 +265,9 @@ function tell() {
   const now = clock();
   if (now - since < 250) return;
   since = now;
-  if (count > 0) lately = sum / count;
+  // Where no block was timed since this was last said, what is said
+  // is of the last that were.
+  if (count > 0) [lately, longest] = [sum / count, worst];
   const solved = new Float64Array(engine.memory.buffer, engine.live_solved(), 4);
   held += solved[3];
   let says = null;
@@ -272,6 +275,12 @@ function tell() {
     const said = engine.round_says(...pace());
     const [sounding, togo, delay] = new Float64Array(engine.memory.buffer, said, 3);
     says = { length: round.length / rate, takes: delay / rate, togo: togo < 0 ? null : togo / rate, sounding: sounding === 1 };
+    // What a second of its blocks took of what it lasts, the least and
+    // the most of the last few; and, where blocks nobody hears are not
+    // timed for a while, for how long yet.
+    const [least, most] = [engine.pace_least(), engine.pace_most()];
+    if (least >= 0) Object.assign(says, { least, most });
+    if (engine.round_whole() === 1 && rests > now) says.again = (rests - now) / 1000;
   }
   const togo = says ? says.togo : null;
   self.postMessage({
@@ -282,7 +291,7 @@ function tell() {
     cannot,
     gaps,
     mean: lately * 1000,
-    worst: worst * 1000,
+    worst: longest * 1000,
     block: BLOCK,
     over: engine.live_over(),
     delay: engine.live_delay(),

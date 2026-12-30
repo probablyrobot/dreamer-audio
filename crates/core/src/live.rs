@@ -446,6 +446,19 @@ pub struct Round {
     /// round is worked out.
     #[serde(default)]
     pub sounding: bool,
+    /// What a second of the model's blocks took of what it lasts, the
+    /// least and the most of the last few seconds of them, as shares:
+    /// what a block takes follows the signal. Where whoever plays says
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub least: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<f64>,
+    /// How many seconds until its blocks are timed again, where the
+    /// round is whole, nothing is made, and the last second timed left
+    /// too little spare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<f64>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -591,11 +604,36 @@ impl Heard {
                     format!("{seconds:.1} s")
                 }
             };
-            let ahead = format!(
-                "slower than the sound, so the signal's {:.1} s are worked out ahead and what is \
-                 heard is read behind where they are made",
+            // Why it is played so, by what its blocks were measured to
+            // take: slower in places, or not slower now and not yet
+            // taken to keep up (three seconds in a row under 95 %,
+            // `daudio_live::ahead`).
+            let why = match (round.least, round.most) {
+                (Some(least), Some(most)) if most >= 1.0 && least < 1.0 => format!(
+                    "slower than the sound in places (a second of its blocks takes from \
+                     {:.0} % to {:.0} % of what it lasts, as the signal goes), so",
+                    100.0 * least,
+                    100.0 * most
+                ),
+                (Some(least), Some(most)) if most < 1.0 => format!(
+                    "taken to be slower than the sound, and not yet to keep up (a second of \
+                     its blocks takes from {:.0} % to {:.0} % of what it lasts now, and three \
+                     in a row under 95 % put it in time again), so",
+                    100.0 * least,
+                    100.0 * most
+                ),
+                _ => "slower than the sound, so".to_owned(),
+            };
+            let mut ahead = format!(
+                "{why} the signal's {:.1} s are worked out ahead and what is heard is read \
+                 behind where they are made",
                 round.length
             );
+            if let Some(again) = round.again {
+                ahead.push_str(&format!(
+                    "; no block is timed now, and they are timed again in {again:.0} s"
+                ));
+            }
             return match (round.togo, round.sounding) {
                 (Some(togo), false) => format!(
                     "{ahead}; CATCHING UP: nothing is heard yet, and the first sound is in \
@@ -1026,6 +1064,7 @@ mod tests {
                 takes: 5.25,
                 togo,
                 sounding,
+                ..Round::default()
             }),
             ..heard(if togo.is_some() {
                 "catching up"
@@ -1049,6 +1088,37 @@ mod tests {
         assert!(round(None, true).in_time().ends_with(
             "what is heard is the knobs as they are, and a knob turned is heard 5.2 s later"
         ));
+        // Why it is played so, where whoever plays says what its
+        // blocks took: slower where the signal asks the most, or not
+        // slower now and not yet taken to keep up; and when its blocks
+        // are not timed for a while.
+        let measured = |least, most, again| {
+            let mut heard = round(None, true);
+            let said = heard.round.as_mut().unwrap();
+            (said.least, said.most, said.again) = (Some(least), Some(most), again);
+            heard.in_time()
+        };
+        assert!(
+            measured(0.881, 1.504, None).starts_with(
+                "slower than the sound in places (a second of its blocks takes from 88 % to \
+                 150 % of what it lasts, as the signal goes), so the signal's 2.0 s are worked \
+                 out ahead and what is heard is read behind where they are made; what is heard"
+            ),
+            "{}",
+            measured(0.881, 1.504, None)
+        );
+        assert!(
+            measured(0.881, 0.962, Some(5.4)).starts_with(
+                "taken to be slower than the sound, and not yet to keep up (a second of its \
+                 blocks takes from 88 % to 96 % of what it lasts now, and three in a row under \
+                 95 % put it in time again), so the signal's 2.0 s are worked out ahead and \
+                 what is heard is read behind where they are made; no block is timed now, and \
+                 they are timed again in 5 s; what is heard"
+            ),
+            "{}",
+            measured(0.881, 0.962, Some(5.4))
+        );
+        assert!(measured(1.2, 1.5, None).starts_with("slower than the sound, so the signal's"));
         // A sound input through it: nothing, and the figure.
         let cannot = Heard {
             mean: 3687.0,

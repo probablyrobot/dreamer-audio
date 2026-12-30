@@ -500,6 +500,12 @@ struct Desk {
     togo: AtomicU64,
     later: AtomicU64,
     sounding: AtomicBool,
+    /// What a second of its blocks took of what it lasts, the least and
+    /// the most of the last few, and how many seconds until blocks
+    /// nobody hears are timed again: numbers as bits, none where not
+    /// known or not so.
+    swing: [AtomicU64; 2],
+    again: AtomicU64,
     /// What a block took of late, in nanoseconds, for when none is made.
     lately: AtomicU64,
     /// A circuit to play next, and whether the callback has yet to take
@@ -556,6 +562,11 @@ impl Desk {
             togo: AtomicU64::new(0),
             later: AtomicU64::new(0),
             sounding: AtomicBool::new(false),
+            swing: [
+                AtomicU64::new(f64::NAN.to_bits()),
+                AtomicU64::new(f64::NAN.to_bits()),
+            ],
+            again: AtomicU64::new(f64::NAN.to_bits()),
             lately: AtomicU64::new(0),
             door: Mutex::new((false, None)),
             positions: std::array::from_fn(|_| AtomicU64::new(0)),
@@ -914,6 +925,21 @@ impl Making {
         Some(began.elapsed())
     }
 
+    /// How many seconds until blocks nobody hears are timed again, where
+    /// the round is whole and they are not timed now; no number
+    /// otherwise.
+    fn again(&self) -> f64 {
+        match self.rests {
+            Some(until) if self.plan.whole() => {
+                let left = until
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f64();
+                if left > 0.0 { left } else { f64::NAN }
+            }
+            _ => f64::NAN,
+        }
+    }
+
     /// A second of blocks nobody heard left no time spare: none are
     /// made for a while.
     fn rest(&mut self) {
@@ -1151,6 +1177,10 @@ fn make(mut voice: Voice) {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let late = BLOCK * (2 + share.clamp(0.0, 64.0).ceil() as usize)
                 + line.asks.load(Ordering::Relaxed);
+            let (least, most) = pace.swing().unwrap_or((f64::NAN, f64::NAN));
+            desk.swing[0].store(least.to_bits(), Ordering::Relaxed);
+            desk.swing[1].store(most.to_bits(), Ordering::Relaxed);
+            desk.again.store(now.again().to_bits(), Ordering::Relaxed);
             match now.step(&mut voice, share, slack, late) {
                 Some(took) => {
                     pace.took(took.as_secs_f64());
@@ -1560,11 +1590,19 @@ pub fn run(device: &str) -> ExitCode {
                         json!(seconds(desk.line.depth.load(Ordering::Relaxed) as u64))
                     },
                     "round": if round > 0 {
+                        // A number that is none is said as nothing.
+                        let known = |bits: &AtomicU64| {
+                            let number = f64::from_bits(bits.load(Ordering::Relaxed));
+                            if number.is_finite() { json!(number) } else { json!(null) }
+                        };
                         json!({
                             "length": seconds(round),
                             "takes": seconds(desk.later.load(Ordering::Relaxed)),
                             "togo": if togo > 0 { json!(seconds(togo)) } else { json!(null) },
                             "sounding": desk.sounding.load(Ordering::Relaxed),
+                            "least": known(&desk.swing[0]),
+                            "most": known(&desk.swing[1]),
+                            "again": known(&desk.again),
                         })
                     } else {
                         json!(null)

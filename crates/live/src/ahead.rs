@@ -72,6 +72,7 @@ pub struct Pace {
     mean: f64,
     spread: f64,
     longest: [f64; REMEMBERED],
+    means: [f64; REMEMBERED],
     windows: usize,
     /// The least the line is, in seconds: twice what it was each time it
     /// ran dry.
@@ -98,6 +99,7 @@ impl Pace {
             mean: before.filter(|took| took.is_finite()).unwrap_or(0.0),
             spread: 0.0,
             longest: [0.0; REMEMBERED],
+            means: [0.0; REMEMBERED],
             windows: 0,
             least: 0.0,
             over: 0,
@@ -121,6 +123,7 @@ impl Pace {
         self.mean = self.sum / count;
         self.spread = (self.squares / count - self.mean * self.mean).max(0.0);
         self.longest[self.windows % REMEMBERED] = self.worst;
+        self.means[self.windows % REMEMBERED] = self.mean;
         self.windows += 1;
         if self.mean >= self.lasts {
             self.over += 1;
@@ -170,6 +173,18 @@ impl Pace {
         } else {
             self.over >= STEADY
         }
+    }
+
+    /// The least and the most a window of blocks took of what it
+    /// lasts, over the last few windows: what a block takes follows
+    /// the signal, since the devices' equations take more solving
+    /// where it is loud, and a model may keep up in one second of it
+    /// and not in the next. Nothing until a window was measured.
+    pub fn swing(&self) -> Option<(f64, f64)> {
+        let known = &self.means[..self.windows.min(REMEMBERED)];
+        let least = known.iter().copied().fold(f64::INFINITY, f64::min);
+        let most = known.iter().copied().fold(0.0, f64::max);
+        (!known.is_empty()).then(|| (least / self.lasts, most / self.lasts))
     }
 
     /// Whether the last window of blocks left [`KEEPS`] spare.
@@ -256,6 +271,11 @@ mod tests {
         window(&mut pace, 0.9);
         window(&mut pace, 0.9);
         assert!(pace.keeps());
+
+        // What the last windows took, the least and the most.
+        let (least, most) = pace.swing().unwrap();
+        assert!((least - 0.5).abs() < 1e-9 && (most - 0.97).abs() < 1e-9);
+        assert_eq!(Pace::new(LASTS, Some(LASTS)).swing(), None);
 
         // A model that is slower from the start is so at once: before
         // any sound, and by its first second.

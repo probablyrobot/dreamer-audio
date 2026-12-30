@@ -8515,6 +8515,11 @@ async fn the_analysis_pane_s_round_worked_out_ahead_is_the_model_s_own_run_from_
 /// takes now: blocks nobody hears are timed, and when three seconds of
 /// them have left time spare it is played in time again, and says so.
 /// One that is slow for four seconds likewise.
+///
+/// What a block takes follows the signal, and one that is slower for a
+/// second in every three is not played in time: it says why, with the
+/// least and the most a second of its blocks took, and when its blocks
+/// are timed again.
 #[tokio::test]
 async fn the_analysis_pane_plays_a_model_in_time_again_that_was_slow_while_it_settled() {
     if !ngspice() || !dsp_for_pages() || !live_built() {
@@ -8577,6 +8582,21 @@ async fn the_analysis_pane_plays_a_model_in_time_again_that_was_slow_while_it_se
     assert_eq!(longer["state"], "playing", "{found}");
     assert_eq!(longer["round"], json!(null), "{found}");
     assert!(longer["ahead"].as_f64().unwrap() > 0.0, "{found}");
+
+    // Slow for a second in every three: no three seconds in a row
+    // leave time spare, so it stays on its round, and it says what its
+    // seconds took, the least and the most, and for how long no block
+    // is timed. What a block took is still said then, and is the last
+    // that were timed.
+    let swings = &found["swings"];
+    assert_eq!(swings["rounds"], 1, "{found}");
+    assert_eq!(swings["anewAfter"], false, "{found}");
+    let said = |key: &str| swings["round"][key].as_f64().unwrap_or(f64::NAN);
+    assert!((said("least") - 0.9).abs() < 0.01, "{found}");
+    assert!((said("most") - 1.3).abs() < 0.01, "{found}");
+    assert!(said("again") > 0.0 && said("again") <= 8.0, "{found}");
+    assert!(swings["mean"].as_f64().unwrap() > 0.0, "{found}");
+    assert!(swings["worst"].as_f64().unwrap() > 0.0, "{found}");
     server.shutdown().await.unwrap();
 }
 
@@ -8621,10 +8641,10 @@ const IN_TIME_AGAIN: &str = r"(async () => {
   // more of a round, or of a line that holds as much as is to wait in
   // it, since the worker then makes no more until some is heard. So
   // the line never runs dry by this computer's doing.
-  const plays = async (slow, over) => {
+  const plays = async (slow, over, takes = `(n) => (n < ${slow} ? 1.5 : 0.5) * ${LASTS}`) => {
     const worklet = new Live();
     const tell = (message) => worklet.port.onmessage({ data: message });
-    const maker = paced(`(n) => (n < ${slow} ? 1.5 : 0.5) * ${LASTS}`, 0);
+    const maker = paced(takes, 0);
     const seen = { rounds: 0, anews: 0, anewAfter: false, saidRound: false, lines: 0, deepest: 0, stats: null };
     maker.onmessage = (event) => {
       if (event.data.failed) failed.push(event.data.failed);
@@ -8692,14 +8712,20 @@ const IN_TIME_AGAIN: &str = r"(async () => {
     maker.terminate();
     const stats = seen.stats ?? {};
     return { rounds: seen.rounds, anewAfter: seen.anewAfter, saidRound: seen.saidRound, lines: seen.lines, deepest: seen.deepest,
-             state: stats.state, round: stats.round ?? null, ahead: stats.ahead ?? null, gaps: stats.gaps ?? null, mean: stats.mean ?? null };
+             state: stats.state, round: stats.round ?? null, ahead: stats.ahead ?? null, gaps: stats.gaps ?? null, mean: stats.mean ?? null,
+             worst: stats.worst ?? null };
   };
   // Five seconds of its blocks, and what it says after them.
   const settled = await plays(SECOND, (seen) => seen.lines >= 5 * SECOND && seen.stats?.state === 'playing' && seen.stats.ahead < 0.5);
   // Until it has been played round and is on the line anew, and says
   // that it plays with no round.
   const longer = failed.length > 0 ? null : await plays(4 * SECOND, (seen) => seen.anewAfter && seen.stats?.state === 'playing' && !seen.stats.round && seen.stats.ahead !== null);
-  return { failed, settled, longer };
+  // One whose blocks follow the signal: two seconds of them in every
+  // three take 0.9 of what they last and the third 1.3. Until it
+  // says that its blocks are not timed for a while.
+  const swings = failed.length > 0 ? null : await plays(0, (seen) => seen.stats?.round?.again > 0,
+    `(n) => (n % ${3 * SECOND} < ${2 * SECOND} ? 0.9 : 1.3) * ${LASTS}`);
+  return { failed, settled, longer, swings };
 })()";
 
 /// For a page test's script: `paced(takes, measured)` starts the page's
