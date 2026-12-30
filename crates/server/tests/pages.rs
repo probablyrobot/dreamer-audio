@@ -7680,7 +7680,43 @@ async fn the_analysis_pane_stays_usable_under_random_presses() {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
-            page.click("[data-run-signal]").await;
+            // The press is a mouse's, at the place the button had a
+            // moment before, and a pane that draws what plays live may
+            // have moved it since: it is pressed until the button has
+            // it. A press the button had that starts no run is the
+            // pane's fault, and is held below.
+            page.eval(
+                "(() => { window.runPressed = false; \
+                 document.querySelector('[data-run-signal]').addEventListener('click', \
+                 () => { window.runPressed = true; }, { once: true }); \
+                 const lamp = document.querySelector('[data-signal-state]'); \
+                 window.runSaid = []; \
+                 new MutationObserver(() => window.runSaid.push(lamp.textContent)) \
+                 .observe(lamp, { childList: true, characterData: true, subtree: true }); \
+                 return true; })()",
+            )
+            .await;
+            let pressing = std::time::Instant::now();
+            loop {
+                page.click("[data-run-signal]").await;
+                if page.eval("window.runPressed").await == json!(true) {
+                    break;
+                }
+                let over = page
+                    .eval(
+                        "(() => { const run = document.querySelector('[data-run-signal]'); \
+                         const box = run.getBoundingClientRect(); \
+                         const over = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); \
+                         return [run.disabled, run.title, over === run ? 'itself' : (over?.outerHTML ?? 'nothing').slice(0, 160)]; })()",
+                    )
+                    .await;
+                assert!(
+                    pressing.elapsed() < std::time::Duration::from_secs(15),
+                    "seed {seed}, the backend {part}: Run cannot be pressed after the presses \
+                     (disabled, why, what is over it): {over}"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
             // The run is ngspice's, and when it is over is the
             // computer's time, not the page's.
             let ran = std::time::Instant::now();
@@ -7689,10 +7725,16 @@ async fn the_analysis_pane_stays_usable_under_random_presses() {
                     .eval(
                         "[document.querySelector('[data-signal-state]').textContent, \
                          document.querySelector('[data-signal-says]').textContent, \
-                         document.querySelector('[data-source-state]').textContent]",
+                         document.querySelector('[data-source-state]').textContent, \
+                         window.runSaid]",
                     )
                     .await;
-                if says[0] == "ran" {
+                // All the lamp said since the press, not only what it
+                // says when it is looked at: a run that is over may
+                // have the settings looked at again after it, and the
+                // lamp is `ready` then.
+                let said = says[3].as_array().expect("what the lamp said");
+                if said.iter().any(|word| word == "ran") {
                     break;
                 }
                 // It says what it is doing for as long as it is doing
@@ -7700,7 +7742,8 @@ async fn the_analysis_pane_stays_usable_under_random_presses() {
                 assert!(
                     says[0] == "running" && ran.elapsed() < HELD_WITHIN,
                     "seed {seed}, the backend {part}: the signal has not run after the \
-                     presses: {says}"
+                     presses (the lamp, the line under the picture, what plays, and all \
+                     the lamp said since Run was pressed): {says}"
                 );
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
