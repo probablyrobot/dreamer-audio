@@ -542,6 +542,51 @@ async fn requests_without_the_token_or_from_elsewhere_are_refused() {
         .unwrap();
     assert_eq!(rebound.status(), 403);
 
+    // Through a forward of the port from another machine the pages have
+    // another port there, and ask from it.
+    let forwarded = http
+        .get(format!("{base}/api/state"))
+        .bearer_auth(&info.token)
+        .header("Host", "localhost:49731")
+        .header("Origin", "http://localhost:49731")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forwarded.status(), 200);
+    let page = http
+        .get(format!("{base}/analysis"))
+        .header("Host", "127.0.0.1:49731")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(page.status(), 200);
+    // A page from another port than the one it asks at is still refused,
+    // and so is a name that only begins like the loopback's.
+    let beside = http
+        .get(format!("{base}/api/state"))
+        .bearer_auth(&info.token)
+        .header("Host", "localhost:49731")
+        .header("Origin", "http://localhost:49732")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(beside.status(), 403);
+    for host in [
+        "localhost.evil.example:80",
+        "localhost",
+        "localhost:",
+        "localhost:80x",
+    ] {
+        let named = http
+            .get(format!("{base}/api/state"))
+            .bearer_auth(&info.token)
+            .header("Host", host)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(named.status(), 403, "{host}");
+    }
+
     // Its own pages may ask.
     let own = http
         .get(format!("{base}/api/state"))
