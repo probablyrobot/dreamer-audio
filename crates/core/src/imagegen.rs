@@ -507,25 +507,6 @@ pub fn bfl_task(answer: &Value) -> Task {
     }
 }
 
-/// Whether an address Black Forest Labs gave may be asked: `https` on a
-/// host of `bfl.ai`, or on the stand-in a test put in its place.
-pub fn bfl_address(address: &str, base: &str) -> bool {
-    if address.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return false;
-    }
-    if !base.starts_with("https://") {
-        // A stand-in on this computer: only itself.
-        return address
-            .strip_prefix(base)
-            .is_some_and(|rest| rest.starts_with('/'));
-    }
-    let Some(rest) = address.strip_prefix("https://") else {
-        return false;
-    };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    !host.contains('@') && !host.contains(':') && (host == "bfl.ai" || host.ends_with(".bfl.ai"))
-}
-
 /// One line of at most so many characters, with what is not text left
 /// out.
 fn line(text: &str, most: usize) -> String {
@@ -645,7 +626,7 @@ pub fn told(provider: Provider, model: &Model, base: &str, reference: Option<&st
         base.trim_start_matches("https://"),
         provider.variable(),
         match reference {
-            Some(name) => format!(" and the picture {name}"),
+            Some(name) => format!(" and the pixels of {name}"),
             None => String::new(),
         },
         model.name
@@ -797,36 +778,6 @@ mod tests {
             Task::Failed(_)
         ));
         assert!(matches!(bfl_task(&json!({})), Task::Failed(_)));
-    }
-
-    /// Only an address of Black Forest Labs is asked with what it gave,
-    /// and a stand-in only itself.
-    #[test]
-    fn an_address_from_an_answer_is_asked_only_if_it_is_the_providers() {
-        let real = "https://api.bfl.ai";
-        for fine in [
-            "https://api.us1.bfl.ai/v1/get_result?id=1",
-            "https://delivery-eu4.bfl.ai/results/a.png?sig=1",
-            "https://bfl.ai/x",
-        ] {
-            assert!(bfl_address(fine, real), "{fine}");
-        }
-        for refused in [
-            "http://api.bfl.ai/v1/get_result?id=1",
-            "https://bfl.ai.example.com/x",
-            "https://example.com/?x=.bfl.ai",
-            "https://user@evil.example/.bfl.ai",
-            "https://evilbfl.ai/x",
-            "https://api.bfl.ai:8443/x",
-            "file:///etc/passwd",
-            "https://api.bfl.ai/x y",
-        ] {
-            assert!(!bfl_address(refused, real), "{refused}");
-        }
-        let stand_in = "http://127.0.0.1:4010";
-        assert!(bfl_address("http://127.0.0.1:4010/poll/1", stand_in));
-        assert!(!bfl_address("http://127.0.0.1:40100/poll/1", stand_in));
-        assert!(!bfl_address("https://api.bfl.ai/poll/1", stand_in));
     }
 
     #[test]

@@ -27,6 +27,37 @@ fn fixture_bytes(name: &str) -> Vec<u8> {
     fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
+/// The fixture's picture, each time another file with the same pixels:
+/// a provider makes no picture twice. A line of text is put into it
+/// that says which one it is.
+fn picture() -> Vec<u8> {
+    static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let which = MADE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let bytes = fixture_bytes("picture.png");
+    let mut chunk = b"tEXtmade\0".to_vec();
+    chunk.extend(which.to_string().bytes());
+    // A PNG chunk's check, as its specification has it.
+    let mut crc = u32::MAX;
+    for byte in &chunk {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    // Before the last chunk, which is twelve bytes and ends the file.
+    let end = bytes.len() - 12;
+    let mut made = bytes[..end].to_vec();
+    made.extend(u32::try_from(chunk.len() - 4).unwrap().to_be_bytes());
+    made.extend(&chunk);
+    made.extend((!crc).to_be_bytes());
+    made.extend(&bytes[end..]);
+    made
+}
+
 fn fixture(name: &str) -> String {
     String::from_utf8(fixture_bytes(&format!("{name}.json"))).unwrap()
 }
@@ -119,12 +150,14 @@ impl Provider {
             ) {
                 return (404, b"{}".to_vec());
             }
-            let picture =
-                base64::engine::general_purpose::STANDARD.encode(fixture_bytes("picture.png"));
             let mut answer: Value = serde_json::from_str(&fixture("openai-made")).unwrap();
-            let one = json!({ "b64_json": picture });
             let count = sent.body["n"].as_u64().unwrap_or(1) as usize;
-            answer["data"] = Value::Array(vec![one; count]);
+            answer["data"] = (0..count)
+                .map(|_| {
+                    json!({ "b64_json":
+                        base64::engine::general_purpose::STANDARD.encode(picture()) })
+                })
+                .collect();
             (200, answer.to_string().into_bytes())
         })
     }
@@ -147,9 +180,7 @@ impl Provider {
                         (200, said("bfl-ready"))
                     }
                 }
-                ("GET", path) if path.starts_with("/delivery/") => {
-                    (200, fixture_bytes("picture.png"))
-                }
+                ("GET", path) if path.starts_with("/delivery/") => (200, picture()),
                 _ => (404, b"{}".to_vec()),
             }
         })
@@ -281,21 +312,71 @@ impl Home {
             .join("Devel/dreamer-audio-projects/projects/heron")
     }
 
+    /// The box as the project has it, with every candidate: those on
+    /// the box, which `enclosure.json` holds, and those on no panel,
+    /// which their own folder does.
     fn kept(&self) -> String {
+        let mut kept: Value = serde_json::from_str(&self.tracked()).unwrap();
+        let waiting = fs::read_to_string(self.project().join("art/candidates/candidates.json"))
+            .map(|text| serde_json::from_str::<Vec<Value>>(&text).unwrap())
+            .unwrap_or_default();
+        let mut all: Vec<Value> = kept["candidates"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .chain(waiting)
+            .collect();
+        all.sort_by_key(|one| one["id"].as_str().unwrap()[1..].parse::<u32>().unwrap());
+        if !all.is_empty() {
+            kept["candidates"] = Value::Array(all);
+        }
+        kept.to_string()
+    }
+
+    /// `enclosure.json` as it is written: what the repository versions.
+    fn tracked(&self) -> String {
         fs::read_to_string(self.project().join("enclosure.json")).unwrap()
     }
 
-    /// The pictures in the project's `art/`.
-    fn pictures(&self) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(self.project().join("art"))
+    fn pictures_in(&self, folder: &str) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.project().join(folder))
             .map(|entries| {
                 entries
                     .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.ends_with(".png") || name.ends_with(".jpg"))
                     .collect()
             })
             .unwrap_or_default();
         names.sort();
         names
+    }
+
+    /// The pictures the project has: in `art/`, and of the candidates
+    /// that are on no panel.
+    fn pictures(&self) -> Vec<String> {
+        let mut names = self.pictures_in("art");
+        names.extend(self.pictures_in("art/candidates"));
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// What git says of the projects repository, with these arguments.
+    fn git(&self, arguments: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(self.dir.path().join("Devel/dreamer-audio-projects"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
     fn command(&self) -> Command {
@@ -697,8 +778,27 @@ fn each_provider_makes_pictures_that_are_kept_as_candidates_and_one_is_chosen() 
             .as_array()
             .is_none_or(Vec::is_empty)
     );
-    // The stand-ins make one picture: it is kept once.
-    assert_eq!(home.pictures().len(), 1);
+    // None is chosen, so the projects repository versions none of it:
+    // neither the pictures nor who made them, in a folder that ignores
+    // itself and leaves the repository's own ignore file as it was.
+    assert_eq!(home.pictures().len(), 5);
+    assert!(home.pictures_in("art").is_empty());
+    let tracked: Value = serde_json::from_str(&home.tracked()).unwrap();
+    assert!(tracked.get("candidates").is_none(), "{tracked}");
+    let ignore = home.git(&["show", "HEAD:.gitignore"]);
+    home.git(&["add", "--all"]);
+    let versioned = home.git(&["ls-files"]);
+    assert!(versioned.contains("projects/heron/enclosure.json"));
+    assert!(!versioned.contains("/art/"), "{versioned}");
+    assert_eq!(
+        fs::read_to_string(
+            home.dir
+                .path()
+                .join("Devel/dreamer-audio-projects/.gitignore")
+        )
+        .unwrap(),
+        ignore
+    );
     let listed = home.on(&["enclosure", "art", "candidates"]);
     assert!(
         listed
@@ -751,14 +851,37 @@ fn each_provider_makes_pictures_that_are_kept_as_candidates_and_one_is_chosen() 
     assert!(chosen.ok, "{}", chosen.err);
     assert_eq!(
         chosen.out,
-        "heron: the candidate g4, by bfl (flux-3.1-image), is now the picture of the top; \
-         choosing it back takes it off again\n"
+        "heron: the candidate g4, by bfl (flux-3.1-image), is now the picture of the top: it is \
+         part of the project, in its `art/`, and is versioned with it; choosing it back takes \
+         it off again\n"
     );
     let now: Value = serde_json::from_str(&home.kept()).unwrap();
     let mark = &now["artwork"]["marks"][0];
     assert_eq!(mark["id"], "generated-top");
     assert_eq!(mark["mark"]["kind"], "image");
     assert_eq!(mark["mark"]["file"], candidates[3]["sides"][0]["file"]);
+    // Chosen, it is part of the project: its picture is in `art/`, and
+    // `enclosure.json` says who made it, with which model and from
+    // which words. The repository versions both, and only that one.
+    let file = candidates[3]["sides"][0]["file"].as_str().unwrap();
+    assert_eq!(home.pictures_in("art"), [file]);
+    let tracked: Value = serde_json::from_str(&home.tracked()).unwrap();
+    assert_eq!(tracked["candidates"], json!([candidates[3]]));
+    assert_eq!(tracked["candidates"][0]["by"], "bfl");
+    assert_eq!(tracked["candidates"][0]["model"], "flux-3.1-image");
+    assert!(
+        tracked["candidates"][0]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("reeds and water, nothing else")
+    );
+    home.git(&["add", "--all"]);
+    let versioned = home.git(&["ls-files"]);
+    assert!(
+        versioned.contains(&format!("projects/heron/art/{file}"))
+            && !versioned.contains("art/candidates"),
+        "{versioned}"
+    );
     let check = home.on(&["enclosure"]);
     assert!(
         format!("{}{}", check.out, check.err).contains(
@@ -777,6 +900,13 @@ fn each_provider_makes_pictures_that_are_kept_as_candidates_and_one_is_chosen() 
     let back = home.on(&["enclosure", "art", "choose", "g4", "--back"]);
     assert!(back.ok, "{}", back.err);
     assert_eq!(serde_json::from_str::<Value>(&home.kept()).unwrap(), kept);
+    // Taken off, it is out of what is versioned again.
+    assert!(home.pictures_in("art").is_empty());
+    assert_eq!(home.pictures_in("art/candidates").len(), 5);
+    let tracked: Value = serde_json::from_str(&home.tracked()).unwrap();
+    assert!(tracked.get("candidates").is_none(), "{tracked}");
+    home.git(&["add", "--all"]);
+    assert!(!home.git(&["ls-files"]).contains("/art/"));
     let gone = home.on(&["enclosure", "art", "discard", "g2", "g3"]);
     assert!(gone.ok, "{}", gone.err);
     let now: Value = serde_json::from_str(&home.kept()).unwrap();
@@ -840,6 +970,23 @@ fn each_provider_makes_pictures_that_are_kept_as_candidates_and_one_is_chosen() 
     ));
     assert_eq!(said[2].pictures, 1);
     assert_eq!(openai.sent().len(), sent_before.0 + 1);
+
+    // A forgotten candidate's picture goes with it, unless it is on the
+    // box: g4 is chosen and forgotten with the rest.
+    assert_eq!(home.pictures().len(), 3);
+    assert!(home.on(&["enclosure", "art", "choose", "g4"]).ok);
+    let gone = home.on(&["enclosure", "art", "discard", "g1", "g4", "g5"]);
+    assert!(gone.ok, "{}", gone.err);
+    assert!(
+        gone.out.contains("g4 (its picture stays on the top)") && gone.out.contains("removed"),
+        "{}",
+        gone.out
+    );
+    assert_eq!(home.pictures_in("art"), [file]);
+    assert!(home.pictures_in("art/candidates").is_empty());
+    let now: Value = serde_json::from_str(&home.tracked()).unwrap();
+    assert!(now.get("candidates").is_none());
+    assert_eq!(now["artwork"]["marks"][0]["mark"]["file"], file);
 }
 
 #[test]
@@ -1118,7 +1265,7 @@ fn what_is_asked_is_refused_before_anything_is_sent_where_it_cannot_be() {
     // A reference picture the user names goes beside the prompt, to the
     // address that takes one, and its name is kept with the candidate.
     let like = home.dir.path().join("sketch.png");
-    fs::write(&like, fixture_bytes("picture.png")).unwrap();
+    fs::write(&like, picture()).unwrap();
     let ran = home.on(&[
         "enclosure",
         "art",
@@ -1129,7 +1276,7 @@ fn what_is_asked_is_refused_before_anything_is_sent_where_it_cannot_be() {
     ]);
     assert!(ran.ok, "{}", ran.err);
     assert!(
-        ran.err.contains("the prompt and the picture sketch.png"),
+        ran.err.contains("the prompt and the pixels of sketch.png"),
         "{}",
         ran.err
     );
@@ -1144,6 +1291,298 @@ fn what_is_asked_is_refused_before_anything_is_sent_where_it_cannot_be() {
     );
     let kept: Value = serde_json::from_str(&home.kept()).unwrap();
     assert_eq!(kept["candidates"][0]["like"], "sketch.png");
+    // Only its pixels went: the file was read and written again, and
+    // the line of text it carried stayed here.
+    assert!(
+        fs::read(&like)
+            .unwrap()
+            .windows(4)
+            .any(|four| four == b"tEXt")
+    );
+    let went = base64::engine::general_purpose::STANDARD
+        .decode(
+            sent[0].body["images"][0]["image_url"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("data:image/png;base64,"),
+        )
+        .unwrap();
+    assert!(went.starts_with(b"\x89PNG") && !went.windows(4).any(|four| four == b"tEXt"));
+    // What is asked for is a picture close to it, and it is said how
+    // the picture goes and how close what came back is.
+    let prompt = sent[0].body["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains(
+            "A picture is sent with this request, as image 1: a picture the person \
+            asking chose. Make a picture that is recognisably close to it, and not a new idea."
+        ) && prompt.contains("Nothing is asked to differ")
+            && prompt.contains(
+                "What the picture is of, as it was first asked for: a grey heron standing in \
+                 reeds at dusk"
+            ),
+        "{prompt}"
+    );
+    assert!(
+        ran.err.contains(
+            "sketch.png goes with the prompt as the picture to be like, its pixels written \
+             again as a PNG and nothing else of its file: by OpenAI's image edits \
+             (`/v1/images/edits`, in `images`)"
+        ),
+        "{}",
+        ran.err
+    );
+    // The stand-in answers with the same pixels: as close as can be.
+    assert!(
+        ran.out.contains(
+            "note: g1 against sketch.png: 100 % of it is in the same families of colour as \
+             the reference, and light and dark lie alike to 1.00"
+        ),
+        "{}",
+        ran.out
+    );
+}
+
+/// "More like this one": a candidate's picture goes with the prompt, by
+/// each provider's own way of taking a picture, and what may differ is
+/// in the words of whoever asks.
+#[test]
+fn more_like_a_candidate_sends_its_picture_and_asks_for_one_close_to_it() {
+    let openai = Provider::openai();
+    let bfl = Provider::bfl();
+    let home = Home::new()
+        .with("OPENAI_API_KEY", OPENAI_KEY)
+        .with("BFL_API_KEY", BFL_KEY)
+        .with("DAUDIO_OPENAI_URL", &openai.address())
+        .with("DAUDIO_BFL_URL", &bfl.address());
+    assert!(
+        home.on(&["enclosure", "art", "generate", "top", "--by", "openai"])
+            .ok
+    );
+    let first: Value = serde_json::from_str(&home.kept()).unwrap();
+    let file = first["candidates"][0]["sides"][0]["file"].as_str().unwrap();
+    let picture = fs::read(home.project().join("art/candidates").join(file)).unwrap();
+
+    let ran = home.on(&[
+        "enclosure",
+        "art",
+        "generate",
+        "--more",
+        "g1",
+        "--by",
+        "both",
+        "--prompt",
+        "the sky a little darker",
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(
+        ran.out.contains("kept as the candidate g2 for the top")
+            && ran.out.contains("kept as the candidate g3 for the top")
+            && ran.out.contains("note: g2 against the candidate g1: ")
+            && ran.out.contains("note: g3 against the candidate g1: "),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.err.contains(
+            "the candidate g1 goes with the prompt as the picture to be like, its pixels \
+             written again as a PNG and nothing else of its file: in `images` of the same \
+             request to Black Forest Labs (`/v1/flux-3.1-image`), which then edits from it"
+        ),
+        "{}",
+        ran.err
+    );
+    // A PNG's size is in its first chunk.
+    let size =
+        |bytes: &[u8]| [16, 20].map(|at| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()));
+    let decode = |text: &str| {
+        base64::engine::general_purpose::STANDARD
+            .decode(text.trim_start_matches("data:image/png;base64,"))
+            .unwrap()
+    };
+    // OpenAI by its edits, Black Forest Labs in the request's `images`:
+    // the candidate's own pixels, for the candidate's own panel.
+    let to_openai = &openai.sent()[1];
+    assert_eq!(to_openai.path, "/v1/images/edits");
+    let went = decode(to_openai.body["images"][0]["image_url"].as_str().unwrap());
+    assert_eq!(size(&went), [440, 320]);
+    assert!(went != picture && !went.windows(4).any(|four| four == b"tEXt"));
+    let to_bfl = &bfl.sent()[0];
+    assert_eq!(to_bfl.path, "/v1/flux-3.1-image");
+    assert_eq!(decode(to_bfl.body["images"][0].as_str().unwrap()), went);
+    for prompt in [&to_openai.body["prompt"], &to_bfl.body["prompt"]] {
+        let prompt = prompt.as_str().unwrap();
+        assert!(
+            prompt.contains("as image 1: an earlier picture made for this same face")
+                && prompt.contains(
+                    "What may differ from it, and nothing else, in the words of whoever asks: \
+                     the sky a little darker"
+                )
+                && prompt.contains("The face is the top of"),
+            "{prompt}"
+        );
+    }
+    let kept: Value = serde_json::from_str(&home.kept()).unwrap();
+    assert_eq!(kept["candidates"][1]["like"], "the candidate g1");
+    assert_eq!(kept["candidates"][2]["by"], "bfl");
+
+    // The tool does the same, and says first what would go.
+    let (_, said, _) = home.tools(&[
+        (
+            "enclosure_art_generate",
+            json!({ "more": "g1", "by": "bfl" }),
+        ),
+        (
+            "enclosure_art_generate",
+            json!({ "more": "g9", "by": "bfl", "send": true }),
+        ),
+    ]);
+    assert!(
+        !said[0].error
+            && said[0].text.contains("nothing was sent")
+            && said[0]
+                .text
+                .contains("the candidate g1 goes with the prompt"),
+        "{}",
+        said[0].text
+    );
+    assert!(
+        said[1].error && said[1].text.contains("there is no candidate `g9`"),
+        "{}",
+        said[1].text
+    );
+    assert_eq!(
+        bfl.sent().iter().filter(|one| one.method == "POST").count(),
+        1
+    );
+}
+
+/// A tool sends only a picture that is in the projects repository, and
+/// only one that is a picture: a harness cannot be led to send any
+/// other file of the user's to a provider.
+#[test]
+fn a_tool_sends_no_file_from_outside_the_repository_and_nothing_that_is_no_picture() {
+    let openai = Provider::openai();
+    let home = Home::new()
+        .with("OPENAI_API_KEY", OPENAI_KEY)
+        .with("DAUDIO_OPENAI_URL", &openai.address());
+    let repository = home.dir.path().join("Devel/dreamer-audio-projects");
+    // A picture outside, a link to it from inside, and inside a file
+    // of text and one that only starts as a picture does.
+    let outside = home.dir.path().join("private.png");
+    fs::write(&outside, fixture_bytes("picture.png")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, repository.join("linked.png")).unwrap();
+    fs::write(repository.join("notes.png"), "the user's own notes\n").unwrap();
+    let mut cut = fixture_bytes("picture.png");
+    cut.truncate(60);
+    cut.extend(b"the user's own notes");
+    fs::write(repository.join("cut.png"), cut).unwrap();
+    fs::write(repository.join("inside.png"), picture()).unwrap();
+
+    let ask = |like: &str| json!({ "panel": "top", "like": like, "send": true });
+    let mut calls = vec![
+        ("enclosure_art_generate", ask(outside.to_str().unwrap())),
+        ("enclosure_art_generate", ask("../../private.png")),
+        ("enclosure_art_generate", ask("notes.png")),
+        ("enclosure_art_generate", ask("cut.png")),
+    ];
+    if cfg!(unix) {
+        calls.push(("enclosure_art_generate", ask("linked.png")));
+    }
+    let (_, said, _) = home.tools(&calls);
+    for (at, one) in said.iter().enumerate() {
+        assert!(one.error, "{at}: {}", one.text);
+        assert!(one.text.contains("nothing was sent"), "{at}: {}", one.text);
+    }
+    for at in [0, 1] {
+        assert!(
+            said[at].text.contains(
+                "is not in the projects repository, and a tool sends only a picture that is"
+            ) && said[at].text.contains("--like FILE"),
+            "{}",
+            said[at].text
+        );
+    }
+    if cfg!(unix) {
+        assert!(
+            said[4].text.contains("is not in the projects repository"),
+            "{}",
+            said[4].text
+        );
+    }
+    assert!(openai.sent().is_empty());
+    let kept: Value = serde_json::from_str(&home.kept()).unwrap();
+    assert!(kept.get("candidates").is_none());
+
+    // A picture inside goes, as pixels only.
+    let (_, said, _) = home.tools(&[("enclosure_art_generate", ask("inside.png"))]);
+    assert!(!said[0].error, "{}", said[0].text);
+    let sent = openai.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].path, "/v1/images/edits");
+    let went = base64::engine::general_purpose::STANDARD
+        .decode(
+            sent[0].body["images"][0]["image_url"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("data:image/png;base64,"),
+        )
+        .unwrap();
+    assert!(!went.windows(4).any(|four| four == b"tEXt"));
+    // The user's own command names a file wherever it is.
+    let ran = home.on(&[
+        "enclosure",
+        "art",
+        "generate",
+        "top",
+        "--like",
+        outside.to_str().unwrap(),
+        "--dry",
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(
+        ran.out.contains("private.png goes with the prompt"),
+        "{}",
+        ran.out
+    );
+
+    // The artwork as it is can be the picture to be like, once the
+    // panel has some.
+    let none = home.on(&[
+        "enclosure",
+        "art",
+        "generate",
+        "top",
+        "--like-artwork",
+        "--dry",
+    ]);
+    assert!(
+        none.err
+            .starts_with("daudio: the top has no artwork to make a picture like"),
+        "{}",
+        none.err
+    );
+    let first = home.on(&["enclosure", "art", "first", "--title", "HERON"]);
+    assert!(first.ok, "{}", first.err);
+    let ran = home.on(&[
+        "enclosure",
+        "art",
+        "generate",
+        "top",
+        "--like-artwork",
+        "--dry",
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(
+        ran.out
+            .contains("the top's artwork as it is goes with the prompt as the picture to be like")
+            && ran
+                .out
+                .contains("as image 1: the artwork this face has now"),
+        "{}",
+        ran.out
+    );
+    assert_eq!(openai.sent().len(), 1);
 }
 
 #[test]

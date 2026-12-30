@@ -6343,11 +6343,32 @@ async fn the_chassis_pane_shows_the_candidates_and_a_press_chooses_one() {
         "{shown} && document.querySelectorAll('[data-candidates] figure').length === 2"
     ))
     .await;
-    let kept = || {
+    // The box with every candidate: those on it, which `enclosure.json`
+    // holds, and those on no panel, which their own folder does.
+    let tracked = || {
         let text = fs::read_to_string(directory.join("enclosure.json")).unwrap();
         serde_json::from_str::<serde_json::Value>(&text).unwrap()
     };
+    let kept = || {
+        let mut kept = tracked();
+        let waiting = fs::read_to_string(directory.join("art/candidates/candidates.json"))
+            .map(|text| serde_json::from_str::<Vec<serde_json::Value>>(&text).unwrap())
+            .unwrap_or_default();
+        let mut all: Vec<serde_json::Value> = kept["candidates"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .chain(waiting)
+            .collect();
+        all.sort_by_key(|one| one["id"].as_str().unwrap().to_owned());
+        if !all.is_empty() {
+            kept["candidates"] = serde_json::Value::Array(all);
+        }
+        kept
+    };
     let before = kept();
+    assert!(tracked().get("candidates").is_none());
 
     // Each is the backend's word for it, with who made it, and its
     // picture is the box shaded with it on: 360 pixels a side.
@@ -6402,6 +6423,15 @@ async fn the_chassis_pane_shows_the_candidates_and_a_press_chooses_one() {
         file["candidates"][1]["sides"][0]["file"]
     );
     assert_eq!(file["candidates"], before["candidates"]);
+    // Chosen, it is part of what the project's repository versions:
+    // the one on the box, with its picture in `art/`.
+    assert_eq!(tracked()["candidates"], json!([file["candidates"][1]]));
+    assert!(
+        directory
+            .join("art")
+            .join(file["candidates"][1]["sides"][0]["file"].as_str().unwrap())
+            .is_file()
+    );
     assert_eq!(
         page.eval(
             "[document.querySelector('[data-choose=\"g2\"]').textContent, \
@@ -6414,8 +6444,9 @@ async fn the_chassis_pane_shows_the_candidates_and_a_press_chooses_one() {
             "Take off",
             "g2: for the top, by bfl (another-model), 305 pixels to an inch. On the box",
             "false",
-            "the candidate g2, by bfl (another-model), is now the picture of the top; choosing \
-             it back takes it off again",
+            "the candidate g2, by bfl (another-model), is now the picture of the top: it is \
+             part of the project, in its `art/`, and is versioned with it; choosing it back \
+             takes it off again",
         ])
     );
     page.shot("chassis-candidate-chosen").await;

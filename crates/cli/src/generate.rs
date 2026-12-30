@@ -57,7 +57,9 @@ impl By {
 /// What is asked for.
 #[derive(Debug, Clone)]
 pub(crate) struct Request {
-    pub target: Target,
+    /// What it is for. With none, what the candidate it is to be like
+    /// is for.
+    pub target: Option<Target>,
     /// The words, in place of the kept brief's.
     pub prompt: Option<String>,
     /// Send the words as they are, with nothing of the box round them.
@@ -67,8 +69,22 @@ pub(crate) struct Request {
     pub count: u32,
     /// Pixels to an inch; the print's 300 unless said.
     pub ppi: Option<f64>,
-    /// A picture to go beside the prompt.
-    pub like: Option<PathBuf>,
+    /// A picture to go beside the prompt, which what is made is to be
+    /// close to.
+    pub like: Option<Like>,
+}
+
+/// The picture a new one is to be like.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Like {
+    /// A file. One the user named on the command line can be anywhere;
+    /// one a tool names has to be in the projects repository, so that a
+    /// harness cannot be led to send any file of the user's away.
+    File { file: PathBuf, from_tool: bool },
+    /// A candidate, by its name: more like that one.
+    Candidate(String),
+    /// The panel's artwork as it is.
+    Artwork,
 }
 
 /// One provider's part of a request, ready to send.
@@ -88,7 +104,114 @@ pub(crate) struct Planned {
     pub parts: Vec<Part>,
     /// A provider that was to be asked with the others and has no key.
     pub absent: Vec<String>,
+    /// The picture that goes with the prompt: what it is called, and
+    /// its pixels as they are sent, a PNG written here.
     pub reference: Option<(String, Reference)>,
+    /// The same pixels, to hold what comes back against.
+    pub reference_png: Option<Vec<u8>>,
+}
+
+/// The picture a request names, read and written again as pixels only.
+struct Named {
+    /// What it is called.
+    name: String,
+    /// What it is said to be to the model.
+    what: &'static str,
+    /// What it is for, if the request does not say.
+    target: Option<Target>,
+    png: Vec<u8>,
+}
+
+fn reference_of(
+    projects: &Path,
+    found: &daudio_core::enclosure::Enclosure,
+    like: &Like,
+    target: Option<&Target>,
+) -> Result<Named, Failure> {
+    match like {
+        Like::File { file, from_tool } => {
+            let shown = file.display();
+            let real = std::fs::canonicalize(file)
+                .map_err(|error| format!("{shown} cannot be read: {error}"))?;
+            if *from_tool {
+                // Where the file really is, with every link followed.
+                let root = std::fs::canonicalize(projects)
+                    .map_err(|error| format!("{}: {error}", projects.display()))?;
+                if !real.starts_with(&root) {
+                    return Err(format!(
+                        "{shown} is not in the projects repository, and a tool sends only a \
+                         picture that is: nothing was sent. A picture elsewhere is named by \
+                         the user themselves, on the command line: `daudio enclosure art \
+                         generate PANEL --like FILE`"
+                    )
+                    .into());
+                }
+            }
+            if !real.is_file() {
+                return Err(format!("{shown} is not a file").into());
+            }
+            let size = std::fs::metadata(&real)
+                .map_err(|error| format!("{shown} cannot be read: {error}"))?
+                .len();
+            if size > enclosure::LARGEST as u64 {
+                return Err(format!("{shown} is over 20 MB: too much to send").into());
+            }
+            let bytes =
+                std::fs::read(&real).map_err(|error| format!("{shown} cannot be read: {error}"))?;
+            let (png, _) = enclosure::reference_png(&bytes)
+                .map_err(|problem| format!("{shown}: {problem}; nothing was sent"))?;
+            let name: String = file
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect();
+            Ok(Named {
+                name,
+                what: "a picture the person asking chose",
+                target: None,
+                png,
+            })
+        }
+        Like::Candidate(id) => {
+            let candidate = found.candidate(id)?;
+            let [side] = candidate.sides.as_slice() else {
+                return Err(format!(
+                    "the candidate {id} is one picture cut over several panels, and only its \
+                     sides are kept: a picture like it cannot be asked for. A candidate made \
+                     for one panel can be the one to be like"
+                )
+                .into());
+            };
+            let bytes = found.images.get(&side.file).ok_or_else(|| {
+                format!("the picture of the candidate {id} is not among the project's")
+            })?;
+            let (png, _) = enclosure::reference_png(bytes)?;
+            Ok(Named {
+                name: format!("the candidate {id}"),
+                what: "an earlier picture made for this same face",
+                target: Some(Target::Panel(side.panel.clone())),
+                png,
+            })
+        }
+        Like::Artwork => {
+            let Some(Target::Panel(panel)) = target else {
+                return Err(
+                    "the artwork as it is can be the picture to be like for one panel: say \
+                     which"
+                        .into(),
+                );
+            };
+            Ok(Named {
+                name: format!("the {panel}'s artwork as it is"),
+                what: "the artwork this face has now",
+                target: None,
+                png: enclosure::artwork_png(found, panel)?,
+            })
+        }
+    }
 }
 
 /// The provider's model as the settings name it.
@@ -162,11 +285,33 @@ pub(crate) async fn planned(
         .into());
     }
     let (project, found, _, _) = crate::enclosure::shown(projects, chosen, &[]).await?;
-    let words = match &request.prompt {
-        Some(prompt) => prompt.trim().to_owned(),
-        None => found.brief_words().unwrap_or_default(),
+    let like = request
+        .like
+        .as_ref()
+        .map(|like| reference_of(projects, &found, like, request.target.as_ref()))
+        .transpose()?;
+    let target = match (&request.target, &like) {
+        (Some(target), _) => target.clone(),
+        (
+            None,
+            Some(Named {
+                target: Some(target),
+                ..
+            }),
+        ) => target.clone(),
+        (None, _) => return Err("say the panel the picture is for, or the panels it wraps".into()),
     };
-    let mut asked = found.asked(&request.target, &words)?;
+    let brief = found.brief_words();
+    let words = match (&like, &request.prompt) {
+        // Close to the picture that goes with it: the words say what to
+        // keep of it, and what was said may differ.
+        (Some(Named { what, .. }), prompt) if !request.exact => {
+            daudio_core::enclosure::ask::like_words(what, prompt.as_deref(), brief.as_deref())
+        }
+        (_, Some(prompt)) => prompt.trim().to_owned(),
+        (_, None) => brief.unwrap_or_default(),
+    };
+    let mut asked = found.asked(&target, &words)?;
     if request.exact {
         if request.prompt.is_none() {
             return Err("--exact sends the prompt as it is: give one with --prompt".into());
@@ -187,28 +332,18 @@ pub(crate) async fn planned(
         )
         .into());
     }
-    let reference = match &request.like {
-        None => None,
-        Some(file) => {
-            let bytes = std::fs::read(file)
-                .map_err(|error| format!("{} cannot be read: {error}", file.display()))?;
-            if bytes.len() > enclosure::LARGEST {
-                return Err(format!("{} is over 20 MB: too much to send", file.display()).into());
-            }
-            let (kind, _) = daudio_core::enclosure::paint::picture_of(&bytes)
-                .map_err(|problem| format!("{}: {problem}", file.display()))?;
-            let name = file
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+    let (reference, reference_png) = match like {
+        None => (None, None),
+        Some(Named { name, png, .. }) => (
             Some((
-                name.chars().filter(|c| !c.is_control()).take(120).collect(),
+                name,
                 Reference {
-                    kind: if kind == "png" { "png" } else { "jpeg" },
-                    base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+                    kind: "png",
+                    base64: base64::engine::general_purpose::STANDARD.encode(&png),
                 },
-            ))
-        }
+            )),
+            Some(png),
+        ),
     };
     let mut parts = Vec::new();
     for provider in providers {
@@ -231,6 +366,7 @@ pub(crate) async fn planned(
         parts,
         absent,
         reference,
+        reference_png,
     })
 }
 
@@ -256,6 +392,21 @@ pub(crate) fn planned_text(planned: &Planned) -> String {
         ));
         for note in &part.sized.notes {
             text.push_str(&format!("  {note}\n"));
+        }
+        if let Some((name, _)) = &planned.reference {
+            text.push_str(&format!(
+                "  {name} goes with the prompt as the picture to be like, its pixels written \
+                 again as a PNG and nothing else of its file: {}\n",
+                match part.model.provider {
+                    Provider::OpenAi =>
+                        "by OpenAI's image edits (`/v1/images/edits`, in `images`)".to_owned(),
+                    Provider::Bfl => format!(
+                        "in `images` of the same request to Black Forest Labs (`/v1/{}`), \
+                         which then edits from it",
+                        part.model.name
+                    ),
+                }
+            ));
         }
         text.push_str(&format!(
             "  {}\n",
@@ -377,8 +528,16 @@ pub(crate) async fn generated(projects: &Path, planned: &Planned) -> Result<Gene
         match kept {
             Ok(said) => {
                 let found = enclosure::kept(&directory)?;
-                out.kept
-                    .extend(found.candidates.last().map(|last| last.id.clone()));
+                let id = found.candidates.last().map(|last| last.id.clone());
+                // How close it came to what it was to be like.
+                if let (Some(id), Some((name, _)), Some(png)) =
+                    (&id, &planned.reference, &planned.reference_png)
+                    && let Ok(close) = enclosure::close(&bytes, png)
+                {
+                    out.notes
+                        .push(format!("{id} against {name}: {}", close.said()));
+                }
+                out.kept.extend(id);
                 out.said.extend(said);
             }
             // A picture that came and cannot be kept was paid for: it

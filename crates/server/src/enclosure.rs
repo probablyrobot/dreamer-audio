@@ -5,7 +5,7 @@
 
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use daudio_core::board::Board;
 use daudio_core::circuit::Circuit;
@@ -15,7 +15,7 @@ use daudio_core::parts::Part;
 use std::sync::Arc;
 
 use daudio_core::enclosure::art::{self, Drawn, Mark, is_picture_name};
-use daudio_core::enclosure::candidate::Side;
+use daudio_core::enclosure::candidate::{Candidate, Side};
 use daudio_core::enclosure::paint;
 
 use crate::boards;
@@ -48,36 +48,196 @@ impl fmt::Display for EnclosureError {
 impl std::error::Error for EnclosureError {}
 
 /// A project's enclosure. No file is no box yet.
+///
+/// The candidates are read from two places: those that are on the box
+/// from `enclosure.json`, which the project's repository versions, and
+/// those that are not from `art/candidates/`, which it ignores.
 pub fn kept(directory: &Path) -> Result<Enclosure, EnclosureError> {
     let file = directory.join(FILE);
     match fs::read_to_string(&file) {
         Ok(text) => Enclosure::from_json(&text)
-            .map(|mut read| {
+            .map_err(|problem| EnclosureError::Io(format!("{}: {problem}", file.display())))
+            .and_then(|mut read| {
+                let waiting = waiting(directory)?;
+                read.candidates.extend(
+                    waiting
+                        .into_iter()
+                        .filter(|one| !read.candidates.iter().any(|known| known.id == one.id))
+                        .collect::<Vec<_>>(),
+                );
+                // In the order they were made, wherever each is kept.
+                read.candidates.sort_by_key(|one| {
+                    one.id
+                        .strip_prefix('g')
+                        .and_then(|number| number.parse::<u32>().ok())
+                        .unwrap_or(u32::MAX)
+                });
                 // The pictures kept for its artwork, each only if it is
                 // what its name says: one just brought in is there for
                 // the change that places it.
-                let mut names: Vec<String> = fs::read_dir(directory.join(ART))
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter_map(|entry| entry.file_name().into_string().ok())
-                    .filter(|name| is_picture_name(name))
-                    .collect();
-                names.sort();
-                for name in names {
-                    if let Ok(bytes) = fs::read(directory.join(ART).join(&name))
-                        && bytes.len() <= LARGEST
-                        && name.starts_with(&crate::build::sha256(&bytes)[..16])
-                    {
-                        read.images.insert(name, Arc::new(bytes));
+                for folder in [directory.join(ART), directory.join(CANDIDATES)] {
+                    let mut names: Vec<String> = fs::read_dir(&folder)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .filter_map(|entry| entry.file_name().into_string().ok())
+                        .filter(|name| is_picture_name(name))
+                        .collect();
+                    names.sort();
+                    for name in names {
+                        if !read.images.contains_key(&name)
+                            && let Ok(bytes) = fs::read(folder.join(&name))
+                            && bytes.len() <= LARGEST
+                            && name.starts_with(&crate::build::sha256(&bytes)[..16])
+                        {
+                            read.images.insert(name, Arc::new(bytes));
+                        }
                     }
                 }
-                read
-            })
-            .map_err(|problem| EnclosureError::Io(format!("{}: {problem}", file.display()))),
+                Ok(read)
+            }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Enclosure::new()),
         Err(error) => Err(EnclosureError::Io(format!("{}: {error}", file.display()))),
     }
+}
+
+/// Where a project keeps the candidates that are on no panel: their
+/// pictures, and `candidates.json` that says who made each. The folder
+/// ignores itself, so a projects repository versions nothing of it,
+/// whatever its own `.gitignore` says: pictures nobody chose are not
+/// part of the design. A candidate that is chosen is moved out of here,
+/// its picture into `art/` and its record into `enclosure.json`.
+pub const CANDIDATES: &str = "art/candidates";
+const CANDIDATES_FILE: &str = "candidates.json";
+
+/// The candidates that are on no panel, as their folder has them.
+fn waiting(directory: &Path) -> Result<Vec<Candidate>, EnclosureError> {
+    let file = directory.join(CANDIDATES).join(CANDIDATES_FILE);
+    match fs::read_to_string(&file) {
+        Ok(text) => serde_json::from_str(&text).map_err(|error| {
+            EnclosureError::Io(format!(
+                "{}: it is not a list of candidates ({error})",
+                file.display()
+            ))
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(EnclosureError::Io(format!("{}: {error}", file.display()))),
+    }
+}
+
+/// The candidates' folder, there and ignoring itself.
+fn candidates_folder(directory: &Path) -> Result<PathBuf, EnclosureError> {
+    let folder = directory.join(CANDIDATES);
+    let ignore = folder.join(".gitignore");
+    let io = |error: std::io::Error| EnclosureError::Io(format!("{}: {error}", folder.display()));
+    fs::create_dir_all(&folder).map_err(io)?;
+    if !ignore.exists() {
+        fs::write(
+            &ignore,
+            "# Pictures made for the box that are on no panel: not versioned.\n\
+             # One that is chosen is moved to art/, which is.\n*\n",
+        )
+        .map_err(io)?;
+    }
+    Ok(folder)
+}
+
+/// Writes an enclosure: the box with the candidates that are on it to
+/// `enclosure.json`, the other candidates to their own folder, and each
+/// candidate's pictures to where it now belongs. A picture goes into
+/// `art/` when its candidate is chosen and back out when it is taken
+/// off, unless something on the box still shows it; the pictures of a
+/// candidate this change forgot are removed, unless something shows
+/// them.
+fn write(directory: &Path, had: &Enclosure, now: &Enclosure) -> Result<(), EnclosureError> {
+    let art = directory.join(ART);
+    let (chosen, rest): (Vec<Candidate>, Vec<Candidate>) = now
+        .candidates
+        .iter()
+        .cloned()
+        .partition(|one| now.is_chosen(one));
+    // What the box shows, whoever made it.
+    let shown: std::collections::BTreeSet<&str> = now
+        .artwork
+        .marks
+        .iter()
+        .filter_map(|mark| match &mark.mark {
+            Drawn::Image { file, .. } => Some(file.as_str()),
+            _ => None,
+        })
+        .chain(
+            chosen
+                .iter()
+                .flat_map(|one| one.sides.iter().map(|side| side.file.as_str())),
+        )
+        .collect();
+    let moved = |from: &Path, to: &Path| -> Result<(), EnclosureError> {
+        if to.exists() {
+            // The same name is the same picture.
+            return fs::remove_file(from)
+                .map_err(|error| EnclosureError::Io(format!("{}: {error}", from.display())));
+        }
+        fs::rename(from, to)
+            .map_err(|error| EnclosureError::Io(format!("{}: {error}", to.display())))
+    };
+    // Into `art/` first: a box never names a picture that is not there.
+    for name in &shown {
+        let from = directory.join(CANDIDATES).join(name);
+        if from.is_file() {
+            fs::create_dir_all(&art)
+                .map_err(|error| EnclosureError::Io(format!("{}: {error}", art.display())))?;
+            moved(&from, &art.join(name))?;
+        }
+    }
+    let file = directory.join(FILE);
+    let mut tracked = now.clone();
+    tracked.candidates.clone_from(&chosen);
+    let text = tracked.to_json();
+    if fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+        write_whole(&file, &text)
+            .map_err(|error| EnclosureError::Io(format!("{}: {error}", file.display())))?;
+    }
+    let list = directory.join(CANDIDATES).join(CANDIDATES_FILE);
+    if rest.is_empty() {
+        if list.exists() {
+            fs::remove_file(&list)
+                .map_err(|error| EnclosureError::Io(format!("{}: {error}", list.display())))?;
+        }
+    } else {
+        let text = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&rest).expect("candidates are plain values")
+        );
+        if fs::read_to_string(&list).ok().as_deref() != Some(text.as_str()) {
+            candidates_folder(directory)?;
+            write_whole(&list, &text)
+                .map_err(|error| EnclosureError::Io(format!("{}: {error}", list.display())))?;
+        }
+    }
+    // Out of `art/`: what a candidate that is on no panel has there and
+    // the box does not show.
+    let waiting: std::collections::BTreeSet<&str> = rest
+        .iter()
+        .flat_map(|one| one.sides.iter().map(|side| side.file.as_str()))
+        .collect();
+    for name in waiting.iter().filter(|name| !shown.contains(*name)) {
+        let from = art.join(name);
+        if from.is_file() {
+            moved(&from, &candidates_folder(directory)?.join(name))?;
+        }
+    }
+    // What this change forgot.
+    for side in had
+        .candidates
+        .iter()
+        .filter(|one| !now.candidates.iter().any(|known| known.id == one.id))
+        .flat_map(|one| &one.sides)
+    {
+        if !shown.contains(side.file.as_str()) && !waiting.contains(side.file.as_str()) {
+            let _ = fs::remove_file(directory.join(CANDIDATES).join(&side.file));
+        }
+    }
+    Ok(())
 }
 
 /// Where a project keeps the pictures its artwork places.
@@ -90,6 +250,10 @@ pub const LARGEST: usize = 20_000_000;
 /// PNG or a JPEG, read as far as its head says its size. The same
 /// picture is the same file, written once.
 pub fn keep_picture(directory: &Path, bytes: &[u8], source: &str) -> Result<Drawn, EnclosureError> {
+    keep_in(&directory.join(ART), bytes, source)
+}
+
+fn keep_in(folder: &Path, bytes: &[u8], source: &str) -> Result<Drawn, EnclosureError> {
     if bytes.len() > LARGEST {
         return Err(EnclosureError::Refused(
             "the picture is over 20 MB: too much to keep with a project".to_owned(),
@@ -97,11 +261,10 @@ pub fn keep_picture(directory: &Path, bytes: &[u8], source: &str) -> Result<Draw
     }
     let (kind, pixels) = paint::picture_of(bytes).map_err(EnclosureError::Refused)?;
     let name = format!("{}.{kind}", &crate::build::sha256(bytes)[..16]);
-    let folder = directory.join(ART);
     let file = folder.join(&name);
     if fs::read(&file).ok().as_deref() != Some(bytes) {
         let io = |error: std::io::Error| EnclosureError::Io(format!("{}: {error}", file.display()));
-        fs::create_dir_all(&folder).map_err(io)?;
+        fs::create_dir_all(folder).map_err(io)?;
         // Whole or not at all: beside it first, then in its place.
         let beside = folder.join(format!(".{name}.part"));
         fs::write(&beside, bytes).map_err(io)?;
@@ -123,8 +286,8 @@ pub fn keep_picture(directory: &Path, bytes: &[u8], source: &str) -> Result<Draw
 /// A picture somebody made, kept as the sides of a candidate: for one
 /// panel the picture as it is, and for several the picture cut into
 /// each panel's part of the box unfolded, each turned as its side is.
-/// The files are written; the candidate is kept by the operation
-/// `art_candidate`.
+/// The files are written, into the folder of the candidates that are
+/// on no panel; the candidate is kept by the operation `art_candidate`.
 pub fn candidate_sides(
     directory: &Path,
     enclosure: &Enclosure,
@@ -132,8 +295,9 @@ pub fn candidate_sides(
     bytes: &[u8],
     source: &str,
 ) -> Result<Vec<Side>, EnclosureError> {
+    let folder = candidates_folder(directory)?;
     let side = |panel: &str, bytes: &[u8]| -> Result<Side, EnclosureError> {
-        match keep_picture(directory, bytes, source)? {
+        match keep_in(&folder, bytes, source)? {
             Drawn::Image { file, pixels, .. } => Ok(Side {
                 panel: panel.to_owned(),
                 file,
@@ -201,6 +365,199 @@ pub fn candidate_sides(
         sides.push(side(&panel, &cut)?);
     }
     Ok(sides)
+}
+
+/// The most pixels a reference picture is sent with: ours. A larger one
+/// is made smaller first.
+pub const REFERENCE_MOST: u64 = 4_194_304;
+
+/// Draws a PNG or a JPEG into so many pixels, stretched to them: on
+/// white, or on nothing.
+fn drawn_to(
+    bytes: &[u8],
+    [wide, high]: [u32; 2],
+    on_white: bool,
+) -> Result<resvg::tiny_skia::Pixmap, String> {
+    let (kind, [w, h]) = paint::picture_of(bytes)?;
+    let kind = if kind == "png" { "png" } else { "jpeg" };
+    let svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{wide}\" height=\"{high}\" \
+         viewBox=\"0 0 {w} {h}\" preserveAspectRatio=\"none\"><image width=\"{w}\" \
+         height=\"{h}\" href=\"data:image/{kind};base64,{}\"/></svg>",
+        paint::base64(bytes)
+    );
+    let tree = crate::render::tree(&svg)?;
+    let mut pixels =
+        resvg::tiny_skia::Pixmap::new(wide, high).ok_or("the picture cannot be drawn")?;
+    if on_white {
+        pixels.fill(resvg::tiny_skia::Color::WHITE);
+    }
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::identity(),
+        &mut pixels.as_mut(),
+    );
+    Ok(pixels)
+}
+
+/// A picture as it goes beside a prompt: read as a PNG or a JPEG, drawn,
+/// and its pixels written again as a PNG. Whatever else the file held
+/// (who took it, where, with what, a text, a second picture, bytes after
+/// its end) does not go; a file that is no picture is refused. One over
+/// `REFERENCE_MOST` pixels is made smaller.
+pub fn reference_png(bytes: &[u8]) -> Result<(Vec<u8>, [u32; 2]), EnclosureError> {
+    if bytes.len() > LARGEST {
+        return Err(EnclosureError::Refused(
+            "the picture is over 20 MB: too much to send".to_owned(),
+        ));
+    }
+    let (_, [w, h]) = paint::picture_of(bytes).map_err(EnclosureError::Refused)?;
+    let all = u64::from(w) * u64::from(h);
+    let by = if all > REFERENCE_MOST {
+        (REFERENCE_MOST as f64 / all as f64).sqrt()
+    } else {
+        1.0
+    };
+    let size = [w, h].map(|side| ((f64::from(side) * by).floor() as u32).max(1));
+    let pixels = drawn_to(bytes, size, false).map_err(|problem| {
+        EnclosureError::Refused(format!("it is not a picture that can be read: {problem}"))
+    })?;
+    // A file whose head says PNG and whose pixels are not there draws
+    // as nothing at all.
+    if pixels.pixels().iter().all(|pixel| pixel.alpha() == 0) {
+        return Err(EnclosureError::Refused(
+            "it is not a picture that can be read".to_owned(),
+        ));
+    }
+    let png = pixels
+        .encode_png()
+        .map_err(|error| EnclosureError::Io(format!("the picture cannot be written: {error}")))?;
+    Ok((png, size))
+}
+
+/// A panel's artwork as it is, drawn on the box's colour with nothing of
+/// what is on the panel over it: to send as a reference.
+pub fn artwork_png(enclosure: &Enclosure, panel: &str) -> Result<Vec<u8>, EnclosureError> {
+    let shape = enclosure
+        .shape
+        .as_ref()
+        .ok_or_else(|| EnclosureError::Refused("there is no box yet".to_owned()))?;
+    let [w, h] = shape
+        .panel(panel)
+        .ok_or_else(|| EnclosureError::Refused(format!("the box has no {panel}")))?;
+    let nothing = || {
+        EnclosureError::Refused(format!(
+            "the {panel} has no artwork to make a picture like: give it some first, or name a \
+             picture or a candidate"
+        ))
+    };
+    if !enclosure.art_panels().contains(&panel) {
+        return Err(nothing());
+    }
+    let svg = enclosure.art_layer(panel).ok_or_else(nothing)?;
+    let tree = crate::render::tree(&svg).map_err(EnclosureError::Io)?;
+    // At 12 pixels to a millimetre, or as many as the most allows.
+    let mut per = 12.0_f64;
+    let area = f64::from(w) / 1000.0 * f64::from(h) / 1000.0;
+    if area * per * per > REFERENCE_MOST as f64 {
+        per = (REFERENCE_MOST as f64 / area).sqrt();
+    }
+    let (across, down) = (
+        (f64::from(w) / 1000.0 * per).floor().max(1.0) as u32,
+        (f64::from(h) / 1000.0 * per).floor().max(1.0) as u32,
+    );
+    let mut pixels = resvg::tiny_skia::Pixmap::new(across, down)
+        .ok_or_else(|| EnclosureError::Io("the artwork cannot be drawn".to_owned()))?;
+    let colour = enclosure.colour();
+    let ground = [1, 3, 5]
+        .map(|at| u8::from_str_radix(colour.get(at..at + 2).unwrap_or("00"), 16).unwrap_or(0));
+    pixels.fill(resvg::tiny_skia::Color::from_rgba8(
+        ground[0], ground[1], ground[2], 255,
+    ));
+    let scale = across as f32 / tree.size().width();
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixels.as_mut(),
+    );
+    pixels
+        .encode_png()
+        .map_err(|error| EnclosureError::Io(format!("the artwork cannot be written: {error}")))
+}
+
+/// How close one picture is to another, by two measures of ours. Neither
+/// is a verdict: they are said beside the pictures, which are looked at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Close {
+    /// How much of the two is in the same families of colour, as a part
+    /// of one: the shares each family takes of either, and what they
+    /// have in common.
+    pub colours: f64,
+    /// How alike light and dark lie in the two, from -1 to 1: each is
+    /// laid on 16 by 16 fields, and the fields' brightness compared. 1
+    /// is the same layout, 0 is none in common.
+    pub layout: f64,
+}
+
+impl Close {
+    /// As it is said.
+    pub fn said(&self) -> String {
+        format!(
+            "{:.0} % of it is in the same families of colour as the reference, and light and \
+             dark lie alike to {:.2} (1 is the same layout, 0 is nothing in common). Both are \
+             measures of ours with no pass mark: look at the two side by side",
+            self.colours * 100.0,
+            self.layout
+        )
+    }
+}
+
+/// Measures how close a picture is to its reference.
+pub fn close(picture: &[u8], reference: &[u8]) -> Result<Close, EnclosureError> {
+    const SIDE: u32 = 64;
+    const FIELDS: usize = 16;
+    let read = |bytes: &[u8]| -> Result<_, EnclosureError> {
+        let pixels = drawn_to(bytes, [SIDE, SIDE], true).map_err(EnclosureError::Refused)?;
+        let mut families = std::collections::BTreeMap::<&'static str, f64>::new();
+        let mut light = vec![0.0_f64; FIELDS * FIELDS];
+        let per = SIDE as usize / FIELDS;
+        for (index, pixel) in pixels.pixels().iter().enumerate() {
+            let (x, y) = (index % SIDE as usize, index / SIDE as usize);
+            let [r, g, b] = [pixel.red(), pixel.green(), pixel.blue()];
+            *families.entry(paint::family([r, g, b])).or_default() += 1.0 / f64::from(SIDE * SIDE);
+            light[y / per * FIELDS + x / per] +=
+                0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b);
+        }
+        Ok((families, light))
+    };
+    let (ours, light) = read(picture)?;
+    let (theirs, other) = read(reference)?;
+    let colours = ours
+        .iter()
+        .map(|(family, share)| share.min(theirs.get(family).copied().unwrap_or(0.0)))
+        .sum::<f64>();
+    let mean = |fields: &[f64]| fields.iter().sum::<f64>() / fields.len() as f64;
+    let (a, b) = (mean(&light), mean(&other));
+    let (mut both, mut left, mut right) = (0.0, 0.0, 0.0);
+    for (x, y) in light.iter().zip(&other) {
+        both += (x - a) * (y - b);
+        left += (x - a) * (x - a);
+        right += (y - b) * (y - b);
+    }
+    // A picture of one brightness all over has no layout to compare.
+    let layout = if left <= f64::EPSILON || right <= f64::EPSILON {
+        if left <= f64::EPSILON && right <= f64::EPSILON {
+            1.0
+        } else {
+            0.0
+        }
+    } else {
+        both / (left * right).sqrt()
+    };
+    Ok(Close {
+        colours: colours.clamp(0.0, 1.0),
+        layout: layout.clamp(-1.0, 1.0),
+    })
 }
 
 /// How a candidate would stand: the box shaded with the candidate's
@@ -582,10 +939,8 @@ pub fn edit(
     let had = kept(directory)?;
     let board = board(directory);
     let (now, said) = changed(&had, circuit, board.as_ref(), catalogue, ops)?;
-    let file = directory.join(FILE);
     if now != had {
-        write_whole(&file, &now.to_json())
-            .map_err(|error| EnclosureError::Io(format!("{}: {error}", file.display())))?;
+        write(directory, &had, &now)?;
     }
     Ok(said)
 }

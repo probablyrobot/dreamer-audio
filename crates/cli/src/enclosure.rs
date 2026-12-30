@@ -561,7 +561,7 @@ pub enum ArtCommand {
     #[command(after_help = crate::generate::ABOUT)]
     Generate {
         /// The panel the picture is for.
-        #[arg(required_unless_present = "wrap", conflicts_with = "wrap")]
+        #[arg(required_unless_present_any = ["wrap", "more"], conflicts_with = "wrap")]
         panel: Option<String>,
         /// One picture for the box unfolded about its top, cut into a
         /// picture for each of these panels [default:
@@ -585,9 +585,21 @@ pub enum ArtCommand {
         /// [default: 300, what a print is taken to want]
         #[arg(long, value_name = "PIXELS")]
         ppi: Option<f64>,
-        /// A picture to send beside the prompt, as a reference.
+        /// A picture to send with the prompt, which what is made is to
+        /// be recognisably close to; --prompt then says what may differ.
+        /// Its pixels go, written again as a PNG, and nothing else of
+        /// the file.
         #[arg(long, value_name = "FILE")]
         like: Option<PathBuf>,
+        /// More like a candidate: that candidate's picture goes with
+        /// the prompt, for its panel, and what is made is to keep its
+        /// composition and colours; --prompt says what may differ.
+        #[arg(long, value_name = "ID", conflicts_with_all = ["like", "like_artwork", "wrap", "exact"])]
+        more: Option<String>,
+        /// Like the panel's artwork as it is: a drawing of it goes with
+        /// the prompt.
+        #[arg(long, conflicts_with_all = ["like", "wrap"])]
+        like_artwork: bool,
         /// Say what would be sent where, and send nothing.
         #[arg(long)]
         dry: bool,
@@ -1860,21 +1872,33 @@ pub async fn run(
                     count,
                     ppi,
                     like,
+                    more,
+                    like_artwork,
                     dry,
                 } => {
+                    use crate::generate::Like;
                     use daudio_core::enclosure::ask::Target;
                     let request = crate::generate::Request {
                         target: match (panel, wrap) {
-                            (_, Some(over)) => Target::Wrap(over.clone()),
-                            (Some(panel), None) => Target::Panel(panel.clone()),
-                            (None, None) => unreachable!("clap asks for one"),
+                            (_, Some(over)) => Some(Target::Wrap(over.clone())),
+                            (Some(panel), None) => Some(Target::Panel(panel.clone())),
+                            // More like a candidate: for what that one is for.
+                            (None, None) => None,
                         },
                         prompt: prompt.clone(),
                         exact: *exact,
                         by: *by,
                         count: *count,
                         ppi: *ppi,
-                        like: like.clone(),
+                        like: match (like, more, like_artwork) {
+                            (Some(file), _, _) => Some(Like::File {
+                                file: file.clone(),
+                                from_tool: false,
+                            }),
+                            (None, Some(id), _) => Some(Like::Candidate(id.clone())),
+                            (None, None, true) => Some(Like::Artwork),
+                            (None, None, false) => None,
+                        },
                     };
                     let planned = crate::generate::planned(&projects, chosen, &request).await?;
                     let project = planned.project.clone();
@@ -1893,6 +1917,7 @@ pub async fn run(
                                     "notes": part.sized.notes,
                                 })).collect::<Vec<_>>(),
                                 "absent": planned.absent,
+                                "like": planned.reference.as_ref().map(|(name, _)| name),
                             }),
                             format!("{project}: nothing was sent. What would be:\n{plan}"),
                         ))

@@ -4052,7 +4052,7 @@ fn a_candidate_is_on_no_panel_until_it_is_chosen() {
         ),
         (
             candidate_of("top", "00000000000000ff.png", [10, 10], "bfl"),
-            "the picture 00000000000000ff.png is not in the project's `art/`: a candidate is \
+            "the picture 00000000000000ff.png is not among the project's: a candidate is \
              kept by `daudio enclosure art generate`",
         ),
     ] {

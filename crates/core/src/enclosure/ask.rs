@@ -39,6 +39,40 @@ pub struct Asked {
     pub panels: Vec<String>,
 }
 
+/// What is asked for when a picture goes with the request as a
+/// reference: the new one is to be close to it, and not a new idea.
+/// `what` says what the reference is; `change` is what whoever asks
+/// said may differ, in their words, and `brief` the kept brief's words
+/// for what it is of.
+pub fn like_words(what: &str, change: Option<&str>, brief: Option<&str>) -> String {
+    let mut words = format!(
+        "A picture is sent with this request, as image 1: {what}. Make a picture that is \
+         recognisably close to it, and not a new idea. Keep from it: what it is of, where each \
+         thing lies in it (the composition), its colours and how much of the picture each \
+         takes, and the manner it is drawn or painted in."
+    );
+    match change.map(str::trim).filter(|change| !change.is_empty()) {
+        Some(change) => {
+            let _ = write!(
+                words,
+                " What may differ from it, and nothing else, in the words of whoever asks: \
+                 {change}"
+            );
+        }
+        None => words.push_str(
+            " Nothing is asked to differ: make a second version by the same hand, different \
+             only in small things.",
+        ),
+    }
+    if let Some(brief) = brief.map(str::trim).filter(|brief| !brief.is_empty()) {
+        let _ = write!(
+            words,
+            "\n\nWhat the picture is of, as it was first asked for: {brief}"
+        );
+    }
+    words
+}
+
 fn parts_of_a_hundred(length: i32, of: i32) -> i64 {
     (100.0 * f64::from(length) / f64::from(of.max(1))).round() as i64
 }

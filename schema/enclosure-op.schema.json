@@ -1290,7 +1290,7 @@
   },
   {
    "type": "object",
-   "description": "Keep a picture an image model made as a candidate, on no panel until it is chosen. The picture is in the project's art/ already: `daudio enclosure art generate` asks for one and keeps it.",
+   "description": "Keep a picture an image model made as a candidate, on no panel until it is chosen. The picture is in the project's art/candidates/ already: `daudio enclosure art generate` asks for one and keeps it.",
    "required": [
     "op",
     "sides",
@@ -1329,7 +1329,7 @@
        "file": {
         "type": "string",
         "pattern": "^[0-9a-f]{16}\\.(png|jpg)$",
-        "description": "The picture's name in the project's art/."
+        "description": "The picture's file: in the project's art/ while the candidate is on the box, in art/candidates/ while it is not."
        },
        "pixels": {
         "type": "array",

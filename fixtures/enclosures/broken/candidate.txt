@@ -1,1 +1,1 @@
-the candidate `g1` is not written as one: it has a picture of the project's `art/` for each of its panels, who made it, the model, the prompt (at most 8000 characters) and the moment as 2026-12-29T14:03:11Z
+the candidate `g1` is not written as one: it has a picture of the project's for each of its panels, who made it, the model, the prompt (at most 8000 characters) and the moment as 2026-12-29T14:03:11Z

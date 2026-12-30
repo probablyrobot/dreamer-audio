@@ -1328,7 +1328,7 @@ pub enum EnclosureOp {
         dominant: Option<String>,
     },
     /// Keeps a picture somebody made as a candidate: on no panel until
-    /// it is chosen. Each side's file is one of the project's `art/`.
+    /// it is chosen. Each side's file is one the project has.
     ArtCandidate {
         sides: Vec<candidate::Side>,
         by: String,
@@ -3001,7 +3001,7 @@ impl Enclosure {
                     shape.panel_or_refuse(&side.panel)?;
                     if !next.images.contains_key(&side.file) {
                         return Err(format!(
-                            "the picture {} is not in the project's `art/`: a candidate is \
+                            "the picture {} is not among the project's: a candidate is \
                              kept by `daudio enclosure art generate`",
                             side.file
                         ));
@@ -3070,7 +3070,8 @@ impl Enclosure {
                     next.candidates.retain(|kept| &kept.id != id);
                 }
                 format!(
-                    "no longer candidates: {}; their files stay in the project's `art/`",
+                    "no longer candidates: {}; a picture that is on the box stays with the \
+                     project, the others are removed",
                     told.join(", ")
                 )
             }

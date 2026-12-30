@@ -8,8 +8,10 @@
 //! is taken off again by choosing it back. Which candidate is the
 //! chosen one is read from the marks each time and kept nowhere.
 //!
-//! Nothing here asks a model: the pictures are files of the project's
-//! `art/`, given by whoever read the project.
+//! Nothing here asks a model or reads a file: the pictures are given by
+//! whoever read the project. That one keeps a chosen candidate, with its
+//! picture, among what the project's repository versions, and the others
+//! in a folder it ignores.
 
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +29,8 @@ pub const PROMPT_MOST: usize = 8_000;
 #[serde(deny_unknown_fields)]
 pub struct Side {
     pub panel: String,
-    /// Its name in the project's `art/`.
+    /// Its file's name: in the project's `art/` while it is on the box,
+    /// in `art/candidates/` while it is not.
     pub file: String,
     pub pixels: [u32; 2],
 }
@@ -168,7 +171,7 @@ impl Enclosure {
             shape.panel_or_refuse(&side.panel)?;
             if !self.images.contains_key(&side.file) {
                 return Err(format!(
-                    "the picture of the candidate {id} is not in the project's `art/` ({}): it \
+                    "the picture of the candidate {id} is not among the project's ({}): it \
                      cannot be laid on the box; discard it and make another",
                     side.file
                 ));
@@ -221,8 +224,8 @@ impl Enclosure {
             self.artwork.marks.insert(at, made);
         }
         Ok(format!(
-            "the candidate {id}, by {}, is now the picture of {}{}; choosing it back takes it \
-             off again",
+            "the candidate {id}, by {}, is now the picture of {}{}: it is part of the project, \
+             in its `art/`, and is versioned with it; choosing it back takes it off again",
             candidate.maker(),
             candidate.of(),
             if over.is_empty() {
@@ -282,7 +285,7 @@ impl Enclosure {
             {
                 found.push(format!(
                     "the candidate `{id}` is not written as one: it has a picture of the \
-                     project's `art/` for each of its panels, who made it, the model, the \
+                     project's for each of its panels, who made it, the model, the \
                      prompt (at most {PROMPT_MOST} characters) and the moment as \
                      2026-12-29T14:03:11Z"
                 ));

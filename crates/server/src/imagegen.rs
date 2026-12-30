@@ -18,8 +18,8 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use daudio_core::imagegen::{
-    MOST_AT_ONCE, Model, Provider, Reference, Task, bfl_address, bfl_request, bfl_submitted,
-    bfl_task, openai_made, openai_request, prompt_problem, refusal,
+    MOST_AT_ONCE, Model, Provider, Reference, Task, bfl_request, bfl_submitted, bfl_task,
+    openai_made, openai_request, prompt_problem, refusal,
 };
 use serde_json::Value;
 
@@ -185,6 +185,32 @@ pub fn base(provider: Provider, usual: &str) -> Result<String, ImageError> {
              not that"
         ))),
     }
+}
+
+/// An address Black Forest Labs gave in an answer, if it may be asked:
+/// parsed once, by the parser the request itself uses, and what is asked
+/// is that parse and never the text. It is `https` on a host that is
+/// `bfl.ai` or ends in `.bfl.ai`, names nobody and no port; or, where a
+/// stand-in on this computer is asked, the stand-in itself.
+fn bfl_url(address: &str, base: &str) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(address).ok()?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let base = reqwest::Url::parse(base).ok()?;
+    if base.scheme() != "https" {
+        // A stand-in on this computer: only itself.
+        return (url.scheme() == base.scheme()
+            && url.host_str() == base.host_str()
+            && url.port() == base.port())
+        .then_some(url);
+    }
+    // A name, never a number.
+    let host = url.domain()?.to_ascii_lowercase();
+    (url.scheme() == "https"
+        && url.port().is_none()
+        && (host == "bfl.ai" || host.ends_with(".bfl.ai")))
+    .then_some(url)
 }
 
 /// OpenAI's own address.
@@ -391,9 +417,9 @@ async fn bfl_one(keys: &Keys, wanted: &Wanted<'_>) -> Result<Vec<u8>, ImageError
              asked: that is not the form read here"
         ))
     };
-    if !bfl_address(polling, &wanted.base) {
+    let Some(polling) = bfl_url(polling, &wanted.base) else {
         return Err(elsewhere("the task"));
-    }
+    };
     let key = header(
         provider,
         &keys.of(provider).expect("asked only with a key").0,
@@ -403,7 +429,7 @@ async fn bfl_one(keys: &Keys, wanted: &Wanted<'_>) -> Result<Vec<u8>, ImageError
     let sample = loop {
         tokio::time::sleep(BFL_EVERY).await;
         let response = asking
-            .get(polling)
+            .get(polling.clone())
             .header("x-key", key.clone())
             .send()
             .await
@@ -436,12 +462,12 @@ async fn bfl_one(keys: &Keys, wanted: &Wanted<'_>) -> Result<Vec<u8>, ImageError
             )));
         }
     };
-    if !bfl_address(&sample, &wanted.base) {
+    let Some(sample) = bfl_url(&sample, &wanted.base) else {
         return Err(elsewhere("the picture"));
-    }
-    // The picture's address is signed and takes no key.
+    };
+    // The picture's address is signed and takes no key: none is sent.
     let response = client(BFL_FETCH_TIME)?
-        .get(&sample)
+        .get(sample)
         .send()
         .await
         .map_err(|error| failed(name, BFL_FETCH_TIME, &error))?;
@@ -508,6 +534,60 @@ mod tests {
         assert_eq!(decoded("aGVyb25z"), Some(b"herons".to_vec()));
         assert_eq!(decoded("aGVy\nb24="), Some(b"heron".to_vec()));
         assert_eq!(decoded("aGVy b24="), None);
+    }
+
+    /// Only an address of Black Forest Labs is asked with what it gave,
+    /// as the request's own parser reads it, and a stand-in only itself.
+    #[test]
+    fn an_address_from_an_answer_is_asked_only_if_it_is_the_providers() {
+        let real = "https://api.bfl.ai";
+        for (fine, host) in [
+            (
+                "https://api.us1.bfl.ai/v1/get_result?id=1",
+                "api.us1.bfl.ai",
+            ),
+            (
+                "https://delivery-eu4.bfl.ai/results/a.png?sig=1",
+                "delivery-eu4.bfl.ai",
+            ),
+            ("https://bfl.ai/x", "bfl.ai"),
+            ("https://API.BFL.AI/x", "api.bfl.ai"),
+        ] {
+            let url = bfl_url(fine, real).unwrap_or_else(|| panic!("{fine}"));
+            assert_eq!(url.host_str(), Some(host));
+        }
+        for refused in [
+            "http://api.bfl.ai/v1/get_result?id=1",
+            "https://bfl.ai.example.com/x",
+            "https://example.com/?x=.bfl.ai",
+            // The parser reads a backslash as the end of the host: what
+            // follows it is a path on somebody else's.
+            "https://evil.example\\.bfl.ai/x",
+            "https://evil.example\\@api.bfl.ai/x",
+            // Somebody named before the host, with or without a word.
+            "https://user@api.bfl.ai/x",
+            "https://user:word@api.bfl.ai/x",
+            "https://api.bfl.ai@evil.example/x",
+            "https://user@evil.example/.bfl.ai",
+            "https://evilbfl.ai/x",
+            "https://api.bfl.ai:8443/x",
+            "https://api.bfl.ai.:8443/x",
+            "https://203.0.113.7/x",
+            "file:///etc/passwd",
+            "//api.bfl.ai/x",
+            "api.bfl.ai/x",
+        ] {
+            assert!(bfl_url(refused, real).is_none(), "{refused}");
+        }
+        // What is asked is the parse: text the parser tidies cannot
+        // name another host than the one that was checked.
+        let tidied = bfl_url("https://api.bfl.ai/a\tb\n", real);
+        assert!(tidied.is_none_or(|url| url.host_str() == Some("api.bfl.ai")));
+        let stand_in = "http://127.0.0.1:4010";
+        assert!(bfl_url("http://127.0.0.1:4010/poll/1", stand_in).is_some());
+        assert!(bfl_url("http://127.0.0.1:40100/poll/1", stand_in).is_none());
+        assert!(bfl_url("http://user@127.0.0.1:4010/poll/1", stand_in).is_none());
+        assert!(bfl_url("https://api.bfl.ai/poll/1", stand_in).is_none());
     }
 
     #[test]

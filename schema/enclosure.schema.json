@@ -74,7 +74,7 @@
    "items": {
     "$ref": "#/$defs/candidate"
    },
-   "description": "Pictures made for the box by an image model, to choose among."
+   "description": "The pictures an image model made that are on the box, each with who made it. Those on no panel are written the same way in art/candidates/candidates.json, which a projects repository does not version."
   }
  },
  "$defs": {
@@ -1078,7 +1078,7 @@
     "file": {
      "type": "string",
      "pattern": "^[0-9a-f]{16}\\.(png|jpg)$",
-     "description": "The picture's name in the project's art/."
+     "description": "The picture's file: in the project's art/ while the candidate is on the box, in art/candidates/ while it is not."
     },
     "pixels": {
      "type": "array",
