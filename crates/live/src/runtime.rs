@@ -25,6 +25,10 @@ pub const BLOCK: usize = 64;
 /// The most steps the solver takes for one group of devices in one
 /// sample.
 pub const CAP: u32 = 16;
+/// A step the solver has no answer for within its cap is taken in
+/// parts, each from the one before, and no part is shorter than one in
+/// this many: a jump that is not found in so many has no answer here.
+pub const PARTS: f64 = 64.0;
 /// How many steps a small disturbance is followed for, after as many
 /// to let what dies away do so, to say how much it grows in a step.
 pub const GROWN_OVER: usize = 1500;
@@ -211,6 +215,10 @@ pub struct Runtime {
     slopes: Vec<f64>,
     held_volts: Vec<f64>,
     held_amps: Vec<f64>,
+    /// For a step taken in parts ([`PARTS`]): what the last answer is
+    /// wrong by at this step, and the answer of the part before.
+    rest: Vec<f64>,
+    part: Vec<f64>,
     /// Which devices hold charge; each junction's charge and the
     /// current that changing it takes, as the solver last had them and
     /// as the last step left them; and two over a step's time.
@@ -304,6 +312,8 @@ impl Runtime {
             slopes: vec![0.0; ports * WIDEST],
             held_volts: vec![0.0; ports],
             held_amps: vec![0.0; ports],
+            rest: vec![0.0; ports],
+            part: vec![0.0; ports],
             charged: model.devices.iter().map(Device::charged).collect(),
             charge: vec![0.0; ports],
             flow: vec![0.0; ports],
@@ -780,13 +790,91 @@ impl Runtime {
         // back: nothing is allocated for that.
         let members = core::mem::take(&mut self.members[block]);
         let devices = core::mem::take(&mut self.model.blocks[block]);
-        let taken = self.solve_of(&members, &devices);
+        let taken = self
+            .solve_of(&members, &devices, 0.0)
+            .or_else(|| self.solve_in_parts(&members, &devices));
         self.members[block] = members;
         self.model.blocks[block] = devices;
         taken
     }
 
-    fn solve_of(&mut self, members: &[usize], devices: &[usize]) -> Option<u32> {
+    /// A step the solver had no answer for, taken again from the last
+    /// answer and then in parts. What it was begun from is where the
+    /// voltages were heading, which after a jump is nowhere near; and
+    /// from the last answer itself a jump can still be further than
+    /// the solver finds its way: a transistor stacked on another, both
+    /// off, has a node between them that next to nothing holds, and
+    /// a straight line through that can send it a million volts off
+    /// and bring it round to where it was.
+    ///
+    /// In parts: with F the equations of this step and v the last
+    /// answer, which is wrong by F(v) now, `F(x) = (1 - part) F(v)` is
+    /// solved for a part of the way at a time, each from the one
+    /// before. At no part of the way the last answer solves it, and at
+    /// the whole way it is this step's equations and no others. A part
+    /// that has no answer is halved, down to one in [`PARTS`]; only the
+    /// answer at the whole way is kept as a step's answer is. `None`
+    /// where that is not reached, and the group keeps its last.
+    fn solve_in_parts(&mut self, members: &[usize], devices: &[usize]) -> Option<u32> {
+        let (n, columns, p) = (self.model.states, self.columns, self.ports);
+        let mut spent = CAP;
+        if let Some(taken) = self.solve_of(members, devices, 0.0) {
+            return Some(spent + taken);
+        }
+        spent += CAP;
+        for device in devices {
+            self.flows(*device);
+        }
+        for i in members {
+            let from = (n + 1 + i) * columns + n + 2;
+            let by = &self.step[from..from + p];
+            self.rest[*i] = self.volts[*i] - self.line[n + 1 + i] - dot(by, &self.amps);
+            self.part[*i] = self.volts[*i];
+        }
+        if members.iter().any(|i| !self.rest[*i].is_finite()) {
+            self.keep_last(members);
+            return None;
+        }
+        let (mut done, mut by) = (0.0, 0.5);
+        loop {
+            let to = if done + by > 1.0 - 0.5 / PARTS {
+                1.0
+            } else {
+                done + by
+            };
+            // Each part from the one before, and not from where the
+            // parts were heading.
+            for i in members {
+                self.volts[*i] = self.part[*i];
+                self.before[*i] = self.part[*i];
+            }
+            if let Some(taken) = self.solve_of(members, devices, 1.0 - to) {
+                spent += taken;
+                if to >= 1.0 {
+                    return Some(spent);
+                }
+                for i in members {
+                    self.part[*i] = self.volts[*i];
+                }
+                (done, by) = (to, 2.0 * by);
+            } else {
+                spent += CAP;
+                by /= 2.0;
+                if by < 1.0 / PARTS {
+                    for i in members {
+                        self.before[*i] = self.volts[*i];
+                    }
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// Solves a group's equations for this step, or with `back` of what
+    /// its last answer is wrong by taken off them
+    /// ([`Self::solve_in_parts`]), which is no step's answer and is
+    /// kept as none.
+    fn solve_of(&mut self, members: &[usize], devices: &[usize], back: f64) -> Option<u32> {
         let (n, columns, p) = (self.model.states, self.columns, self.ports);
         // What moves a voltage: a row of the step, each current's share.
         let moves = |step: &[f64], i: usize| -> core::ops::Range<usize> {
@@ -817,7 +905,10 @@ impl Runtime {
             let mut worst = 0.0_f64;
             for i in members {
                 let by = &self.step[moves(&self.step, *i)];
-                let wrong = self.volts[*i] - self.line[n + 1 + i] - dot(by, &self.amps);
+                let mut wrong = self.volts[*i] - self.line[n + 1 + i] - dot(by, &self.amps);
+                if back > 0.0 {
+                    wrong -= back * self.rest[*i];
+                }
                 self.wrong[*i] = -wrong;
                 worst = worst.max(wrong.abs());
             }
@@ -930,6 +1021,9 @@ impl Runtime {
                     }
                     self.volts[o..o + width].copy_from_slice(&self.tried[o..o + width]);
                 }
+            }
+            if back > 0.0 {
+                return Some(taken);
             }
             for i in members {
                 self.held_volts[*i] = self.volts[*i];
