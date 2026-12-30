@@ -92,6 +92,96 @@ fn a_model_is_remembered_by_all_it_is_made_of() {
     assert!(scale(1.0) > scale(0.1));
 }
 
+/// Where a circuit's knobs stand is known without making its model,
+/// and so is whether a model that plays is still its model: what is
+/// said so is what the model made says, for every circuit here. A knob
+/// turned or a switch thrown leaves what the model is made of as it
+/// was, and the model made after, stepping as often, is the one before
+/// with its knobs turned; a value changed does not.
+#[test]
+fn where_the_knobs_stand_is_known_without_making_the_model() {
+    use daudio_core::circuit::Setting;
+    let library = Library::generic();
+    let stand = |circuit: &Circuit| live::stand(circuit, library, 48_000.0, None, None).unwrap();
+    let mut turned = 0;
+    for name in [
+        "booster",
+        "tone-stack",
+        "clipper",
+        "distortion",
+        "equaliser",
+        "fuzz",
+        "preamp",
+        "stages",
+    ] {
+        let circuit = fixture(name);
+        let was = compiled(name);
+        let stood = stand(&circuit);
+        assert_eq!(stood.controls, was.controls, "{name}");
+        for index in 0..circuit.controls.len() {
+            let mut other = circuit.clone();
+            match &mut other.controls[index].setting {
+                Setting::Rotation(turn) => *turn = if *turn < 0.5 { 0.83 } else { 0.17 },
+                Setting::Position(position) => {
+                    let reference = &circuit.controls[index].reference;
+                    let all = &was
+                        .controls
+                        .iter()
+                        .find(|control| control.reference == *reference)
+                        .unwrap_or_else(|| panic!("{name}: {reference} is no knob of the model"))
+                        .positions;
+                    *position = all.iter().find(|one| *one != position).unwrap().clone();
+                }
+            }
+            let now = stand(&other);
+            assert_eq!(now.still, stood.still, "{name}, control {index}");
+            assert_ne!(now.controls, stood.controls, "{name}, control {index}");
+            let made = live::compile_stepping(&other, library, 48_000.0, Some(was.model.over))
+                .unwrap_or_else(|said| panic!("{name}: {said:?}"));
+            assert_eq!(made.controls, now.controls, "{name}, control {index}");
+            assert_eq!(made.shape, was.shape, "{name}, control {index}");
+            // The model before with its knobs turned is the model
+            // made after, to the last byte.
+            let mut before = was.model.clone();
+            for (control, stands) in before.controls.iter_mut().zip(&now.controls) {
+                control.at = stands.at;
+            }
+            assert_eq!(
+                before.to_bytes(),
+                made.model.to_bytes(),
+                "{name}, control {index}"
+            );
+            turned += 1;
+        }
+        // How often it is asked to step, and the rate, are of what it
+        // is made of.
+        assert_ne!(
+            live::stand(&circuit, library, 48_000.0, Some(8), None)
+                .unwrap()
+                .still,
+            stood.still,
+            "{name}"
+        );
+        assert_ne!(
+            live::stand(&circuit, library, 44_100.0, None, None)
+                .unwrap()
+                .still,
+            stood.still,
+            "{name}"
+        );
+    }
+    assert!(turned >= 12, "{turned}");
+    // A value changed is another model.
+    let text = text("booster");
+    let (ours, theirs) = (
+        r#""ref": "R2", "kind": "resistor", "value": "10k""#,
+        r#""ref": "R2", "kind": "resistor", "value": "12k""#,
+    );
+    assert_eq!(text.matches(ours).count(), 1);
+    let other = Circuit::from_json(&text.replace(ours, theirs)).unwrap();
+    assert_ne!(stand(&other).still, stand(&fixture("booster")).still);
+}
+
 fn compiled(name: &str) -> live::Live {
     live::compile(&fixture(name), Library::generic(), 48_000.0, None, None)
         .unwrap_or_else(|said| panic!("{name}: {said:?}"))

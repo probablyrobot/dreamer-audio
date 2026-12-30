@@ -627,6 +627,59 @@ enum Cuts<'a> {
     Proposed,
 }
 
+/// How many things [`side_by_side`] does at a time: half as many as
+/// the computer does at once, and one at the least. Half, since what a
+/// model is made for is often playing meanwhile, and that is not to
+/// be late for it. Ours.
+fn beside() -> usize {
+    std::thread::available_parallelism().map_or(1, |most| (most.get() / 2).max(1))
+}
+
+/// What a function gives for each of some things, in their order,
+/// with [`beside`] of them worked out at a time. Each is worked out by
+/// itself as it would be one after another, so what comes of it is the
+/// same to the last bit: playing a model at a setting takes nothing
+/// from playing it at another.
+fn side_by_side<T: Sync, R: Send>(all: &[T], of: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = beside().min(all.len());
+    if threads < 2 {
+        return all.iter().map(of).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut found: Vec<Option<R>> = all.iter().map(|_| None).collect();
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(one) = all.get(index) else {
+                            return mine;
+                        };
+                        mine.push((index, of(one)));
+                    }
+                })
+            })
+            .collect();
+        for worker in workers {
+            match worker.join() {
+                Ok(mine) => {
+                    for (index, one) in mine {
+                        found[index] = Some(one);
+                    }
+                }
+                // What it failed on fails here as it would have.
+                Err(failed) => std::panic::resume_unwind(failed),
+            }
+        }
+    });
+    found
+        .into_iter()
+        .map(|one| one.expect("each was worked out"))
+        .collect()
+}
+
 #[allow(clippy::too_many_lines)]
 /// How many models that were made are remembered, and how many full
 /// scales.
@@ -708,6 +761,177 @@ fn compiled(
     Ok((live, split))
 }
 
+/// The netlist's elements of a component.
+fn elements_of<'a>(made: &'a netlist::Netlist, reference: &str) -> Vec<&'a str> {
+    made.map
+        .elements
+        .iter()
+        .filter(|(_, origin)| matches!(origin, Origin::Component(name) if name == reference))
+        .map(|(element, _)| element.as_str())
+        .collect()
+}
+
+/// A potentiometer or a switch as the live model has it, with where it
+/// stands: none for another kind, and for one the netlist has not the
+/// elements of.
+fn control_of(
+    circuit: &Circuit,
+    component: &daudio_core::circuit::Component,
+    kind: &daudio_core::circuit::Kind,
+    elements: &[&str],
+) -> Option<(Knob, Turned)> {
+    let reference = component.reference.as_str();
+    match kind.name {
+        "potentiometer" | "trimmer" => {
+            let (ohms, taper) = parse_pot(component.value.as_deref().unwrap_or_default())?;
+            let end = |suffix: &str| {
+                elements
+                    .iter()
+                    .find(|element| element.ends_with(suffix))
+                    .map(|element| (*element).to_owned())
+            };
+            let (lo, hi) = (end("_lo")?, end("_hi")?);
+            let at = position(circuit, reference).unwrap_or(0.5);
+            Some((
+                Knob::Pot {
+                    name: reference.to_owned(),
+                    lo,
+                    hi,
+                    ohms,
+                    taper: match taper {
+                        Taper::Linear => daudio_live::Taper::Linear,
+                        Taper::Logarithmic => daudio_live::Taper::Logarithmic,
+                        Taper::ReverseLogarithmic => daudio_live::Taper::ReverseLogarithmic,
+                    },
+                    end: POT_END,
+                    base: LOG_BASE,
+                    at,
+                },
+                Turned {
+                    reference: reference.to_owned(),
+                    positions: vec!["rotation".to_owned()],
+                    at,
+                },
+            ))
+        }
+        "switch_spst" | "switch_spdt" => {
+            let Some(ControlKind::Positions(positions)) = kind.control else {
+                return None;
+            };
+            let closed_at = |name: &str| positions.iter().position(|one| *one == name);
+            let contacts: Vec<(String, usize)> = if kind.name == "switch_spst" {
+                elements
+                    .iter()
+                    .filter_map(|element| Some(((*element).to_owned(), closed_at("on")?)))
+                    .collect()
+            } else {
+                elements
+                    .iter()
+                    .filter_map(|element| {
+                        let at = if element.ends_with("_1") {
+                            closed_at("1")
+                        } else if element.ends_with("_2") {
+                            closed_at("2")
+                        } else {
+                            None
+                        };
+                        Some(((*element).to_owned(), at?))
+                    })
+                    .collect()
+            };
+            if contacts.is_empty() {
+                return None;
+            }
+            let at = position(circuit, reference).unwrap_or(0.0);
+            Some((
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                Knob::Switch {
+                    name: reference.to_owned(),
+                    contacts,
+                    positions: positions.len(),
+                    closed: SWITCH_ON,
+                    open: SWITCH_OFF,
+                    at: at as usize,
+                },
+                Turned {
+                    reference: reference.to_owned(),
+                    positions: positions.iter().map(|one| (*one).to_owned()).collect(),
+                    at,
+                },
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Where a circuit's controls stand as its live model counts them, and
+/// what the model is made of apart from that, found without making the
+/// model: a knob turned on a model that plays is known in the time a
+/// netlist takes to write, where making the model again plays sines
+/// through it to advise its stepping.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Stand {
+    /// What the model is made of but for where its controls stand: two
+    /// circuits of the same differ in that only, and the model of one,
+    /// stepping as often, is the other's with its controls turned.
+    pub still: String,
+    pub controls: Vec<Turned>,
+}
+
+/// See [`Stand`]. `over` is how often the model was asked to step, and
+/// `accepted` the cuts that are held for the circuit. None for a
+/// circuit that has no netlist.
+pub fn stand(
+    circuit: &Circuit,
+    library: &Library,
+    rate: f64,
+    over: Option<usize>,
+    accepted: Option<&Accepted>,
+) -> Option<Stand> {
+    let made = netlist::netlist(circuit, library, Options::default()).ok()?;
+    let controls = circuit
+        .components
+        .iter()
+        .filter_map(|component| {
+            let kind = kind_named(&component.kind)?;
+            let elements = elements_of(&made, &component.reference);
+            control_of(circuit, component, kind, &elements).map(|(_, turned)| turned)
+        })
+        .collect();
+    // The same circuit with every control at the same place: a knob
+    // in the middle, a switch at its first position.
+    let mut still = circuit.clone();
+    for control in &mut still.controls {
+        match &mut control.setting {
+            Setting::Rotation(turn) => *turn = 0.5,
+            Setting::Position(name) => {
+                let first = circuit
+                    .components
+                    .iter()
+                    .find(|component| component.reference == control.reference)
+                    .and_then(|component| kind_named(&component.kind))
+                    .and_then(|kind| match kind.control {
+                        Some(ControlKind::Positions(all)) => all.first(),
+                        _ => None,
+                    });
+                if let Some(first) = first {
+                    *name = (*first).to_owned();
+                }
+            }
+        }
+    }
+    let text = netlist::netlist(&still, library, Options::default())
+        .ok()?
+        .text;
+    Some(Stand {
+        still: netlist::hash_of(&format!(
+            "{text}\n{}\n{rate} {over:?} {accepted:?}",
+            serde_json::to_string(&still).unwrap_or_default()
+        )),
+        controls,
+    })
+}
+
 fn compiled_anew(
     circuit: &Circuit,
     library: &Library,
@@ -756,15 +980,7 @@ fn compiled_anew(
             None => return Err(vec![format!("the circuit has no net {net}")]),
         },
     };
-    // The netlist's elements of each component, by what they are of.
-    let of = |reference: &str| -> Vec<&str> {
-        made.map
-            .elements
-            .iter()
-            .filter(|(_, origin)| matches!(origin, Origin::Component(name) if name == reference))
-            .map(|(element, _)| element.as_str())
-            .collect()
-    };
+    let of = |reference: &str| elements_of(&made, reference);
     let mut opamps = BTreeSet::new();
     // The parts whose model is read from the netlist: what each is in
     // the live model is said once the netlist is read.
@@ -823,38 +1039,11 @@ fn compiled_anew(
                 });
             }
             "potentiometer" | "trimmer" => {
-                let Some((ohms, taper)) = parse_pot(&value) else {
+                let Some((knob, turned)) = control_of(circuit, component, kind, &elements) else {
                     continue;
                 };
-                let end = |suffix: &str| {
-                    elements
-                        .iter()
-                        .find(|element| element.ends_with(suffix))
-                        .map(|element| (*element).to_owned())
-                };
-                let (Some(lo), Some(hi)) = (end("_lo"), end("_hi")) else {
-                    continue;
-                };
-                let at = position(circuit, reference).unwrap_or(0.5);
-                knobs.push(Knob::Pot {
-                    name: reference.to_owned(),
-                    lo,
-                    hi,
-                    ohms,
-                    taper: match taper {
-                        Taper::Linear => daudio_live::Taper::Linear,
-                        Taper::Logarithmic => daudio_live::Taper::Logarithmic,
-                        Taper::ReverseLogarithmic => daudio_live::Taper::ReverseLogarithmic,
-                    },
-                    end: POT_END,
-                    base: LOG_BASE,
-                    at,
-                });
-                controls.push(Turned {
-                    reference: reference.to_owned(),
-                    positions: vec!["rotation".to_owned()],
-                    at,
-                });
+                knobs.push(knob);
+                controls.push(turned);
                 kinds.insert("potentiometer");
                 taken.push(Taken {
                     reference: reference.to_owned(),
@@ -866,48 +1055,11 @@ fn compiled_anew(
                 });
             }
             "switch_spst" | "switch_spdt" => {
-                let Some(ControlKind::Positions(positions)) = kind.control else {
+                let Some((knob, turned)) = control_of(circuit, component, kind, &elements) else {
                     continue;
                 };
-                let closed_at = |name: &str| positions.iter().position(|one| *one == name);
-                let contacts: Vec<(String, usize)> = if kind.name == "switch_spst" {
-                    elements
-                        .iter()
-                        .filter_map(|element| Some(((*element).to_owned(), closed_at("on")?)))
-                        .collect()
-                } else {
-                    elements
-                        .iter()
-                        .filter_map(|element| {
-                            let at = if element.ends_with("_1") {
-                                closed_at("1")
-                            } else if element.ends_with("_2") {
-                                closed_at("2")
-                            } else {
-                                None
-                            };
-                            Some(((*element).to_owned(), at?))
-                        })
-                        .collect()
-                };
-                if contacts.is_empty() {
-                    continue;
-                }
-                let at = position(circuit, reference).unwrap_or(0.0);
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                knobs.push(Knob::Switch {
-                    name: reference.to_owned(),
-                    contacts,
-                    positions: positions.len(),
-                    closed: SWITCH_ON,
-                    open: SWITCH_OFF,
-                    at: at as usize,
-                });
-                controls.push(Turned {
-                    reference: reference.to_owned(),
-                    positions: positions.iter().map(|one| (*one).to_owned()).collect(),
-                    at,
-                });
+                knobs.push(knob);
+                controls.push(turned);
             }
             "resistor" | "capacitor" | "capacitor_polarized" | "inductor" => {
                 kinds.insert(match kind.name {
@@ -1198,20 +1350,18 @@ fn compiled_anew(
             )?),
             _ => None,
         };
-        Ok(turns
-            .iter()
-            .flat_map(|turned| {
-                let out = response(model, turned, &frequencies);
-                match &into {
-                    Some(into) => out
-                        .iter()
-                        .zip(response(into, turned, &frequencies))
-                        .map(|(out, into)| out / into)
-                        .collect(),
-                    None => out,
-                }
-            })
-            .collect())
+        let each = side_by_side(&turns, |turned| {
+            let out = response(model, turned, &frequencies);
+            match &into {
+                Some(into) => out
+                    .iter()
+                    .zip(response(into, turned, &frequencies))
+                    .map(|(out, into)| out / into)
+                    .collect(),
+                None => out,
+            }
+        });
+        Ok(each.into_iter().flatten().collect())
     };
     let reference = responses(&most, 8)?;
     let least = if most.devices.is_empty() { 1 } else { 2 };
@@ -1248,15 +1398,30 @@ fn compiled_anew(
             continue;
         }
         let mut bent = 0.0_f64;
-        for (setting, theirs) in settings.iter().zip(&mut sines) {
-            let theirs = theirs.get_or_insert_with(|| sine_through(&most, *setting, rate));
-            bent = larger(
-                bent,
-                sines_apart(&sine_through(&model, *setting, rate), theirs),
-            );
-            if bent.is_nan() || bent > STEPPED_WITHIN {
-                break;
+        // As many settings at a time as are played side by side, in
+        // their order, and no more of them once one has said no.
+        let mut at = 0;
+        'settings: while at < settings.len() {
+            let some = at..(at + beside()).min(settings.len());
+            let played = side_by_side(&some.clone().collect::<Vec<_>>(), |index| {
+                (
+                    sine_through(&model, settings[*index], rate),
+                    sines[*index]
+                        .is_none()
+                        .then(|| sine_through(&most, settings[*index], rate)),
+                )
+            });
+            for (index, (ours, theirs)) in some.clone().zip(played) {
+                if let Some(theirs) = theirs {
+                    sines[index] = Some(theirs);
+                }
+                let theirs = sines[index].as_ref().expect("it was played just now");
+                bent = larger(bent, sines_apart(&ours, theirs));
+                if bent.is_nan() || bent > STEPPED_WITHIN {
+                    break 'settings;
+                }
             }
+            at = some.end;
         }
         if bent <= STEPPED_WITHIN {
             advised = over;
@@ -2293,13 +2458,13 @@ pub fn full_scale(model: &Compiled, controls: &[Turned], into: f64) -> f64 {
 
 fn full_scale_anew(model: &Compiled, controls: &[Turned], into: f64) -> f64 {
     let least = ROOM * into;
-    let mut most = 0.0_f64;
     let ends = settings(controls, LEVELS)
         .into_iter()
         .filter_map(|(_, turned)| turned);
-    for turned in std::iter::once(None).chain(ends.map(Some)) {
+    let all: Vec<Option<(usize, f64)>> = std::iter::once(None).chain(ends.map(Some)).collect();
+    let largest = side_by_side(&all, |turned| {
         let mut runtime = daudio_live::Runtime::new(model.clone());
-        if let Some((control, position)) = turned {
+        if let Some((control, position)) = *turned {
             runtime.set(control, position);
             runtime.settle();
         }
@@ -2313,11 +2478,12 @@ fn full_scale_anew(model: &Compiled, controls: &[Turned], into: f64) -> f64 {
             .collect();
         let mut output = vec![0.0; input.len()];
         runtime.process(&input, &mut output);
-        most = output
+        output
             .iter()
             .filter(|volt| volt.is_finite())
-            .fold(most, |most, volt| most.max(volt.abs()));
-    }
+            .fold(0.0_f64, |most, volt| most.max(volt.abs()))
+    });
+    let most = largest.into_iter().fold(0.0_f64, f64::max);
     // A hair under the ceiling, so that rounding does not put the
     // largest sample a bit of a number over it.
     (most / (daudio_live::ends::CEILING * (1.0 - 1e-9))).max(least)
@@ -2699,6 +2865,58 @@ impl From<Vec<String>> for Unmade {
     }
 }
 
+/// A project's circuit as it is tried, made ready for what is asked,
+/// with the samples that go in and the catalogue's parts.
+fn readied(
+    shared: &crate::Shared,
+    project: &daudio_core::ProjectPath,
+    file: &std::path::Path,
+    asked: &daudio_core::live::Asked,
+    rate: f64,
+    forced: bool,
+) -> Result<(Ready, Source, Vec<Part>), Unmade> {
+    let library = shared.library().map_err(|problem| vec![problem])?;
+    let sounds = shared.sounds().map_err(|problem| vec![problem])?;
+    let (_, circuit) = crate::circuits::read(file)
+        .map_err(|error| vec![format!("the circuit cannot be read: {error}")])?;
+    let mut circuit = shared.tried(project, &circuit);
+    let directory = file.parent().unwrap_or(file);
+    let source = source(asked, directory, &sounds, &mut circuit, rate, forced)?;
+    let parts = {
+        let database = shared.database.lock().expect("database lock");
+        crate::parts::all(&database).map_err(|error| vec![error.to_string()])?
+    };
+    let ready = ready(&circuit, &library, &parts);
+    Ok((ready, source, parts))
+}
+
+/// Where the controls of a project's circuit stand as it is tried, for
+/// what is asked ([`Stand`]): what [`made`] would make a model of, and
+/// no model made.
+pub(crate) fn stands(
+    shared: &crate::Shared,
+    project: &daudio_core::ProjectPath,
+    file: &std::path::Path,
+    asked: &daudio_core::live::Asked,
+    rate: f64,
+    forced: bool,
+) -> Option<Stand> {
+    let (ready, source, _) = readied(shared, project, file, asked, rate, forced).ok()?;
+    let accepted = shared
+        .splits
+        .lock()
+        .expect("splits lock")
+        .get(project)
+        .cloned();
+    stand(
+        &ready.circuit,
+        &ready.playing,
+        source.rate,
+        asked.over,
+        accepted.as_ref(),
+    )
+}
+
 /// A project's circuit as it is tried, compiled for what is asked, with
 /// the samples that go in.
 pub(crate) fn made(
@@ -2713,18 +2931,7 @@ pub(crate) fn made(
         problems,
         no_model: true,
     };
-    let library = shared.library().map_err(|problem| vec![problem])?;
-    let sounds = shared.sounds().map_err(|problem| vec![problem])?;
-    let (_, circuit) = crate::circuits::read(file)
-        .map_err(|error| vec![format!("the circuit cannot be read: {error}")])?;
-    let mut circuit = shared.tried(project, &circuit);
-    let directory = file.parent().unwrap_or(file);
-    let source = source(asked, directory, &sounds, &mut circuit, rate, forced)?;
-    let parts = {
-        let database = shared.database.lock().expect("database lock");
-        crate::parts::all(&database).map_err(|error| vec![error.to_string()])?
-    };
-    let ready = ready(&circuit, &library, &parts);
+    let (ready, source, parts) = readied(shared, project, file, asked, rate, forced)?;
     let mut live = compile_stepping(&ready.circuit, &ready.playing, source.rate, asked.over)
         .map_err(no_model)?;
     // Split, where cuts were held to ngspice for this very model.
@@ -2825,6 +3032,23 @@ pub fn keep(
 #[cfg(test)]
 mod tests {
     use super::larger;
+
+    /// What is worked out side by side comes back in the order it was
+    /// asked in, each thing once, however many there are.
+    #[test]
+    fn what_is_worked_out_side_by_side_keeps_its_order() {
+        for count in [0_u64, 1, 2, 7, 500] {
+            let all: Vec<u64> = (0..count).collect();
+            let found = super::side_by_side(&all, |one| {
+                // Some take longer than others.
+                if one % 7 == 0 {
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+                one * one
+            });
+            assert_eq!(found, all.iter().map(|one| one * one).collect::<Vec<_>>());
+        }
+    }
 
     /// A zener that names no model is given none: it was played as one
     /// of 9.1 V, the usual of its kind, whatever the circuit was for.

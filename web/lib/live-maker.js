@@ -346,11 +346,14 @@ self.onmessage = (event) => {
       held = 0;
     }
     if (told.set && loaded) {
-      for (const [control, position] of told.set) positions[control] = position;
+      // A knob set to where it stands was not turned: nothing is made
+      // again for it.
+      const turned = told.set.filter(([control, position]) => positions[control] !== position);
+      for (const [control, position] of turned) positions[control] = position;
       // Where a round is worked out, the engine says where in it the
       // knobs go to the model.
-      if (round) engine.round_turned();
-      else for (const [control, position] of told.set) engine.live_set_param(control, position);
+      if (round && turned.length > 0) engine.round_turned();
+      else if (!round) for (const [control, position] of turned) engine.live_set_param(control, position);
     }
     if (told.listen !== undefined) {
       listening = told.listen === true;

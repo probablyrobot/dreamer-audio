@@ -487,6 +487,19 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
       do {
         again = false;
         const serial = state.serial;
+        // A model that steps eight times a sample steps as often as
+        // any is advised to, and one whose stepping was chosen is not
+        // advised: made of the same, it is this circuit's model with
+        // the knobs turned, whatever making the model again says of
+        // its stepping. So the knobs are turned at once, and the model
+        // is made after, for what else it says.
+        if (made?.still && (made.over === 8 || Boolean(state.asked?.over))) {
+          const stand = await request(`/api/live/stand${query()}&rate=${RATE}`).catch(() => null);
+          if (!playing() || state.serial !== serial) break;
+          if (stand?.still === made.still) {
+            engine().liveSet(stand.controls.map((control, index) => [index, control.at]));
+          }
+        }
         const next = await model();
         if (!playing() || state.serial !== serial) break;
         const positions = next.controls.map((control) => control.at);
