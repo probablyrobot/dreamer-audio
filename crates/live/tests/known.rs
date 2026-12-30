@@ -385,6 +385,53 @@ fn two_diodes_in_series_share_one_current() {
 /// The same diode with its series resistance and its capacitance: at
 /// rest the resistance is one more in series, and a fast edge is held
 /// back by the capacitance, as a resistor and a capacitor hold one.
+/// Two diodes back to back are at one voltage, one of them the other
+/// way up, but for what each loses in its own resistance: the solver
+/// works one of them out and has the other from it, and what comes out
+/// is what comes out when it works out both.
+#[test]
+fn diodes_back_to_back_are_solved_for_once_and_come_to_the_same() {
+    // Two clippers, the second after a capacitor and with a different
+    // pair, each diode with its own resistance and capacitance; a
+    // diode from the one to the other, which follows nothing; and one
+    // at the end of a resistor from the second, whose voltage is a
+    // share of the second's but for what its own current does.
+    let text = "V_in in 0 DC 0 AC 1\nR1 in a 2.2e3\nD1 a 0 DA\nD2 0 a DB\nC1 a b 100n\nR2 b 0 1e5\n\
+                R3 b c 4.7e3\nD3 c 0 DB\nD4 0 c DB\nD5 0 c DA\nC2 c 0 1n\nR4 c out 1e4\nD6 a c DC\nD7 out 0 DC\n\
+                R5 out 0 1e5\n\
+                .model DA D(IS=2.5n N=1.75 RS=0.6 CJO=4p)\n.model DB D(IS=200n N=1.3 RS=7 CJO=20p)\n\
+                .model DC D(IS=10f N=1 RS=2)\n";
+    let model = compile(&deck(text, &[]), &stepping(4)).unwrap();
+    assert_eq!(model.ports(), 7);
+    let sine: Vec<f64> = (0..9600)
+        .map(|n| {
+            let t = f64::from(n) / RATE;
+            // From nothing to four volts and back, so that every diode
+            // is asleep, wakes and conducts hard.
+            4.0 * (TAU * 5.0 * t).sin().abs() * (TAU * 440.0 * t).sin()
+        })
+        .collect();
+    let mut fewer = Runtime::new(model.clone());
+    let mut each = Runtime::new(model);
+    each.solve_each();
+    // D2 follows D1; D4, D5 and D7 follow D3; D6 follows none.
+    assert_eq!((fewer.following(), each.following()), (4, 0));
+    let (mut out_fewer, mut out_each) = (vec![0.0; sine.len()], vec![0.0; sine.len()]);
+    fewer.process(&sine, &mut out_fewer);
+    each.process(&sine, &mut out_each);
+    let largest = out_each.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+    assert!(largest > 0.1, "{largest}");
+    let apart = out_fewer
+        .iter()
+        .zip(&out_each)
+        .fold(0.0_f64, |most, (a, b)| most.max((a - b).abs()));
+    // Both are solved to a microvolt; they are the same far within it.
+    assert!(apart < 1e-9, "{apart} V apart, of {largest} V");
+    let (fewer, each) = (fewer.solved(), each.solved());
+    assert_eq!((fewer.held, each.held), (0, 0));
+    assert_eq!(fewer.iterations, each.iterations);
+}
+
 #[test]
 fn a_diodes_resistance_and_capacitance_are_the_circuits() {
     let text = "V_in in 0 DC 0 AC 1\nR1 in out 1e4\nD1 out 0 DA\n\
