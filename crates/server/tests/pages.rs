@@ -8914,6 +8914,7 @@ async fn the_analysis_pane_plays_a_model_too_slow_for_the_audio_thread_ahead_and
     // said to be the knob as it was until it is the knob as it is.
     let before = page.eval(level).await.as_f64().unwrap();
     let last = circuit.controls.last().unwrap().reference.clone();
+    page.eval("performance.clearResourceTimings(); true").await;
     client::post(
         &info,
         "/api/controls",
@@ -8921,6 +8922,14 @@ async fn the_analysis_pane_plays_a_model_too_slow_for_the_audio_thread_ahead_and
     )
     .await
     .unwrap();
+    // The model steps eight times a sample, as often as any is advised
+    // to, so its knob is turned as soon as the backend has said where
+    // it stands, which makes no model.
+    assert_eq!(page.eval(&format!("{state}.made.over")).await, 8);
+    page.wait_for(
+        "performance.getEntriesByType('resource').some((one) => one.name.includes('/api/live/stand'))",
+    )
+    .await;
     if round {
         // The pane asks the backend for the model as the knob stands,
         // while the backend holds the model to ngspice: when it hears

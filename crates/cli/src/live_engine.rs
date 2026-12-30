@@ -1633,8 +1633,13 @@ pub fn run(device: &str) -> ExitCode {
                 Some("set") => {
                     let control: usize = number(words.next(), "the control")?;
                     let position: f64 = number(words.next(), "the position")?;
-                    if control < KNOBS && position.is_finite() {
-                        desk.positions[control].store(position.to_bits(), Ordering::Relaxed);
+                    // A knob set to where it stands was not turned:
+                    // nothing is made again for it.
+                    if control < KNOBS
+                        && position.is_finite()
+                        && desk.positions[control].swap(position.to_bits(), Ordering::Relaxed)
+                            != position.to_bits()
+                    {
                         desk.turned.fetch_add(1, Ordering::Release);
                     }
                     Ok(None)
