@@ -108,6 +108,7 @@ let positions = [];
 // second of them that left no time spare.
 let tried = 0;
 let rests = 0;
+let cold = 0;
 // How many seconds that is (daudio_live::ahead::AGAIN).
 const AGAIN = 8;
 // What the blocks took since the page was last told.
@@ -115,6 +116,7 @@ let sum = 0;
 let count = 0;
 let worst = 0;
 let lately = 0;
+let longest = 0;
 let held = 0;
 let since = 0;
 let before = null;
@@ -189,6 +191,7 @@ function decide() {
       round = { length: input.length };
       tried = at;
       rests = 0;
+      cold = 0;
       engine.trial_end();
       engine.round_new(input.length, at);
       port.postMessage({ round: { length: input.length } });
@@ -264,7 +267,9 @@ function tell() {
   const now = clock();
   if (now - since < 250) return;
   since = now;
-  if (count > 0) lately = sum / count;
+  // Where no block was timed since this was last said, what is said
+  // is of the last that were.
+  if (count > 0) [lately, longest] = [sum / count, worst];
   const solved = new Float64Array(engine.memory.buffer, engine.live_solved(), 4);
   held += solved[3];
   let says = null;
@@ -272,6 +277,12 @@ function tell() {
     const said = engine.round_says(...pace());
     const [sounding, togo, delay] = new Float64Array(engine.memory.buffer, said, 3);
     says = { length: round.length / rate, takes: delay / rate, togo: togo < 0 ? null : togo / rate, sounding: sounding === 1 };
+    // What a second of its blocks took of what it lasts, the least and
+    // the most of the last few; and, where blocks nobody hears are not
+    // timed for a while, for how long yet.
+    const [least, most] = [engine.pace_least(), engine.pace_most()];
+    if (least >= 0) Object.assign(says, { least, most });
+    if (engine.round_whole() === 1 && rests > now) says.again = (rests - now) / 1000;
   }
   const togo = says ? says.togo : null;
   self.postMessage({
@@ -282,7 +293,7 @@ function tell() {
     cannot,
     gaps,
     mean: lately * 1000,
-    worst: worst * 1000,
+    worst: longest * 1000,
     block: BLOCK,
     over: engine.live_over(),
     delay: engine.live_delay(),
@@ -304,7 +315,8 @@ function tell() {
 // made that nobody hears, of a copy of the model, and timed as the
 // others are: three seconds of them that leave time spare, and the
 // model is played in time again (`decide`). A second of them that
-// leaves none, and it is left for a while. False where none is made
+// leaves none, and it is left for a while; the first second after
+// that while is not counted. False where none is made
 // now.
 function trialStep() {
   if (engine.round_whole() !== 1) {
@@ -321,8 +333,12 @@ function trialStep() {
   const start = clock();
   engine.trial_process(BLOCK);
   const took = clock() - start;
-  if (engine.pace_took(took / 1000) === 1 && engine.pace_spare() !== 1) {
+  // The first second of them after a wait is made and not counted:
+  // the thread and the copy start cold (daudio_live::ahead::AGAIN).
+  if (cold > 0) cold -= 1;
+  else if (engine.pace_took(took / 1000) === 1 && engine.pace_spare() !== 1) {
     rests = clock() + AGAIN * 1000;
+    cold = engine.pace_window();
     engine.trial_end();
   }
   sum += took;

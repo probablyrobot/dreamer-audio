@@ -364,6 +364,25 @@ pub extern "C" fn pace_spare() -> i32 {
     HELD.with(|held| i32::from(held.borrow().pace.spare()))
 }
 
+/// The least and the most a second of blocks took of what it lasts,
+/// over the last few: one number for each (`pace_most` the most), -1
+/// until a second of them was measured.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_least() -> f64 {
+    HELD.with(|held| held.borrow().pace.swing().map_or(-1.0, |(least, _)| least))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_most() -> f64 {
+    HELD.with(|held| held.borrow().pace.swing().map_or(-1.0, |(_, most)| most))
+}
+
+/// How many blocks a second of them is, as the pace counts one.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_window() -> u32 {
+    HELD.with(|held| held.borrow().pace.window())
+}
+
 /// How many seconds of what is made should wait before it is heard.
 #[unsafe(no_mangle)]
 pub extern "C" fn pace_depth() -> f64 {
