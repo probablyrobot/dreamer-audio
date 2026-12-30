@@ -7589,8 +7589,16 @@ async fn the_analysis_pane_stays_usable_under_random_presses() {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
             page.click("[data-run-signal]").await;
-            page.wait_for("document.querySelector('[data-signal-state]').textContent === 'ran'")
-                .await;
+            // A press may have played the circuit live, and the backend
+            // then holds its model to ngspice, which goes on whatever
+            // is pressed after: the run shares the computer with that,
+            // and when it is over is the computer's time, not the
+            // page's.
+            page.wait_for_within(
+                "document.querySelector('[data-signal-state]').textContent === 'ran'",
+                HELD_WITHIN,
+            )
+            .await;
             assert_eq!(
                 page.eval(&format!("window.fuzz.check({BUSY})")).await,
                 json!([]),
@@ -8064,12 +8072,99 @@ async fn the_plan_page_shows_the_gates_the_steps_with_their_pictures_and_the_wir
     server.shutdown().await.unwrap();
 }
 
+/// The live engine's module is built twice, once for browsers that do
+/// its arithmetic two numbers at a time, and the page plays that one
+/// where the browser takes it. It is the same sums in the same order:
+/// the two give the same samples, to the last bit, for a made circuit
+/// that clips. Were they not, which browser plays would change what is
+/// heard.
+#[tokio::test]
+async fn the_analysis_pane_s_live_engine_gives_the_same_samples_built_either_way() {
+    // It runs no simulation. It is with the tests that do because the
+    // pages' code is built where they are run, and not in the job that
+    // has no ngspice.
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 800).await;
+    page.wait_for("window.daudioAnalysis !== undefined").await;
+    let made = daudio_server::live::compile_stepping(
+        &common::made::pedal(1),
+        daudio_core::models::Library::generic(),
+        48_000.0,
+        Some(4),
+    )
+    .unwrap();
+    let model: String = made
+        .model
+        .to_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let found = page.eval(&SAME_SAMPLES.replace("MODEL", &model)).await;
+    // The browser the tests drive takes it.
+    assert_eq!(found["taken"], true, "{found}");
+    assert_eq!(found["another"], true, "{found}");
+    assert_eq!(found["differ"], 0, "{found}");
+    assert!(found["largest"].as_f64().unwrap() > 0.1, "{found}");
+}
+
+/// Plays a compiled circuit through both builds of the live engine, a
+/// chord that swells for half a second, and counts the samples that are
+/// not the same number.
+const SAME_SAMPLES: &str = r"(async () => {
+  const get = async (name) => new Uint8Array(await (await fetch(`/pkg/${name}`)).arrayBuffer());
+  const [plain, paired] = [await get('daudio_live.wasm'), await get('daudio_live_paired.wasm')];
+  const model = Uint8Array.from('MODEL'.match(/../g), (pair) => parseInt(pair, 16));
+  const played = async (bytes) => {
+    const engine = (await WebAssembly.instantiate(bytes, {})).instance.exports;
+    engine.live_init();
+    new Uint8Array(engine.memory.buffer, engine.live_model(model.length), model.length).set(model);
+    if (engine.live_load() !== 0) throw new Error('the compiled circuit was not taken');
+    engine.live_settle();
+    const out = [];
+    for (let block = 0; block < 188; block += 1) {
+      const into = new Float64Array(engine.memory.buffer, engine.live_input(), 128);
+      for (let i = 0; i < 128; i += 1) {
+        const t = (block * 128 + i) / 48000;
+        into[i] = 0.5 * Math.abs(Math.sin(2 * Math.PI * 3 * t))
+          * (Math.sin(2 * Math.PI * 110 * t) + Math.sin(2 * Math.PI * 277.18 * t)) / 2;
+      }
+      engine.live_process(128);
+      out.push(...new Float64Array(engine.memory.buffer, engine.live_output(), 128));
+    }
+    return out;
+  };
+  const taken = WebAssembly.validate(paired);
+  const one = await played(plain);
+  const other = taken ? await played(paired) : one;
+  let differ = 0;
+  let largest = 0;
+  for (let i = 0; i < one.length; i += 1) {
+    if (!Object.is(one[i], other[i])) differ += 1;
+    largest = Math.max(largest, Math.abs(one[i]));
+  }
+  const another = plain.length !== paired.length || plain.some((byte, i) => byte !== paired[i]);
+  return { taken, another, differ, largest };
+})()";
+
 /// Whether the live engine's module is built, from the crates as they
 /// are now.
 fn live_built() -> bool {
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let built = root.join("web/pkg/daudio_live.wasm");
-    if !built.exists() {
+    let paired = root.join("web/pkg/daudio_live_paired.wasm");
+    if !built.exists() || !paired.exists() {
         assert!(
             std::env::var("DAUDIO_PAGE_TESTS").as_deref() != Ok("required"),
             "DAUDIO_PAGE_TESTS=required, and web/pkg has no live engine: run tools/build-web.sh"
@@ -8085,7 +8180,7 @@ fn live_built() -> bool {
         .max()
         .unwrap();
     assert!(
-        changed(&built) >= newest,
+        changed(&built) >= newest && changed(&paired) >= newest,
         "web/pkg's live engine is older than its crate: run tools/build-web.sh"
     );
     true
@@ -8525,6 +8620,15 @@ async fn the_analysis_pane_plays_a_model_too_slow_for_the_audio_thread_ahead_and
     }
     // Every step of it has an answer.
     assert_eq!(page.eval(&format!("{stats}.held")).await, 0);
+    // What is made ahead is what the meters read: the source bar's and
+    // the Live panel's are of the sound that is heard, not of nothing.
+    page.wait_for("Number(document.querySelector('[data-meter]').dataset.rms) > 0.0005")
+        .await;
+    page.wait_for(
+        "/^out: [0-9.]+ m?V rms, [0-9.]+ m?V peak$/.test(document.querySelector('[data-live-figures]').textContent) \
+         && !document.querySelector('[data-live-figures]').textContent.startsWith('out: 0 V')",
+    )
+    .await;
 
     // The level, which is the last of its controls, turned down from
     // outside. Where the round is worked out ahead, what is heard is

@@ -895,15 +895,17 @@ fn make(mut voice: Voice) {
             let listening = desk.listen.load(Ordering::Relaxed);
             let dry = line.gaps.load(Ordering::Relaxed);
             // Slower than the sound: its blocks take longer than they
-            // last, or the line runs dry as long as it can be made.
-            let slow = pace.share() >= 1.0 || (dry != gaps && pace.deepest());
+            // last, said steadily and not by one second of them, or the
+            // line runs dry as long as it can be made.
+            let slow = pace.slow() || (dry != gaps && pace.deepest());
             if dry != gaps {
                 gaps = dry;
                 pace.dry();
             }
             if listening {
                 // Nothing of a sound input can be worked out ahead. It
-                // is played again once the blocks leave a tenth spare.
+                // is played again once the blocks steadily leave time
+                // spare.
                 if let Some(old) = making.take() {
                     retired.push(old.round);
                     line.play_round(None);
@@ -911,12 +913,12 @@ fn make(mut voice: Voice) {
                 }
                 if slow {
                     desk.cannot.store(true, Ordering::Relaxed);
-                } else if pace.share() < 0.9 {
+                } else if pace.keeps() {
                     desk.cannot.store(false, Ordering::Relaxed);
                 }
-            } else if making.is_some() && pace.share() < 0.8 {
-                // Its blocks leave a fifth spare after all: the line
-                // again, and a knob is heard at once.
+            } else if making.is_some() && pace.keeps() {
+                // Its blocks steadily leave time spare after all: the
+                // line again, and a knob is heard at once.
                 let old = making.take().expect("a round is being made");
                 retired.push(old.round);
                 line.play_round(None);

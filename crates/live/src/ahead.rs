@@ -17,6 +17,16 @@
 /// behind this much does not keep up.
 pub const DEEPEST: f64 = 2.0;
 
+/// How many windows one after the other say the same before a model
+/// that was keeping up is taken to be slower than the sound, or one that
+/// was not to be keeping up: a second in which the computer did
+/// something else as well is not the model.
+pub const STEADY: u32 = 3;
+
+/// The share of what a block lasts that its blocks take at the most,
+/// for a model to be taken to keep up again.
+pub const KEEPS: f64 = 0.95;
+
 /// How many of the last windows the longest block is remembered over.
 const REMEMBERED: usize = 8;
 
@@ -60,6 +70,10 @@ pub struct Pace {
     /// The least the line is, in seconds: twice what it was each time it
     /// ran dry.
     least: f64,
+    /// How many windows one after the other took longer than they
+    /// lasted, and how many left [`KEEPS`] spare.
+    over: u32,
+    under: u32,
 }
 
 impl Pace {
@@ -80,6 +94,8 @@ impl Pace {
             longest: [0.0; REMEMBERED],
             windows: 0,
             least: 0.0,
+            over: 0,
+            under: 0,
         }
     }
 
@@ -100,6 +116,17 @@ impl Pace {
         self.spread = (self.squares / count - self.mean * self.mean).max(0.0);
         self.longest[self.windows % REMEMBERED] = self.worst;
         self.windows += 1;
+        if self.mean >= self.lasts {
+            self.over += 1;
+            self.under = 0;
+        } else {
+            self.over = 0;
+            self.under = if self.mean < KEEPS * self.lasts {
+                self.under + 1
+            } else {
+                0
+            };
+        }
         self.sum = 0.0;
         self.squares = 0.0;
         self.worst = 0.0;
@@ -117,6 +144,25 @@ impl Pace {
     /// 1, the model is slower than the sound.
     pub fn share(&self) -> f64 {
         self.mean / self.lasts
+    }
+
+    /// Whether the model is slower than the sound: by what a block
+    /// took before any was played, by the first window of blocks, and
+    /// after that only by [`STEADY`] windows one after the other. What
+    /// the line holds is what the windows between are played from.
+    pub fn slow(&self) -> bool {
+        if self.windows <= 1 {
+            self.mean >= self.lasts
+        } else {
+            self.over >= STEADY
+        }
+    }
+
+    /// Whether a model that was slower than the sound keeps up now: its
+    /// blocks left [`KEEPS`] spare for [`STEADY`] windows one after the
+    /// other.
+    pub fn keeps(&self) -> bool {
+        self.under >= STEADY
     }
 
     /// The mean of what a block took, in seconds.
@@ -147,6 +193,49 @@ mod tests {
     use super::*;
 
     const LASTS: f64 = 128.0 / 48_000.0;
+
+    #[test]
+    fn one_slow_second_is_not_a_slow_model_and_one_fast_second_not_a_fast_one() {
+        let window = |pace: &mut Pace, share: f64| while !pace.took(share * LASTS) {};
+        // Just under what a block lasts before sound and after: not
+        // slow. A second of something else on the computer, and two:
+        // still not. Three, and it is.
+        let mut pace = Pace::new(LASTS, Some(0.97 * LASTS));
+        assert!(!pace.slow());
+        window(&mut pace, 0.97);
+        window(&mut pace, 0.97);
+        assert!(!pace.slow() && !pace.keeps());
+        window(&mut pace, 1.2);
+        window(&mut pace, 1.2);
+        assert!(!pace.slow());
+        window(&mut pace, 0.97);
+        window(&mut pace, 1.2);
+        window(&mut pace, 1.2);
+        assert!(!pace.slow());
+        window(&mut pace, 1.2);
+        assert!(pace.slow());
+        // And it keeps up again only after three that leave a twentieth
+        // spare, not one, and not three that leave less.
+        window(&mut pace, 0.5);
+        window(&mut pace, 0.5);
+        assert!(!pace.keeps());
+        window(&mut pace, 0.97);
+        window(&mut pace, 0.97);
+        window(&mut pace, 0.97);
+        assert!(!pace.keeps() && !pace.slow());
+        window(&mut pace, 0.9);
+        window(&mut pace, 0.9);
+        window(&mut pace, 0.9);
+        assert!(pace.keeps());
+
+        // A model that is slower from the start is so at once: before
+        // any sound, and by its first second.
+        assert!(Pace::new(LASTS, Some(1.004 * LASTS)).slow());
+        let mut unknown = Pace::new(LASTS, None);
+        assert!(!unknown.slow());
+        window(&mut unknown, 1.5);
+        assert!(unknown.slow());
+    }
 
     #[test]
     fn a_steady_model_waits_a_block_and_an_uneven_one_longer() {

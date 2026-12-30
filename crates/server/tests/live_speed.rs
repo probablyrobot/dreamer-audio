@@ -5,7 +5,9 @@
 //! The figures are written out, with the model's size and what the
 //! solver took. What is held is what does not depend on the computer:
 //! that the solver has an answer for every step of each, whether the
-//! model steps eight times a sample, four times or twice.
+//! model steps eight times a sample, four times or twice; and that
+//! solving for fewer voltages, where some follow others, gives the
+//! sound that solving for each of them does.
 
 mod common;
 
@@ -46,12 +48,20 @@ struct Cost {
     longest: f64,
     solved: daudio_live::Solved,
     out: Vec<f64>,
+    /// How many of the devices' voltages follow another's.
+    following: usize,
 }
 
-fn cost(model: &daudio_live::Compiled, input: &[f64], rounds: usize) -> Cost {
+/// `each`: every voltage solved for itself, those that follow another's
+/// too.
+fn cost(model: &daudio_live::Compiled, input: &[f64], rounds: usize, each: bool) -> Cost {
     let mut best: Option<Cost> = None;
     for _ in 0..rounds {
         let mut runtime = daudio_live::Runtime::new(model.clone());
+        if each {
+            runtime.solve_each();
+        }
+        let following = runtime.following();
         let mut out = vec![0.0; input.len()];
         let (mut total, mut longest, mut blocks) = (0.0_f64, 0.0_f64, 0_u32);
         for (from, to) in input.chunks(128).zip(out.chunks_mut(128)) {
@@ -67,6 +77,7 @@ fn cost(model: &daudio_live::Compiled, input: &[f64], rounds: usize) -> Cost {
             longest,
             solved: runtime.solved(),
             out,
+            following,
         };
         if best.as_ref().is_none_or(|best| one.mean < best.mean) {
             best = Some(one);
@@ -102,14 +113,24 @@ fn what_a_block_costs_for_circuits_of_several_sizes() {
                 let made = live::compile_stepping(&circuit, Library::generic(), rate, Some(over))
                     .unwrap_or_else(|said| panic!("{name}: {said:?}"));
                 let model = &made.model;
-                let cost = cost(model, &input, rounds);
+                let cost = cost(model, &input, rounds, false);
+                let each_one = self::cost(model, &input, rounds, true);
                 #[allow(clippy::cast_precision_loss)]
                 let each = cost.solved.iterations as f64 / cost.solved.steps.max(1) as f64;
+                let largest = cost.out.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+                let apart = cost
+                    .out
+                    .iter()
+                    .zip(&each_one.out)
+                    .fold(0.0_f64, |most, (a, b)| most.max((a - b).abs()));
                 eprintln!(
                     "{name} ({} parts, {} states, {} device voltages in {} groups of at most {}, \
                      {} variable resistances; advised {}) at {rate} Hz stepping {over}: a block \
                      takes {:.0} us of {lasts:.0} ({:.0} %), the longest {:.0} us; the solver \
-                     {each:.2} steps a step, {} at most, {} without an answer of {}",
+                     {each:.2} steps a step, {} at most, {} without an answer of {}; {} of the \
+                     voltages follow another, and with each solved for itself a block takes \
+                     {:.0} us and what comes out is {apart:.1e} V from this at the most, of \
+                     {largest:.2} V",
                     circuit.components.len(),
                     model.states,
                     model.ports(),
@@ -131,12 +152,27 @@ fn what_a_block_costs_for_circuits_of_several_sizes() {
                     cost.solved.worst,
                     cost.solved.held,
                     cost.solved.steps,
+                    cost.following,
+                    each_one.mean,
                 );
                 assert!(cost.out.iter().all(|sample| sample.is_finite()), "{name}");
                 // An answer for every step, however seldom it steps:
                 // a step without one keeps the devices where they were,
                 // which is not the circuit.
                 assert_eq!(cost.solved.held, 0, "{name} stepping {over}");
+                // Fewer unknowns are the same equations, and each way
+                // every device's voltage is solved to a microvolt
+                // (`WITHIN`): where one way takes a step of the solver
+                // more than the other, the two are that far apart at a
+                // device, and at the output what the circuit makes of
+                // it. A hundred times it is ours, for what a circuit
+                // makes of it; where both take the same steps they are
+                // some 1e-11 V apart.
+                assert!(
+                    apart <= 100.0 * daudio_live::runtime::WITHIN * largest.max(1.0),
+                    "{name} stepping {over}: {apart} V apart"
+                );
+                assert_eq!(each_one.solved.held, 0, "{name} stepping {over}");
             }
         }
     }

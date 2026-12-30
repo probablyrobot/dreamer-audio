@@ -44,6 +44,14 @@ pub const SHORT: f64 = 2.2e-4;
 /// is this share of it: of a last step, shorter than [`SHORT`], less
 /// than [`WITHIN`]; a longer step is taken again.
 pub const ASLEEP: f64 = 1e-3;
+/// One voltage is another's so many times over, but for what their own
+/// two currents do to it, when what every other current does to the
+/// one is that many times what it does to the other to within this
+/// share of the most any of them does: some thousands of times what
+/// the arithmetic itself leaves, and nothing that is heard.
+pub const TWINNED: f64 = 1e-12;
+/// No voltage.
+const NONE: usize = usize::MAX;
 /// A state smaller than this is nothing: numbers that small are slow on
 /// some processors, and are no sound.
 const NOTHING: f64 = 1e-30;
@@ -102,6 +110,29 @@ fn carried(by: &[f64], woken: &[(usize, usize)], slopes: &[f64], moved: &[f64]) 
     }
     step
 }
+
+/// A voltage that follows another's in a step of the solver: two diodes
+/// back to back are at the same voltage, one of them the other way up,
+/// but for what each loses in its own resistance, and so are the two
+/// clamps of an amplifier's output. What every current but their own
+/// two does to this one is `times` what it does to the other, `of`;
+/// the other's own current does `other` more to this one than that,
+/// and this one's own `own` more. `of` is [`NONE`] for a voltage that
+/// follows no other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Twin {
+    of: usize,
+    times: f64,
+    other: f64,
+    own: f64,
+}
+
+const ALONE: Twin = Twin {
+    of: NONE,
+    times: 0.0,
+    other: 0.0,
+    own: 0.0,
+};
 
 /// What the solver has done since it was last asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -163,6 +194,16 @@ pub struct Runtime {
     /// and how many they are.
     woken: Vec<(usize, usize)>,
     moved: Vec<f64>,
+    /// Which voltages follow another's as the controls stand; where
+    /// each voltage that is awake is among those, and which of those
+    /// are solved for; and room for the fewer equations.
+    twins: Vec<Twin>,
+    each: bool,
+    column: Vec<usize>,
+    kept: Vec<usize>,
+    fewer: Vec<f64>,
+    right: Vec<f64>,
+    across: Vec<f64>,
     /// The devices' voltages and currents, and the last the solver had
     /// an answer for.
     volts: Vec<f64>,
@@ -251,6 +292,13 @@ impl Runtime {
             asleep: Vec::with_capacity(ports),
             woken: Vec::with_capacity(ports),
             moved: vec![0.0; ports],
+            twins: vec![ALONE; ports],
+            each: false,
+            column: vec![NONE; ports],
+            kept: Vec::with_capacity(ports),
+            fewer: vec![0.0; ports * ports],
+            right: vec![0.0; ports],
+            across: vec![0.0; ports],
             volts: vec![0.0; ports],
             amps: vec![0.0; ports],
             slopes: vec![0.0; ports * WIDEST],
@@ -321,6 +369,20 @@ impl Runtime {
     /// The voltages its devices are at, in their order.
     pub fn voltages(&self) -> &[f64] {
         &self.volts
+    }
+
+    /// How many of the devices' voltages follow another's as the
+    /// controls stand, and are not solved for themselves.
+    pub fn following(&self) -> usize {
+        self.twins.iter().filter(|twin| twin.of != NONE).count()
+    }
+
+    /// Solves for every voltage itself from here on, those that follow
+    /// another's too: the same equations with more unknowns, which is
+    /// what the fewer are checked against.
+    pub fn solve_each(&mut self) {
+        self.each = true;
+        self.twins.fill(ALONE);
     }
 
     /// What the solver has done since this was last asked.
@@ -580,6 +642,57 @@ impl Runtime {
                 most.max(self.step[(n + 1 + i) * columns + n + 2 + j].abs())
             });
         }
+        self.twin();
+    }
+
+    /// Finds the voltages that follow another's, as the controls stand
+    /// now: of devices of one voltage, in one group. The first of such
+    /// a set is the one the others follow.
+    fn twin(&mut self) {
+        let (n, columns) = (self.model.states, self.columns);
+        let step = &self.step;
+        let moves = |i: usize, j: usize| step[(n + 1 + i) * columns + n + 2 + j];
+        self.twins.fill(ALONE);
+        if self.each {
+            return;
+        }
+        for group in &self.members {
+            for (at, d) in group.iter().enumerate() {
+                if self.owner[*d].1 != 1 {
+                    continue;
+                }
+                for b in &group[..at] {
+                    if self.owner[*b].1 != 1 || self.twins[*b].of != NONE {
+                        continue;
+                    }
+                    // How many times the other: by the current that
+                    // does the most to the other.
+                    let others = || group.iter().filter(|j| *j != d && *j != b);
+                    let (mut most, mut times) = (0.0_f64, 0.0);
+                    for j in others() {
+                        let here = moves(*b, *j).abs();
+                        if here > most {
+                            (most, times) = (here, moves(*d, *j) / moves(*b, *j));
+                        }
+                    }
+                    let largest = others().fold(0.0_f64, |most, j| most.max(moves(*d, *j).abs()));
+                    if !(times.is_finite() && largest.is_finite())
+                        || others().any(|j| {
+                            (moves(*d, *j) - times * moves(*b, *j)).abs() > TWINNED * largest
+                        })
+                    {
+                        continue;
+                    }
+                    self.twins[*d] = Twin {
+                        of: *b,
+                        times,
+                        other: moves(*d, *b) - times * moves(*b, *b),
+                        own: moves(*d, *d) - times * moves(*b, *d),
+                    };
+                    break;
+                }
+            }
+        }
     }
 
     fn rebuilt(&mut self) {
@@ -726,25 +839,42 @@ impl Runtime {
                         })
                     };
                     if wakes {
+                        for (c, port) in (o..o + width).enumerate() {
+                            self.column[port] = self.awake.len() + c;
+                        }
                         self.awake.extend(o..o + width);
                         self.woken.push((o, width));
                     } else {
+                        self.column[o..o + width].fill(NONE);
                         self.asleep.extend(o..o + width);
+                    }
+                }
+                // The voltages that are awake and follow no other that
+                // is: those are solved for.
+                self.kept.clear();
+                for i in &self.awake {
+                    let of = self.twins[*i].of;
+                    if of == NONE || self.column[of] == NONE {
+                        self.kept.push(*i);
                     }
                 }
                 // 1 - K S, S being each device's own slopes: a column,
                 // or two side by side.
                 let size = self.awake.len();
-                for (row, i) in self.awake.iter().enumerate() {
-                    let by = &self.step[moves(&self.step, *i)];
-                    let line = &mut self.jacobian[row * size..(row + 1) * size];
-                    fill(line, by, &self.woken, &self.slopes);
-                    line[row] += 1.0;
-                    self.moved[row] = self.wrong[*i];
-                }
-                if !solve_one(&mut self.jacobian, &mut self.moved, size) {
-                    self.keep_last(members);
-                    return None;
+                // Solved for fewer where some follow others; and for
+                // each where that has no answer, as where none does.
+                if self.kept.len() == size || !self.solve_fewer() {
+                    for (row, i) in self.awake.iter().enumerate() {
+                        let by = &self.step[moves(&self.step, *i)];
+                        let line = &mut self.jacobian[row * size..(row + 1) * size];
+                        fill(line, by, &self.woken, &self.slopes);
+                        line[row] += 1.0;
+                        self.moved[row] = self.wrong[*i];
+                    }
+                    if !solve_one(&mut self.jacobian, &mut self.moved, size) {
+                        self.keep_last(members);
+                        return None;
+                    }
                 }
                 for i in &self.asleep {
                     let by = &self.step[moves(&self.step, *i)];
@@ -796,6 +926,78 @@ impl Runtime {
             }
             return Some(taken);
         }
+    }
+
+    /// The step of the voltages that are awake, into `moved`, where
+    /// some of them follow others: with d the step of one that follows,
+    /// b that of the one it follows, w what each is wrong by, s each
+    /// one's slope and K what the currents do to the voltages,
+    ///
+    /// ```text
+    /// b = w_b + K_b S (all the steps)
+    /// d = w_d + times (K_b S (all the steps)) + other s_b b + own s_d d
+    /// ```
+    ///
+    /// so `d = (w_d - times w_b + (times + other s_b) b) / (1 - own s_d)`,
+    /// and the equations are solved for the rest alone, that put in for
+    /// d. It is the same equations with fewer unknowns, and not others.
+    /// False where they have no answer.
+    fn solve_fewer(&mut self) -> bool {
+        let (n, columns, p) = (self.model.states, self.columns, self.ports);
+        let (size, few) = (self.awake.len(), self.kept.len());
+        // For each that follows: what it is with the other at rest, in
+        // `moved`, and how many times the other's step in `across`.
+        for (at, i) in self.awake.iter().enumerate() {
+            let twin = self.twins[*i];
+            if twin.of == NONE || self.column[twin.of] == NONE {
+                continue;
+            }
+            let under = 1.0 - twin.own * self.slopes[*i * WIDEST];
+            if under.abs() < 1e-9 || !under.is_finite() {
+                return false;
+            }
+            self.moved[at] = (self.wrong[*i] - twin.times * self.wrong[twin.of]) / under;
+            self.across[at] = (twin.times + twin.other * self.slopes[twin.of * WIDEST]) / under;
+        }
+        let line = &mut self.jacobian[..size];
+        for (row, i) in self.kept.iter().enumerate() {
+            let from = (n + 1 + i) * columns + n + 2;
+            let by = &self.step[from..from + p];
+            fill(line, by, &self.woken, &self.slopes);
+            line[self.column[*i]] += 1.0;
+            let mut right = self.wrong[*i];
+            for (at, j) in self.awake.iter().enumerate() {
+                let of = self.twins[*j].of;
+                if of != NONE && self.column[of] != NONE {
+                    right -= line[at] * self.moved[at];
+                    line[self.column[of]] += line[at] * self.across[at];
+                }
+            }
+            let into = &mut self.fewer[row * few..(row + 1) * few];
+            for (to, j) in into.iter_mut().zip(&self.kept) {
+                *to = line[self.column[*j]];
+            }
+            self.right[row] = right;
+        }
+        if !solve_one(&mut self.fewer, &mut self.right, few) {
+            return false;
+        }
+        // Each one's step where it stands among those awake: those
+        // solved for first, which the ones that follow are worked out
+        // from.
+        for row in 0..few {
+            let to = self.column[self.kept[row]];
+            self.jacobian[to] = self.right[row];
+        }
+        for (at, i) in self.awake.iter().enumerate() {
+            let of = self.twins[*i].of;
+            self.moved[at] = if of != NONE && self.column[of] != NONE {
+                self.moved[at] + self.across[at] * self.jacobian[self.column[of]]
+            } else {
+                self.jacobian[at]
+            };
+        }
+        true
     }
 
     /// A group the solver has no answer for keeps its last.
