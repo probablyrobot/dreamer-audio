@@ -23,6 +23,45 @@ const SHOWN = 0.01;
 const PROBED = 0.25;
 const LISTENED = 0.5;
 
+// Whether what is heard is in time, where the model is made ahead of the
+// sound output and not in its callback: the lamp's kind, its words and
+// what is being done. `said` is what whoever plays says: `state`,
+// `ahead` (seconds that wait), `round` (the signal's round worked out
+// ahead), `gaps`, and a block's `mean` in microseconds. Null where it is
+// played in the callback itself.
+function inTime(by, said) {
+  const lasts = ((said.block || 128) / said.rate) * 1e6;
+  if (said.state === "cannot keep up") {
+    return [
+      "bad",
+      `cannot keep up${by}: a block takes ${said.mean.toFixed(0)} us of the ${lasts.toFixed(0)} us it lasts (${((100 * said.mean) / lasts).toFixed(0)} %), and a sound input cannot be worked out ahead. Nothing is played`,
+      "cannot keep up",
+    ];
+  }
+  if (said.round) {
+    const { togo, takes, sounding } = said.round;
+    if (togo !== null && togo !== undefined) {
+      return [
+        "warn",
+        sounding
+          ? `catching up${by}: what is heard is the knobs as they were, and as they are in about ${togo.toFixed(1)} s`
+          : `catching up${by}: nothing is heard yet, and the first round is in about ${togo.toFixed(1)} s`,
+        "catching up",
+      ];
+    }
+    return ["run", `playing live${by}, worked out ahead: a knob turned is heard ${takes.toFixed(1)} s later`, "playing"];
+  }
+  if (said.ahead !== null && said.ahead !== undefined) {
+    const gaps = said.gaps > 0 ? `, ${said.gaps} ${said.gaps === 1 ? "gap" : "gaps"}` : "";
+    return ["run", `playing live${by} in time, ${(1e3 * said.ahead).toFixed(0)} ms after the model made it${gaps}`, "playing"];
+  }
+  return null;
+}
+
+// The backend's words for a pane: what it marks as a name with backticks,
+// for a terminal, is a plain word here.
+const plain = (text) => String(text ?? "").replaceAll("`", "");
+
 const bytesOf = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
 
 // `root` is the section. `project()` gives the selected project, `dsp`
@@ -56,6 +95,9 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
   let loaded = null;
   let made = null;
   let failed = null;
+  // Why no live model can be made of the circuit, where the backend
+  // refused the last asking for that.
+  let unmade = null;
   let applying = 0;
   // What was last said of the blocks, in the backend's words.
   let told = "";
@@ -91,10 +133,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
       const heard = state.heard;
       if (!heard) return ["run", "the native engine is starting", "loading"];
       if (heard.state === "failed") return ["bad", `cannot play live: ${heard.said ?? "the native engine stopped"}`, "failed"];
-      if (heard.overruns > 0) {
-        return ["warn", `playing live by the native engine, ${heard.overruns} ${heard.overruns === 1 ? "block" : "blocks"} late`, "playing"];
-      }
-      return ["run", "playing live by the native engine", "playing"];
+      return inTime(" by the native engine", heard) ?? ["run", "playing live by the native engine", "playing"];
     }
     if (loaded !== state.serial) return ["run", "loading", "loading"];
     const now = engine()?.state;
@@ -103,6 +142,9 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     }
     const stats = engine()?.liveStats();
     if (stats?.failed) return ["bad", `cannot play live: ${stats.failed}`, "failed"];
+    // Made ahead of the audio thread: in time, catching up, or not at all.
+    const ahead = stats?.made ? inTime("", stats) : null;
+    if (ahead) return ahead;
     if (stats?.overruns > 0) {
       return ["warn", `playing live, ${stats.overruns} ${stats.overruns === 1 ? "block" : "blocks"} late`, "playing"];
     }
@@ -208,11 +250,11 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
       heldSays.dataset.lamp = held === "going" ? "run" : "";
       heldRows.replaceChildren();
     } else if (held.failed) {
-      heldSays.textContent = `Not held to ngspice: ${held.failed}`;
+      heldSays.textContent = `Not held to ngspice: ${plain(held.failed)}`;
       heldSays.dataset.lamp = "warn";
       heldRows.replaceChildren();
     } else {
-      heldSays.textContent = held.said;
+      heldSays.textContent = plain(held.said);
       const meets = held.held.every((one) => one.meets) && (held.bent ?? []).every((one) => one.meets);
       heldSays.dataset.lamp = meets ? "ok" : "warn";
       heldSays.dataset.meets = String(meets);
@@ -396,7 +438,12 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
       failed = null;
       refused = null;
     } catch (error) {
-      if (op.op === "start" || op.op === "stop") {
+      if (op.op === "start" && error.code === "no_live_model") {
+        // Whoever asked says it, and what is played in its place.
+        unmade = error.message;
+        failed = null;
+        state = state ? { ...state, playing: false } : null;
+      } else if (op.op === "start" || op.op === "stop") {
         failed = error.message;
         state = state ? { ...state, playing: false } : null;
       } else {
@@ -509,6 +556,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
         mean: stats.mean ?? 0,
         worst: stats.worst ?? 0,
         overruns: stats.overruns ?? 0,
+        ...(stats.made ? { ahead: stats.ahead ?? null, gaps: stats.gaps ?? 0, round: stats.round ?? null } : {}),
         clipped: stats.clipped ?? 0,
         ...(Number.isFinite(stats.before) ? { before: stats.before } : {}),
         ...(stats.over > 0 ? { over: stats.over } : {}),
@@ -590,11 +638,29 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     turned,
     show,
     playing,
-    start: (asked) => change({ op: "start", ...asked }),
+    // Starts it. Gives the reason no live model can be made of the
+    // circuit, where none can: nothing plays then, and it is stopped.
+    start: async (asked) => {
+      unmade = null;
+      await change({ op: "start", ...asked });
+      return unmade;
+    },
     stop: () => change({ op: "stop" }),
     word: () => lamp.textContent,
     lampKind: () => lamp.dataset.lamp,
     state: () => ({ live: state, made, held, state: lamp.dataset.doing, told }),
+    // How far the model that plays is from ngspice, in a line: what the
+    // check found, or that none has run.
+    heldSaid: () =>
+      held === null
+        ? "it has not been held to ngspice"
+        : held === "going"
+          ? "it is being held to ngspice now, and has not been before"
+          : held.failed
+            ? `it was not held to ngspice (${plain(held.failed)})`
+            : plain(held.said),
+    // What whoever plays in this pane last said of its blocks.
+    stats: () => (native() ? null : (engine()?.liveStats() ?? null)),
     // The level of what is going out at a frequency, in dBV: for looking
     // in from outside.
     levelAt: (frequency) => (last ? dsp.at(last.x, last.y, frequency) : null),

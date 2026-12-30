@@ -19,7 +19,7 @@ daudio live check --whole                      # forget a split
 daudio live stop
 ```
 
-In the analysis pane the source bar has **Live** beside **Play through the circuit**; the controls strip and the `/controls` page turn the knobs as ever. The agent has `live_start`, `live_stop`, `live_status`, `live_set` and `live_check`, which call the same functions.
+In the analysis pane the source bar's main key, **Play through the circuit**, plays the source through the live model wherever one can be made of the circuit; **Render with ngspice** beside it plays ngspice's render of the same, which takes as long as ngspice takes (its title says how long the last one took). Where no live model can be made, the main key says so with the engine's reason and plays the render. Under the keys the bar says which of the two is playing, and of the live model how far it is from ngspice: what the check found, or that it has not been held to ngspice. The controls strip and the `/controls` page turn the knobs as ever. The agent has `live_start`, `live_stop`, `live_status`, `live_set` and `live_check`, which call the same functions.
 
 ## What plays
 
@@ -309,7 +309,7 @@ Found on 27 December 2026 on a Mac Studio (M1 Ultra, macOS 27.2):
 
 ## How long a block takes
 
-Whoever plays says, twice a second: the mean and the longest time of a block in microseconds against how long the block lasts, how many blocks took longer than they last (overruns), how many samples were over full scale and held to it, and the time a block took before sound started (blocks of the signal through the circuit, one after another, for 30 ms). For a model with parts that bend it says besides how many times a sample the model steps, how many steps the solver took for a step of the model (the mean of the last half second or so, and the most), and how many steps of the model it had no answer for since it started. `daudio live status` and the pane show it in the backend's words (`Heard::told`).
+Whoever plays says, twice a second: the mean and the longest time of a block in microseconds against how long the block lasts, whether what is heard is in time (the next section), how many samples were over full scale and held to it, and the time a block took before sound started (blocks of the signal through the circuit, one after another, for 30 ms). For a model with parts that bend it says besides how many times a sample the model steps, how many steps the solver took for a step of the model (the mean of the last half second or so, and the most), and how many steps of the model it had no answer for since it started. `daudio live status` and the pane show it in the backend's words (`Heard::told`).
 
 An audio worklet has no fine clock in every browser. Where it has only the calendar's, whose steps are a millisecond, the time before sound starts is still right (it is one long stretch), and the mean while it plays is the share of blocks a step fell in, taken over all the blocks since it started: right on average, and said to be that.
 
@@ -321,6 +321,42 @@ An audio worklet has no fine clock in every browser. Where it has only the calen
 | WebAssembly, in headless Chrome 156 | about 1752 µs (66 %), by a clock of milliseconds | no overruns; none without an answer |
 | The native engine on the runner of this repository's checks, the same day | 2350 µs (88 %) | 54 overruns; none without an answer |
 
-So it plays in both, with a third of the time to spare in the browser on this computer and not much more: a slower computer, or a fourth valve in the same group, would not keep time there at four steps a sample, and the pane would say so by its overruns. The runner of the checks is such a computer: it did not keep time natively, which is why no test holds a figure of this table or a count of overruns. Driven hard with its gain full up the solver takes more steps and the offline measure rises from 41 % to 69 % of real time.
+These figures are of the engine as it was when a model was played in the audio callback itself, where a block that took longer than it lasts was an overrun. So it played in both, with a third of the time to spare in the browser on this computer and not much more; the runner of the checks did not keep time natively, which is why no test holds a figure of this table. A model is no longer played there, and a computer too slow for one says something else: the next section. Driven hard with its gain full up the solver takes more steps and the offline measure rises from 41 % to 69 % of real time.
+
+## In time, catching up, or not at all
+
+A model is exact or it is nothing: it never steps less often than was asked so as to keep up. What gives instead is when it is heard.
+
+**It is not played in the audio callback.** A sound output wants its samples well before a block is over, and a callback that takes four fifths of a block's time is late to it often though no block took longer than it lasts. So the native engine makes the sound on a thread of its own into a line of samples, and the callback only takes from the line. What waits in the line is what a block was measured to need (`daudio_live::ahead`): one block; what the longest block of the last seconds took over what it lasts; and three times the variance of a block's time over what a block leaves spare, which is what a run of slow blocks adds up to before the fast ones have made it good. Four blocks wait until a second of blocks has been measured. A line that runs dry is a gap, which is counted, and the line is twice as long from then on, up to two seconds. What is heard is later by what waits, and that is said: `in time, 10.7 ms after the model made it; no gaps`. A round trip that is timed has it in it.
+
+In a page the model is played on the audio thread, with nothing between, for as long as a block took no more than half of what it lasts before sound started and none has come late. Else the worklet asks to be fed, and a worker makes the sound ahead of it with the same engine and the same rule (`web/lib/live-maker.js`); the worklet is silent until it is fed, and plays no block late.
+
+**A model slower than the sound** takes longer than a block lasts to make a block, on average, and no line is long enough. Where a signal goes round through it (the generator, a sound, a clip), the signal's whole round is worked out and played round as it was worked out. A knob turned is then heard when the round has been worked out again with it: until then what is heard is the knobs as they were, and the pane and `daudio live status` say `CATCHING UP` with the seconds still to go; nothing old is passed off as new. The round is worked out twice with the same knobs, the second beginning where the first ended as a signal does that goes round without end, and then nothing more is made until a knob is turned. Until the first round is there, nothing is heard, and that is said. Blocks that leave a fifth of their time spare again are played through the line again.
+
+**A sound input through a model slower than the sound** cannot be worked out ahead: what will come in is not known. Nothing is played, and it is said plainly with the figure: `it CANNOT KEEP UP, and nothing is played`. It is played again once its blocks leave a tenth spare. Under that, the input goes through the line like anything else, and the delay is in the round trip.
+
+What decides is what the blocks are measured to take on the computer that plays, and nothing else. Before any block has been played it is the least a block took in the 30 ms before sound, since the mean of those is also of whatever else the computer was doing.
+
+**Why the callback was late at four fifths of a block's time** was not measured here, since nothing here may open a sound output: it is read from the figures of a native run on a 61-part pedal at 44.1 kHz, where a block took 2356 µs of 2902 on average and 2819 µs at the longest, so that no block was over, and 1150 blocks in eight seconds were still counted late. The only other count was the output's own report that it ran dry.
+
+### What a block costs, and the solver's steps
+
+Circuits made for the purpose (`crates/server/tests/common/made.rs`; none is a reference circuit): a stage of 20 parts, a pedal of 49 (a transistor, three op-amp stages on one supply, diodes and LEDs that clip, two controls: 22 states and 15 device voltages, in groups of 12 and 3), and two of those in a row, 89 parts (41 states, 28 device voltages, the largest group 22). A chord of three sines for two seconds at 48 kHz, where a block lasts 2667 µs, natively on an Apple M-series laptop that was building other things at the time (a load of 8 to 14), 29 December 2026; the best of three runs, by `DAUDIO_SPEED_ROUNDS=3 cargo test -p daudio-server --test live_speed -- --nocapture`, which holds none of the times.
+
+| | Steps a sample | A block, before | A block, now | Steps without an answer, before and now | Most solver steps for one, before and now |
+| --- | --- | --- | --- | --- | --- |
+| 20 parts | 8 | 657 µs | 611 µs (23 %) | 0, 0 | 2, 2 |
+| 49 parts | 8 | 1946 µs (73 %) | 1702 µs (64 %) | 0, 0 | 4, 4 |
+| 49 parts | 4 | 1112 µs | 960 µs (36 %) | 0, 0 | 7, 5 |
+| 49 parts | 2 | 678 µs | 590 µs (22 %) | 0, 0 | 9, 6 |
+| 89 parts | 8 | 8862 µs (332 %) | 6998 µs (262 %) | 0, 0 | 15, 7 |
+| 89 parts | 4 | 5302 µs | 4140 µs (155 %) | 19, 0 | 16, 10 |
+| 89 parts | 2 | 3347 µs | 2488 µs (93 %) | 72, 0 | 16, 11 |
+
+The same model in WebAssembly, in headless Chrome 156 on that computer, takes twice the native time: 13.9 ms a block for the 89 parts at eight steps (520 %), which the page plays worked out ahead, a knob heard 10.4 s later.
+
+The time saved is the solver's bookkeeping, gone through a device at a time where it went a voltage at a time: the arithmetic is the same, in the same order. The fewer solver steps of the larger circuit are the other part of it. The steps without an answer were a fault of the solver, whoever asked for that stepping. Several clamp diodes of the op-amps let go in one step of the model, and Newton's method takes a junction down by its thermal voltage a step at most, 26 mV, since that is all a straight line through an exponential reaches; from 0.4 V to none is sixteen steps, and sixteen is the cap. A step down is now taken as SPICE's limit takes a step up, in the logarithm of the current: to where the junction carries what was asked, or a fiftieth of what it carries where less than that was asked, and no lower than no voltage at all in one step; and a step from under the knee to far past it goes to the knee at the least. Only the solver's own steps are held so, not its first guess. What it finds is held to the same 1 µV as before, within the same sixteen steps, and a test holds that every step of these circuits has an answer at two, four and eight steps a sample.
+
+The groups are as large as they are because every op-amp stage stands on the same half of the supply, which couples them weakly, and solving a group costs its size cubed. Solving each stage by itself and going round the weak couplings to the same tolerance is not done.
 
 Full scale going out follows the circuit (`live::full_scale`): it is the largest the model gives for a 1 kHz sine as large as the largest that goes in, with its controls as they stand and with each at each end, set just under the limiter's ceiling; and four times what goes in where the circuit gives less (`live::ROOM`), so that a circuit that loses level is as much quieter as it is. More than full scale is held to it by the limiter and counted. The rule is ours. It was four times what goes in for every circuit, and the limiter takes no sample to be more than sixteen times full scale: an amplifier that makes forty volts of a third of one, as the tube amplifier does, was cut flat by that and not by itself. What is full scale going in (the largest of a signal that goes round, or what a sound input's stands for) goes to whoever plays as its own figure (`Source::into`), and is no longer a quarter of the other.

@@ -13,7 +13,7 @@
 
 use std::cell::RefCell;
 
-use daudio_live::{Compiled, Ends, Runtime};
+use daudio_live::{Compiled, Ends, Pace, Runtime};
 
 /// The most samples one call plays: a worklet's block is 128.
 pub const MOST: usize = 4096;
@@ -31,6 +31,9 @@ struct Held {
     ends: Ends,
     /// What the ends saw, as `live_seen` writes it.
     seen: [f64; 4],
+    /// What the blocks take, where the model is played ahead of the
+    /// audio thread and whoever plays it says how long each took.
+    pace: Pace,
 }
 
 thread_local! {
@@ -42,6 +45,7 @@ thread_local! {
         playing: None,
         ends: Ends::new(48_000.0),
         seen: [0.0; 4],
+        pace: Pace::new(128.0 / 48_000.0, None),
     });
 }
 
@@ -251,6 +255,59 @@ pub extern "C" fn live_solved() -> *const f64 {
         }
         held.solved.as_ptr()
     })
+}
+
+/// The pace of a model that is played ahead of the audio thread
+/// (`daudio_live::ahead`): begun anew for blocks that last so many
+/// seconds, `before` what one took before any was played, or a number
+/// that is none where that is not known.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_new(lasts: f64, before: f64) {
+    HELD.with(|held| {
+        held.borrow_mut().pace = Pace::new(lasts, Some(before).filter(|took| took.is_finite()));
+    });
+}
+
+/// A block took so many seconds. 1 where that ended a window of them.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_took(seconds: f64) -> i32 {
+    HELD.with(|held| i32::from(held.borrow_mut().pace.took(seconds)))
+}
+
+/// The share of what a block lasts that one takes on average, and the
+/// mean itself in seconds.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_share() -> f64 {
+    HELD.with(|held| held.borrow().pace.share())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_mean() -> f64 {
+    HELD.with(|held| held.borrow().pace.mean())
+}
+
+/// How many seconds of what is made should wait before it is heard.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_depth() -> f64 {
+    HELD.with(|held| held.borrow().pace.depth())
+}
+
+/// Too little was waiting: twice as much waits from here on.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_dry() {
+    HELD.with(|held| held.borrow_mut().pace.dry());
+}
+
+/// 1 where no more can wait than does, and 1 where a whole window of
+/// blocks was measured.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_deepest() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().pace.deepest()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_measured() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().pace.measured()))
 }
 
 #[cfg(test)]

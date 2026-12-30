@@ -8057,6 +8057,260 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
     assert_eq!(page.eval(&format!("{over}.disabled")).await, true);
 }
 
+/// The source bar's main key plays through the circuit's live model
+/// wherever one can be made, and says that it is the live model and how
+/// far that is from ngspice: that it has not been held to it, until the
+/// check has run. ngspice's render is the key beside it. Of a circuit no
+/// live model can be made of, the main key says so with the reason, and
+/// plays the render. Both circuits are made for this.
+#[tokio::test]
+async fn the_analysis_pane_s_main_key_plays_live_or_says_why_it_plays_the_render() {
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    for (name, circuit) in [
+        ("stage", common::made::small()),
+        ("follower", common::made::follower()),
+    ] {
+        let made = store
+            .create(&ProjectPath::root(), name, &Start::Empty)
+            .unwrap();
+        fs::write(
+            store.directory(&made).join("circuit.json"),
+            circuit.to_json(),
+        )
+        .unwrap();
+    }
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(&info, "/api/project/select", &json!({ "project": "stage" }))
+        .await
+        .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 1100).await;
+    let ready = "window.daudioAnalysis?.source !== undefined && window.daudioAnalysis?.generator !== undefined \
+         && Boolean(window.daudioAnalysis?.live) && Boolean(window.daudioAnalysis?.controls) \
+         && !document.querySelector('[data-play-live]').disabled";
+    page.wait_for_within(ready, STEPPED_WITHIN).await;
+    // The main key is the first, and the render is named beside it.
+    assert_eq!(
+        page.eval(
+            "[...document.querySelector('[data-play-live]').parentElement.querySelectorAll('button')].slice(0, 2).map((key) => \
+             [key.textContent, key.classList.contains('main'), Object.keys(key.dataset)[0]].join())"
+        )
+        .await,
+        json!([
+            "Play through the circuit,true,playLive",
+            "Render with ngspice,false,playThrough"
+        ])
+    );
+    let state = "window.daudioAnalysis.live.state()";
+    let readout = "document.querySelector('[data-source-readout]').textContent";
+    let doing = "document.querySelector('[data-source-state]').dataset.doing";
+
+    page.click("[data-play-live]").await;
+    page.wait_for_within(&format!("{state}.state === 'playing'"), STEPPED_WITHIN)
+        .await;
+    // Nothing was rendered for it, and what plays is said to be the
+    // live model, not held to ngspice until the check has run.
+    let play = client::get(&info, "/api/play?project=stage").await.unwrap();
+    assert_eq!(play["sounds"].as_array().map(Vec::len), Some(0), "{play}");
+    page.wait_for(&format!(
+        "{readout}.startsWith(\"the circuit's live model: it \")"
+    ))
+    .await;
+    page.wait_for_within(
+        &format!(
+            "{readout}.includes('the live model is within ') && {readout}.includes(' of ngspice')"
+        ),
+        HELD_WITHIN,
+    )
+    .await;
+    page.shot("live-main").await;
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{state}.state === 'stopped'")).await;
+
+    // A circuit with a MOSFET, which the live engine has no model for:
+    // the same key says so, and what is heard is ngspice's render.
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "follower" }),
+    )
+    .await
+    .unwrap();
+    page.wait_for_within(
+        &format!("document.body.innerText.startsWith('follower') && {ready}"),
+        STEPPED_WITHIN,
+    )
+    .await;
+    page.click("[data-play-live]").await;
+    page.wait_for_within(&format!("{doing} === 'playing'"), HELD_WITHIN)
+        .await;
+    let said = page.eval(readout).await.as_str().unwrap().to_owned();
+    assert!(
+        said.starts_with("No live model can be made of this circuit (")
+            && said.contains("MOSFET")
+            && said.contains("): ngspice's render is played instead · ngspice's render"),
+        "{said}"
+    );
+    assert_eq!(page.eval(&format!("{state}.state")).await, "stopped");
+    let play = client::get(&info, "/api/play?project=follower")
+        .await
+        .unwrap();
+    assert_eq!(play["sounds"].as_array().map(Vec::len), Some(2), "{play}");
+}
+
+/// How long a page test waits for a model that is slower than the sound
+/// to have worked a round of its signal out: several times the round,
+/// on a computer that is doing other things too.
+const WORKED_OUT_WITHIN: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// A circuit whose model takes longer to make a block than the block
+/// lasts is not played on the audio thread with every block late. It is
+/// made ahead of it: what is heard is in time, and the pane says how
+/// much later than the model made it; or, where the model is slower
+/// than the sound, the signal's round is worked out ahead, and a knob
+/// turned is said to be catching up until what is heard is the knob as
+/// it is. The circuit is made for this, two pedals in a row, and is no
+/// reference circuit.
+#[tokio::test]
+async fn the_analysis_pane_plays_a_model_too_slow_for_the_audio_thread_ahead_and_says_so() {
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "made", &Start::Empty)
+        .unwrap();
+    let circuit = common::made::pedal(2);
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        circuit.to_json(),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(&info, "/api/project/select", &json!({ "project": "made" }))
+        .await
+        .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 1100).await;
+    page.wait_for(
+        "window.daudioAnalysis?.source !== undefined && window.daudioAnalysis?.generator !== undefined \
+         && Boolean(window.daudioAnalysis?.live) && Boolean(window.daudioAnalysis?.controls)",
+    )
+    .await;
+    page.wait_for_within(
+        "!document.querySelector('[data-play-live]').disabled",
+        STEPPED_WITHIN,
+    )
+    .await;
+    let state = "window.daudioAnalysis.live.state()";
+    let stats = "window.daudioAnalysis.live.stats()";
+    let word = "window.daudioAnalysis.live.word()";
+    let level = "window.daudioAnalysis.live.levelAt(1000)";
+
+    page.click("[data-play-live]").await;
+    // It is made ahead of the audio thread from the start, by what a
+    // block took before any sound: no block of it is played late first.
+    page.wait_for_within(&format!("{stats}?.made === true"), STEPPED_WITHIN)
+        .await;
+    assert_eq!(page.eval(&format!("{stats}.overruns ?? 0")).await, 0);
+    // Until it has something to play it says that it is catching up,
+    // and never that it plays.
+    page.wait_for_within(
+        &format!("{state}.state === 'playing' && {level} !== null && {level} > -80"),
+        WORKED_OUT_WITHIN,
+    )
+    .await;
+    // The backend is told twice a second, and says it in its own words.
+    page.wait_for(&format!(
+        "{state}.told.startsWith('playing ') && !{state}.told.includes('CATCHING UP')"
+    ))
+    .await;
+    let said = page.eval(word).await.as_str().unwrap().to_owned();
+    let told = page
+        .eval(&format!("{state}.told"))
+        .await
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let round = page.eval(&format!("{stats}.round !== null")).await == true;
+    eprintln!("a model too slow for the audio thread, in this browser:\n{said}\n{told}");
+    assert!(
+        !said.ends_with(" late") && !told.contains("overrun"),
+        "{said}\n{told}"
+    );
+    if round {
+        assert!(
+            said.starts_with("playing live, worked out ahead: a knob turned is heard "),
+            "{said}"
+        );
+        assert!(
+            told.contains("slower than the sound, so the signal's ")
+                && told.contains("what is heard is the knobs as they are"),
+            "{told}"
+        );
+    } else {
+        assert!(said.starts_with("playing live in time, "), "{said}");
+        assert!(
+            said.contains(" ms after the model made it") && told.contains("; in time, "),
+            "{said}\n{told}"
+        );
+    }
+    // Every step of it has an answer.
+    assert_eq!(page.eval(&format!("{stats}.held")).await, 0);
+
+    // The level, which is the last of its controls, turned down from
+    // outside. Where the round is worked out ahead, what is heard is
+    // said to be the knob as it was until it is the knob as it is.
+    let before = page.eval(level).await.as_f64().unwrap();
+    let last = circuit.controls.last().unwrap().reference.clone();
+    client::post(
+        &info,
+        "/api/controls",
+        &json!({ "project": "made", "op": "set", "ref": last, "setting": 0.2 }),
+    )
+    .await
+    .unwrap();
+    if round {
+        page.wait_for(&format!("{state}.state === 'catching up'"))
+            .await;
+        let said = page.eval(word).await.as_str().unwrap().to_owned();
+        if said.starts_with("catching up") {
+            assert!(
+                said.contains("what is heard is the knobs as they were, and as they are in about "),
+                "{said}"
+            );
+        }
+        page.wait_for_within(&format!("{state}.state === 'playing'"), WORKED_OUT_WITHIN)
+            .await;
+    }
+    page.wait_for_within(&format!("{level} < {}", before - 3.0), WORKED_OUT_WITHIN)
+        .await;
+    assert_eq!(page.eval(&format!("{stats}.held")).await, 0);
+    page.shot("live-ahead").await;
+
+    page.click("[data-source-stop]").await;
+    page.wait_for(&format!("{state}.state === 'stopped'")).await;
+}
+
 /// How long a page test waits for a model that plays to be changed for
 /// one that steps another number of times.
 const STEPPED_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);

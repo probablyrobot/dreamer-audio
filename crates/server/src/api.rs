@@ -1413,7 +1413,7 @@ async fn live_change(
             crate::live_native::stop(&shared, None).await;
             let engine = crate::live_native::start().await.map_err(refused)?;
             let made = crate::live::made(&shared, &project, &file, asked, engine.rate, true)
-                .map_err(|problems| refused(problems.join("\n")))?;
+                .map_err(|unmade| refused(unmade.problems.join("\n")))?;
             Some((engine, made))
         }
         _ => {
@@ -1580,7 +1580,7 @@ fn live_keep(
         .ok_or("nothing was asked to be played")?;
     let native = asked.native();
     let (_, source) = crate::live::made(shared, project, file, asked, rate, native)
-        .map_err(|problems| problems.join("\n"))?;
+        .map_err(|unmade| unmade.problems.join("\n"))?;
     let went = source
         .listen
         .as_ref()
@@ -1672,11 +1672,17 @@ fn live_made(
     asked: &daudio_core::live::Asked,
     rate: f64,
 ) -> Result<(crate::live::Live, crate::live::Source), Response> {
-    crate::live::made(shared, project, file, asked, rate, false).map_err(|problems| {
+    crate::live::made(shared, project, file, asked, rate, false).map_err(|unmade| {
         refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "refused",
-            &problems.join("\n"),
+            // Said apart: a pane plays ngspice's render where the circuit
+            // has no live model, and not where something else is wrong.
+            if unmade.no_model {
+                "no_live_model"
+            } else {
+                "refused"
+            },
+            &unmade.problems.join("\n"),
         )
     })
 }

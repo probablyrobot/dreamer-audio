@@ -26,12 +26,16 @@
 //! play it refuses by name ([`deck::Deck::refused`]); nothing is left
 //! out of a circuit silently.
 //!
+//! A model is not played from the audio callback but ahead of it, by as
+//! much as its blocks were measured to need ([`ahead`]).
+//!
 //! The crate has no dependencies, no threads, no files and no clocks,
 //! so it builds for `wasm32-unknown-unknown` as it is.
 
 // Matrices are gone through by row and column, with numbers.
 #![allow(clippy::needless_range_loop)]
 
+pub mod ahead;
 pub mod compile;
 pub mod deck;
 pub mod device;
@@ -43,6 +47,7 @@ pub mod runtime;
 pub mod split;
 pub mod written;
 
+pub use ahead::{DEEPEST, Pace};
 pub use compile::{Knob, Wanted, compile};
 pub use deck::{Card, Cut, Deck, Element, Hints};
 pub use device::{Device, Part};
