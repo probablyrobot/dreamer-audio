@@ -363,9 +363,47 @@ function fitAll(asked = fittedWithMarks) {
   }
   // Room over the drawing for the legend: as much of the drawing's own
   // measure as the legend takes of the pane, and a little more.
-  const strip = heat && !heatLegend.hidden ? heatLegend.getBoundingClientRect().height + 6 : 0;
-  if (strip > 0 && strip < size.height * 0.6) top -= ((bottom - top) * strip) / (size.height - strip);
-  show(fit([left, top, right, bottom], size));
+  let strip = heat && !heatLegend.hidden ? heatLegend.getBoundingClientRect().height + 6 : 0;
+  if (strip >= size.height * 0.6) strip = 0;
+  // The drawing with so many pixels of the pane kept free of it over
+  // it, under it and at its right.
+  const kept = (over, under, beside) => {
+    const down = (bottom - top) / Math.max(size.height - over - under, 1);
+    const across = (right - left) / Math.max(size.width - beside, 1);
+    return fit([left, top - over * down, right + beside * across, bottom + under * down], size);
+  };
+  let next = kept(strip, 0, 0);
+  // The title block is in the pane's corner, over the drawing. A tag of
+  // the heat is not left behind it: where one would be, room is kept
+  // for the block under the drawing or beside it, whichever leaves the
+  // drawing larger.
+  const tags = heat && !sheet.hidden ? shownTags() : [];
+  if (tags.length > 0) {
+    const block = sheet.getBoundingClientRect();
+    const at = place();
+    const behind = (view) => {
+      const unit = view.w / Math.max(size.width, 1);
+      const x = view.x + (block.left - at.left - 4) * unit;
+      const y = view.y + (block.top - at.top - 4) * unit;
+      return tags.some((tag) => tag.x + tag.width > x && tag.y + tag.height > y);
+    };
+    if (behind(next)) {
+      const under = kept(strip, at.bottom - block.top + 8, 0);
+      const beside = kept(strip, 0, at.right - block.left + 8);
+      const clear = [under, beside].filter((view) => !behind(view)).sort((a, b) => a.w - b.w);
+      next = clear[0] ?? under;
+    }
+  }
+  show(next);
+}
+
+// The heat's tags that are shown, each as its box in the drawing's own
+// measure.
+function shownTags() {
+  return [...overlayGroup.querySelectorAll(".heat .tag")]
+    .filter((tag) => getComputedStyle(tag).display !== "none")
+    .map((tag) => tag.querySelector(".plate")?.getBBox())
+    .filter((found) => found && found.width > 0);
 }
 
 // The legend comes, goes, folds and wraps: a view that was fitted is
