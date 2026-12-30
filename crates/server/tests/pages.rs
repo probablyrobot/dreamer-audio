@@ -5184,6 +5184,86 @@ async fn the_analysis_pane_scrolls_to_what_is_below_its_pane() {
     );
 }
 
+/// A knob turned changes its figure's words and brings its "stored"
+/// key: neither moves a knob, the one turned or another, at a width
+/// where the knobs stand in more than one row and at one where they
+/// stand in one.
+#[tokio::test]
+async fn a_knob_s_words_changing_moves_no_knob_in_the_analysis_pane() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    fs::write(
+        store.directory(&made).join("circuit.json"),
+        fixture("overdrive.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    for width in [700, 1400] {
+        let mut page = browser.open(&url, width, 900).await;
+        page.wait_for(
+            "document.querySelectorAll('[data-knobs] .knob').length === 3 \
+             && window.daudioAnalysis?.settled()",
+        )
+        .await;
+        let found = page
+            .eval(
+                r#"(() => {
+                  const knobs = [...document.querySelectorAll('[data-knobs] .knob')];
+                  const places = () => JSON.stringify(knobs.map((knob) => {
+                    const box = knob.getBoundingClientRect();
+                    const dial = knob.querySelector('.dial').getBoundingClientRect();
+                    return [box.left, box.top, box.width, box.height, dial.left, dial.top]
+                      .map((figure) => Math.round(figure * 10));
+                  }));
+                  const before = places();
+                  const says = [];
+                  for (const knob of knobs) {
+                    for (const words of ['0', '0.93 · 7.16 kΩ | 2.84 kΩ, log', '1.00 · 1000.00 MΩ | 1000.00 MΩ, reverse log']) {
+                      knob.querySelector('.figure').textContent = words;
+                      for (const shown of [true, false]) {
+                        knob.querySelector('.reset').hidden = !shown;
+                        says.push(places() === before);
+                      }
+                    }
+                  }
+                  const tops = new Set(knobs.map((knob) => Math.round(knob.getBoundingClientRect().top)));
+                  return {
+                    still: says.every((same) => same),
+                    rows: tops.size,
+                    sideways: document.documentElement.scrollWidth > window.innerWidth,
+                  };
+                })()"#,
+            )
+            .await;
+        assert_eq!(found["still"], json!(true), "at {width} px: {found}");
+        assert_eq!(found["sideways"], json!(false), "at {width} px: {found}");
+        assert_eq!(
+            found["rows"],
+            json!(if width == 700 { 2 } else { 1 }),
+            "at {width} px: {found}"
+        );
+    }
+    server.shutdown().await.unwrap();
+}
+
 /// A press that starts a run moves nothing: over every frame from the
 /// press until what it started has ended, the pane keeps its
 /// arrangement (tabs or all at once), what stands above the views stays

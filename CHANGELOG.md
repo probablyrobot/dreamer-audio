@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: in the analysis pane a knob turned moved the knobs about. A figure that grew or shrank, or the "stored" key coming and going, changed how wide and how tall its knob was, so the knobs after it went along the row or onto another. The knobs stand on a grid of equal cells, a figure keeps to one line, and the key keeps its room when it is not shown.
 - Fixed: a supply under the ground was laid out and judged as one over it. `tidy` turned a part between a negative rail and the ground with the rail up, and the linter called the rail's symbol upside down when it pointed down. A supply net is under the ground when a supply port holds it at a negative voltage, and one with no port takes after the port it is joined to through the least resistance; such a rail is drawn at the bottom, and the linter finds one that points up. **The tube amplifier's bias and the power amplifier's negative rail are drawn so now, and their stored drawings changed.**
 - Fixed: `route` and `tidy` gave up on a net after looking at 40 000 places whatever the sheet, so two parts a few hundred steps apart with nothing between them were left named without a reason. A way is looked for among every place of the box about a net's pins; a box of more than 250 000 places is not searched, which is a limit of ours, and the answer names the nets it left for that.
 - Fixed: `tidy` measured footprints wrongly from the 2 501st part on, where the places it measured them at ran past the sheet's edge and lay on each other. They are measured a row at a time.
