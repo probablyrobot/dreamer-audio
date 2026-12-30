@@ -139,16 +139,36 @@ fn junction(is: f64, nvt: f64, v: f64) -> (f64, f64) {
     (is * (grown - 1.0) + GMIN * v, is * slope / nvt + GMIN)
 }
 
+/// The least of what it carries a junction is taken to in one step
+/// down of the solver.
+const LEAST: f64 = 0.02;
+
 /// SPICE's limit on how far a junction's voltage may go in one step of
 /// the solver, so that the exponential is not asked for what it cannot
 /// give.
-fn limited(new: f64, old: f64, nvt: f64, is: f64) -> f64 {
+fn limited(new: f64, old: f64, nvt: f64, is: f64, falls: bool) -> f64 {
+    // Coming down from above, in a step of the solver: a straight line
+    // through an exponential reaches no further down than the thermal
+    // voltage, however much less the junction is asked to carry, and a
+    // junction that is to stop conducting was a step for each thermal
+    // voltage it stood above that, more steps than the solver takes. It
+    // is taken to the voltage at which it carries what was asked, as
+    // SPICE's limit below takes it going up; asked for next to nothing,
+    // or less than nothing, to where it carries a fiftieth, and no lower
+    // than no voltage at all in one step. Where the step ends changes
+    // how many are taken, not what is found.
+    if falls && old > 0.0 && new > 0.0 && new < old {
+        let share = 1.0 + (new - old) / nvt;
+        if share < 0.5 {
+            return (old + nvt * share.max(LEAST).ln()).max(0.0);
+        }
+    }
     if (new - old).abs() <= 2.0 * nvt {
         return new;
     }
     let critical = nvt * (nvt / (core::f64::consts::SQRT_2 * is)).ln();
     if new > critical {
-        if old > 0.0 {
+        let held = if old > 0.0 {
             let by = 1.0 + (new - old) / nvt;
             if by > 0.0 {
                 old + nvt * by.ln()
@@ -157,6 +177,16 @@ fn limited(new: f64, old: f64, nvt: f64, is: f64) -> f64 {
             }
         } else {
             nvt * (new / nvt).ln()
+        };
+        // From under the knee to past it: to the knee at the least,
+        // where the curve bends most, and not towards it a logarithm at
+        // a time. A junction that conducts at two volts was sixteen
+        // steps getting there from none, and the solver stops at
+        // sixteen.
+        if old < critical {
+            held.max(critical)
+        } else {
+            held
         }
     } else {
         new
@@ -468,9 +498,20 @@ impl Device {
     /// side. Without that a stage that runs out of current inside a
     /// loop is stepped over from one side to the other for ever.
     pub fn limit(&self, old: &[f64], new: &mut [f64]) {
+        self.limit_of(old, new, true);
+    }
+
+    /// The same for a first guess, which is no step of the solver: it
+    /// is where the voltages were heading, and is held only as far as
+    /// SPICE holds a step.
+    pub fn guess(&self, old: &[f64], new: &mut [f64]) {
+        self.limit_of(old, new, false);
+    }
+
+    fn limit_of(&self, old: &[f64], new: &mut [f64], falls: bool) {
         match self {
             Self::Diode(diode) => {
-                new[0] = limited(new[0], old[0], diode.nvt, diode.is);
+                new[0] = limited(new[0], old[0], diode.nvt, diode.is, falls);
                 if diode.bv > 0.0 && new[0] < -diode.bv {
                     // Past its breakdown it is a junction the other way.
                     let past = limited(
@@ -478,17 +519,18 @@ impl Device {
                         -(old[0] + diode.bv),
                         diode.nvt,
                         diode.is,
+                        falls,
                     );
                     new[0] = -(past + diode.bv);
                 }
             }
             Self::Bipolar(q) => {
-                new[0] = limited(new[0], old[0], q.nfvt, q.is);
-                new[1] = limited(new[1], old[1], q.nrvt, q.is);
+                new[0] = limited(new[0], old[0], q.nfvt, q.is, falls);
+                new[1] = limited(new[1], old[1], q.nrvt, q.is, falls);
             }
             Self::Jfet(j) => {
-                new[0] = limited(new[0], old[0], VT, j.is);
-                new[1] = limited(new[1], old[1], VT, j.is);
+                new[0] = limited(new[0], old[0], VT, j.is, falls);
+                new[1] = limited(new[1], old[1], VT, j.is, falls);
             }
             Self::Behaved(written) => {
                 if let Some((which, turn)) = written.turn()
