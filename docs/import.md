@@ -52,7 +52,7 @@ Read: `R`, `C`, `L` and `K`, `D`, `Q`, `J`, `M`, `X`, `V` and `I` lines; `.param
 | `.include`, `.lib` | not followed: one file is read |
 | `.tran`, `.ac`, `.op`, `.options`, `.control` blocks and the like | not taken, and counted |
 
-With no source that carries a signal, the input is the node called `in`, `input`, `vin`, `inp` or `sig_in`, and the output the one called `spk`, `speaker`, `out`, `output`, `vout` or `outp`; `--input` and `--output` say otherwise. The output port is given a load of 1 GΩ, which loads nothing: what the file hangs on the output is in the circuit already.
+With no source that carries a signal, the input is the node called `in`, `input`, `vin`, `inp` or `sig_in`, and the output the one called `spk`, `speaker`, `out`, `output`, `vout` or `outp`; `--input` and `--output` say otherwise. The output port is given a load of 1 GΩ, which loads nothing: what the file hangs on the output is in the circuit already. A node a supply holds is never taken for the input or the output by its name. A supply's port has its node's name; where that is `in` or `out`, the input's or the output's port is called `in_2` or `out_2`, and the answer says so.
 
 A capacitor is never taken as polarized, and no part is chosen: a netlist says neither.
 
@@ -60,7 +60,7 @@ A capacitor is never taken as polarized, and no part is chosen: a netlist says n
 
 A netlist has no stages and does not say which nets are rails; both are worked out, and said.
 
-- A net is a rail of the supply if a supply is on it, or if it is fed from a rail through a resistor or an inductor and held by a capacitor of at least 1 µF to the ground (directly, or through the resistor that stands for the capacitor's own loss, of at most 100 Ω).
+- A net is a rail of the supply if a supply is on it, or if it is fed from a rail through a resistor or an inductor and held by a capacitor to the ground (directly, or through the resistor that stands for the capacitor's own loss, of at most 100 Ω). A capacitor holds a net if it is of 1 µF or more, or if it is smaller and turns below 20 Hz with what feeds the net: with every resistor from the net to a rail or the ground beside each other, or with the choke. Two resistors of 470 kΩ and 100 nF turn at 6.8 Hz, and that reference is a rail. Both figures are ours, and the answer says the rule with every rail it takes. A net that is fed so and has a capacitor to the ground that does not hold it is said too, with the frequency it turns at: if it is a rail all the same, `daudio circuit net-class NET supply` makes it one.
 - The devices that amplify are put in the order the signal reaches them from the input. Two that share a net of few pins, or a transformer, are one stage; devices of one kind in parallel count as one; a run of more than twelve directly joined is cut. Every other part goes with the nearest stage, and what is only on rails and the ground is the stage `Supply`.
 
 Then the whole circuit is laid out by `tidy`, unless the file says where its parts are (below) ([the circuit file](circuit-file.md)). It is a start: stages are named after their devices (`About Q1`), and the drawing is for an agent or a person to tidy from.
@@ -131,10 +131,10 @@ A schematic (`.kicad_sch`) holds the symbols it is drawn with, pins and all, so 
 | --- | --- |
 | `wire` | its ends are one net, and so is any pin, label, junction or wire's end that lies on it. Wires that only cross are not joined. |
 | `label` | the net's name on its sheet: two of one name on a sheet are one net. |
-| `global_label`, and a power symbol (a symbol its library marks `power`) by its value | one net on every sheet. `GND` (or `0`, `GNDREF`, `GNDA`, `GNDD`, `Earth`, the first there is) is the ground. A power net whose name says a voltage (`+9V`, `-15V`, `+3V3`) is a supply port of that voltage; one whose name does not (`VCC`) is said, and needs its port. A `PWR_FLAG` says nothing. |
+| `global_label`, and a power symbol (a symbol its library marks `power`) by its value | one net on every sheet. `GND` (or `0`, `GNDREF`, `GNDA`, `GNDD`, `Earth`, the first there is) is the ground. A power net whose name says a voltage (`+9V`, `-15V`, `+3V3`) is a supply port of that voltage; one whose name does not (`VCC`, `B+`, `HT`, whatever it is called) is a rail with no port: it is said, and needs its port. A `PWR_FLAG` says nothing. Where no net goes by one of the ground's names the circuit comes in with no ground, which is said and which its own checks say again: `--ground NET` (`ground` in the tool) says which net it is. |
 | `sheet`, with its `Sheetfile` | another file, read from beside the first and from nowhere else; its pins are joined to the `hierarchical_label`s of their names inside. Each sheet is a stage, put beside the one before. A sheet used twice is read once, and that is said. |
 | a symbol with `(at x y angle)`, `(mirror x)` or `(mirror y)`, and `(unit n)` | a part, or a section of one: its pins are the pins of its unit and of the units shared by all. |
-| `Reference`, `Value` | the reference, and the value however it was typed: `10K`, `100nF`, `4k7`, `2.2µF/25V`, `1Meg`. A symbol with no number (`R?`) gets the next free one. |
+| `Reference`, `Value` | the reference, and the value however it was typed: `10K`, `100nF`, `4k7`, `2.2µF/25V`, `1Meg`. A symbol with no number (`R?`) gets the next free one. A reference that is none here (`Q1A`, `TR2_1`, `r3`) is given its letters and its number where that is free (`Q1`, `TR2`, `R3`), else the next free number of its letters, and the answer says which. |
 | `Manufacturer` and `MPN` (or `Mfr`, `Manufacturer_Part_Number`, `Part Number` and the like), `Datasheet` | a record of the catalogue ([parts](parts.md)) with the maker, the number, the datasheet's address and the file as its source, and the component's `part`. A record of that number that is there already is used as it is. Needs the backend. |
 | a source of a simulation (reference `V…`, two pins, one on the ground) | a supply port if its value is a steady voltage, else the input. |
 | buses, texts, drawings, no-connects, the title block | not taken; buses are said. |

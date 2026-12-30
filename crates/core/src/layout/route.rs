@@ -18,8 +18,12 @@ const WAYS: [Cell; 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 /// What a bend costs, in steps: a wire goes three steps further to
 /// avoid one.
 const BEND: u32 = 3;
-/// How many places a search may look at before the net is left named.
-const SEARCH: usize = 40_000;
+/// The most places a way is looked for among: the box about a net's
+/// pins, in which every way there is is tried. A net whose box is larger
+/// is left named, and whoever asked is told that this is why. Ours: it
+/// is what keeps a net across a sheet as large as a file may say from
+/// taking longer than anybody waits.
+pub(crate) const REACH: usize = 250_000;
 /// What going across another net's wire costs, where that is allowed:
 /// a wire goes a long way round first.
 const ACROSS: u32 = 14;
@@ -103,19 +107,36 @@ fn find(
     if to.contains(&from) {
         return Some(vec![from]);
     }
-    let mut best: HashMap<(Cell, usize), u32> = HashMap::new();
-    let mut came: HashMap<(Cell, usize), (Cell, usize)> = HashMap::new();
+    let inside = |cell: Cell| {
+        cell.0 >= within[0] && cell.1 >= within[1] && cell.0 <= within[2] && cell.1 <= within[3]
+    };
+    if !inside(from) {
+        return None;
+    }
+    // Every place of the box, each way of coming to it: the search ends
+    // when it has found a way or has none left to try, and at nothing
+    // else.
+    let wide = (within[2] - within[0] + 1) as usize;
+    let tall = (within[3] - within[1] + 1) as usize;
+    let index = |cell: Cell, way: usize| {
+        ((cell.1 - within[1]) as usize * wide + (cell.0 - within[0]) as usize) * 4 + way
+    };
+    let cell_of = |index: usize| -> Cell {
+        let place = index / 4;
+        (
+            (place % wide) as i32 + within[0],
+            (place / wide) as i32 + within[1],
+        )
+    };
+    const NONE: u32 = u32::MAX;
+    let mut best = vec![NONE; wide * tall * 4];
+    let mut came = vec![NONE; wide * tall * 4];
     let mut open = BinaryHeap::new();
-    best.insert((from, way), 0);
+    best[index(from, way)] = 0;
     open.push(Reverse((0u32, from, way)));
-    let mut looked = 0;
     while let Some(Reverse((cost, cell, way))) = open.pop() {
-        if best.get(&(cell, way)).is_some_and(|known| *known < cost) {
+        if best[index(cell, way)] < cost {
             continue;
-        }
-        looked += 1;
-        if looked > SEARCH {
-            return None;
         }
         let on_wire = across(cell).is_some();
         for (next_way, step) in WAYS.iter().enumerate() {
@@ -128,8 +149,7 @@ fn find(
                 continue;
             }
             let next = (cell.0 + step.0, cell.1 + step.1);
-            if next.0 < within[0] || next.1 < within[1] || next.0 > within[2] || next.1 > within[3]
-            {
+            if !inside(next) {
                 continue;
             }
             let arrives = to.contains(&next);
@@ -145,18 +165,16 @@ fn find(
                 + 1
                 + if next_way == way { 0 } else { BEND }
                 + if over.is_some() { ACROSS } else { 0 };
-            if best
-                .get(&(next, next_way))
-                .is_none_or(|known| cost < *known)
-            {
-                best.insert((next, next_way), cost);
-                came.insert((next, next_way), (cell, way));
+            let there = index(next, next_way);
+            if cost < best[there] {
+                best[there] = cost;
+                came[there] = index(cell, way) as u32;
                 if arrives {
                     let mut path = vec![next];
-                    let mut at = (next, next_way);
-                    while let Some(before) = came.get(&at) {
-                        path.push(before.0);
-                        at = *before;
+                    let mut at = there;
+                    while came[at] != NONE {
+                        at = came[at] as usize;
+                        path.push(cell_of(at));
                     }
                     path.reverse();
                     return Some(path);
@@ -190,21 +208,43 @@ fn wires_of(path: &[Cell]) -> Vec<[i32; 4]> {
     wires
 }
 
+/// What drawing nets as wires came to.
+#[derive(Debug, Default)]
+pub(crate) struct Routed {
+    /// The nets that were drawn.
+    pub drawn: Vec<String>,
+    /// Each crossing: the net that went across and the one it went
+    /// across.
+    pub crossings: Vec<(String, String)>,
+    /// The nets no way was looked for, their pins being more than
+    /// [`REACH`] apart.
+    pub beyond: Vec<String>,
+}
+
+/// Why the nets no way was looked for are named, for an answer; nothing
+/// where there are none.
+pub(crate) fn beyond_reach(nets: &[String]) -> Option<String> {
+    let mut nets = nets.to_vec();
+    nets.sort_by(|a, b| crate::circuit::natural_order(a, b));
+    (!nets.is_empty()).then(|| {
+        format!(
+            "{} {} pins further apart than a way is looked for, a box of {REACH} places",
+            nets.join(", "),
+            if nets.len() == 1 { "has" } else { "have" },
+        )
+    })
+}
+
 /// Draws these nets as wires where that can be done well, the shortest
-/// first. Returns the nets it drew. The nets must have no wires yet.
-pub(crate) fn route(circuit: &mut Circuit, nets: &[String]) -> Vec<String> {
-    route_across(circuit, nets, false).0
+/// first. The nets must have no wires yet.
+pub(crate) fn route(circuit: &mut Circuit, nets: &[String]) -> Routed {
+    route_across(circuit, nets, false)
 }
 
 /// As [`route`], and where `crossing` is allowed a wire may go across
 /// one drawn before it, straight and square to it, when the way round
-/// is much longer. Returns the nets drawn, and each crossing as the net
-/// that went across and the one it went across.
-pub(crate) fn route_across(
-    circuit: &mut Circuit,
-    nets: &[String],
-    crossing: bool,
-) -> (Vec<String>, Vec<(String, String)>) {
+/// is much longer.
+pub(crate) fn route_across(circuit: &mut Circuit, nets: &[String], crossing: bool) -> Routed {
     let (_, geometry) = Scene::with_geometry(circuit);
     // What is in the way of every net, counted so that what a net draws
     // at its own pins can be taken out while that net is drawn.
@@ -283,6 +323,7 @@ pub(crate) fn route_across(
     // The straight middles of the wires drawn here: whose, and which way.
     let mut runs: HashMap<Cell, (String, usize)> = HashMap::new();
     let mut crossings: Vec<(String, String)> = Vec::new();
+    let mut beyond: Vec<String> = Vec::new();
     for (span, net, mut pins) in ends {
         // While this net is drawn, what it draws at its pins is not there.
         let own = marks.get(net.as_str()).cloned().unwrap_or_default();
@@ -299,6 +340,16 @@ pub(crate) fn route_across(
             xs.iter().max().unwrap_or(&0) + 8,
             ys.iter().max().unwrap_or(&0) + 8,
         ];
+        // A box of more places than a way is looked for among: the net
+        // keeps its name, and that is said.
+        let places = i64::from(within[2] - within[0] + 1) * i64::from(within[3] - within[1] + 1);
+        if places > REACH as i64 {
+            beyond.push(net.clone());
+            for cell in &own {
+                *taken.entry(*cell).or_default() += 1;
+            }
+            continue;
+        }
         let blocked = |cell: Cell| taken.get(&cell).is_some_and(|count| *count > 0);
         // A wire may be gone across where only it is in the way.
         let over = |cell: Cell| {
@@ -413,5 +464,9 @@ pub(crate) fn route_across(
             net.wires = pieces;
         }
     }
-    (drawn, crossings)
+    Routed {
+        drawn,
+        crossings,
+        beyond,
+    }
 }
