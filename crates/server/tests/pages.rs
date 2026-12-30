@@ -10813,3 +10813,68 @@ async fn the_heat_of_sixty_parts_is_marked_without_covering_the_drawing() {
     page.shot("heat-rows-picked").await;
     server.shutdown().await.unwrap();
 }
+
+/// A step of the model the solver had no answer for keeps the last
+/// one, and what is heard there is not the circuit. The pane says so
+/// in the lamp's own line, as a warning, and not only as a count far
+/// along the line under it: of a model played in time, of one worked
+/// out ahead, and of one whose line already says something worse.
+/// Nothing is said where every step had an answer.
+#[tokio::test]
+async fn the_analysis_pane_says_in_its_lamp_that_steps_had_no_answer() {
+    if !ngspice() || !dsp_for_pages() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 800).await;
+    page.wait_for("window.daudioAnalysis !== undefined").await;
+    page.eval(
+        "import('/live.js').then(({ kept }) => { window.keptFound = [
+           kept(['run', 'playing live', 'playing'], 0),
+           kept(['run', 'playing live', 'playing'], undefined),
+           kept(['run', 'playing live in time, 8 ms after the model made it', 'playing'], 1),
+           kept(['run', 'playing live, worked out ahead: a knob turned is heard 41.5 s later', 'playing'], 2635),
+           kept(['bad', 'cannot keep up', 'cannot keep up'], 3),
+         ]; }, (error) => { window.keptFound = String(error?.stack ?? error); }); true",
+    )
+    .await;
+    page.wait_for("window.keptFound !== undefined").await;
+    let found = page.eval("window.keptFound").await;
+    assert_eq!(
+        found,
+        json!([
+            ["run", "playing live", "playing"],
+            ["run", "playing live", "playing"],
+            [
+                "warn",
+                "playing live in time, 8 ms after the model made it · 1 step of the model had no \
+                 answer and kept the last: what is heard there is not the circuit",
+                "playing"
+            ],
+            [
+                "warn",
+                "playing live, worked out ahead: a knob turned is heard 41.5 s later · 2635 steps \
+                 of the model had no answer and kept the last: what is heard there is not the \
+                 circuit",
+                "playing"
+            ],
+            [
+                "bad",
+                "cannot keep up · 3 steps of the model had no answer and kept the last: what is \
+                 heard there is not the circuit",
+                "cannot keep up"
+            ],
+        ]),
+        "{found}"
+    );
+    server.shutdown().await.unwrap();
+}

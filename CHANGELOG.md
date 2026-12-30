@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed: a live model whose solver had no answer for some steps says so where it is read. Such a step keeps the last answer, and what is heard there is not the circuit; it was a count far along the status line. The lamp in the analysis pane turns to a warning and its own line says how many steps had no answer since the model began to play, and `daudio live status` says `WITHOUT AN ANSWER`.
 - Changed: on a crowded drawing the heat's marks no longer cover it. A part that is neither near nor over what it may take has one line beside it, its watts and its share, and its whole tag when it is pointed at or picked; what is near, over or without a rating keeps its whole tag. A tag is put where the drawing has room, on no part, name, wire or other tag, with a line to its part where that is further off; a part under 25 % has its outline alone where there is no room.
 - Added: a part's whole tag says which judgement it shows where the part has two, `judged in room air` or `judged as mounted in this box` (`on this board`), and `daudio heat` and `heat_show` end with the same for each such part, so that a drawing and the text agree.
 - Fixed: with the heat on, a fitted drawing could leave a part's tag behind the title block or the panel of what is picked; room is now kept for them where a tag would be there.

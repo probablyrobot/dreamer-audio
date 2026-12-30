@@ -87,6 +87,17 @@ const bytesOf = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parse
 // `root` is the section. `project()` gives the selected project, `dsp`
 // the DSP crate, `sound()` the pane's player panel (whose `engine` is
 // the one thing that touches the browser's audio).
+// A lamp's kind, words and doing, with what the solver could not find:
+// `held` steps of the model since it began to play had no answer and
+// kept the last one, which is not what the circuit does there. It is
+// said in the lamp's own line and is a warning, whatever else the line
+// says; a line that is worse than a warning stays that.
+export function kept([kind, text, doing], held) {
+  if (!(held > 0)) return [kind, text, doing];
+  const steps = held === 1 ? "1 step of the model had no answer and kept the last" : `${held} steps of the model had no answer and kept the last`;
+  return [kind === "bad" ? "bad" : "warn", `${text} · ${steps}: what is heard there is not the circuit`, doing];
+}
+
 export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
   const find = (name) => root.querySelector(`[data-live-${name}]`);
   // The sound input's own bar: what starts it, times it and records it.
@@ -153,7 +164,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
       const heard = state.heard;
       if (!heard) return ["run", "the native engine is starting", "loading"];
       if (heard.state === "failed") return ["bad", `cannot play live: ${heard.said ?? "the native engine stopped"}`, "failed"];
-      return inTime(" by the native engine", heard) ?? ["run", "playing live by the native engine", "playing"];
+      return kept(inTime(" by the native engine", heard) ?? ["run", "playing live by the native engine", "playing"], heard.held);
     }
     if (loaded !== state.serial) return ["run", "loading", "loading"];
     const now = engine()?.state;
@@ -164,11 +175,11 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     if (stats?.failed) return ["bad", `cannot play live: ${stats.failed}`, "failed"];
     // Made ahead of the audio thread: in time, catching up, or not at all.
     const ahead = stats?.made ? inTime("", stats) : null;
-    if (ahead) return ahead;
+    if (ahead) return kept(ahead, stats.held);
     if (stats?.overruns > 0) {
-      return ["warn", `playing live, ${stats.overruns} ${stats.overruns === 1 ? "block" : "blocks"} late`, "playing"];
+      return kept(["warn", `playing live, ${stats.overruns} ${stats.overruns === 1 ? "block" : "blocks"} late`, "playing"], stats.held);
     }
-    return ["run", "playing live", "playing"];
+    return kept(["run", "playing live", "playing"], stats?.held);
   }
 
   // The input's bar: each control with why it cannot be used now.
