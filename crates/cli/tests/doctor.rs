@@ -64,6 +64,8 @@ esac"#,
             .env("PATH", self.path("bin"))
             .env_remove("PARALLEL_API_KEY")
             .env_remove("EXA_API_KEY")
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("BFL_API_KEY")
             .env("HOME", self.dir.path())
             .env("DAUDIO_CONFIG_DIR", self.path("config"))
             .env("DAUDIO_PROJECTS", self.path("projects"))
@@ -120,7 +122,8 @@ fn a_complete_machine_passes() {
             "parts catalogue",
             "wasm32 target",
             "wasm-bindgen",
-            "web search"
+            "web search",
+            "image models"
         ]
     );
     for check in report["checks"].as_array().unwrap() {

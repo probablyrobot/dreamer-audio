@@ -211,6 +211,9 @@ impl Started {
                         mean: said["mean"].as_f64().unwrap_or(0.0),
                         worst: said["worst"].as_f64().unwrap_or(0.0),
                         overruns: said["overruns"].as_u64().unwrap_or(0),
+                        ahead: said["ahead"].as_f64(),
+                        gaps: said["gaps"].as_u64().unwrap_or(0),
+                        round: serde_json::from_value(said["round"].clone()).ok(),
                         clipped: said["clipped"].as_u64().unwrap_or(0),
                         before: said["before"].as_f64(),
                         coarse: false,
@@ -229,14 +232,17 @@ impl Started {
                 let Ok(said) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
+                // In the engine's word: playing, catching up, or that it
+                // cannot keep up.
+                let state = |said: &Value| said["state"].as_str().unwrap_or("playing").to_owned();
                 if said["state"].is_string() {
-                    hear("playing", &said, None, &trip);
+                    hear(&state(&said), &said, None, &trip);
                     last = said;
                 } else if said["trip"].is_object() {
                     trip = serde_json::from_value(said["trip"].clone()).ok();
-                    hear("playing", &last, None, &trip);
+                    hear(&state(&last), &last, None, &trip);
                 } else if let Some(problem) = said["failed"].as_str() {
-                    hear("playing", &last, Some(problem.to_owned()), &trip);
+                    hear(&state(&last), &last, Some(problem.to_owned()), &trip);
                 } else if said["kept"] == Value::Bool(true)
                     || said["recording"] == Value::Bool(true)
                 {

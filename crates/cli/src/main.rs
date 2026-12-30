@@ -9,6 +9,7 @@ mod circuit;
 mod doctor;
 mod dream;
 mod enclosure;
+mod generate;
 mod heat;
 mod import;
 mod live;

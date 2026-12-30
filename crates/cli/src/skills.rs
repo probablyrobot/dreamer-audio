@@ -28,12 +28,13 @@ fn tools() -> BTreeSet<String> {
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    // With those that are offered only where a search provider has a
-    // key, whether this computer has one or not.
+    // With those that are offered only where a search provider or an
+    // image provider has a key, whether this computer has one or not.
     named(crate::mcp::tools())
         .into_iter()
         .chain(named(crate::mcp::web_tools()))
         .chain(named(crate::mcp::buying_web_tools()))
+        .chain(named(crate::mcp::generate_tools()))
         .collect()
 }
 
@@ -122,6 +123,18 @@ fn every_tool_a_skill_names_is_one_and_every_tool_is_named_or_left_out_on_purpos
 
 #[test]
 fn every_command_a_skill_names_is_one_with_the_options_it_gives() {
+    // Building every command at once takes more stack than a test's
+    // thread has on Linux; the program builds them on its first thread,
+    // which has four times as much.
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(commands_named)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn commands_named() {
     let program = crate::Cli::command();
     let mut seen = 0;
     for (skill, text) in texts() {

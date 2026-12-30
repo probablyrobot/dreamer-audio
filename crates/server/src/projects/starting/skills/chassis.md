@@ -1,6 +1,6 @@
 ---
 name: chassis
-description: Design the enclosure of a build with the daudio tools. This is how to choose a standard die-cast box or size a chassis, its material and finish, place controls, jacks, switches, lamps, tubes and transformers on its panels, hold the holes over the parts on the board, choose knobs, design the artwork (lettering, scales, patterns, a painting drawn as vectors), and write the drilling templates, artwork and solids. Use when the user asks for a box, a chassis, a front panel, a drilling template, knobs, or how the build will look.
+description: Design the enclosure of a build with the daudio tools. This is how to choose a standard die-cast box or size a chassis, its material and finish, place controls, jacks, switches, lamps, tubes and transformers on its panels, hold the holes over the parts on the board, choose knobs, design the artwork (lettering, scales, patterns, a painting drawn as vectors, pictures an image model makes with OpenAI or FLUX), and write the drilling templates, artwork and solids. Use when the user asks for a box, a chassis, a front panel, a drilling template, knobs, artwork or a picture for the box, or how the build will look.
 ---
 
 <!-- daudio:skill -->
@@ -39,7 +39,17 @@ When the user wants to build it, give the circuit a box with `enclosure_edit`: a
 
 <!-- daudio:image-models begin -->
 <!-- What an image model makes for the box is said between these two marks. -->
-- A picture of pixels the user has (a painted or a generated image file) goes on with `enclosure_art_image`; the check says its pixels to an inch. `enclosure_art_look` shows a panel's artwork with what is on the panel drawn over it and measures its colours. You have no tool that makes a picture of pixels: say so if asked, and draw it as shapes instead.
+- A picture of pixels the user has goes on with `enclosure_art_image`. `enclosure_art_look` shows a panel's artwork with what is on the panel over it and measures its colours.
+- A picture an image model makes, only when the user asks for one: `enclosure_art_generate`, with OpenAI or Black Forest Labs' FLUX, where the user's environment has the key (`OPENAI_API_KEY`, `BFL_API_KEY`). Where that tool is not among yours, no key is set: name the variables, never ask for a key, and draw the picture as shapes.
+  - Draw or ask? Draw (`enclosure_art_painting`) a graphic, a pattern, what must meet a knob exactly, what is etched or screened: shapes cost nothing and are corrected by part. Ask a model for what is painterly or photographic: each picture costs money, lands things only roughly, and is printed, never etched.
+  1. Place everything on the panel and keep the brief (`art_brief`) first: its words are asked for unless you give a `prompt`.
+  2. Before a project's first request, call the tool without `send`: nothing is sent, and the answer is the whole prompt, the model, the size and the provider. Tell the user that the prompt, and the picture it is to be like if any, goes to that provider, which charges their key for each picture. Go on when they agree.
+  3. Write the words, not the whole prompt: the tool adds the face's size, the box's colour, and each knob, jack, switch and lamp with its size and place. Give the subject, the style, the colours, and where things go by sides and thirds ("the heron on the right third, open sky where the knobs are"). No names or title (they go over it as `text` marks), no real person's likeness, nobody's logo.
+  4. `panel` is one face; `wrap` is one picture for the box unfolded about its top, cut for each panel. `"by": "both"` asks each provider that has a key; `count` is how many of each (4 at most). The size is worked out at 300 pixels to an inch, or as many as the model makes.
+  5. Similar means similar. When the user says like, similar to, more like this one, in the style of, or the same but: do not describe the picture in words and ask for a new one. Pass the picture: `more` with a candidate's name, `like_artwork` for the panel's artwork as it is. No tool sends a file: one of theirs they name themselves, with `--like FILE` on the command line. Its pixels go with the prompt, and one recognisably close to it is asked for. `prompt` is then only what may differ, in the user's words ("the sky a little darker"), or nothing. The answer says how close each came, in colours and in how light and dark lie (1 the same, 0 nothing in common): measures with no pass mark. Look at both pictures (`enclosure_art_candidates` with each `id`) before offering one: same subject, places, colours? One that has drifted is not what was asked for: ask again.
+  6. A refusal is in the provider's words: say them, and do not ask again unchanged.
+  7. What comes back is kept as candidates (`g1`, `g2`), on no panel. Look at each in the answer, or with `enclosure_art_candidates` (an `id`, and `shaded` for the box as it would stand): is the subject there, what is under a knob, did it draw knobs or words. The user sees them side by side in the chassis pane and can choose there; the choice is theirs.
+  8. `enclosure_art_choose` makes the chosen one the picture of its panel (the mark `generated-top` for the top) in place of the one before; `back` takes it off. Only a chosen picture is part of the project: its file moves into `art/` and who made it into `enclosure.json`, both committed with the project. The others are in `art/candidates/`, which the repository ignores: never commit them. `enclosure_art_discard` forgets candidates and removes their pictures, never ones the user has not seen. Then read `enclosure_show`: a chosen picture under 150 pixels to an inch is wrong.
 <!-- daudio:image-models end -->
 
 ## The files
@@ -51,6 +61,7 @@ When the user wants to build it, give the circuit a box with `enclosure_edit`: a
 - Do not hand over a template without saying which sizes are a maker's and which are ours, and that the part in hand is measured first.
 - Do not call a box screened, or a mains build safe.
 - Do not invent a price, a transformer's mounting centres or a shaft.
+- Do not ask an image model for a picture nobody asked for: each costs the user money.
 
 ## The other skills
 

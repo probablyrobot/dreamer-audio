@@ -235,9 +235,15 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             "{said}"
         );
         assert!(said.contains("us before it started"), "{said}");
-        // How long a block took and whether any came late is this
-        // computer's doing on the day: it is said, and held to nothing.
-        assert!(said.contains("overrun"), "{said}");
+        // How long a block took is this computer's doing on the day: it
+        // is said, and held to nothing. What is made waits a little
+        // before it goes out, which is said, with how often too little
+        // was waiting.
+        assert!(
+            said.contains("; in time, ") && said.contains(" ms after the model made it; "),
+            "{said}"
+        );
+        assert!(said.contains(" gap"), "{said}");
         eprintln!("the native engine on this computer:\n{said}");
         // What the model is made of is said with it: a part with none
         // chosen is said to use its value as written.
@@ -300,8 +306,8 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
 
         // The tube amplifier is played, its transformer as coupled
         // windings, and says how long a block takes: several times too
-        // long on any computer there is, which is said by its overruns
-        // and held to nothing here.
+        // long on any computer there is, so that its signal is worked
+        // out ahead, which is said and held to nothing here.
         home.run(&["live", "start", "--native", "--project", "tube"])
             .unwrap();
         let said = home.status_with("tube", "the devices' equations take");
@@ -691,7 +697,12 @@ fn the_native_engine_plays_three_triodes_and_a_tone_stack_four_times_a_sample() 
         eprintln!("the native engine on this computer, the preamp:\n{said}");
         assert!(said.contains("the model steps 4 times a sample"), "{said}");
         assert!(said.contains("none of them without an answer"), "{said}");
-        assert!(said.contains("overrun"), "{said}");
+        // In time behind a wait, or worked out ahead: which, is this
+        // computer's doing on the day.
+        assert!(
+            said.contains("; in time, ") || said.contains("worked out ahead"),
+            "{said}"
+        );
         let valve = said.lines().find(|line| line.starts_with("  V1a, ")).unwrap();
         assert!(
             valve.contains("TRIODE_12AX7 (ex 1.4, kg1 1060, kp 600, kvb 300, mu 100), part by part")

@@ -554,6 +554,87 @@ pub enum ArtCommand {
         #[arg(long, value_name = "WxH", requires = "at")]
         size: Option<String>,
     },
+    /// Ask an image model for pictures for a panel, or with --wrap for
+    /// the whole box unfolded, and keep them as candidates: on no panel
+    /// until one is chosen. Asks only a provider whose key is in the
+    /// environment, and says first what goes where.
+    #[command(after_help = crate::generate::ABOUT)]
+    Generate {
+        /// The panel the picture is for.
+        #[arg(required_unless_present_any = ["wrap", "more"], conflicts_with = "wrap")]
+        panel: Option<String>,
+        /// One picture for the box unfolded about its top, cut into a
+        /// picture for each of these panels [default:
+        /// top,front,back,left,right, those the box has]
+        #[arg(long, value_name = "PANELS", value_delimiter = ',', num_args = 0..)]
+        wrap: Option<Vec<String>>,
+        /// What the picture is of, in place of the kept brief's words.
+        #[arg(long)]
+        prompt: Option<String>,
+        /// Send the prompt as it is, with nothing of the box round it.
+        #[arg(long, requires = "prompt")]
+        exact: bool,
+        /// Who is asked: openai, bfl or both [default: the settings',
+        /// else the first that has a key]
+        #[arg(long, value_parser = crate::generate::By::named)]
+        by: Option<crate::generate::By>,
+        /// How many pictures of each provider, from 1 to 4.
+        #[arg(long, short = 'n', default_value_t = 1)]
+        count: u32,
+        /// Pixels to an inch of what it is for, from 50 to 600
+        /// [default: 300, what a print is taken to want]
+        #[arg(long, value_name = "PIXELS")]
+        ppi: Option<f64>,
+        /// A picture to send with the prompt, which what is made is to
+        /// be recognisably close to; --prompt then says what may differ.
+        /// Its pixels go, written again as a PNG, and nothing else of
+        /// the file.
+        #[arg(long, value_name = "FILE")]
+        like: Option<PathBuf>,
+        /// More like a candidate: that candidate's picture goes with
+        /// the prompt, for its panel, and what is made is to keep its
+        /// composition and colours; --prompt says what may differ.
+        #[arg(long, value_name = "ID", conflicts_with_all = ["like", "like_artwork", "wrap", "exact"])]
+        more: Option<String>,
+        /// Like the panel's artwork as it is: a drawing of it goes with
+        /// the prompt.
+        #[arg(long, conflicts_with_all = ["like", "wrap"])]
+        like_artwork: bool,
+        /// Say what would be sent where, and send nothing.
+        #[arg(long)]
+        dry: bool,
+    },
+    /// The image models that can be asked, their sizes, and which
+    /// provider has a key.
+    Models,
+    /// The candidates: each with who made it, when, how fine it is on
+    /// its panel, and whether it is the one on the box.
+    Candidates,
+    /// Look at one candidate as it would be on the box, into a PNG: its
+    /// panel with what is on the panel drawn over, or with --shaded the
+    /// box as it would stand.
+    Candidate {
+        id: String,
+        #[arg(long, value_name = "FILE")]
+        png: PathBuf,
+        /// Which panel of one that wraps [default: its first]
+        #[arg(long)]
+        panel: Option<String>,
+        #[arg(long)]
+        shaded: bool,
+    },
+    /// Make a candidate the picture of its panel, in place of the one
+    /// chosen before; with --back, take the chosen one off again.
+    Choose {
+        id: String,
+        #[arg(long)]
+        back: bool,
+    },
+    /// Forget candidates. One that is on the box stays on it.
+    Discard {
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
     /// What was asked for, kept with the design: the words, the
     /// subject, the mood, and the family of colour that is to take most
     /// of what is seen. `none` forgets one; with nothing, the brief.
@@ -848,6 +929,61 @@ pub(crate) async fn looked(
         ],
     };
     Ok((project, render::png_of_sheet(&picture, 10.0, 1600)?))
+}
+
+/// A candidate as it would be on the box, as a PNG: its panel as its
+/// designer looks at it, or the box shaded. What it is a picture of, in
+/// words, comes with it.
+pub(crate) async fn candidate_looked(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    id: &str,
+    panel: Option<&str>,
+    shaded: bool,
+) -> Result<(ProjectPath, String, render::Png), Failure> {
+    let (store, project, _) = circuit::on_disk(projects, chosen).await?;
+    let directory = store.directory(&project);
+    let found = enclosure::kept(&directory)?;
+    let candidate = found.candidate(id)?;
+    let about = format!("the candidate {id}, by {}", candidate.maker());
+    if shaded {
+        let picture =
+            enclosure::candidate_look(&directory, &found, id, [900, 900], [0xff, 0xff, 0xff])?;
+        return Ok((
+            project,
+            format!("{about}, on the box as it would stand"),
+            picture,
+        ));
+    }
+    let panel = match panel {
+        Some(panel) => candidate
+            .sides
+            .iter()
+            .find(|side| side.panel == panel)
+            .map(|side| side.panel.clone())
+            .ok_or_else(|| format!("the candidate {id} is for {}", candidate.of()))?,
+        None => candidate
+            .sides
+            .first()
+            .map(|side| side.panel.clone())
+            .unwrap_or_default(),
+    };
+    let sheet = found
+        .chosen_with(id)?
+        .art_look(&panel)
+        .ok_or_else(|| format!("`{project}` has no {panel} to look at"))?;
+    let picture = Picture {
+        svg: sheet.svg,
+        size: [
+            f64::from(sheet.size[0]) / 1000.0,
+            f64::from(sheet.size[1]) / 1000.0,
+        ],
+    };
+    Ok((
+        project,
+        format!("{about}, on the {panel} with what is on the panel over it"),
+        render::png_of_sheet(&picture, 10.0, 1600)?,
+    ))
 }
 
 /// The brief as it is said.
@@ -1727,6 +1863,133 @@ pub async fn run(
                         ),
                     ))
                 }
+                ArtCommand::Generate {
+                    panel,
+                    wrap,
+                    prompt,
+                    exact,
+                    by,
+                    count,
+                    ppi,
+                    like,
+                    more,
+                    like_artwork,
+                    dry,
+                } => {
+                    use crate::generate::Like;
+                    use daudio_core::enclosure::ask::Target;
+                    let request = crate::generate::Request {
+                        target: match (panel, wrap) {
+                            (_, Some(over)) => Some(Target::Wrap(over.clone())),
+                            (Some(panel), None) => Some(Target::Panel(panel.clone())),
+                            // More like a candidate: for what that one is for.
+                            (None, None) => None,
+                        },
+                        prompt: prompt.clone(),
+                        exact: *exact,
+                        by: *by,
+                        count: *count,
+                        ppi: *ppi,
+                        like: match (like, more, like_artwork) {
+                            (Some(file), _, _) => Some(Like::File(file.clone())),
+                            (None, Some(id), _) => Some(Like::Candidate(id.clone())),
+                            (None, None, true) => Some(Like::Artwork { from_tool: false }),
+                            (None, None, false) => None,
+                        },
+                    };
+                    let planned = crate::generate::planned(&projects, chosen, &request).await?;
+                    let project = planned.project.clone();
+                    let plan = crate::generate::planned_text(&planned);
+                    if *dry {
+                        Some((
+                            json!({
+                                "project": project,
+                                "sent": false,
+                                "prompt": planned.asked.prompt,
+                                "asked": planned.parts.iter().map(|part| json!({
+                                    "by": part.model.provider,
+                                    "model": part.model.name,
+                                    "pixels": part.sized.pixels,
+                                    "ppi": part.sized.ppi,
+                                    "notes": part.sized.notes,
+                                })).collect::<Vec<_>>(),
+                                "absent": planned.absent,
+                                "like": planned.reference.as_ref().map(|(name, _)| name),
+                            }),
+                            format!("{project}: nothing was sent. What would be:\n{plan}"),
+                        ))
+                    } else {
+                        // Said before anything goes anywhere.
+                        eprint!("{project}: asking now.\n{plan}");
+                        let made = crate::generate::generated(&projects, &planned).await?;
+                        let mut text = format!("{project}: {}\n", made.said.join("; "));
+                        for note in &made.notes {
+                            text.push_str(&format!("note: {note}\n"));
+                        }
+                        text.push_str(&format!(
+                            "look at {}: `daudio enclosure art candidate ID --png FILE`, or \
+                             the chassis pane; `daudio enclosure art choose ID` lays one on \
+                             the box\n",
+                            if made.kept.len() == 1 { "it" } else { "them" }
+                        ));
+                        Some((
+                            json!({
+                                "project": project,
+                                "sent": true,
+                                "candidates": made.kept,
+                                "result": made.said,
+                                "notes": made.notes,
+                                "prompt": planned.asked.prompt,
+                            }),
+                            text,
+                        ))
+                    }
+                }
+                ArtCommand::Models => Some((
+                    json!({
+                        "models": daudio_core::imagegen::MODELS.iter().map(|model| json!({
+                            "by": model.provider,
+                            "model": model.name,
+                            "about": model.about,
+                        })).collect::<Vec<_>>(),
+                        "with_a_key": crate::generate::available(),
+                    }),
+                    crate::generate::models_text()?,
+                )),
+                ArtCommand::Candidates => {
+                    let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
+                    let listed: Vec<_> = found
+                        .candidates
+                        .iter()
+                        .map(
+                            |known| json!({ "candidate": known, "chosen": found.is_chosen(known) }),
+                        )
+                        .collect();
+                    Some((
+                        json!({ "project": project, "candidates": listed }),
+                        format!("{project}:\n{}", found.candidates_text()),
+                    ))
+                }
+                ArtCommand::Candidate {
+                    id,
+                    png,
+                    panel,
+                    shaded,
+                } => {
+                    let (project, about, picture) =
+                        candidate_looked(&projects, chosen, id, panel.as_deref(), *shaded).await?;
+                    std::fs::write(png, &picture.bytes)
+                        .map_err(|error| format!("{} cannot be written: {error}", png.display()))?;
+                    Some((
+                        json!({ "project": project, "files": [png.display().to_string()] }),
+                        format!(
+                            "{project}: wrote {}, {about}, {} by {} pixels\n",
+                            png.display(),
+                            picture.width,
+                            picture.height
+                        ),
+                    ))
+                }
                 ArtCommand::Suits => {
                     let (project, found, _, _) = shown(&projects, chosen, &[]).await?;
                     let each: Vec<_> = daudio_core::enclosure::art::PROCESSES
@@ -1894,10 +2157,19 @@ pub async fn run(
                     mood,
                     dominant,
                 },
+                ArtCommand::Choose { id, back } => EnclosureOp::ArtChoose {
+                    id,
+                    back: back.then_some(true),
+                },
+                ArtCommand::Discard { ids } => EnclosureOp::ArtDiscard { ids },
                 ArtCommand::Compare { .. }
                 | ArtCommand::Suits
                 | ArtCommand::Measure
                 | ArtCommand::Families
+                | ArtCommand::Generate { .. }
+                | ArtCommand::Models
+                | ArtCommand::Candidates
+                | ArtCommand::Candidate { .. }
                 | ArtCommand::Look { .. } => unreachable!("told above"),
                 ArtCommand::Scale {
                     what,

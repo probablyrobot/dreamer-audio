@@ -13,7 +13,8 @@
 
 use std::cell::RefCell;
 
-use daudio_live::{Compiled, Ends, Runtime};
+use daudio_live::round::{Ask, NONE, To};
+use daudio_live::{Compiled, Ends, Heard, Pace, Plan, Runtime};
 
 /// The most samples one call plays: a worklet's block is 128.
 pub const MOST: usize = 4096;
@@ -31,6 +32,18 @@ struct Held {
     ends: Ends,
     /// What the ends saw, as `live_seen` writes it.
     seen: [f64; 4],
+    /// What the blocks take, where the model is played ahead of the
+    /// audio thread and whoever plays it says how long each took.
+    pace: Pace,
+    /// A signal's round worked out ahead (`daudio_live::round`): what
+    /// whoever makes it does next, as `round_next` and `round_says`
+    /// write it; and, where it is played, what is heard of it and its
+    /// two sides.
+    plan: Option<Plan>,
+    step: [f64; 10],
+    says: [f64; 3],
+    heard: Option<Heard>,
+    sides: [Vec<f32>; 2],
 }
 
 thread_local! {
@@ -42,6 +55,12 @@ thread_local! {
         playing: None,
         ends: Ends::new(48_000.0),
         seen: [0.0; 4],
+        pace: Pace::new(128.0 / 48_000.0, None),
+        plan: None,
+        step: [-1.0; 10],
+        says: [0.0; 3],
+        heard: None,
+        sides: [Vec::new(), Vec::new()],
     });
 }
 
@@ -54,6 +73,8 @@ pub extern "C" fn live_init() {
         held.input.fill(0.0);
         held.output.fill(0.0);
         held.playing = None;
+        held.plan = None;
+        held.heard = None;
     });
 }
 
@@ -250,6 +271,340 @@ pub extern "C" fn live_solved() -> *const f64 {
             ];
         }
         held.solved.as_ptr()
+    })
+}
+
+/// The pace of a model that is played ahead of the audio thread
+/// (`daudio_live::ahead`): begun anew for blocks that last so many
+/// seconds, `before` what one took before any was played, or a number
+/// that is none where that is not known.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_new(lasts: f64, before: f64) {
+    HELD.with(|held| {
+        held.borrow_mut().pace = Pace::new(lasts, Some(before).filter(|took| took.is_finite()));
+    });
+}
+
+/// A block took so many seconds. 1 where that ended a window of them.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_took(seconds: f64) -> i32 {
+    HELD.with(|held| i32::from(held.borrow_mut().pace.took(seconds)))
+}
+
+/// The share of what a block lasts that one takes on average, and the
+/// mean itself in seconds.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_share() -> f64 {
+    HELD.with(|held| held.borrow().pace.share())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_mean() -> f64 {
+    HELD.with(|held| held.borrow().pace.mean())
+}
+
+/// 1 where the model is slower than the sound, and 1 where one that was
+/// keeps up again: each said steadily, not by one second of blocks.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_slow() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().pace.slow()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_keeps() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().pace.keeps()))
+}
+
+/// How many seconds of what is made should wait before it is heard.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_depth() -> f64 {
+    HELD.with(|held| held.borrow().pace.depth())
+}
+
+/// Too little was waiting: twice as much waits from here on.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_dry() {
+    HELD.with(|held| held.borrow_mut().pace.dry());
+}
+
+/// 1 where no more can wait than does, and 1 where a whole window of
+/// blocks was measured.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_deepest() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().pace.deepest()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_measured() -> i32 {
+    HELD.with(|held| i32::from(held.borrow().pace.measured()))
+}
+
+/// A number that stands for none, as a place or a side is given and
+/// taken here.
+#[allow(clippy::cast_precision_loss)]
+fn number(of: Option<usize>) -> f64 {
+    of.map_or(-1.0, |of| of as f64)
+}
+
+/// The round of a signal that goes round through a model slower than
+/// the sound, worked out ahead (`daudio_live::round`), for whoever
+/// makes it: begun for a round of so many samples whose next is at
+/// `at`, with the model that is loaded.
+#[unsafe(no_mangle)]
+pub extern "C" fn round_new(length: usize, at: usize) {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        held.plan = held
+            .playing
+            .as_ref()
+            .map(|runtime| Plan::new(length, at, runtime.weighs()));
+    });
+}
+
+/// No round is worked out any more.
+#[unsafe(no_mangle)]
+pub extern "C" fn round_end() {
+    HELD.with(|held| held.borrow_mut().plan = None);
+}
+
+/// What the output said: the side it is on (2 for none), where in the
+/// round, and the last it was asked that it has taken.
+#[unsafe(no_mangle)]
+pub extern "C" fn round_heard(side: usize, at: usize, seen: u32) {
+    HELD.with(|held| {
+        if let Some(plan) = held.borrow_mut().plan.as_mut() {
+            plan.heard(side, at, seen);
+        }
+    });
+}
+
+/// A knob turned; and the model is another.
+#[unsafe(no_mangle)]
+pub extern "C" fn round_turned() {
+    HELD.with(|held| {
+        if let Some(plan) = held.borrow_mut().plan.as_mut() {
+            plan.turned();
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn round_another() {
+    HELD.with(|held| {
+        if let Some(plan) = held.borrow_mut().plan.as_mut() {
+            plan.another();
+        }
+    });
+}
+
+/// What is to be done next, with the pace as it is told
+/// (`pace_share`, `pace_behind`), in this order. Ten numbers, -1 for
+/// what is not to be done: the side to copy and the side to make a copy
+/// of it; what the output is asked, by its number, with the side to go
+/// over to (-1: not to go over), the place, and 1 where the step there
+/// is to be taken out; the place the model was put back to, or is at
+/// now that it is another; 1 where the knobs as they are go to the
+/// model; the side and the place a block is made for.
+#[unsafe(no_mangle)]
+pub extern "C" fn round_next(share: f64, slack: usize, late: usize) -> *const f64 {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let held = &mut *held;
+        held.step = [-1.0; 10];
+        if let (Some(plan), Some(runtime)) = (held.plan.as_mut(), held.playing.as_mut()) {
+            let step = plan.next(share, slack, late, runtime);
+            if let Some((from, to)) = step.copy {
+                held.step[0] = number(Some(from));
+                held.step[1] = number(Some(to));
+            }
+            if let Some(ask) = step.ask {
+                held.step[2] = f64::from(ask.serial);
+                if let Some(to) = ask.to {
+                    held.step[3] = number(Some(to.side));
+                    held.step[4] = number(Some(to.from));
+                    held.step[5] = f64::from(u8::from(to.soft));
+                }
+            }
+            held.step[6] = number(step.moved);
+            held.step[7] = if step.knobs { 1.0 } else { -1.0 };
+            if let Some((side, at)) = step.make {
+                held.step[8] = number(Some(side));
+                held.step[9] = number(Some(at));
+            }
+        }
+        held.step.as_ptr()
+    })
+}
+
+/// So many samples were made where `round_next` said. Where the side's
+/// next goes, for the output, or -1 where the round is whole and
+/// nothing more is made of it.
+#[unsafe(no_mangle)]
+pub extern "C" fn round_made(frames: usize) -> f64 {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let held = &mut *held;
+        match (held.plan.as_mut(), held.playing.as_ref()) {
+            (Some(plan), Some(runtime)) => {
+                number(Some(plan.made(frames, runtime, 0.0)).filter(|end| *end != usize::MAX))
+            }
+            _ => -1.0,
+        }
+    })
+}
+
+/// What is to be said of the round: 1 where anything of it is heard;
+/// how many samples it is until what is heard is the knobs as they
+/// are, or -1 where it is; and how many samples after a knob is turned
+/// it would be heard.
+#[unsafe(no_mangle)]
+pub extern "C" fn round_says(share: f64, slack: usize, late: usize) -> *const f64 {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        if let Some(says) = held.plan.as_ref().map(|plan| plan.says(share, slack, late)) {
+            held.says = [
+                f64::from(u8::from(says.sounding)),
+                number(says.togo),
+                number(Some(says.delay)),
+            ];
+        }
+        held.says.as_ptr()
+    })
+}
+
+/// How many seconds a stretch of blocks may fall behind what their
+/// mean says.
+#[unsafe(no_mangle)]
+pub extern "C" fn pace_behind() -> f64 {
+    HELD.with(|held| held.borrow().pace.behind())
+}
+
+/// A round as the output plays it: two sides of so many samples, and
+/// nothing heard yet.
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_new(length: usize) {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        held.heard = Some(Heard::new(length));
+        held.sides = [vec![0.0; length.max(1)], vec![0.0; length.max(1)]];
+    });
+}
+
+/// No round is played any more.
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_end() {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        held.heard = None;
+        held.sides = [Vec::new(), Vec::new()];
+    });
+}
+
+/// Where a side's samples are, to be written as they are made.
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_side(side: usize) -> *mut f32 {
+    HELD.with(|held| {
+        held.borrow_mut()
+            .sides
+            .get_mut(side)
+            .map_or(std::ptr::null_mut(), |side| side.as_mut_ptr())
+    })
+}
+
+/// One side is made a copy of the other.
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_copy(from: usize, to: usize) {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let held = &mut *held;
+        if from < 2 && to < 2 && from != to {
+            let (first, second) = held.sides.split_at_mut(1);
+            let (from, into) = if from == 0 {
+                (&first[0], &mut second[0])
+            } else {
+                (&second[0], &mut first[0])
+            };
+            into.copy_from_slice(from);
+            if let Some(heard) = held.heard.as_mut() {
+                heard.ends(to, usize::MAX);
+            }
+        }
+    });
+}
+
+/// Where what one run made of a side ends now: -1 where the side is
+/// whole and nothing more is made of it.
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_ends(side: usize, at: f64) {
+    HELD.with(|held| {
+        if let Some(heard) = held.borrow_mut().heard.as_mut() {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            heard.ends(side, if at < 0.0 { usize::MAX } else { at as usize });
+        }
+    });
+}
+
+/// The output is asked, by the number of what is asked: to go over to
+/// a side at a place, with the step there taken out where `soft` is 1,
+/// or not to go over (a side of -1).
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_ask(serial: u32, side: i32, from: usize, soft: i32) {
+    HELD.with(|held| {
+        if let Some(heard) = held.borrow_mut().heard.as_mut() {
+            heard.ask(Ask {
+                serial,
+                to: usize::try_from(side).ok().map(|side| To {
+                    side,
+                    from,
+                    soft: soft == 1,
+                }),
+            });
+        }
+    });
+}
+
+/// The next samples of what is heard of the round, where `live_output`
+/// says: silence where nothing is heard yet.
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_pull(frames: usize) {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        let held = &mut *held;
+        let frames = frames.min(MOST);
+        let sides = &held.sides;
+        match held.heard.as_mut() {
+            Some(heard) => heard.pull(&mut held.output[..frames], |side, at| sides[side][at]),
+            None => held.output[..frames].fill(0.0),
+        }
+    });
+}
+
+/// The side it is on (2 for none), where in the round its next sample
+/// is, the last it was asked that it has taken, and how many steps in
+/// what was heard it has taken out.
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_on() -> usize {
+    HELD.with(|held| held.borrow().heard.as_ref().map_or(NONE, Heard::side))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_at() -> usize {
+    HELD.with(|held| held.borrow().heard.as_ref().map_or(0, Heard::at))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_seen() -> u32 {
+    HELD.with(|held| held.borrow().heard.as_ref().map_or(0, Heard::seen))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn heard_steps() -> f64 {
+    HELD.with(|held| {
+        #[allow(clippy::cast_precision_loss)]
+        held.borrow()
+            .heard
+            .as_ref()
+            .map_or(0.0, |heard| heard.steps() as f64)
     })
 }
 

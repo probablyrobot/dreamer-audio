@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "shape": {
+    "kind": "box",
+    "name": "125B"
+  },
+  "candidates": [
+    {
+      "id": "g1",
+      "sides": [
+        {
+          "panel": "top",
+          "file": "../photo.png",
+          "pixels": [
+            800,
+            1480
+          ]
+        }
+      ],
+      "by": "openai",
+      "model": "a-model",
+      "prompt": "a heron",
+      "made": "yesterday"
+    }
+  ]
+}

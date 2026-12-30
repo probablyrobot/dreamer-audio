@@ -248,7 +248,103 @@ daudio enclosure art image photo top face.png                     # over the who
 daudio enclosure art image sun bottom sun.png --at 32.75,60 --size 20x10
 ```
 
-The file is copied into the project's `art/` under the first sixteen digits of its SHA-256 and `.png` or `.jpg`, written only by the backend's `enclosure.rs`, and `enclosure.json` names it there with its size in pixels; a file that is not what its name says is not read, one over 20 MB is not kept, and nothing of a picture is followed. The check says how many pixels to an inch a picture comes to at the size it is printed: under 150 is wrong, under 300 is said, and a picture whose file is gone is wrong. Those two figures are ours, to ask a shop about. **No image model is called by this program**: there is no command that asks one and no key it reads for one. A picture comes from whoever has it; if a model is ever asked, it will be only where its key is in the environment and the user asks, as the web is searched.
+The file is copied into the project's `art/` under the first sixteen digits of its SHA-256 and `.png` or `.jpg`, written only by the backend's `enclosure.rs`, and `enclosure.json` names it there with its size in pixels; a file that is not what its name says is not read, one over 20 MB is not kept, and nothing of a picture is followed. The check says how many pixels to an inch a picture comes to at the size it is printed: under 150 is wrong, under 300 is said, and a picture whose file is gone is wrong. Those two figures are ours, to ask a shop about. A picture comes from whoever has it, or from an image model that is asked for one: [A picture from an image model](#a-picture-from-an-image-model).
+
+### A picture from an image model
+
+`daudio enclosure art generate` asks an image model for pictures for a panel, or for the whole box, and keeps what comes back as **candidates**: pictures that are on no panel, and no part of what the project's repository versions, until one is chosen. Two providers can be asked, each only where its key is in the environment:
+
+| `--by` | Who | Key | The model asked, unless the settings say another | The others that can be set |
+| --- | --- | --- | --- | --- |
+| `openai` | OpenAI | `OPENAI_API_KEY` | `gpt-image-2.6-flare` | `gpt-image-2.6-sunburst`, `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst` |
+| `bfl` | Black Forest Labs (FLUX) | `BFL_API_KEY` | `flux-3.1-image` | `flux-3-image` |
+
+```sh
+daudio enclosure art brief --said "a grey heron standing in reeds at dusk, as a linocut print" --dominant blue
+daudio enclosure art generate top --dry              # what would be sent where, and nothing sent
+daudio enclosure art generate top --by both          # one picture of each provider, from the brief
+daudio enclosure art generate top --by bfl --count 3 --prompt "reeds and water, nothing else"
+daudio enclosure art generate --wrap                 # one picture for the box unfolded about its top
+daudio enclosure art generate top --like sketch.png  # one recognisably close to a picture of yours
+daudio enclosure art generate --more g2 --by both    # more like the candidate g2, of each provider
+daudio enclosure art generate --more g2 --prompt "the sky a little darker"
+daudio enclosure art generate top --like-artwork     # like the artwork the top has now
+daudio enclosure art models                          # the models, their sizes, and who has a key
+daudio enclosure art candidates                      # what is kept: who made each, when, how fine
+daudio enclosure art candidate g2 --png g2.png       # one on its panel, with what is on the panel over it
+daudio enclosure art candidate g2 --shaded --png g2-box.png    # the box as it would stand with it
+daudio enclosure art choose g2                       # it is the picture of its panel
+daudio enclosure art choose g2 --back                # off again; it stays a candidate
+daudio enclosure art discard g1 g3                   # forget some
+```
+
+**Who is asked.** `--by openai`, `--by bfl`, or `--by both` for each of them at once, to compare. Without `--by` it is the settings' `provider`, and without that the first that has a key, OpenAI before Black Forest Labs. A provider whose key is absent is said to be absent and is never asked; with no key at all every one of these commands that would ask says so, names the two variables, and sends nothing. `daudio doctor` says which providers have a key.
+
+**Nothing is sent unless a picture is asked for.** No other command, no pane and nothing the backend does asks an image model. What goes to the provider is the prompt, the model's name, the size and how many; with a picture to be like (below), that picture's pixels too. Nothing else of the project goes with it. The provider charges the key's account for each picture: this program knows no price and states none. The command says what goes to whom before it sends anything, each time, and `--dry` says it and sends nothing. The agent's tool `enclosure_art_generate` sends only with `send`; without it the answer is what would be sent, and the agent's instructions have it tell the user before the first request of a project.
+
+**The prompt is built from the box.** The words are the kept brief's (what was said, the subject, the mood, the dominant colour), or `--prompt`'s. Round them the request says that this is flat artwork for print and not a photograph of a device, which face it is for and its size in millimetres, how the box is made, its finish and its colour, and each thing that stands on the face with how wide it stands and where its middle is, in hundredths of the face from the left and from the top, so that nothing that matters is put under a knob; and that the picture is to hold no letters, since the names are printed over it as marks. For a wrap it says where each panel lies on the sheet. `--exact` sends the prompt as it is. A prompt is at most 8000 characters, a limit of ours: it is kept whole with the candidate.
+
+**The size.** A picture is asked for at the proportions of what it is for and at 300 pixels to an inch of it, the figure the check takes a print to want; `--ppi` says another, from 50 to 600. Where the model makes fewer pixels than that asks, or none of that shape, the nearest it does make is asked for and the command says how many to an inch that comes to. The sizes are each provider's documentation's: OpenAI's models take edges that are multiples of 16 up to 3840, a shape between 1:3 and 3:1 and 655,360 to 8,294,400 pixels; `flux-3.1-image` takes 250,000 to 16,822,272 pixels with no side under 177 and a shape within 8:1; `flux-3-image` takes sides of 256 to 6256. A picture of up to 4,194,304 pixels is asked for as a PNG and a larger one as a JPEG, ours, so that the file stays one a project can keep. At most 4 pictures are asked of a provider at once, a limit of ours.
+
+**Like another picture.** When what is wanted is "like this one", the picture itself goes with the prompt, and what comes back is to be recognisably close to it, not a new idea from a description of it. Three things can be the picture to be like:
+
+| | What goes with the prompt |
+| --- | --- |
+| `--like FILE` | a PNG or JPEG of yours |
+| `--more ID` | a candidate's picture, for the panel that candidate is for: "more like this one" |
+| `--like-artwork` | a drawing of the artwork the panel has now, without what stands on the panel |
+
+Each provider takes it its own documented way, and the command says which before it sends: OpenAI by its image edits (`POST /v1/images/edits`, the picture in `images`), Black Forest Labs in `images` of the same request, which then edits from it. Round the picture the prompt says what to keep of it (what it is of, where each thing lies, its colours and how much each takes, the manner it is drawn in) and what may differ: `--prompt`'s words, as they were said, or nothing but small things when no prompt is given. The kept brief's words go along as what the picture was first asked for, and the box's faces and hardware as always.
+
+What goes is never the file: the picture is read, drawn, and its pixels written again as a PNG, at most 4,194,304 of them, so whatever else the file held (where and with what a photograph was taken, a text, bytes after its end) stays here, and a file that is no picture is refused. From the command line `--like` names a file anywhere, since the user is the one naming it. The agent's tool takes no file at all, wherever it is: tools can put files into the projects repository themselves (a picture laid on a panel is copied into the project's `art/`, and stays there when it is taken off), so where a file lies says nothing of who chose to send it. A `like` given to the tool is refused with nothing sent, and the user names the file themselves. The same holds by the way round: the tool does not send "the artwork as it is" where that artwork holds a picture, a graphic or a painting other than a picture a model made here. Any of those may have come from a file through a tool, and nothing kept with a mark says where it came from that an operation could not write too, so none is trusted: lettering, scales and patterns go from a tool, and the rest the user asks for. A tool cannot name a picture a candidate (`art_candidate` is refused in `enclosure_edit`), so a file a tool laid on a panel does not reach a provider as artwork or as "more like it". From the command line all of it goes, since the user asks.
+
+With each picture that comes back the command says how close it came, by two measures of ours: how much of the two pictures is in the same families of colour (the families the dominant colour is measured in), and how alike light and dark lie in them, from 1 for the same layout to 0 for nothing in common, each picture laid on 16 by 16 fields. They are said beside the pictures and are no verdict: there is no pass mark, since no figure of ours can be defended as the line between close and not. The two pictures are looked at side by side, and one that has drifted is asked for again. A candidate cut over several panels is kept only as its sides and cannot be the picture to be like.
+
+**A wrap** is one picture at the proportions of the box unfolded about its top (`--wrap`, or `--wrap top,front,back`), cut into a picture for each panel it covers, each turned as its side is seen from outside. What of the sheet is on no panel is cut away.
+
+**A candidate** is kept with its name (`g1`, `g2`, one past the highest there is), who made it, the model, the prompt as it was sent, the moment, and what the picture that went with the prompt was called if one did. A box keeps at most 24, a limit of ours.
+
+**What is versioned and what is not.** A picture becomes part of the project when it is chosen, and not before:
+
+| | Its picture | Who made it, the model, the prompt | In the projects repository |
+| --- | --- | --- | --- |
+| A candidate on no panel | `art/candidates/` | `art/candidates/candidates.json` | ignored: the folder holds a `.gitignore` of its own that ignores everything in it, so the repository's own `.gitignore` is not touched and a repository made by an earlier build needs nothing done |
+| A chosen candidate | `art/` | `candidates` in `enclosure.json` | versioned: a clone has the box as it was designed, with the picture and where it came from |
+
+`choose` moves the picture and the record from the first row to the second, and `choose --back` moves them back, unless something on the box still shows the picture. A record names its picture by a picture's name only (sixteen digits of its hash and what it is): a `candidates.json` that names anything else, as a path out of the folder, is refused when it is read, and nothing is moved or removed for it. `discard` forgets a candidate and removes its picture; one that is on the box stays on it, as a picture like any other with its file in `art/`. Pictures nobody chose cost money to make and are in no commit: copy `art/candidates/` yourself if they are to outlive the folder.
+
+**Choosing.** `choose` lays a candidate on its panel as the mark `generated-PANEL`, a picture of pixels like any other, over the whole panel and under the words; a wrapped one on each of its panels. The candidate chosen before for that panel gives way to it, and both stay candidates. `choose --back` takes it off, and the box is as it was. Which candidate is the chosen one is read from the marks and kept nowhere else. A chosen picture is held to every check a picture is: its pixels to an inch, the words over it, the brief's dominant colour, what a way of making the box cannot print.
+
+**A provider's failure** is told in the provider's own words with what to do: a prompt its moderation blocked (other words; the same fail again), a key it does not accept, an account without credit, a limit (wait), a model it does not know, no answer in time. A failure leaves the project as it was. Where two providers were asked and one failed, the other's pictures are kept and the failure is said beside them. A request that timed out may still be charged by the provider, and the message says so. OpenAI is given 300 seconds, since its guide says a complex prompt may take two minutes; Black Forest Labs makes a picture as a task that is asked after every second and a half for up to 300 seconds.
+
+**Keys.** A key comes only from the environment. It is never written to the settings file, the project, a candidate, a log or a page, and never passed on a command line. It goes in one header of the requests to its own provider (`Authorization` for OpenAI, `x-key` for Black Forest Labs) and nowhere else; no redirect is followed; whatever a provider answers has the key taken out before it is shown. Black Forest Labs answers a request with the address to ask after the task at, and then with the address of the picture: each is read once by the parser the request itself uses, and asked only if that reading is `https` on a host that is `bfl.ai` or ends in `.bfl.ai`, with nobody named before the host and no port; what is asked is that reading and never the text. The picture is fetched without the key. OpenAI is asked only at its one address. The requests are made by `daudio` itself, the command or `daudio mcp` for the tool, in `crates/server/src/imagegen.rs`; the backend and the pages still ask the network for nothing. `DAUDIO_OPENAI_URL` and `DAUDIO_BFL_URL` are for the tests' stand-ins: only `http://127.0.0.1:PORT` or `http://localhost:PORT` is taken from them, so setting one cannot send a key anywhere else.
+
+**The settings** (`settings.toml` in `$DAUDIO_CONFIG_DIR`, else `$XDG_CONFIG_HOME/daudio`, else `~/.config/daudio`) say who is asked and with which model. No key is ever in that file.
+
+```toml
+[images]
+provider = "both"                     # openai, bfl or both; without it, the first that has a key
+openai_model = "gpt-image-2.6-sunburst"
+bfl_model = "flux-3-image"
+bfl_region = "us"                     # global (api.bfl.ai), eu or us
+```
+
+A model that is not one of the table's is refused with the ones there are, before anything is sent: a model's sizes are part of what is known of it.
+
+**Black Forest Labs' model.** `flux-3.1-image` is asked because it is the newest image model its documentation names: the [release notes](https://docs.bfl.ml/release-notes) have "FLUX 3.1 Image" under December 3, 2026 as "now generally available for text-to-image generation", with no image model after it (the entries since are for video and tools), and the documentation's first page says "Start with FLUX 3", "our latest model family". It is asked in its `quality` mode, the one the reference gives when none is said. Its integration guide says FLUX 3.1 Image is "not yet hosted in EU/EEA regions" and to use `api.bfl.ai` or `api.us.bfl.ai` for it: with `bfl_region = "eu"` and this model the command refuses before anything is sent and says so, and nothing is silently asked elsewhere or of another model. For processing in the EU only, set `bfl_model = "flux-3-image"` with it, which is hosted there.
+
+**What a model is not asked.** Black Forest Labs' `grounding`, which lets the model search the web for a prompt, is sent as off. Nothing of a provider's answer but the picture is kept. No test asks a real provider: each is a stand-in on the test's own computer that answers with `fixtures/images/`. `crates/cli/tests/generate_real.rs` asks the real ones for one small picture each; it is ignored unless run by name with `DAUDIO_REAL_IMAGE_TESTS=1` and a key, and CI never runs it.
+
+**The providers' interfaces.** The requests and the reading of the answers follow each provider's documentation as it was read on 2026-12-29:
+
+| | OpenAI | Black Forest Labs |
+| --- | --- | --- |
+| A picture | `POST https://api.openai.com/v1/images/generations` with `model`, `prompt`, `n`, `size` (`WIDTHxHEIGHT`), `output_format`; the pictures are `data[].b64_json` | `POST https://api.bfl.ai/v1/flux-3.1-image` (or `/v1/flux-3-image`) with `prompt`, `width`, `height`, `grounding`, and for FLUX 3.1 `output_format`; the answer's `polling_url` is asked with `GET` until `status` is `Ready`, and the picture is fetched from `result.sample` |
+| With a reference | `POST /v1/images/edits` with the same and `images: [{ "image_url": "data:image/png;base64,..." }]` | the same request with `images: [BASE64]` |
+| A refusal | an HTTP status with `error.message` and `error.code`; `moderation_blocked` comes with `error.moderation_details` | an HTTP status with `detail`; or a task whose `status` is `Request Moderated`, `Content Moderated`, `Error` or `Task not found`, with `details` |
+| Pages read | [Create image](https://developers.openai.com/api/reference/resources/images/methods/generate), [Create image edit](https://developers.openai.com/api/reference/resources/images/methods/edit), [Image generation](https://developers.openai.com/api/docs/guides/image-generation), [Error codes](https://developers.openai.com/api/docs/guides/error-codes) | [Integration guidelines](https://docs.bfl.ml/api_integration/integration_guidelines), [Errors](https://docs.bfl.ml/api_integration/errors), [Generate an image with FLUX 3.1](https://docs.bfl.ml/api-reference/utility/generate-an-image-with-flux-3-1), [Generate an image with FLUX 3](https://docs.bfl.ml/api-reference/utility/generate-an-image-with-flux-3), [Get result](https://docs.bfl.ml/api-reference/utility/get-result), [FLUX 3.1 Image](https://docs.bfl.ml/flux_3_1/flux31_image_overview), [Edit and control with FLUX 3.1 Image](https://docs.bfl.ml/flux_3_1/flux31_image_edit), [Release notes](https://docs.bfl.ml/release-notes) |
+
+An answer that is not in the form read here is said to be so, and nothing is guessed from it. A model's name, a size or a path that a provider has since changed shows as that provider's refusal, in its words.
 
 **What a way of making it holds.** A painting and a picture are colour all over: they go into what is printed (`uv`, `waterslide`) and are left out of what is etched or screened, and `daudio enclosure art suits` says so.
 
@@ -310,6 +406,8 @@ What else stands on a panel is drawn as what it is, from its kind's own sizes (`
 - a thing is picked on a panel, on the solid or in the list; its kind, its panel, its place in millimetres from the panel's left and top, its colour, what it is made of and its gloss are changed beside the list, a control's knob and shaft are chosen there among the ones there are, and **Take it off** removes it;
 - a thing is moved by dragging it on its panel: where it is let go is its place, to the half millimetre;
 - **Something more** puts a thing of a kind in the middle of a panel, to be dragged from there; **Place all** places what of the circuit is not placed.
+
+- **Pictures made for it** lists the candidates an image model made ([A picture from an image model](#a-picture-from-an-image-model)), side by side: each as the box would stand with it on its panel and the real knobs, switches and lamps over it, with who made it, the model and how many pixels to an inch it comes to. **Choose** makes one the picture of its panel, **Take off** takes the chosen one off again, and **Discard** forgets one. The pane asks no model, and has no press for more like one: pictures are made by `daudio enclosure art generate` (with `--more ID` for more like a candidate) or by the agent, and appear here when they are kept. Each picture is shaded by the backend (`/api/enclosure/candidate`), from the project's own files.
 
 The pane refuses no place: a thing over an edge, in another's way or under a mark of the artwork is put there, and the lamp and the list under it say what is then wrong with the real box, as `daudio enclosure` does. A change made by a command while the pane is open is shown without being asked for. A picked thing keeps its own colours on the solid, and is marked on its panel and in the list.
 
@@ -416,7 +514,7 @@ While there is a box, the bill of materials ([bom](bom.md)) has a line for it an
 }
 ```
 
-It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains`, `gloss`, `variants` and a thing's `finish`, `knob` and `shaft` are there only where they were said; the artwork's marks are in the order they lie, the first lowest; the box's colour is the artwork's `colour`, and what was asked for its `brief`. A painting's shapes are in the file; a picture of pixels is a file of the project's `art/` beside it, which the mark names. A file that does not read says why (`fixtures/enclosures/broken/`).
+It is written one way: the items by panel and then by name, so the same box is the same bytes. `mains`, `gloss`, `variants` and a thing's `finish`, `knob` and `shaft` are there only where they were said; the artwork's marks are in the order they lie, the first lowest; the box's colour is the artwork's `colour`, and what was asked for its `brief`. A painting's shapes are in the file; a picture of pixels is a file of the project's `art/` beside it, which the mark names. `candidates` are the pictures an image model made that are on the box, each with its `id`, its `sides` (a `panel`, the `file` in `art/` and its `pixels`), `by`, `model`, `prompt`, `made` and, where a picture went with the prompt, `like`; they are there only while there are any. The candidates that are on no panel are written the same way in `art/candidates/candidates.json`, with their pictures beside it, which the projects repository ignores ([What is versioned and what is not](#a-picture-from-an-image-model)). A file that does not read says why (`fixtures/enclosures/broken/`).
 
 ## The changes
 
@@ -447,7 +545,10 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `art_wrap` | one painting `over` several panels, the box unfolded about its top: a painting on each, called `ID-PANEL` |
 | `art_part` | one `part` of a painting, on every side of a wrapped one: moved `by` so much, its colours changed (`recolour`), drawn again (`shapes`), put `to` the `front` or the `back`, or taken out (`remove`) |
 | `art_brief` | what was asked for: `said`, `subject`, `mood`, `dominant`; one not given is as it was, and `none` forgets it |
+| `art_candidate` | keeps a picture the project has as a candidate, on no panel: its `sides`, `by`, `model`, `prompt`, `made`, `like`. `daudio enclosure art generate` gives it, after it has kept the file |
+| `art_choose` | makes the candidate `id` the picture of its panel (`generated-PANEL`), in place of the one chosen before; with `back`, takes the chosen one off again |
+| `art_discard` | forgets the candidates `ids` and removes their pictures; one that is on the box stays on it, with its file |
 
-An operation refuses only what cannot be: a box there is none of, a panel the box has not, a material the catalogue has not, a finish for a thing of which nothing stands out, a knob for what is no control or one that does not go on its shaft.
+An operation refuses only what cannot be: a box there is none of, a panel the box has not, a material the catalogue has not, a finish for a thing of which nothing stands out, a knob for what is no control or one that does not go on its shaft, a candidate there is none of.
 
 `fixtures/enclosures/` holds what these give for the overdrive in a 125B and the tube amplifier in a folded steel chassis, with their drawings in `drawn/`. After a change to placing or drawing, store them again with `DAUDIO_UPDATE_ENCLOSURES=1 cargo test -p daudio-core --test enclosures` and look at the drawings.

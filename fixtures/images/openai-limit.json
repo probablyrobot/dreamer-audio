@@ -1,0 +1,8 @@
+{
+  "error": {
+    "message": "Rate limit reached for images per minute.",
+    "type": "requests",
+    "param": null,
+    "code": "rate_limit_exceeded"
+  }
+}

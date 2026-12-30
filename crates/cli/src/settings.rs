@@ -5,7 +5,15 @@
 //!
 //! ```toml
 //! projects = "~/Music/circuits"
+//!
+//! [images]                        # who makes pictures for a box
+//! provider = "bfl"                # openai, bfl or both
+//! openai_model = "gpt-image-2.6-sunburst"
+//! bfl_model = "flux-3-image"
+//! bfl_region = "eu"               # global, eu or us
 //! ```
+//!
+//! No key is ever in it: a provider's key is read from the environment.
 
 use std::fs;
 use std::io;
@@ -18,6 +26,23 @@ use serde::Deserialize;
 pub struct Settings {
     /// The projects repository.
     pub projects: Option<String>,
+    /// Who is asked for a picture, and with which model.
+    #[serde(default)]
+    pub images: Images,
+}
+
+/// Who makes pictures for a box (`daudio enclosure art generate`).
+/// Each is as the command has it where nothing is said: the first
+/// provider that has a key, and each provider's usual model.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Images {
+    /// `openai`, `bfl` or `both`.
+    pub provider: Option<String>,
+    pub openai_model: Option<String>,
+    pub bfl_model: Option<String>,
+    /// Where Black Forest Labs is asked: `global`, `eu` or `us`.
+    pub bfl_region: Option<String>,
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {

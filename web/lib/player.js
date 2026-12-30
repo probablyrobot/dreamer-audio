@@ -51,6 +51,12 @@ class WorkletEngine {
 // A circuit's live model on the audio thread: lib/live-worklet.js, which
 // runs the live engine's WebAssembly module. It makes its sound as it
 // goes; it is given a compiled circuit and the source's samples.
+//
+// A model that takes too much of a block's time is not played on the
+// audio thread, where a block that comes late is a gap: the worklet asks
+// to be fed, and a worker (lib/live-maker.js) makes the sound ahead of
+// it with the same module. This keeps what both were given, so that the
+// worker can be given it when it is asked for.
 class LiveEngine {
   // `module()` gives the engine's WebAssembly module as bytes: the
   // page asks the backend for it, as it asks for everything.
@@ -59,14 +65,19 @@ class LiveEngine {
       module(),
       context.audioWorklet.addModule(new URL("./live-worklet.js", import.meta.url)),
     ]);
-    // A copy of its own to hand over to the audio thread.
-    return new LiveEngine(context, out, bytes.slice().buffer);
+    // A copy of its own to hand over to the audio thread, and one for
+    // what may have to make the sound ahead of it.
+    return new LiveEngine(context, out, bytes.slice().buffer, bytes.slice().buffer);
   }
 
-  constructor(context, out, module) {
+  constructor(context, out, module, spare) {
     this.name = "wasm";
     this.live = true;
     this.context = context;
+    this.module = spare;
+    // What it was given, for the worker; and the worker.
+    this.given = {};
+    this.maker = null;
     this.node = new AudioWorkletNode(context, "daudio-live", { numberOfInputs: 1, outputChannelCount: [2] });
     this.node.connect(out);
     this.at = 0;
@@ -82,6 +93,7 @@ class LiveEngine {
     this.most = {};
     this.node.port.onmessage = (event) => {
       if (event.data.failed) this.failed = event.data.failed;
+      else if (event.data.feed) this.feed(event.data);
       else if (event.data.trip) this.trip = event.data.trip;
       else if (event.data.kept) this.kept = event.data.kept;
       else {
@@ -103,12 +115,64 @@ class LiveEngine {
   load() {}
 
   tell(asked) {
+    // A new signal is a new start: played on the audio thread again,
+    // until that is found too slow for it.
+    if (asked.input) this.unfeed();
+    for (const name of ["model", "input", "listen"]) if (asked[name] !== undefined) this.given[name] = asked[name];
+    if (asked.positions) this.given.positions = [...asked.positions];
+    if (asked.playing !== undefined) this.playing = asked.playing;
+    if (asked.set && this.given.positions) for (const [control, position] of asked.set) this.given.positions[control] = position;
     this.node.port.postMessage(asked);
+    if (!this.maker) return;
+    if (asked.model) this.maker.postMessage({ model: asked.model, positions: asked.positions });
+    if (asked.set) this.maker.postMessage({ set: asked.set });
+    if (asked.listen !== undefined) this.maker.postMessage({ listen: Boolean(asked.listen) });
+    if (asked.playing !== undefined) this.maker.postMessage({ playing: asked.playing });
+  }
+
+  // The worklet asked to be fed: a worker is given the engine and all
+  // that the worklet was, and a way to it.
+  feed({ before, least }) {
+    if (this.maker || !this.given.model || !this.given.input) return;
+    try {
+      this.maker = new Worker(new URL("./live-maker.js", import.meta.url));
+    } catch (error) {
+      this.failed = `what makes the sound ahead of the audio thread did not start: ${error.message}`;
+      return;
+    }
+    const maker = this.maker;
+    maker.onmessage = (event) => {
+      if (this.maker !== maker) return;
+      if (event.data.failed) this.failed = event.data.failed;
+      else this.stats = { ...(this.stats ?? {}), ...event.data };
+    };
+    maker.onerror = (event) => {
+      if (this.maker === maker) this.failed = `what makes the sound ahead of the audio thread stopped: ${event.message ?? "an error"}`;
+    };
+    const between = new MessageChannel();
+    maker.postMessage({ module: this.module.slice(0), rate: this.context.sampleRate });
+    maker.postMessage({ model: this.given.model, positions: this.given.positions });
+    maker.postMessage({ input: this.given.input, before, least });
+    maker.postMessage({ listen: Boolean(this.given.listen) });
+    maker.postMessage({ port: between.port1 }, [between.port1]);
+    maker.postMessage({ playing: this.playing === true });
+    this.node.port.postMessage({ fed: between.port2 }, [between.port2]);
+  }
+
+  // Played on the audio thread again.
+  unfeed() {
+    if (!this.maker) return;
+    this.maker.terminate();
+    this.maker = null;
+    this.node.port.postMessage({ fed: null });
   }
 
   // Of what a player asks of an engine, this one has only `playing`.
   set(asked) {
-    if (asked.playing !== undefined) this.node.port.postMessage({ playing: asked.playing });
+    if (asked.playing === undefined) return;
+    this.playing = asked.playing;
+    this.node.port.postMessage({ playing: asked.playing });
+    this.maker?.postMessage({ playing: asked.playing });
   }
 
   position() {
@@ -165,6 +229,7 @@ class LiveEngine {
 
   close() {
     this.node.port.postMessage({ playing: false });
+    this.unfeed();
     this.deaf();
     this.node.disconnect();
   }
