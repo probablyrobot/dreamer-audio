@@ -1,9 +1,13 @@
 //! Who may talk to the backend.
 //!
-//! Every request must name this backend as its host, which stops a page on
-//! another site from reaching it through a DNS name that resolves to
-//! loopback. A request that carries an `Origin` must come from one of the
-//! backend's own pages. Everything except the pages themselves also needs
+//! Every request must be addressed to the loopback by name (`localhost`,
+//! `127.0.0.1` or `[::1]`), which stops a page on another site from
+//! reaching the backend through a DNS name that resolves to loopback. The
+//! port is not held to the backend's own: a forward of the port from
+//! another machine (an SSH forward, or the one Dreamer makes for a host's
+//! page) gives the page another port there. A request that carries an
+//! `Origin` must come from the address it is itself sent to, so a page
+//! served from another port is still refused. Everything except the pages themselves also needs
 //! the token.
 
 use std::sync::Arc;
@@ -27,27 +31,25 @@ pub(crate) fn refuse(status: StatusCode, code: &str, message: &str) -> Response 
 
 /// For every route: the host and the origin.
 pub(crate) async fn same_origin(
-    State(shared): State<Arc<Shared>>,
+    State(_shared): State<Arc<Shared>>,
     request: Request,
     next: Next,
 ) -> Response {
-    let port = shared.info.port;
-    let hosts = [format!("localhost:{port}"), format!("127.0.0.1:{port}")];
     let headers = request.headers();
 
-    let host = header_text(headers, header::HOST.as_str());
-    if !host.is_some_and(|host| hosts.iter().any(|ours| ours == host)) {
+    let host = header_text(headers, header::HOST.as_str()).filter(|host| loopback(host));
+    let Some(host) = host else {
         return refuse(
             StatusCode::FORBIDDEN,
             "wrong_host",
-            "this backend answers only as localhost",
+            "this backend answers only as localhost: the address must be http://localhost:PORT \
+             (or 127.0.0.1), on this machine or through a forward of the port from another",
         );
-    }
+    };
     if let Some(origin) = header_text(headers, header::ORIGIN.as_str()) {
-        let ours = origin
-            .strip_prefix("http://")
-            .is_some_and(|rest| hosts.iter().any(|host| host == rest));
-        if !ours {
+        // The page that asks must be the one this request is addressed
+        // to: the same name and the same port.
+        if origin.strip_prefix("http://") != Some(host) {
             return refuse(
                 StatusCode::FORBIDDEN,
                 "wrong_origin",
@@ -91,6 +93,17 @@ pub(crate) async fn token(
         );
     }
     next.run(request).await
+}
+
+/// Whether a `Host` is the loopback by name, with a port.
+fn loopback(host: &str) -> bool {
+    let Some((name, port)) = host.rsplit_once(':') else {
+        return false;
+    };
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]")
+        && !port.is_empty()
+        && port.len() <= 5
+        && port.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
