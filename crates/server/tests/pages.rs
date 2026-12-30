@@ -11928,16 +11928,14 @@ async fn heat_on_the_enclosure_says_what_it_comes_to_and_keeps_the_solid() {
     // A backend started again has the run its cache kept: the heat is
     // shown from it, and is not said to be missing.
     server.shutdown().await.unwrap();
-    server = bench.start_with_pages_on(info.port).await;
+    // On a port of its own: the old one may be another's by now.
+    server = bench.start_with_pages().await;
     info = server.info().clone();
     client::post(&info, "/api/project/select", &json!({ "project": "hot" }))
         .await
         .unwrap();
-    page.eval(&format!(
-        "location.hash = '#token={}'; location.reload(); true",
-        info.token
-    ))
-    .await;
+    page.eval(&format!("location.href = '{}'; true", url(&info)))
+        .await;
     page.wait_for("document.querySelector('[data-heat-legend] [data-verdict]') !== null")
         .await;
     let again = page.eval(SEEN).await;
