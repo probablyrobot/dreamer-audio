@@ -36,4 +36,14 @@ rm -rf "$out"
 # audio worklet to load.
 cargo build --release --locked -p daudio-live-wasm --target wasm32-unknown-unknown
 cp "$built/daudio_live_wasm.wasm" "$out/daudio_live.wasm"
+# And once more for browsers that do a module's arithmetic two numbers
+# at a time (WebAssembly's SIMD): the same sums in the same order, so
+# the same samples, in less time. A browser that has none of it takes
+# the one above. Built in a directory of its own, since what it is built
+# with is not what the rest is.
+paired=${CARGO_TARGET_DIR:-$root/target}/paired
+RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" \
+    cargo build --release --locked -p daudio-live-wasm --target wasm32-unknown-unknown \
+    --target-dir "$paired"
+cp "$paired/wasm32-unknown-unknown/release/daudio_live_wasm.wasm" "$out/daudio_live_paired.wasm"
 ls -l "$out"

@@ -62,6 +62,23 @@ function inTime(by, said) {
 // for a terminal, is a plain word here.
 const plain = (text) => String(text ?? "").replaceAll("`", "");
 
+// The live engine's WebAssembly module, as bytes: the one built to do its
+// arithmetic two numbers at a time where this browser takes it (the same
+// samples in less time), and the plain one where it does not, or where
+// there is no other.
+async function engineBytes() {
+  const at = (name) => new URL(`./pkg/${name}`, import.meta.url).pathname;
+  try {
+    const paired = await requestBytes(at("daudio_live_paired.wasm"));
+    if (WebAssembly.validate(paired)) return paired;
+  } catch {
+    // The plain one, below.
+  }
+  return requestBytes(at("daudio_live.wasm")).catch(() => {
+    throw new Error("the live engine is not built: run tools/build-web.sh in the source tree, then reload");
+  });
+}
+
 const bytesOf = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
 
 // `root` is the section. `project()` gives the selected project, `dsp`
@@ -341,10 +358,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
         into: next.into,
         rate: next.rate,
         listen: next.listen ? { fullScale: next.listen.full_scale } : null,
-        module: () =>
-          requestBytes(new URL("./pkg/daudio_live.wasm", import.meta.url).pathname).catch(() => {
-            throw new Error("the live engine is not built: run tools/build-web.sh in the source tree, then reload");
-          }),
+        module: engineBytes,
       });
       if (mine !== applying) return;
       made = next;
