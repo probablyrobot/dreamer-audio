@@ -339,11 +339,12 @@ function limits() {
 // The drawing fitted to the pane. With the heat on, the legend lies
 // along the top of the pane and the drawing is fitted under it, so that
 // nothing is behind it. Asked for (the Fit button, F), the fit also
-// takes in the heat's marks, which in a box stand beside the panels;
-// left to itself it fits the drawing alone, so that marks which come
-// with a run change nothing.
+// takes in the heat's marks, which in a box stand beside the panels,
+// and goes on doing so while the heat is on; until it is asked for, the
+// drawing alone is fitted, so that marks which come with a run change
+// nothing.
 let fittedWithMarks = false;
-function fitAll(asked = false) {
+function fitAll(asked = fittedWithMarks) {
   if (!scene) return;
   moved = false;
   fittedWithMarks = asked === true;
@@ -353,17 +354,56 @@ function fitAll(asked = false) {
   if (heat && fittedWithMarks) {
     for (const item of results?.items ?? []) {
       if (!item.key.startsWith("heat:")) continue;
-      left = Math.min(left, item.bounds[0]);
-      top = Math.min(top, item.bounds[1]);
-      right = Math.max(right, item.bounds[2]);
-      bottom = Math.max(bottom, item.bounds[3]);
+      // A little off the pane's edge, as the drawing's own bounds are.
+      left = Math.min(left, item.bounds[0] - 1);
+      top = Math.min(top, item.bounds[1] - 1);
+      right = Math.max(right, item.bounds[2] + 1);
+      bottom = Math.max(bottom, item.bounds[3] + 1);
     }
   }
   // Room over the drawing for the legend: as much of the drawing's own
   // measure as the legend takes of the pane, and a little more.
-  const strip = heat && !heatLegend.hidden ? heatLegend.getBoundingClientRect().height + 6 : 0;
-  if (strip > 0 && strip < size.height * 0.6) top -= ((bottom - top) * strip) / (size.height - strip);
-  show(fit([left, top, right, bottom], size));
+  let strip = heat && !heatLegend.hidden ? heatLegend.getBoundingClientRect().height + 6 : 0;
+  if (strip >= size.height * 0.6) strip = 0;
+  // The drawing with so many pixels of the pane kept free of it over
+  // it, under it and at its right.
+  const kept = (over, under, beside) => {
+    const down = (bottom - top) / Math.max(size.height - over - under, 1);
+    const across = (right - left) / Math.max(size.width - beside, 1);
+    return fit([left, top - over * down, right + beside * across, bottom + under * down], size);
+  };
+  let next = kept(strip, 0, 0);
+  // The title block is in the pane's corner, over the drawing. A tag of
+  // the heat is not left behind it: where one would be, room is kept
+  // for the block under the drawing or beside it, whichever leaves the
+  // drawing larger.
+  const tags = heat && !sheet.hidden ? shownTags() : [];
+  if (tags.length > 0) {
+    const block = sheet.getBoundingClientRect();
+    const at = place();
+    const behind = (view) => {
+      const unit = view.w / Math.max(size.width, 1);
+      const x = view.x + (block.left - at.left - 4) * unit;
+      const y = view.y + (block.top - at.top - 4) * unit;
+      return tags.some((tag) => tag.x + tag.width > x && tag.y + tag.height > y);
+    };
+    if (behind(next)) {
+      const under = kept(strip, at.bottom - block.top + 8, 0);
+      const beside = kept(strip, 0, at.right - block.left + 8);
+      const clear = [under, beside].filter((view) => !behind(view)).sort((a, b) => a.w - b.w);
+      next = clear[0] ?? under;
+    }
+  }
+  show(next);
+}
+
+// The heat's tags that are shown, each as its box in the drawing's own
+// measure.
+function shownTags() {
+  return [...overlayGroup.querySelectorAll(".heat .tag")]
+    .filter((tag) => getComputedStyle(tag).display !== "none")
+    .map((tag) => tag.querySelector(".plate")?.getBBox())
+    .filter((found) => found && found.width > 0);
 }
 
 // The legend comes, goes, folds and wraps: a view that was fitted is
@@ -374,7 +414,7 @@ new ResizeObserver(() => {
   const now = heatLegend.hidden ? 0 : Math.round(heatLegend.getBoundingClientRect().height);
   if (now === legendHeight) return;
   legendHeight = now;
-  if (scene && !moved) fitAll(fittedWithMarks);
+  if (scene && !moved) fitAll();
 }).observe(heatLegend);
 
 function flash(node) {
@@ -426,6 +466,7 @@ function when(at) {
 function lay(found) {
   results = found ?? null;
   draw(results?.items ?? [], false, overlayGroup, laid);
+  markPicked();
   overlayGroup.classList.toggle("stale", results?.stale === true);
   showOverlays();
   // The heat of the parts comes with the run. The button says how many
@@ -535,7 +576,13 @@ function legend() {
       one.append(piece("b", state, word), " ", words);
       return one;
     };
-    more.push(piece("p", "of", `The colour is ${marks.scale}.`));
+    more.push(
+      piece(
+        "p",
+        "of",
+        `The colour is ${marks.scale}. Beside a part: its watts and that share. A part that is near, over or without a rating has its whole tag; point at any other, or pick it, for its own. Under 25 %, a part has its outline alone where the drawing has no room for more.`,
+      ),
+    );
     const held = results.with.length === 0 ? "" : ` with ${results.with.join(", ")}`;
     more.push(pair("", "for", [`run ${results.name}${held}, ${when(results.at)}`, ...marks.conditions].join(" · ")));
     for (const away of marks.away) {
@@ -733,6 +780,7 @@ function setOverlay(name, now) {
   if (!OVERLAYS[name] || overlays.has(name) === now) return;
   if (now) overlays.add(name);
   else overlays.delete(name);
+  if (name === "heat" && !now) fittedWithMarks = false;
   showOverlays();
   remember();
   // An overlay is laid on the drawing: the solid gives way to it, and
@@ -1315,11 +1363,24 @@ function rows(pairs) {
   info.hidden = kept.length === 0;
 }
 
+// The heat's mark of the part that is pointed at or picked shows its
+// whole tag: `RV1a` and `part:RV1` are both RV1's.
+function markPicked() {
+  for (const node of overlayGroup.querySelectorAll(".heat.picked")) node.classList.remove("picked");
+  const found = /^(?:component|part|warning|heat):(.+)$/.exec(shown ?? "");
+  if (!found) return;
+  const marks = results?.marks?.parts ?? [];
+  const mark =
+    marks.find((one) => one.ref === found[1]) ?? marks.find((one) => one.ref === found[1].replace(/[a-z]$/, ""));
+  if (mark) laid.get(`heat:${mark.ref}`)?.node.classList.add("picked");
+}
+
 // What is known about a component or, where a run measured it, a net, for
 // the panel.
 function describe(key) {
   shown = key ?? null;
   shadePicked();
+  markPicked();
   for (const node of sceneGroup.querySelectorAll(".selected")) node.classList.remove("selected");
   for (const node of sceneGroup.querySelectorAll(".on-net")) node.classList.remove("on-net");
   if (viewName !== "schematic") {

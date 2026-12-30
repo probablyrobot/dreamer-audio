@@ -136,7 +136,7 @@ pub struct Compiled {
     pub controls: Vec<Control>,
 }
 
-const MAGIC: &[u8; 8] = b"DLIVE\x002\n";
+const MAGIC: &[u8; 8] = b"DLIVE\x003\n";
 /// A model is small; one that says it is larger than this is not read.
 const MOST: usize = 4096;
 /// The most numbers one of a model's matrices has. Ours: some five

@@ -371,15 +371,155 @@ fn two_diodes_in_series_share_one_current() {
     let solved = runtime.solved();
     assert_eq!(solved.held, 0);
     assert!(solved.worst < CAP, "{solved:?}");
-    // What only a transistor's junctions hold is still refused, by the
-    // part's name.
-    let stacked = "V_in in 0 DC 0 AC 1\nV_cc vcc 0 DC 9\nR1 vcc out 1e3\nR2 in b 1e4\n\
-                   Q1 out b mid QA\nQ2 mid b 0 QA\n.model QA NPN(IS=20f BF=200)\n";
-    let said = compile(&deck(stacked, &[]), &wanted(vec![])).unwrap_err();
-    assert!(
-        said[0].contains("is held by nothing the live engine can solve for"),
-        "{said:?}"
-    );
+}
+
+/// A transistor with another stacked on it, a cascode: the lower one's
+/// collector is the upper one's emitter, and that node is held by
+/// their junctions only. The engine holds it by splitting each
+/// junction as it does a diode's (`device::HELD`), and the circuit is
+/// the same: the lower one's base current is what its resistor lets
+/// through, its collector's BF times that, all of it goes up through
+/// the upper one, whose base takes its share, and the node between
+/// them sits a junction under the upper one's base:
+/// IB = (VIN - VBE2) / RB, IC2 = BF IB, IC1 = IC2 BF / (BF + 1).
+#[test]
+fn a_transistor_stacked_on_another_carries_its_current() {
+    let (is, bf) = (1e-14, 200.0);
+    let text = "V_in in 0 DC 0 AC 1\nV_9V vcc 0 DC 9\nV_K k 0 DC 3\nRB in b 1e5\nRC vcc out 1e3\n\
+                Q1 out k mid QA\nQ2 mid b 0 QA\n.model QA NPN(IS=1e-14 BF=200 BR=2)\n";
+    let model = compile(&deck(text, &[]), &wanted(vec![])).unwrap();
+    assert_eq!((model.states, model.ports()), (0, 4));
+    let mut runtime = Runtime::new(model);
+    assert!(runtime.rested());
+    // Nothing in: nothing through either, and the output at the supply.
+    let got = held(&mut runtime, 0.0);
+    assert!((got - 9.0).abs() < 1e-6, "{got}");
+    let lower = |volts: f64| {
+        root(
+            |vbe| (volts - vbe) / 1e5 - is / bf * ((vbe / VT).exp() - 1.0),
+            0.3,
+            0.9,
+        )
+    };
+    for volts in [1.0, 2.0, 3.0] {
+        let vbe2 = lower(volts);
+        let through = bf * (volts - vbe2) / 1e5;
+        let collector = through * bf / (bf + 1.0);
+        let expected = 9.0 - 1e3 * collector;
+        let got = held(&mut runtime, volts);
+        // The reverse currents of the junctions that are off and
+        // SPICE's picosiemens are in the model and not in the sum.
+        assert!(
+            (got - expected).abs() < 1e-5,
+            "{volts} V in: {got} and not {expected}"
+        );
+        // The junctions' own voltages: the upper one's forward current
+        // is the collector's, and the node between is that far under
+        // its base.
+        let vbe1 = VT * (collector / is + 1.0).ln();
+        let voltages = runtime.voltages();
+        assert!(
+            (voltages[0] - vbe1).abs() < 1e-5,
+            "{volts} V in: {voltages:?}"
+        );
+        assert!(
+            (voltages[2] - vbe2).abs() < 1e-5,
+            "{volts} V in: {voltages:?}"
+        );
+        // The lower one's collector, the node between, from its base.
+        assert!(
+            (voltages[2] - voltages[3] - (3.0 - vbe1)).abs() < 1e-5,
+            "{volts} V in: {voltages:?}"
+        );
+    }
+    assert_eq!(runtime.solved().held, 0);
+
+    // A jump from rest is answered in the sample it comes in: nothing
+    // here keeps a charge. From both off the solver has no answer for
+    // it within its cap, and the step is taken in parts
+    // (`runtime::PARTS`). It kept the last answer, and the model stood
+    // there for as long as the input stayed.
+    let mut runtime = Runtime::new(compile(&deck(text, &[]), &wanted(vec![])).unwrap());
+    let mut output = [0.0; 2];
+    runtime.process(&[1.0, 1.0], &mut output);
+    let expected = 9.0 - 1e3 * bf * (1.0 - lower(1.0)) / 1e5 * bf / (bf + 1.0);
+    for got in output {
+        assert!((got - expected).abs() < 1e-5, "{got} and not {expected}");
+    }
+    let solved = runtime.solved();
+    assert!(solved.held == 0 && solved.worst > CAP, "{solved:?}");
+    // And what moves as a sound does is found as any other circuit's
+    // is.
+    let mut runtime = Runtime::new(compile(&deck(text, &[]), &wanted(vec![])).unwrap());
+    let input: Vec<f64> = (0..4800)
+        .map(|n| 1.0 + (TAU * 1000.0 * f64::from(n) / RATE).sin())
+        .collect();
+    let mut output = vec![0.0; 4800];
+    runtime.process(&input[..1], &mut output[..1]);
+    runtime.solved();
+    runtime.process(&input[1..], &mut output[1..]);
+    let solved = runtime.solved();
+    assert!(solved.held == 0 && solved.worst < CAP, "{solved:?}");
+    for (volts, got) in input.iter().zip(&output).skip(1) {
+        let expected = if *volts > 0.3 {
+            9.0 - 1e3 * bf * (volts - lower(*volts)) / 1e5 * bf / (bf + 1.0)
+        } else {
+            continue;
+        };
+        assert!(
+            (got - expected).abs() < 1e-5,
+            "{volts} V in: {got} and not {expected}"
+        );
+    }
+
+    // Two PNPs the other way up are the same picture upside down.
+    let text = "V_in in 0 DC 0 AC 1\nV_9V vcc 0 DC 9\nV_K k 0 DC 6\nRB in b 1e5\nRC 0 out 1e3\n\
+                Q1 out k mid QA\nQ2 mid b vcc QA\n.model QA PNP(IS=1e-14 BF=200 BR=2)\n";
+    let mut runtime = Runtime::new(compile(&deck(text, &[]), &wanted(vec![])).unwrap());
+    for volts in [1.0, 2.0, 3.0] {
+        let vbe2 = lower(volts);
+        let expected = 1e3 * bf * (volts - vbe2) / 1e5 * bf / (bf + 1.0);
+        let got = held(&mut runtime, 9.0 - volts);
+        assert!(
+            (got - expected).abs() < 1e-5,
+            "{volts} V under the supply in: {got} and not {expected}"
+        );
+    }
+    assert_eq!(runtime.solved().held, 0);
+}
+
+/// Two JFETs as a cascode, the upper one's gate at ground: the node
+/// between them is held by gate junctions only. The lower one sets the
+/// current by its gate, ID = BETA (VGS - VTO)^2, and the upper one
+/// lets it through with its source as far over its gate as that
+/// current needs: VMID = -VTO - sqrt(ID / BETA). With VTO = -2 V and
+/// BETA = 1 mA/V^2, a gate at -1.2 V is 0.64 mA, the node between at
+/// 1.2 V and the drain at 9 - 3.3k x 0.64 mA.
+#[test]
+fn a_jfet_stacked_on_another_carries_its_current() {
+    let text = "V_in in 0 DC 0 AC 1\nV_9V vdd 0 DC 9\nRG in g 1e3\nRD vdd out 3.3e3\n\
+                J1 out 0 mid JA\nJ2 mid g 0 JA\n.model JA NJF(VTO=-2 BETA=1m)\n";
+    let model = compile(&deck(text, &[]), &wanted(vec![])).unwrap();
+    assert_eq!(model.ports(), 4);
+    let mut runtime = Runtime::new(model);
+    assert!(runtime.rested());
+    for (volts, milliamps) in [(-1.2, 0.64), (-1.5, 0.25), (-1.0, 1.0)] {
+        let got = held(&mut runtime, volts);
+        let expected = 9.0 - 3.3 * milliamps;
+        assert!(
+            (got - expected).abs() < 1e-5,
+            "{volts} V at the gate: {got} and not {expected}"
+        );
+        // The upper one's gate to its source: the node between, the
+        // other way.
+        let between = 2.0 - milliamps.sqrt();
+        let voltages = runtime.voltages();
+        assert!(
+            (voltages[0] + between).abs() < 1e-5,
+            "{volts} V at the gate: {voltages:?}"
+        );
+    }
+    assert_eq!(runtime.solved().held, 0);
 }
 
 /// The same diode with its series resistance and its capacitance: at

@@ -790,6 +790,24 @@ fn the_board_marks_the_heat_of_its_parts() {
     assert_eq!(of("heat:Q1").svg.matches("class=\"edge\"").count(), 2);
     assert_eq!(of("heat:R1").svg.matches("class=\"edge\"").count(), 1);
     assert_eq!(marks.of("Q2").unwrap().lines, ["? 300 mW · no rating"]);
+    // Q1 is judged twice, in room air by its record and as it is mounted
+    // on this board, and the worse is shown: which that is, is on its
+    // tag and in the text in the same words.
+    let said = marks.text();
+    let line = said
+        .lines()
+        .find(|line| line.starts_with("over    Q1 1.00 W, "))
+        .unwrap_or_else(|| panic!("{said}"));
+    let judged = &line[line.find("judged ").unwrap()..];
+    assert!(
+        ["judged in room air", "judged as mounted on this board"].contains(&judged),
+        "{line}"
+    );
+    assert_eq!(q1.lines.last().unwrap(), judged);
+    assert!(of("heat:Q1").svg.contains(&format!(">{judged}</text>")));
+    assert!(said.starts_with(
+        "as marked on the drawings, the worse for each part of in room air and as mounted:\n"
+    ));
     // The temperature is written where there is one.
     let warm = found
         .parts

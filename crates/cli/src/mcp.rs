@@ -2303,7 +2303,8 @@ fn catalogue_tools() -> Value {
                 says each device's dissipation, temperature and state, and each heatsink's; and, where \
                 the project has a board or an enclosure, the air inside the box, its outside \
                 against what can be touched, how long it takes to warm up and each part's \
-                temperature there. \
+                temperature there, ending with which of the two judgements of a part (in room \
+                air, or as mounted) a drawing shows. \
                 `try` makes changes for this answer only and keeps nothing, to see what a \
                 heatsink, an ambient or a signal would do before deciding. {}", heat::ABOUT),
             "inputSchema": {
@@ -4108,9 +4109,14 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     tries => serde_json::from_value(tries.clone())
                         .map_err(|error| format!("`try` is not a list of changes: {error}"))?,
                 };
-                let (project, found, thermal, tried) =
-                    heat::shown(projects, project.as_ref(), at_rest, &tries).await?;
-                heat::shown_text(&project, &found, thermal.as_ref(), &tried)
+                let ran = heat::ran(projects, project.as_ref(), at_rest, &tries).await?;
+                heat::shown_text(
+                    &ran.project,
+                    &ran.heat,
+                    ran.thermal.as_ref(),
+                    &ran.marks,
+                    &ran.tried,
+                )
             }
             "build_plan" => {
                 let project = project_of(arguments)?;
