@@ -102,6 +102,19 @@ impl Ends {
         }
     }
 
+    /// How loud the limiter takes what goes out to be now, of full
+    /// scale; and it put back to where it was, for what goes out to go
+    /// on from a place it was at before.
+    pub fn envelope(&self) -> f64 {
+        self.envelope
+    }
+
+    pub fn follow(&mut self, envelope: f64) {
+        if envelope.is_finite() {
+            self.envelope = envelope.clamp(0.0, LOUDEST);
+        }
+    }
+
     /// What was seen since this was last asked.
     pub fn read(&mut self) -> Seen {
         std::mem::take(&mut self.seen)

@@ -329,6 +329,19 @@ impl Runtime {
         &self.model
     }
 
+    /// About how many bytes a copy of it takes: its matrices, which
+    /// are nearly all of it.
+    pub fn weighs(&self) -> usize {
+        8 * (self.model.whole.len()
+            + self.model.left.len()
+            + self.model.right.len()
+            + self.model.between.len()
+            + 2 * self.step.len()
+            + self.square.len()
+            + self.jacobian.len()
+            + self.fewer.len())
+    }
+
     /// How many controls there are.
     pub fn controls(&self) -> usize {
         self.model.controls.len()

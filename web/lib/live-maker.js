@@ -11,11 +11,14 @@
 //
 // A model whose blocks take longer than they last on average cannot be
 // kept up with. Where a signal goes round through it, the signal's
-// whole round is worked out and played round as it was worked out: a
-// knob turned is heard when the round has been worked out again, and
-// until then what is heard is said to be the knobs as they were. Where
-// a sound input goes through it nothing can be worked out ahead:
-// nothing is played, and that is said.
+// round is worked out ahead and what is heard is read from it, behind
+// where it is made (the engine's `round_*`, daudio_live::round, which
+// says what to make next and what to tell the worklet). A knob turned
+// is heard when enough is made from a place a little ahead of what is
+// heard, where the model is put back to the state it had there; until
+// then what is heard is said to be the knobs as they were. Where a
+// sound input goes through it nothing can be worked out ahead: nothing
+// is played, and that is said.
 //
 // It is told, by the page:
 //   { module, rate }                      the engine, once
@@ -29,30 +32,39 @@
 //   { port }                              the way to the worklet
 //   { playing }
 // and by the worklet, with each block it plays:
-//   { epoch, read, gaps, on, input }      of which line it says it, how
+//   { epoch, read, gaps, on, at, seen, input }
+//                                         of which line it says it, how
 //                                         many samples it has played and
-//                                         how often it found too few, the
-//                                         side of a round it is wholly
-//                                         on, what came in
+//                                         how often it found too few; the
+//                                         side of a round it is on, where
+//                                         in the round, and the last it
+//                                         was asked that it has taken;
+//                                         what came in
 // It tells the worklet:
 //   { line: Float32Array }                the next volts
 //   { depth }                             how many samples are to wait
 //   { anew: epoch, at }                   the line begins anew, empty, at
 //                                         this sample of the signal
 //   { round: { length } }                 a round is played in its place
-//   { side, at, samples }                 volts of a round's side
-//   { heard: side }                       the side to be heard
+//   { copy: [from, to] }                  one side of it is made a copy
+//                                         of the other
+//   { side, at, samples, end }            volts of a side, and where what
+//                                         was made of it ends now (-1:
+//                                         the round is whole)
+//   { ask: { serial, side, from, soft } } go over to a side at a place
+//                                         of the round, or do not (a
+//                                         side of -1)
 //   { cannot }                            nothing is to be played
 // and the page, four times a second, what the worklet says of a model it
 // plays itself, and `state`, `ahead` (seconds that wait), `round`
-// ({ length, takes, togo, sounding }, seconds) and `gaps`.
+// ({ length, takes, togo, sounding }, seconds: how long after a knob is
+// turned it is heard, and how long until what is heard is the knobs as
+// they are) and `gaps`.
 const BLOCK = 128;
 const MOST = 4096;
 // The most samples that are made to wait in the worklet: half of what
 // its line holds (lib/live-worklet.js).
 const HOLDS = 1 << 17;
-// No side of a round.
-const NONE = 2;
 // How long it makes at a stretch before it looks at what it was told,
 // in milliseconds.
 const STRETCH = 8;
@@ -81,13 +93,10 @@ let toldDepth = 0;
 let cannot = false;
 let toldCannot = null;
 let epoch = 0;
-// A round that is being worked out: its length, the side that is made,
-// the knobs and the circuit it is made with, how many samples are made
-// with them and how many whole rounds; the side the worklet is wholly
-// on, and since when that is waited for.
+// A round that is being worked out, and the knobs as they are: they go
+// to the model when the engine says where.
 let round = null;
-let on = NONE;
-let turned = 0;
+let positions = [];
 // What the blocks took since the page was last told.
 let sum = 0;
 let count = 0;
@@ -134,6 +143,9 @@ function block(from) {
 function anew() {
   epoch += 1;
   round = null;
+  // The knobs that waited for their place in a round go to the model.
+  engine?.round_end();
+  if (loaded) positions.forEach((position, control) => engine.live_set_param(control, position));
   sent = 0;
   read = 0;
   toldDepth = 0;
@@ -160,8 +172,8 @@ function decide() {
     cannot = false;
     if (round && keeps) anew();
     else if (slow && !round && input) {
-      round = { length: input.length, side: 0, of: -1, since: 0, passes: 0, sounding: false, waits: null };
-      on = NONE;
+      round = { length: input.length };
+      engine.round_new(input.length, at);
       port.postMessage({ round: { length: input.length } });
     }
   }
@@ -199,34 +211,35 @@ function lineStep() {
   return true;
 }
 
-// Makes the next block of the round. False where there is nothing to
-// make now.
+// The pace as the round is planned with: what a block takes of what it
+// lasts, by the mean of the blocks before sound until blocks are
+// measured (the pace has their least until then); how many samples a
+// stretch of blocks may fall behind that; and how many samples what the
+// worklet said may be behind where it is, with what it is asked on its
+// way: a stretch here, and blocks either way.
+function pace() {
+  let share = engine.pace_share();
+  if (engine.pace_measured() !== 1 && before !== null) share = Math.max(share, before / 1e6 / (BLOCK / rate));
+  const slack = Math.ceil(engine.pace_behind() * rate);
+  const late = Math.ceil((rate * (STRETCH + 4)) / 1000) + Math.ceil(2 + share) * BLOCK;
+  return [share, slack, late];
+}
+
+// Does what the engine says is next for the round, and makes a block
+// where that is next. False where there is nothing to make now.
 function roundStep() {
-  if (round.waits !== null) {
-    // The other side is made once the worklet is wholly on this one.
-    if (on !== 1 - round.side && clock() - round.waits < 500) return false;
-    round.waits = null;
-  }
-  if (round.of !== turned) {
-    round.of = turned;
-    round.since = 0;
-    round.passes = 0;
-  }
-  // The second round with the same knobs began where the first ended,
-  // as a signal does that goes round without end: it is the one that is
-  // kept, and nothing more is made.
-  if (round.passes >= 2) return false;
-  const made = block(null);
-  port.postMessage({ side: round.side, at: made.began, samples: made.volts }, [made.volts.buffer]);
-  round.since += BLOCK;
-  if (round.since >= round.length) {
-    port.postMessage({ heard: round.side });
-    round.sounding = true;
-    round.passes += 1;
-    round.since = 0;
-    round.side = 1 - round.side;
-    round.waits = clock();
-  }
+  // Asked first, and read where the engine's memory is after it: a
+  // state that is kept may have made it grow.
+  const next = engine.round_next(...pace());
+  const [copyFrom, copyTo, serial, side, from, soft, , knobs, made, place] = new Float64Array(engine.memory.buffer, next, 10);
+  if (copyFrom >= 0) port.postMessage({ copy: [copyFrom, copyTo] });
+  if (serial >= 0) port.postMessage({ ask: { serial, side, from: Math.max(from, 0), soft: soft === 1 } });
+  if (knobs === 1) positions.forEach((position, control) => engine.live_set_param(control, position));
+  if (made < 0) return false;
+  at = place;
+  const volts = block(null);
+  const end = engine.round_made(BLOCK);
+  port.postMessage({ side: made, at: volts.began, samples: volts.volts, end }, [volts.volts.buffer]);
   return true;
 }
 
@@ -237,13 +250,18 @@ function tell() {
   if (count > 0) lately = sum / count;
   const solved = new Float64Array(engine.memory.buffer, engine.live_solved(), 4);
   held += solved[3];
-  const share = lately > 0 ? lately / ((BLOCK / rate) * 1000) : engine.pace_share();
-  const togo = round && round.passes === 0 ? ((round.length - round.since) / rate) * share : null;
+  let says = null;
+  if (round) {
+    const said = engine.round_says(...pace());
+    const [sounding, togo, delay] = new Float64Array(engine.memory.buffer, said, 3);
+    says = { length: round.length / rate, takes: delay / rate, togo: togo < 0 ? null : togo / rate, sounding: sounding === 1 };
+  }
+  const togo = says ? says.togo : null;
   self.postMessage({
     made: true,
     state: cannot ? "cannot keep up" : togo !== null ? "catching up" : "playing",
     ahead: round || cannot ? null : wanted / rate,
-    round: round ? { length: round.length / rate, takes: (round.length / rate) * share, togo, sounding: round.sounding } : null,
+    round: says,
     cannot,
     gaps,
     mean: lately * 1000,
@@ -287,7 +305,7 @@ function fromWorklet(said) {
   if (said.epoch !== epoch) return;
   if (said.read !== undefined && !round) read = said.read;
   if (said.gaps !== undefined) gaps = said.gaps;
-  if (said.on !== undefined) on = said.on;
+  if (said.on !== undefined && round) engine.round_heard(said.on, said.at ?? 0, said.seen ?? 0);
   if (said.input && listening) {
     came.push(said.input);
     // Far too much waits: the oldest is dropped.
@@ -309,11 +327,13 @@ self.onmessage = (event) => {
       const where = engine.live_model(told.model.length);
       new Uint8Array(engine.memory.buffer, where, told.model.length).set(told.model);
       if (engine.live_load() !== 0) throw new Error("the compiled circuit was not taken");
-      (told.positions ?? []).forEach((position, control) => engine.live_set_param(control, position));
+      positions = [...(told.positions ?? [])];
+      positions.forEach((position, control) => engine.live_set_param(control, position));
       engine.live_settle();
       engine.live_solved();
       loaded = true;
-      turned += 1;
+      // No state that was kept of the round is of this circuit.
+      engine.round_another();
     }
     if (told.input) {
       input = told.input;
@@ -326,8 +346,11 @@ self.onmessage = (event) => {
       held = 0;
     }
     if (told.set && loaded) {
-      for (const [control, position] of told.set) engine.live_set_param(control, position);
-      turned += 1;
+      for (const [control, position] of told.set) positions[control] = position;
+      // Where a round is worked out, the engine says where in it the
+      // knobs go to the model.
+      if (round) engine.round_turned();
+      else for (const [control, position] of told.set) engine.live_set_param(control, position);
     }
     if (told.listen !== undefined) {
       listening = told.listen === true;

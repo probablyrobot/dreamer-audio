@@ -430,19 +430,20 @@ pub struct Heard {
     pub recorded: Option<f64>,
 }
 
-/// A signal's whole round, worked out ahead of what is heard.
+/// A signal's round, worked out ahead of what is heard of it.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Round {
-    /// How long the round is, and how long working it out takes, in
-    /// seconds: a knob turned is heard that much later.
+    /// How long the round is, and how long after a knob is turned it
+    /// is heard, in seconds: what it takes to make enough of the round
+    /// from a place a little ahead of what is heard.
     pub length: f64,
     pub takes: f64,
     /// How long until what is heard is the knobs as they are, while it
     /// is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub togo: Option<f64>,
-    /// Whether anything is heard yet: nothing is until the first round
-    /// is worked out.
+    /// Whether anything is heard yet: nothing is until enough of the
+    /// round is worked out.
     #[serde(default)]
     pub sounding: bool,
 }
@@ -574,24 +575,35 @@ impl Heard {
                 .to_owned();
         }
         if let Some(round) = &self.round {
+            // Under a second in milliseconds: a knob may be heard a
+            // twentieth of a second later, and that is not 0.1 s.
+            let lasts = |seconds: f64| {
+                if seconds < 0.9995 {
+                    format!("{:.0} ms", 1e3 * seconds)
+                } else {
+                    format!("{seconds:.1} s")
+                }
+            };
             let ahead = format!(
-                "slower than the sound, so the signal's {:.1} s are worked out ahead and played \
-                 round as they were worked out, which takes {:.1} s",
-                round.length, round.takes
+                "slower than the sound, so the signal's {:.1} s are worked out ahead and what is \
+                 heard is read behind where they are made",
+                round.length
             );
             return match (round.togo, round.sounding) {
                 (Some(togo), false) => format!(
-                    "{ahead}; CATCHING UP: nothing is heard yet, and the first round is in \
-                     about {togo:.1} s"
+                    "{ahead}; CATCHING UP: nothing is heard yet, and the first sound is in \
+                     about {}",
+                    lasts(togo)
                 ),
                 (Some(togo), true) => format!(
                     "{ahead}; CATCHING UP: what is heard is the knobs as they were, and as they \
-                     are in about {togo:.1} s"
+                     are in about {}",
+                    lasts(togo)
                 ),
                 (None, _) => format!(
                     "{ahead}; what is heard is the knobs as they are, and a knob turned is \
-                     heard {:.1} s later",
-                    round.takes
+                     heard {} later",
+                    lasts(round.takes)
                 ),
             };
         }
@@ -1018,8 +1030,11 @@ mod tests {
             "catching up at 48000 Hz by native: a block of 128 samples takes 7000.0 us"
         ));
         assert!(round(Some(5.0), false).in_time().ends_with(
-            "which takes 5.2 s; CATCHING UP: nothing is heard yet, and the first round is in \
-             about 5.0 s"
+            "read behind where they are made; CATCHING UP: nothing is heard yet, and the first \
+             sound is in about 5.0 s"
+        ));
+        assert!(round(Some(0.0604), true).in_time().ends_with(
+            "CATCHING UP: what is heard is the knobs as they were, and as they are in about 60 ms"
         ));
         assert!(round(Some(1.5), true).in_time().ends_with(
             "CATCHING UP: what is heard is the knobs as they were, and as they are in about 1.5 s"

@@ -8158,6 +8158,269 @@ const SAME_SAMPLES: &str = r"(async () => {
   return { taken, another, differ, largest };
 })()";
 
+/// A model slower than the sound has its signal's round worked out
+/// ahead, by the page's own two scripts: the worker that makes it and
+/// the worklet that plays it, each with the live engine's module. A
+/// knob turned is heard after a fraction of what the round takes to
+/// make, and from there what comes out of the worklet is, sample for
+/// sample, what the model gives played without a break with the knob
+/// turned at that place.
+///
+/// The worklet's script is loaded into the page with what a worklet's
+/// scope has and its blocks are asked for here, so that the sound's
+/// clock is the test's: thirteen blocks are heard for ten that are
+/// made, whatever this computer takes to make them. What the two
+/// scripts tell each other goes through the test, which is how it
+/// knows what was made and where it went.
+#[tokio::test]
+async fn the_analysis_pane_s_round_worked_out_ahead_is_the_model_s_own_run_from_a_knob_turned() {
+    // With the tests that run simulations, as the one above is.
+    if !ngspice() || !dsp_for_pages() || !live_built() {
+        return;
+    }
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let url = format!(
+        "http://127.0.0.1:{}/analysis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1000, 800).await;
+    page.wait_for("window.daudioAnalysis !== undefined").await;
+    let made = daudio_server::live::compile_stepping(
+        &common::made::pedal(1),
+        daudio_core::models::Library::generic(),
+        48_000.0,
+        Some(2),
+    )
+    .unwrap();
+    let model: String = made
+        .model
+        .to_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    // It takes what the computer takes: it is started, and waited for.
+    page.eval(&format!(
+        "{}.then((found) => {{ window.roundFound = found; }}, \
+         (error) => {{ window.roundFound = {{ failed: [String(error?.stack ?? error)] }}; }}); true",
+        ROUND_SAMPLES.replace("MODEL", &model)
+    ))
+    .await;
+    page.wait_for_within("window.roundFound !== undefined", STEPPED_WITHIN)
+        .await;
+    let found = page.eval("window.roundFound").await;
+    eprintln!("a round worked out ahead by the page's scripts: {found}");
+    assert_eq!(found["failed"], json!([]), "{found}");
+    let number = |name: &str| found[name].as_f64().unwrap();
+    let length = number("length");
+    // Sound before the round was whole, which takes 1.3 times its
+    // length to make.
+    assert!(number("first") < length, "{found}");
+    // The knob: heard after less than half of what the round takes to
+    // make, about as late as was said, and the model's own run from
+    // there for a whole round.
+    assert!(number("after") < 0.5 * 1.3 * length, "{found}");
+    assert!(
+        (number("after") - number("said")).abs() < 0.25 * length,
+        "{found}"
+    );
+    assert_eq!(number("differ"), 0.0, "{found}");
+    assert!(number("same") >= length, "{found}");
+    assert!(number("largest") > 0.001, "{found}");
+    // And then it is the knobs as they are, and said to be.
+    assert_eq!(found["togo"], json!(null), "{found}");
+    server.shutdown().await.unwrap();
+}
+
+/// Plays a compiled circuit's round with the page's worker and worklet
+/// as a model 1.3 times slower than the sound, turns its last knob, and
+/// counts the samples from where that is heard that are not what the
+/// model gives played without a break.
+const ROUND_SAMPLES: &str = r"(async () => {
+  const RATE = 48000, BLOCK = 128, LENGTH = 12007, SCALE = 50, SHARE = 1.3, NONE = 2;
+  const wasm = new Uint8Array(await (await fetch('/pkg/daudio_live.wasm')).arrayBuffer());
+  const model = Uint8Array.from('MODEL'.match(/../g), (pair) => parseInt(pair, 16));
+  const input = Float32Array.from({ length: LENGTH }, (_, n) => {
+    const turn = 2 * Math.PI * n / LENGTH;
+    return 0.4 * Math.sin(3 * turn) * Math.sin(37 * turn) + 0.1 * Math.sin(151 * turn);
+  });
+  // An engine of the test's own, for the model played without a break.
+  const plain = (await WebAssembly.instantiate(wasm, {})).instance.exports;
+  plain.live_init();
+  new Uint8Array(plain.memory.buffer, plain.live_model(model.length), model.length).set(model);
+  if (plain.live_load() !== 0) throw new Error('the compiled circuit was not taken');
+  const positions = Array.from({ length: plain.live_controls() }, () => 0.5);
+  positions.forEach((position, control) => plain.live_set_param(control, position));
+  plain.live_settle();
+  const through = (at) => {
+    const into = new Float64Array(plain.memory.buffer, plain.live_input(), BLOCK);
+    for (let i = 0; i < BLOCK; i += 1) into[i] = input[(at + i) % LENGTH];
+    plain.live_process(BLOCK);
+    return Float64Array.from(new Float64Array(plain.memory.buffer, plain.live_output(), BLOCK));
+  };
+
+  // The worklet's script, with what a worklet's scope has.
+  const failed = [];
+  let Live = null;
+  globalThis.sampleRate = RATE;
+  globalThis.AudioWorkletProcessor = class {
+    constructor() {
+      this.port = { onmessage: null, postMessage: (message) => { if (message.failed) failed.push(message.failed); } };
+    }
+  };
+  globalThis.registerProcessor = (name, made) => { Live = made; };
+  await import('/lib/live-worklet.js');
+  const worklet = new Live();
+  const tell = (message) => worklet.port.onmessage({ data: message });
+
+  // The worker, and the way between the two, which goes through here.
+  const maker = new Worker('/lib/live-maker.js');
+  let stats = null;
+  maker.onmessage = (event) => {
+    if (event.data.failed) failed.push(event.data.failed);
+    else stats = event.data;
+  };
+  maker.onerror = (event) => failed.push(event.message ?? 'the worker stopped');
+  const between = new MessageChannel();
+  const waiting = [];
+  between.port2.onmessage = (event) => waiting.push(event.data);
+  let said = null;
+  const fed = { onmessage: null, postMessage: (message) => { said = message; between.port2.postMessage(message); } };
+  tell({ module: wasm.slice().buffer });
+  tell({ model, positions });
+  tell({ input, scale: SCALE, into: 1 });
+  tell({ fed });
+  tell({ playing: true });
+  const took = SHARE * BLOCK / RATE * 1e6;
+  maker.postMessage({ module: wasm.slice().buffer, rate: RATE });
+  maker.postMessage({ model, positions });
+  maker.postMessage({ input, before: took, least: took });
+  maker.postMessage({ port: between.port1 }, [between.port1]);
+  maker.postMessage({ playing: true });
+
+  // What was made, in the order it was made: where in the round, and
+  // for a round's block its side. And which block made what is at each
+  // place of each side, as the worklet has it.
+  const order = [];
+  const who = [new Int32Array(LENGTH).fill(-1), new Int32Array(LENGTH).fill(-1)];
+  let line = 0;
+  let asked = null;
+  const give = () => {
+    for (const message of waiting.splice(0)) {
+      if (message.line) {
+        order.push({ side: NONE, at: line });
+        line = (line + message.line.length) % LENGTH;
+      }
+      if (message.copy) who[message.copy[1]].set(who[message.copy[0]]);
+      if (message.samples) {
+        order.push({ side: message.side, at: message.at });
+        line = (message.at + message.samples.length) % LENGTH;
+        for (let i = 0; i < message.samples.length; i += 1) who[message.side][(message.at + i) % LENGTH] = order.length - 1;
+      }
+      if (message.ask && message.ask.side >= 0) asked = message.ask;
+      fed.onmessage({ data: message });
+    }
+  };
+  // What was heard: each sample's side, place, block and value; where
+  // it went over; and how many blocks were asked for before the first.
+  const played = [];
+  const overs = [];
+  let on = NONE, at = 0, blocks = 0, first = null;
+  const outputs = [[new Float32Array(BLOCK)]];
+  const play = () => {
+    give();
+    said = null;
+    worklet.process([[]], outputs);
+    blocks += 1;
+    const now = said && said.on !== undefined ? said : { on: NONE, at: 0 };
+    if (now.on !== NONE) {
+      if (on === NONE) first ??= blocks * BLOCK;
+      const from = on === NONE ? (now.at + LENGTH - BLOCK % LENGTH) % LENGTH : at;
+      const over = on !== NONE && now.on !== on ? (asked.from + LENGTH - from) % LENGTH : -1;
+      for (let i = 0; i < BLOCK; i += 1) {
+        const side = on === NONE || (over >= 0 && i >= over) ? now.on : on;
+        const place = (from + i) % LENGTH;
+        if (i === over) overs.push(played.length);
+        played.push({ side, at: place, block: who[side][place], value: outputs[0][0][i] });
+      }
+    }
+    on = now.on;
+    at = now.at;
+  };
+  // The sound's clock: SHARE blocks are heard for each that is made;
+  // and where the worker has no more to make (`done`), one each time
+  // round, since it is told nothing new unless the worklet plays.
+  const pause = () => new Promise((done) => setTimeout(done, 0));
+  let owed = 0, counted = 0;
+  const run = async (what, done, until) => {
+    const began = performance.now();
+    while (!until()) {
+      if (failed.length > 0) return;
+      if (performance.now() - began > 60000) {
+        failed.push(`${what}: not after a minute, with ${order.length} blocks made and ${played.length} samples heard`);
+        return;
+      }
+      await pause();
+      give();
+      const fresh = order.length - counted;
+      counted = order.length;
+      owed += fresh > 0 ? fresh * SHARE : done() ? 1 : 0;
+      while (owed >= 1) {
+        play();
+        owed -= 1;
+      }
+    }
+  };
+  const whole = Math.ceil((2 * LENGTH) / BLOCK);
+  await run('the round worked out', () => order.length >= whole, () => order.length >= whole && stats?.round && stats.round.togo === null && stats.round.sounding);
+  // Turned where what is heard is too near behind where the round's
+  // making ended for the knob to be turned there: the model is put
+  // back for it.
+  const lead = () => (line + LENGTH - at) % LENGTH;
+  await run('near the end of what was made', () => true, () => lead() > 300 && lead() < 1000);
+  const last = stats;
+  await run('said again', () => true, () => stats !== last);
+  const told = stats?.round ? stats.round.takes * RATE : null;
+  const turned = played.length;
+  const unturned = order.length;
+  const knob = positions.length - 1;
+  positions[knob] = 0.15;
+  maker.postMessage({ set: [[knob, 0.15]] });
+  await run('the knob heard', () => order.length >= unturned + whole, () => overs.length > 0 && played.length >= overs[0] + LENGTH + 2 * BLOCK);
+  const togo = stats?.round ? stats.round.togo : 'no round';
+  maker.terminate();
+  if (failed.length > 0) return { failed };
+
+  // The model played without a break: the blocks that were made up to
+  // the one before where it went over, the knob turned, and on.
+  const over = overs[0];
+  const [before, began] = [played[over - 1], played[over]];
+  if (began.block < 0 || before.block < 0 || order[began.block].at !== began.at || (order[before.block].at + BLOCK) % LENGTH !== began.at) {
+    return { failed: [`it went over at ${began.at}, from block ${before.block} to block ${began.block}, and neither ends or begins there`] };
+  }
+  for (let block = 0; block <= before.block; block += 1) through(order[block].at);
+  positions.forEach((position, control) => plain.live_set_param(control, position));
+  let same = 0, differ = 0, largest = 0, block = began.block, index = over;
+  run: for (;;) {
+    const out = through(order[block].at);
+    for (let i = 0; i < BLOCK; i += 1) {
+      const heard = played[index];
+      if (!heard || heard.block !== block || heard.side !== began.side) break run;
+      if (!Object.is(heard.value, Math.fround(Math.fround(out[i]) * (1 / SCALE)))) differ += 1;
+      largest = Math.max(largest, Math.abs(heard.value));
+      same += 1;
+      index += 1;
+    }
+    block += 1;
+    if (block >= order.length || order[block].side !== began.side || order[block].at !== (order[block - 1].at + BLOCK) % LENGTH) break;
+  }
+  return { failed, length: LENGTH, first, after: over - turned, said: told, same, differ, largest, togo, made: order.length, overs: overs.length };
+})()";
+
 /// Whether the live engine's module is built, from the crates as they
 /// are now.
 fn live_built() -> bool {
