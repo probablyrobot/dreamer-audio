@@ -1323,7 +1323,11 @@ pub fn heat(
         .collect();
     taken.extend(drawn.values().copied());
     let mut items = Vec::new();
-    for mark in &marks.parts {
+    // What is near, over or without a rating is placed first: its tag
+    // is the larger and matters the more, and has the nearest free place.
+    let mut parts: Vec<&crate::mark::Mark> = marks.parts.iter().collect();
+    parts.sort_by_key(|mark| mark.state == "fine");
+    for mark in parts {
         let placed = board
             .placed(Key::Part(&mark.reference))
             .is_some_and(|placed| placed.at.is_some());
@@ -1368,5 +1372,13 @@ pub fn heat(
             ],
         });
     }
+    // In the marks' own order, whatever order they were placed in.
+    items.sort_by_key(|item: &Item| {
+        marks
+            .parts
+            .iter()
+            .position(|mark| item.key.strip_prefix("heat:") == Some(mark.reference.as_str()))
+            .unwrap_or(usize::MAX)
+    });
     items
 }

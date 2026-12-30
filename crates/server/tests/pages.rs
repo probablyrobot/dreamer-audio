@@ -10720,6 +10720,9 @@ async fn the_heat_of_sixty_parts_is_marked_without_covering_the_drawing() {
            [data-scene] [data-key^='part:'] .pad, [data-scene] [data-key^='part:'] text\")] \
           .filter(shown).map((node) => ({ of: node.closest('[data-key]').dataset.key, box: box(node) })); \
         const on = []; \
+        const block = document.querySelector('[data-sheet]'); \
+        if (block && !block.hidden) for (const tag of tags) \
+          if (lies(tag.box, box(block))) on.push([tag.of, 'the title block']); \
         tags.forEach((tag, order) => { \
           for (const other of tags.slice(order + 1)) if (lies(tag.box, other.box)) on.push([tag.of, other.of]); \
           for (const thing of things) if (lies(tag.box, thing.box)) on.push([tag.of, thing.of]); \
