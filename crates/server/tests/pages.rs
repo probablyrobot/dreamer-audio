@@ -8080,7 +8080,10 @@ async fn the_plan_page_shows_the_gates_the_steps_with_their_pictures_and_the_wir
 /// heard.
 #[tokio::test]
 async fn the_analysis_pane_s_live_engine_gives_the_same_samples_built_either_way() {
-    if !dsp_for_pages() || !live_built() {
+    // It runs no simulation. It is with the tests that do because the
+    // pages' code is built where they are run, and not in the job that
+    // has no ngspice.
+    if !ngspice() || !dsp_for_pages() || !live_built() {
         return;
     }
     let Some(mut browser) = Browser::start().await else {
