@@ -1476,8 +1476,9 @@ fn sound_tools(project: &Value) -> Value {
         {
             "name": "live_status",
             "description": "What is asked to be played live and what plays it says: whether \
-                it is playing, how long a block takes against how long it lasts, how many \
-                came late, how many steps the solver of the devices' equations takes and how \
+                it is playing, how long a block takes against how long it lasts, whether what \
+                is heard is in time, catching up after a knob, or cannot keep up, how many \
+                steps the solver of the devices' equations takes and how \
                 many it had no answer for; how many times a sample the model steps and what \
                 is advised; and what the live model is made of: where each part's values are \
                 taken from, which have no part chosen, and what is left out of each kind. \

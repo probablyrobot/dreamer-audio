@@ -44,7 +44,7 @@ pub(crate) const ABOUT: &str = "Live play puts a signal through the circuit's li
     window must be open, and a page may not make sound until someone has clicked in it; with \
     `--native` a process of the backend's plays it through this computer's sound output \
     instead, with no browser between. `daudio live status` says how long a \
-    block takes against how long it lasts, how many came late, how many steps the solver of \
+    block takes against how long it lasts, whether what is heard is in time, how many steps the solver of \
     the devices' equations takes, and how many steps it had no answer for. With `--input` \
     what goes in is this computer's sound input as it comes, a guitar in an audio interface: \
     say what voltage its full scale stands for (`--full-scale`), or 1 V is assumed and said \

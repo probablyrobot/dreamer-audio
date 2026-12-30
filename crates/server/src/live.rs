@@ -2680,6 +2680,25 @@ pub fn bent_said(bent: &[Bent], tone: f64, over: usize, rate: f64) -> String {
     said
 }
 
+/// Why nothing was made to be played live, and whether it is that no
+/// live model can be made of the circuit: whoever asked may then play
+/// ngspice's render in its place, which nothing else that is wrong is a
+/// reason for.
+#[derive(Debug)]
+pub(crate) struct Unmade {
+    pub problems: Vec<String>,
+    pub no_model: bool,
+}
+
+impl From<Vec<String>> for Unmade {
+    fn from(problems: Vec<String>) -> Self {
+        Self {
+            problems,
+            no_model: false,
+        }
+    }
+}
+
 /// A project's circuit as it is tried, compiled for what is asked, with
 /// the samples that go in.
 pub(crate) fn made(
@@ -2689,7 +2708,11 @@ pub(crate) fn made(
     asked: &daudio_core::live::Asked,
     rate: f64,
     forced: bool,
-) -> Result<(Live, Source), Vec<String>> {
+) -> Result<(Live, Source), Unmade> {
+    let no_model = |problems: Vec<String>| Unmade {
+        problems,
+        no_model: true,
+    };
     let library = shared.library().map_err(|problem| vec![problem])?;
     let sounds = shared.sounds().map_err(|problem| vec![problem])?;
     let (_, circuit) = crate::circuits::read(file)
@@ -2702,7 +2725,8 @@ pub(crate) fn made(
         crate::parts::all(&database).map_err(|error| vec![error.to_string()])?
     };
     let ready = ready(&circuit, &library, &parts);
-    let mut live = compile_stepping(&ready.circuit, &ready.playing, source.rate, asked.over)?;
+    let mut live = compile_stepping(&ready.circuit, &ready.playing, source.rate, asked.over)
+        .map_err(no_model)?;
     // Split, where cuts were held to ngspice for this very model.
     let accepted = shared
         .splits

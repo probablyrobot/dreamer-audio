@@ -338,7 +338,8 @@ pub fn dbfs(of_full_scale: f64) -> String {
 pub struct Heard {
     /// Which asking it is of.
     pub serial: u64,
-    /// `loading`, `playing`, `waiting for a click`, `failed`.
+    /// `loading`, `playing`, `catching up`, `cannot keep up`, `waiting
+    /// for a click`, `failed`.
     pub state: String,
     /// What plays it: `wasm` in a page, `native` a process of the
     /// backend's.
@@ -356,6 +357,19 @@ pub struct Heard {
     pub worst: f64,
     /// Blocks that took longer than they last, since it started.
     pub overruns: u64,
+    /// How many seconds of what the model made wait between it and the
+    /// sound output, where it is made ahead of the output and not in
+    /// the output's own callback: what is heard is that much later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<f64>,
+    /// How many times the output found too little waiting, and there
+    /// was a gap.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub gaps: u64,
+    /// The signal's whole round worked out ahead, where the model is
+    /// slower than the sound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<Round>,
     /// Samples that were over full scale and were held to it.
     pub clipped: u64,
     /// How long a block took before sound started, in microseconds,
@@ -416,6 +430,23 @@ pub struct Heard {
     pub recorded: Option<f64>,
 }
 
+/// A signal's whole round, worked out ahead of what is heard.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Round {
+    /// How long the round is, and how long working it out takes, in
+    /// seconds: a knob turned is heard that much later.
+    pub length: f64,
+    pub takes: f64,
+    /// How long until what is heard is the knobs as they are, while it
+    /// is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub togo: Option<f64>,
+    /// Whether anything is heard yet: nothing is until the first round
+    /// is worked out.
+    #[serde(default)]
+    pub sounding: bool,
+}
+
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_zero(count: &u32) -> bool {
     *count == 0
@@ -441,7 +472,7 @@ impl Heard {
             None => self.engine.clone(),
         };
         // Until it plays there are no blocks to say anything of.
-        if self.state != "playing" {
+        if !self.sounds() {
             let mut told = format!("{} at {} Hz by {by}", self.state, self.rate);
             if let Some(before) = self.before {
                 told.push_str(&format!(
@@ -453,11 +484,6 @@ impl Heard {
             }
             return told;
         }
-        let overruns = match self.overruns {
-            0 => "no overruns".to_owned(),
-            1 => "1 overrun".to_owned(),
-            n => format!("{n} overruns"),
-        };
         let share = 100.0 * self.mean / budget.max(1e-9);
         let mut told = if self.coarse {
             // A clock of milliseconds cannot time one block: the mean
@@ -465,14 +491,23 @@ impl Heard {
             format!(
                 "{} at {} Hz by {by}: a block of {} samples takes about {:.1} us of the {budget:.0} \
                  us it lasts ({share:.2} %), the mean of all its blocks by a clock of \
-                 milliseconds; {overruns}",
-                self.state, self.rate, self.block, self.mean,
+                 milliseconds; {}",
+                self.state,
+                self.rate,
+                self.block,
+                self.mean,
+                self.in_time(),
             )
         } else {
             format!(
                 "{} at {} Hz by {by}: a block of {} samples takes {:.1} us of the {budget:.0} us it \
-                 lasts ({share:.2} %), the longest {:.0} us; {overruns}",
-                self.state, self.rate, self.block, self.mean, self.worst,
+                 lasts ({share:.2} %), the longest {:.0} us; {}",
+                self.state,
+                self.rate,
+                self.block,
+                self.mean,
+                self.worst,
+                self.in_time(),
             )
         };
         if let Some(before) = self.before {
@@ -512,6 +547,78 @@ impl Heard {
             told.push_str(&format!("; {said}"));
         }
         told
+    }
+
+    /// Whether there are blocks to say anything of: it plays, in time
+    /// or not.
+    pub fn sounds(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "playing" | "catching up" | "cannot keep up"
+        )
+    }
+
+    /// Whether what is heard is in time, in a few words: `in time, 5.3
+    /// ms after the model made it; no gaps`. Played in the output's own
+    /// callback there is no line to wait in, and a block that took
+    /// longer than it lasts was late: `no overruns`.
+    pub fn in_time(&self) -> String {
+        let count = |n: u64, one: &str, many: &str| match n {
+            0 => format!("no {many}"),
+            1 => format!("1 {one}"),
+            n => format!("{n} {many}"),
+        };
+        if self.state == "cannot keep up" {
+            return "it CANNOT KEEP UP, and nothing is played: a sound input cannot be worked \
+                    out ahead of what is heard, as a signal that goes round can"
+                .to_owned();
+        }
+        if let Some(round) = &self.round {
+            let ahead = format!(
+                "slower than the sound, so the signal's {:.1} s are worked out ahead and played \
+                 round as they were worked out, which takes {:.1} s",
+                round.length, round.takes
+            );
+            return match (round.togo, round.sounding) {
+                (Some(togo), false) => format!(
+                    "{ahead}; CATCHING UP: nothing is heard yet, and the first round is in \
+                     about {togo:.1} s"
+                ),
+                (Some(togo), true) => format!(
+                    "{ahead}; CATCHING UP: what is heard is the knobs as they were, and as they \
+                     are in about {togo:.1} s"
+                ),
+                (None, _) => format!(
+                    "{ahead}; what is heard is the knobs as they are, and a knob turned is \
+                     heard {:.1} s later",
+                    round.takes
+                ),
+            };
+        }
+        match self.ahead {
+            Some(ahead) => {
+                let mut said = format!(
+                    "in time, {:.1} ms after the model made it; {}",
+                    1e3 * ahead,
+                    count(self.gaps, "gap", "gaps")
+                );
+                if self.overruns > 0 && self.engine == "native" {
+                    said.push_str(&format!(
+                        "; {} took longer than they last, which is what the wait is for",
+                        count(self.overruns, "block", "blocks")
+                    ));
+                } else if self.overruns > 0 {
+                    // A page plays a model on the audio thread until a
+                    // block comes late.
+                    said.push_str(&format!(
+                        "; {} came late before it was made ahead of the audio thread",
+                        count(self.overruns, "block", "blocks")
+                    ));
+                }
+                said
+            }
+            None => count(self.overruns, "overrun", "overruns"),
+        }
     }
 
     /// `in -18.2 dBFS peak from the sound input, out -6.0 dBFS`.
@@ -845,6 +952,94 @@ mod tests {
         assert_eq!(
             asked(3).problem().as_deref(),
             Some("a model steps 1, 2, 4 or 8 times a sample, not 3")
+        );
+    }
+
+    /// What is heard is said to be in time, with how much later than
+    /// the model made it; to be catching up, with what is heard
+    /// meanwhile; or not to be played at all. Never to be playing where
+    /// it is not.
+    #[test]
+    fn whether_what_is_heard_is_in_time_is_said() {
+        let heard = |state: &str| Heard {
+            serial: 1,
+            state: state.to_owned(),
+            engine: "native".to_owned(),
+            rate: 48_000.0,
+            block: 128,
+            mean: 1700.0,
+            worst: 2900.0,
+            ..Heard::default()
+        };
+        // Played in the output's own callback: a block over is late.
+        let direct = Heard {
+            engine: "wasm".to_owned(),
+            overruns: 2,
+            ..heard("playing")
+        };
+        assert_eq!(direct.in_time(), "2 overruns");
+        // Made ahead: what waits, and how often too little did.
+        let ahead = Heard {
+            ahead: Some(0.0107),
+            overruns: 3,
+            ..heard("playing")
+        };
+        assert_eq!(
+            ahead.in_time(),
+            "in time, 10.7 ms after the model made it; no gaps; 3 blocks took longer than they \
+             last, which is what the wait is for"
+        );
+        assert!(ahead.told().starts_with(
+            "playing at 48000 Hz by native: a block of 128 samples takes 1700.0 us of the 2667 \
+             us it lasts (63.75 %), the longest 2900 us; in time, 10.7 ms after the model made \
+             it; no gaps"
+        ));
+        let dry = Heard {
+            gaps: 1,
+            ..ahead.clone()
+        };
+        assert!(dry.in_time().contains("; 1 gap; "), "{}", dry.in_time());
+        // Slower than the sound: the round, and what is heard of it.
+        let round = |togo, sounding| Heard {
+            mean: 7000.0,
+            round: Some(Round {
+                length: 2.0,
+                takes: 5.25,
+                togo,
+                sounding,
+            }),
+            ..heard(if togo.is_some() {
+                "catching up"
+            } else {
+                "playing"
+            })
+        };
+        assert!(round(Some(5.0), false).told().starts_with(
+            "catching up at 48000 Hz by native: a block of 128 samples takes 7000.0 us"
+        ));
+        assert!(round(Some(5.0), false).in_time().ends_with(
+            "which takes 5.2 s; CATCHING UP: nothing is heard yet, and the first round is in \
+             about 5.0 s"
+        ));
+        assert!(round(Some(1.5), true).in_time().ends_with(
+            "CATCHING UP: what is heard is the knobs as they were, and as they are in about 1.5 s"
+        ));
+        assert!(round(None, true).in_time().ends_with(
+            "what is heard is the knobs as they are, and a knob turned is heard 5.2 s later"
+        ));
+        // A sound input through it: nothing, and the figure.
+        let cannot = Heard {
+            mean: 3687.0,
+            ..heard("cannot keep up")
+        };
+        assert!(
+            cannot.told().starts_with(
+                "cannot keep up at 48000 Hz by native: a block of 128 samples takes 3687.0 us of \
+                 the 2667 us it lasts (138.26 %), the longest 2900 us; it CANNOT KEEP UP, and \
+                 nothing is played"
+            ),
+            "{}",
+            cannot.told()
         );
     }
 
