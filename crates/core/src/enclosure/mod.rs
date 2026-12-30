@@ -1246,6 +1246,13 @@ pub enum EnclosureOp {
     Unart { ids: Vec<String> },
     /// Moves marks by so much.
     ArtMove { ids: Vec<String>, by: [i32; 2] },
+    /// Says of marks that each is a picture that may be cut, or with
+    /// `may` false that it is not: one meant to run off its panel or to
+    /// lie partly under a knob, a nut or a washer. It is then cut at
+    /// the panel's edge wherever it is drawn, and the check says what
+    /// of it is cut off or hidden in place of calling it a fault. Only
+    /// a graphic, or a rectangle or a circle that is filled.
+    ArtCut { ids: Vec<String>, may: bool },
     /// Lines marks up with each other: their `left`, `centre` or `right`
     /// sides, or their `top`, `middle` or `bottom`.
     ArtAlign { ids: Vec<String>, edge: String },
@@ -1362,7 +1369,7 @@ fn finish(mut next: Enclosure, said: String) -> Result<(Enclosure, String), Stri
 }
 
 /// The names of the operations, as they are written.
-pub const OP_NAMES: [&str; 30] = [
+pub const OP_NAMES: [&str; 31] = [
     "box",
     "shape",
     "material",
@@ -1379,6 +1386,7 @@ pub const OP_NAMES: [&str; 30] = [
     "art",
     "unart",
     "art_move",
+    "art_cut",
     "art_align",
     "art_colours",
     "art_first",
@@ -2382,6 +2390,14 @@ impl Enclosure {
                     id: id.clone(),
                     panel: panel.clone(),
                     colour,
+                    // What was said of the mark of this name stays said
+                    // of it, where its new kind can be that.
+                    may_be_cut: mark.may_be_cut()
+                        && next
+                            .artwork
+                            .marks
+                            .iter()
+                            .any(|known| &known.id == id && known.may_be_cut),
                     mark: mark.clone(),
                 };
                 let kind = mark.kind();
@@ -2435,6 +2451,36 @@ impl Enclosure {
                     said(by[1]),
                     ids.join(", ")
                 )
+            }
+            EnclosureOp::ArtCut { ids, may } => {
+                next.marks_named(ids)?;
+                for mark in &mut next.artwork.marks {
+                    if !ids.contains(&mark.id) {
+                        continue;
+                    }
+                    if *may && !mark.mark.may_be_cut() {
+                        let kind = mark.mark.kind();
+                        return Err(format!(
+                            "the mark `{}` is {} {kind}, which is not a picture that may be \
+                             cut: a graphic is, and a rectangle or a circle that is filled",
+                            mark.id,
+                            if kind == "image" { "an" } else { "a" }
+                        ));
+                    }
+                    mark.may_be_cut = *may;
+                }
+                if *may {
+                    format!(
+                        "may be cut by the panel's edge and lie partly under what is on the \
+                         panel: {}",
+                        ids.join(", ")
+                    )
+                } else {
+                    format!(
+                        "to be whole, clear of the edge and of what is on the panel: {}",
+                        ids.join(", ")
+                    )
+                }
             }
             EnclosureOp::ArtAlign { ids, edge } => {
                 next.marks_named(ids)?;
@@ -2669,6 +2715,7 @@ impl Enclosure {
                     next.artwork.marks.insert(
                         index,
                         art::Mark {
+                            may_be_cut: false,
                             id: name.clone(),
                             panel,
                             colour: None,

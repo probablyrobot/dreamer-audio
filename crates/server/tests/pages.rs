@@ -6572,6 +6572,227 @@ async fn the_chassis_pane_shows_the_candidates_and_a_press_chooses_one() {
     server.shutdown().await.unwrap();
 }
 
+/// A graphic laid over a corner of a panel with a lamp on it is wrong
+/// twice until it is said to be a picture that may be cut. Said, by the
+/// box in the pane's list of marks, the pane calls nothing of it wrong,
+/// notes what is cut off and what is hidden, and draws it cut at the
+/// panel's edge.
+#[tokio::test]
+async fn the_chassis_pane_says_a_picture_may_be_cut_and_draws_it_cut() {
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(&ProjectPath::root(), "overdrive", &Start::Empty)
+        .unwrap();
+    let directory = store.directory(&made);
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
+    fs::write(directory.join("circuit.json"), fixture("overdrive.json")).unwrap();
+    fs::copy(
+        format!("{fixtures}/enclosures/overdrive-125B.json"),
+        directory.join("enclosure.json"),
+    )
+    .unwrap();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "overdrive" }),
+    )
+    .await
+    .unwrap();
+    // The lamp near the bottom right corner, and a graphic 30 mm square
+    // over the corner and the lamp.
+    client::post(
+        &info,
+        "/api/enclosure/edit",
+        &json!({ "project": "overdrive", "ops": [
+            { "op": "place", "what": "lamp", "panel": "top", "at": [54000, 108000] },
+            { "op": "art", "id": "corner", "panel": "top", "colour": "#e8a23d", "mark": {
+                "kind": "graphic", "at": [56000, 111200], "size": [30000, 30000],
+                "view": [0, 0, 24000, 24000], "paths": ["M0 12L12 0L24 12L12 24Z"],
+                "source": "diamond.svg" } },
+        ] }),
+    )
+    .await
+    .unwrap();
+    let listed = || async {
+        client::get(&info, "/api/chassis?project=overdrive")
+            .await
+            .unwrap()
+    };
+    let url = format!(
+        "http://127.0.0.1:{}/chassis#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 1200, 820).await;
+    let settled = "Boolean(window.daudioChassis?.settled())";
+    let of_it = |list: &str| {
+        format!(
+            "[...document.querySelectorAll('[data-{list}] li')].map((one) => one.textContent)\
+             .filter((line) => line.includes('`corner`'))"
+        )
+    };
+    page.wait_for(&format!(
+        "{settled} && document.querySelector('[data-cut=\"corner\"]') !== null"
+    ))
+    .await;
+
+    // Not said: the two faults, the lamp counts them, and the drawing
+    // runs past the panel.
+    assert_eq!(
+        page.eval(&of_it("faults")).await,
+        json!([
+            "the mark `corner` is within 1.5 mm of the edge of the top, or over it",
+            "the mark `corner` on the top is under lamp's flange"
+        ])
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-lamp]').textContent")
+            .await,
+        "2 wrong"
+    );
+    // The marks are listed as the backend has them, and only what can
+    // be such a picture has a box to say so.
+    let answer = listed().await;
+    let rows = page
+        .eval(
+            "[...document.querySelectorAll('[data-marks] tr')].map((row) => ({ \
+             id: row.cells[0].textContent, kind: row.cells[1].textContent, \
+             panel: row.cells[2].textContent, may_be_cut: row.querySelector('input').checked, \
+             can_be_cut: !row.querySelector('input').disabled }))",
+        )
+        .await;
+    let expected: Vec<serde_json::Value> = answer["chassis"]["marks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mark| {
+            json!({ "id": mark["id"], "kind": mark["kind"], "panel": mark["panel"],
+                "may_be_cut": mark["may_be_cut"], "can_be_cut": mark["can_be_cut"] })
+        })
+        .collect();
+    assert!(expected.len() > 1);
+    assert_eq!(rows, json!(expected));
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-marks] input')].filter((box) => !box.disabled)\
+             .map((box) => box.dataset.cut)"
+        )
+        .await,
+        json!(["bolt", "corner"])
+    );
+    assert_eq!(
+        page.eval(
+            "[...document.querySelectorAll('[data-marks] input')]\
+             .every((box) => box.title !== '')"
+        )
+        .await,
+        true
+    );
+    // Whether the mark is drawn through a clip, and how much of its
+    // shape's own box is then on the page: the piece's box is what is
+    // painted of it.
+    let past = "(() => { \
+        const piece = document.querySelector('[data-faces] [data-key=\"art:corner\"]'); \
+        const clip = piece.querySelector('clipPath rect'); \
+        const held = piece.querySelector('g[clip-path]'); \
+        return { cut: clip !== null && held !== null \
+                   && held.getAttribute('clip-path') === `url(#${clip.parentNode.id})`, \
+                 size: clip ? [clip.getAttribute('width'), clip.getAttribute('height')] : null }; \
+        })()";
+    let whole = page.eval(past).await;
+    assert_eq!(whole["cut"], false, "{whole}");
+    // What is painted of it: the page's own answer for a point of the
+    // mark inside its panel, and for one 2 mm past the panel's right
+    // edge, which the mark as it is covers too.
+    let hit = |dx: f64| {
+        format!(
+            "(() => {{ const top = document.querySelector(\
+             '[data-faces] [data-key=\"panel:top\"] .face').getBoundingClientRect(); \
+             const scale = top.width / 65.5; \
+             const found = document.elementFromPoint(top.left + (65.5 + {dx}) * scale, \
+             top.top + 111.2 * scale); \
+             return found !== null && found.closest('[data-key=\"art:corner\"]') !== null; }})()"
+        )
+    };
+    assert_eq!(page.eval(&hit(-3.0)).await, true);
+    assert_eq!(page.eval(&hit(2.0)).await, true);
+    page.shot("chassis-picture-over-the-edge").await;
+
+    // Said, by its box in the list.
+    page.eval("document.querySelector('[data-cut=\"corner\"]').click()")
+        .await;
+    page.wait_for(&format!(
+        "{settled} && window.daudioChassis.answer().chassis.marks\
+         .find((one) => one.id === 'corner').may_be_cut === true \
+         && document.querySelector('[data-lamp]').textContent === 'as it should be'"
+    ))
+    .await;
+    assert_eq!(page.eval(&of_it("faults")).await, json!([]));
+    assert_eq!(listed().await["check"]["faults"], json!([]));
+    let notes = page.eval(&of_it("notes")).await;
+    assert_eq!(
+        notes,
+        json!([
+            "the mark `corner` runs over the right and bottom edges of the top and is cut \
+             there: about 33 % of the rectangle it takes is off the panel",
+            "the mark `corner` on the top goes under lamp's flange: about 13 % of the rectangle \
+             it takes on the panel is not seen"
+        ])
+    );
+    assert_eq!(
+        page.eval("document.querySelector('[data-state]').textContent")
+            .await,
+        "may be cut by the panel's edge and lie partly under what is on the panel: corner"
+    );
+    let file = fs::read_to_string(directory.join("enclosure.json")).unwrap();
+    assert!(file.contains("\"may_be_cut\": true"), "{file}");
+    // The drawing is cut: the mark is drawn through a clip the size of
+    // its panel.
+    page.wait_for(
+        "document.querySelector('[data-faces] [data-key=\"art:corner\"] clipPath') !== null",
+    )
+    .await;
+    let cut = page.eval(past).await;
+    assert_eq!(cut, json!({ "cut": true, "size": ["65.5", "121.2"] }));
+    // What is painted of it is inside its panel: past the edge there
+    // is no more of it.
+    assert_eq!(page.eval(&hit(-3.0)).await, true);
+    assert_eq!(page.eval(&hit(2.0)).await, false);
+    page.shot("chassis-picture-may-be-cut").await;
+
+    // And it lies under what is on the panel, as on the box: the lamp's
+    // piece is drawn after it.
+    assert_eq!(
+        page.eval(
+            "(() => { const keys = [...document.querySelectorAll('[data-faces] > [data-key]')]\
+             .map((one) => one.dataset.key); \
+             const lamp = keys.findIndex((key) => key.endsWith(':lamp') || key === 'lamp'); \
+             return lamp >= 0 && keys.indexOf('art:corner') < lamp; })()"
+        )
+        .await,
+        true
+    );
+    page.shot("chassis-picture-may-be-cut").await;
+
+    // Unsaid by the same box, the faults are back.
+    page.eval("document.querySelector('[data-cut=\"corner\"]').click()")
+        .await;
+    page.wait_for(&format!(
+        "{settled} && document.querySelector('[data-lamp]').textContent === '2 wrong'"
+    ))
+    .await;
+    assert!(
+        !fs::read_to_string(directory.join("enclosure.json"))
+            .unwrap()
+            .contains("may_be_cut")
+    );
+}
+
 /// The chassis pane shows the box as the backend lists it and changes
 /// it by hand through the operations a command gives: a thing is picked,
 /// finished, moved by its fields and by a drag, put on and taken off,

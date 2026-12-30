@@ -472,6 +472,10 @@
      "pattern": "^#[0-9a-fA-F]{6}$",
      "description": "Its ink, where it is not the artwork's."
     },
+    "may_be_cut": {
+     "type": "boolean",
+     "description": "Said of a picture that is meant to run off its panel or to lie partly under what is on it: it is cut at the panel's edge, and being over an edge or partly under a knob or a nut is not a fault of it. Only of a graphic, or of a rectangle or a circle that is filled; not written where it is not so."
+    },
     "mark": {
      "$ref": "#/$defs/drawn"
     }

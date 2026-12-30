@@ -188,6 +188,29 @@ A graphic's file is data. Only the `d` of each of its paths and its `viewBox` ar
 
 The artwork is one drawing wherever it is seen: on the flat panels, on the shaded solid with nothing where a hole is, and in the files written for whoever prints it. A control is taken to wear a knob 15 mm across and whatever is held by a nut to be covered 2.5 mm round its hole; letters of 1.2 mm and lines of 0.15 mm are taken to be the least a printer holds. Those are round figures of ours, said with the check: ask whoever prints it. There is no picture for a background and no area kept clear by hand. Words in `sans` are drawn by whatever program opens the SVG, in its own letters: for a printer, turn them to outlines there, or write them in `deco`.
 
+### A picture that may be cut
+
+A mark is checked as something to be read whole: within 1.5 mm of its panel's edge or over it, or under a knob, a nut or a washer, it is wrong. That is right for a title, a control's name, a scale and a line, and wrong for a picture that is meant to run off the panel or to have a lamp's bezel sit in it. A graphic is both kinds of thing (a logo to be read, a figure across a corner), so its kind does not decide: the design says it.
+
+```sh
+daudio enclosure art graphic figure top 52,102 36 ~/art/figure.svg --may-be-cut
+daudio enclosure art cut figure          # of a mark that is there already
+daudio enclosure art cut figure --not    # to be whole again
+```
+
+In the file the mark has `"may_be_cut": true`; a mark without the word is as it always was, and so is a file written before there was one. It can be said of a graphic, and of a rectangle or a circle that is filled; of letters, a scale, a line or an outline it is refused, and a pattern, a gradient, a painting and an image need no such word, being grounds with a rule of their own. Laid again under the same name (`art` with its `id`), a mark keeps it.
+
+Such a picture is cut at the panel's edge wherever it is drawn: on the solid, on the panels side by side, in `art look` and the pictures, and in every file for whoever prints or etches it ([What is written out](#what-is-written-out)). On the solid and in the pictures nothing of it is where a hole is, and the knobs, nuts and lamps are over it; on the panels side by side it is drawn under what is on its panel, where another mark is drawn over.
+
+The check then says what there is to know in place of what is wrong:
+
+```text
+the mark `figure` runs over the right and bottom edges of the top and is cut there: about 44 % of the rectangle it takes is off the panel
+the mark `figure` on the top goes under lamp's flange: about 15 % of the rectangle it takes on the panel is not seen
+```
+
+The shares are of the rectangle the mark takes, counted at 64 places each way, and not of its ink: a figure that fills little of its rectangle may lose more or less than is said, so look at the picture. With nothing of it left to see (wholly off the panel, or wholly under what is on it) it is wrong. Whether it can be read against the box is checked as of any mark.
+
 ### A painting
 
 Patterns and lettering are the floor. A face, or the whole box, takes a full illustration made from a sentence: "a psychedelic box inspired by Hendrix's head, with plugs, dominant red". Whoever designs it draws the picture as SVG, puts it on by a command, looks at what came of it, and corrects it:
@@ -407,6 +430,7 @@ What else stands on a panel is drawn as what it is, from its kind's own sizes (`
 - a thing is moved by dragging it on its panel: where it is let go is its place, to the half millimetre;
 - **Something more** puts a thing of a kind in the middle of a panel, to be dragged from there; **Place all** places what of the circuit is not placed.
 
+- the artwork's marks are listed under the things, each with its kind and its panel and a box, **May be cut**, that says of a graphic or a filled shape that it is a picture that may be cut ([A picture that may be cut](#a-picture-that-may-be-cut)); the box of a mark that cannot be one is off and says why;
 - **Pictures made for it** lists the candidates an image model made ([A picture from an image model](#a-picture-from-an-image-model)), side by side: each as the box would stand with it on its panel and the real knobs, switches and lamps over it, with who made it, the model and how many pixels to an inch it comes to. **Choose** makes one the picture of its panel, **Take off** takes the chosen one off again, and **Discard** forgets one. The pane asks no model, and has no press for more like one: pictures are made by `daudio enclosure art generate` (with `--more ID` for more like a candidate) or by the agent, and appear here when they are kept. Each picture is shaded by the backend (`/api/enclosure/candidate`), from the project's own files.
 
 The pane refuses no place: a thing over an edge, in another's way or under a mark of the artwork is put there, and the lamp and the list under it say what is then wrong with the real box, as `daudio enclosure` does. A change made by a command while the pane is open is shown without being asked for. A picked thing keeps its own colours on the solid, and is marked on its panel and in the list.
@@ -431,6 +455,8 @@ The pane refuses no place: a thing over an edge, in another's way or under a mar
 | a word of a legend that lies over a hole | wrong |
 | a mark of the artwork under a control's knob, or under what lies outside the panel round another thing's hole: its washer, collar or flange as its kind has it, and 5 mm more than its hole where its sheet gives none | wrong |
 | a mark within 1.5 mm of its panel's edge, or over it | wrong |
+| a picture that may be cut ([A picture that may be cut](#a-picture-that-may-be-cut)) over its panel's edge, or partly under a knob or what lies outside the panel round a thing's hole: what is cut off and what is hidden, each as a share of the rectangle the mark takes | to know |
+| a picture that may be cut with nothing of it left to see: wholly off its panel, or wholly under what is on it | wrong |
 | letters under 1.2 mm high, or a line under 0.15 mm wide | wrong |
 | a mark too like what it lies on to be read (a contrast under 2.5 to 1): the box's colour, either end of a gradient under it, or a pattern that runs under it with no `clear` | wrong |
 | a scale's tick that would lie on a hole of its panel or within 0.4 mm of one (a potentiometer's tab has its hole at nine o'clock): it is not drawn | to know |
@@ -466,7 +492,7 @@ A circuit with a supply over 60 V is taken to be fed from the mains; `daudio enc
 | --- | --- |
 | `NAME-panel-PANEL.pdf` | a drilling template for each panel with anything on it, at full size: each hole with its middle marked, what it is for and its size, and a 100 mm line to hold a ruler to. A page of A4 where the panel fits one, and a page as large as the panel needs where it does not |
 | `NAME-legend-PANEL.svg` | the words on a panel at full size, the panel's edge and holes drawn thin to lay it by |
-| `NAME-art-PANEL-PROCESS.svg` | a panel's artwork at full size, the page being the panel, in layers a printer's program shows by name. With `--art uv` (unless said): `white`, every mark in one ink for the white a UV printer lays first, `colour` over it, and `drill`, the panel's edge and each hole with a cross at its middle, to lay the print by and not to print. With `waterslide`: `colour` with the box's colour carried 2 mm past the edge, `cut` and `drill`; `waterslide-mirrored` is the same the other way round, for a decal laid face down. With `etch`: `etch` in one colour, and `drill`. With `screen`: a layer `screen-N-RRGGBB` for each ink in the order they are first used, drawn black as a film is, and `drill`. A mark the way cannot make is left out, and said with the file |
+| `NAME-art-PANEL-PROCESS.svg` | a panel's artwork at full size, the page being the panel, in layers a printer's program shows by name. With `--art uv` (unless said): `white`, every mark in one ink for the white a UV printer lays first, `colour` over it, and `drill`, the panel's edge and each hole with a cross at its middle, to lay the print by and not to print. With `waterslide`: `colour` with the box's colour carried 2 mm past the edge, `cut` and `drill`; `waterslide-mirrored` is the same the other way round, for a decal laid face down. With `etch`: `etch` in one colour, and `drill`. With `screen`: a layer `screen-N-RRGGBB` for each ink in the order they are first used, drawn black as a film is, and `drill`. A mark the way cannot make is left out, and said with the file. A picture that may be cut is in every one of these layers cut at the panel's edge, the `white` under it too: nothing of it is past the page, in the 2 mm a waterslide's colour is carried past the edge either. Like a painting it is not cut away where a hole is: the hole is drilled through it, and `drill` shows where |
 | `NAME-art-PANEL-PROCESS.pdf` | the same sheet as a PDF at full size |
 | `NAME-art-PANEL-proof.pdf` | the same as it will look with the holes drawn, to print on paper at 100 % and hold to the box |
 | `NAME-body.stl`, `NAME-lid.stl` | the box as solids in millimetres, every hole through its wall: closed meshes, each edge shared by two triangles. A cast box is a body and a lid; a tray, an extrusion or a cabinet is a body |
@@ -537,6 +563,7 @@ A change is an operation, applied all or none (`schema/enclosure-op.schema.json`
 | `art` | a mark of the artwork on a panel, new or in place of the one of that `id` |
 | `unart` | takes marks off, by their names |
 | `art_move`, `art_align` | moves marks by so much; lines them up by their `left`, `centre`, `right`, `top`, `middle` or `bottom` |
+| `art_cut` | says of marks (`ids`) that each is a picture that may be cut, or with `may` false that it is not |
 | `art_colours` | the colour of the box under the artwork, and the ink; `none` is the usual one again |
 | `art_first` | a first design: a scale round each control with the name the circuit gives the control over it (its reference where the circuit names none), and a title where there is room; with `font`, in that lettering. A scale is marked 0 and 10 at its ends, ours, since the circuit gives a control a name and no range: the answer says so, and `art` with the scale's `from` and `to` says others |
 | `art_palette` | a colour by a `name`; given again, everything that was the old colour is the new; `none` forgets the name |

@@ -2076,7 +2076,12 @@ fn catalogue_tools() -> Value {
                 control, its name over it, a title), `art` puts a mark on a panel or changes \
                 the one of that `id` (a `text`, a `scale` round a control, a `line`, a `rect`, \
                 a `circle`), `art_move` and `art_align` move marks, `art_colours` says the \
-                box's colour and the ink, `unart` takes marks off. From a description of \
+                box's colour and the ink, `unart` takes marks off. A picture meant to run \
+                off its panel or to lie partly under a knob, a nut or a washer (a figure \
+                across a corner, not a name to be read) is said to be one with `art_cut` \
+                (`ids`, `may`): it is then cut at the panel's edge and the check notes what \
+                is cut off or hidden in place of calling it wrong; a graphic, or a filled \
+                `rect` or `circle`, only. From a description of \
                 colours and patterns: name the colours with `art_palette` and say the names \
                 wherever a colour is asked; a ground over a whole panel is an `art` whose mark \
                 is a `pattern` (stripes, waves, chevrons, diamonds, dots, noise; `pitch`, \
@@ -2163,7 +2168,8 @@ fn catalogue_tools() -> Value {
                 make of it: the figures are round ones of ours, no shop's. Change it with \
                 enclosure_edit; what is wrong with it (a mark under a knob or a nut, over an \
                 edge, too small to print, too like what it lies on to read, a pattern too \
-                fine) is in enclosure_show.",
+                fine) is in enclosure_show. A mark listed as one that may be cut is a \
+                picture meant to run off its panel or under what is on it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2199,6 +2205,11 @@ fn catalogue_tools() -> Value {
                         "The SVG file on this computer, by its whole path." },
                     "colour": { "type": "string", "description":
                         "Its colour as #rrggbb; the artwork's ink unless said." },
+                    "may_be_cut": { "type": "boolean", "description":
+                        "Say true of a picture meant to run off the panel or to lie partly \
+                         under a knob, a nut or a washer: it is cut at the panel's edge, and \
+                         the check then notes what is cut off or hidden in place of calling \
+                         it a fault. Of a mark there already: enclosure_edit, `art_cut`." },
                 },
                 "required": ["id", "panel", "at", "width", "file"],
                 "additionalProperties": false,
@@ -3290,8 +3301,14 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     Path::new(text("file")?),
                     arguments["colour"].as_str().map(str::to_owned),
                 )?;
-                let (project, mut said) =
-                    enclosure::edit(projects, project.as_ref(), &[op]).await?;
+                let cut = arguments["may_be_cut"].as_bool().unwrap_or(false).then(|| {
+                    daudio_core::enclosure::EnclosureOp::ArtCut {
+                        ids: vec![arguments["id"].as_str().unwrap_or_default().to_owned()],
+                        may: true,
+                    }
+                });
+                let ops: Vec<_> = std::iter::once(op).chain(cut).collect();
+                let (project, mut said) = enclosure::edit(projects, project.as_ref(), &ops).await?;
                 said.extend(left);
                 format!("{project}: {}\n", said.join("; "))
             }
