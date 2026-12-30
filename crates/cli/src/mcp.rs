@@ -1070,7 +1070,7 @@ fn measure_tools(project: &Value) -> Value {
                     "quantities": { "type": "array", "items": { "type": "string" },
                         "description": "gain, thd, clipping, noise, dissipation.Q1, ...; every one if left out." },
                     "conditions": { "type": "object", "description":
-                        "What it is measured under, where other than 1 kHz and 100 mV peak at the source: {\"frequency\": \"10kHz\", \"level\": \"1V\"}, or \"power\": \"1W\" in place of `level` (the output power into the load: the level that gives it is found), \"clips_at\": \"1%\", \"input\", \"output\", \"driver\" and \"load\" as an analysis has them, and \"controls\": {\"RV1\": 0.5, \"SW1\": \"bright\"} held somewhere else than the circuit has them." },
+                        "What it is measured under, where other than 1 kHz at the peak voltage the circuit's input states (its `level`; 100 mV where it states none, which the answer says): {\"frequency\": \"10kHz\", \"level\": \"1V\"}, or \"power\": \"1W\" in place of `level` (the output power into the load: the level that gives it is found), \"clips_at\": \"1%\", \"input\", \"output\", \"driver\" and \"load\" as an analysis has them, and \"controls\": {\"RV1\": 0.5, \"SW1\": \"bright\"} held somewhere else than the circuit has them." },
                     "commit": { "type": "string", "description":
                         "Measure the circuit as a commit of the projects repository has it, in place of the one that is there now." },
                 },
@@ -1107,7 +1107,7 @@ fn measure_tools(project: &Value) -> Value {
                     "a": { "type": "string" },
                     "b": { "type": "string", "description": "`now` if left out." },
                     "conditions": { "type": "object", "description":
-                        "What it is measured under, where other than 1 kHz and 100 mV peak at the source: {\"frequency\": \"10kHz\", \"level\": \"1V\"}, or \"power\": \"1W\" in place of `level` (the output power into the load: the level that gives it is found), \"clips_at\": \"1%\", \"input\", \"output\", \"driver\" and \"load\" as an analysis has them, and \"controls\": {\"RV1\": 0.5, \"SW1\": \"bright\"} held somewhere else than the circuit has them." },
+                        "What it is measured under, where other than 1 kHz at the peak voltage the circuit's input states (its `level`; 100 mV where it states none, which the answer says): {\"frequency\": \"10kHz\", \"level\": \"1V\"}, or \"power\": \"1W\" in place of `level` (the output power into the load: the level that gives it is found), \"clips_at\": \"1%\", \"input\", \"output\", \"driver\" and \"load\" as an analysis has them, and \"controls\": {\"RV1\": 0.5, \"SW1\": \"bright\"} held somewhere else than the circuit has them." },
                     "against": { "type": "object", "description":
                         "For the second side, in place of `a` and `b`: {\"RV1\": 0.8}." },
                     "quantities": { "type": "array", "items": { "type": "string" },
@@ -1142,7 +1142,7 @@ fn measure_tools(project: &Value) -> Value {
                     "under": { "type": "string" },
                     "over": { "type": "string" },
                     "conditions": { "type": "object", "description":
-                        "What it is measured under, where other than 1 kHz and 100 mV peak at the source: {\"frequency\": \"10kHz\", \"level\": \"1V\"}, or \"power\": \"1W\" in place of `level` (the output power into the load: the level that gives it is found), \"clips_at\": \"1%\", \"input\", \"output\", \"driver\" and \"load\" as an analysis has them, and \"controls\": {\"RV1\": 0.5, \"SW1\": \"bright\"} held somewhere else than the circuit has them." },
+                        "What it is measured under, where other than 1 kHz at the peak voltage the circuit's input states (its `level`; 100 mV where it states none, which the answer says): {\"frequency\": \"10kHz\", \"level\": \"1V\"}, or \"power\": \"1W\" in place of `level` (the output power into the load: the level that gives it is found), \"clips_at\": \"1%\", \"input\", \"output\", \"driver\" and \"load\" as an analysis has them, and \"controls\": {\"RV1\": 0.5, \"SW1\": \"bright\"} held somewhere else than the circuit has them." },
                 },
                 "required": ["name", "measure"],
                 "additionalProperties": false,

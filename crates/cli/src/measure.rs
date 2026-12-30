@@ -33,8 +33,9 @@ pub(crate) const ABOUT: &str = "A measurement is one number about the circuit, r
     distortion reaches `clips_at`, 1 %), `headroom` (dB from `level` to there), `max_output` \
     and `max_power` (at clipping), `noise` and `input_noise` (V rms, 20 Hz to 20 kHz), \
     `signal_to_noise`, `supply_current`, `supply_power`, `supply.NAME`, `output_rest` and \
-    `dissipation.REF` for each part at rest. The conditions are 1 kHz and 100 mV peak at the \
-    source unless said: `frequency`, `level`, or `power` in place of `level` (the output \
+    `dissipation.REF` for each part at rest. The conditions are 1 kHz at the peak voltage the \
+    circuit's input states (its `level`), or 100 mV where it states none, which is ours and \
+    said in the answer, unless said: `frequency`, `level`, or `power` in place of `level` (the output \
     power into the load to measure the sine at: the level that gives it is found), \
     `clips_at`, `input`, `output`, `driver`, `load`, and `controls` held somewhere else than \
     the circuit has them. With the backend running, what is measured is kept in the projects \

@@ -823,3 +823,166 @@ async fn a_load_goes_on_the_net_that_is_measured() {
         at_probe.notes
     );
 }
+
+/// The clipper with its input saying how large what goes into it is.
+fn clipper_fed(level: &str) -> Circuit {
+    let mut stated = clipper();
+    stated.ports[0].level = Some(level.to_owned());
+    assert_eq!(stated.problems(), Vec::new());
+    stated
+}
+
+const STATED: &str = "peak, the largest the source of the input `line` gives, as the circuit \
+                      states (its `level`)";
+const OURS: &str = "which is ours and about what a guitar's pickup gives";
+
+/// A transient with no `signal` was a sine of 100 mV whatever the
+/// circuit said of its input. The clipper is clean at 100 mV and clips
+/// 2 V: where its input states 2 V the run is at 2 V, as if that sine
+/// had been asked for, and says whose figure it is; where it states
+/// none the 100 mV are said to be ours.
+#[tokio::test]
+async fn a_transient_with_no_signal_is_at_the_level_the_input_states() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    let plain = json!({"kind": "tran"});
+    let asked =
+        json!({"kind": "tran", "signal": {"kind": "sine", "frequency": "1kHz", "amplitude": "2V"}});
+    let stated = bench.run(&clipper_fed("2"), plain.clone()).await.unwrap();
+    let given = bench.run(&clipper(), asked).await.unwrap();
+    let (found, held) = (figure(&stated, "THD ", "%"), figure(&given, "THD ", "%"));
+    assert!(held > 5.0, "{held} %");
+    assert!((found / held - 1.0).abs() < 1e-6, "{found} % and {held} %");
+    assert!(
+        stated
+            .notes
+            .iter()
+            .any(|note| note.contains("a sine of 1 kHz and 2.00 V") && note.contains(STATED)),
+        "{:#?}",
+        stated.notes
+    );
+    let usual = bench.run(&clipper(), plain).await.unwrap();
+    assert!(figure(&usual, "THD ", "%") < 0.1 * held);
+    assert!(
+        usual.notes.iter().any(|note| note.contains("100 mV peak")
+            && note.contains(OURS)
+            && note.contains("its input states no `level`")),
+        "{:#?}",
+        usual.notes
+    );
+}
+
+/// A dissipation with no `signal` likewise: 2 V into the clipper's
+/// 4.7 kΩ and its diodes is some four hundred times the power 100 mV
+/// puts there, and the table is the one a sine of 2 V gives.
+#[tokio::test]
+async fn a_dissipation_with_no_signal_is_at_the_level_the_input_states() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    let plain = json!({"kind": "dissipation"});
+    let asked = json!({"kind": "dissipation",
+        "signal": {"kind": "sine", "frequency": "1kHz", "amplitude": "2V"}});
+    let stated = bench.run(&clipper_fed("2"), plain.clone()).await.unwrap();
+    let given = bench.run(&clipper(), asked).await.unwrap();
+    let usual = bench.run(&clipper(), plain).await.unwrap();
+    let tables = |report: &Report| serde_json::to_string(&report.tables).unwrap();
+    assert_eq!(tables(&stated), tables(&given));
+    assert_ne!(tables(&stated), tables(&usual));
+    assert!(
+        stated
+            .notes
+            .iter()
+            .any(|note| note.contains("a sine of 1 kHz and 2.00 V") && note.contains(STATED)),
+        "{:#?}",
+        stated.notes
+    );
+    assert!(given.notes.iter().all(|note| !note.contains("`signal`")));
+    assert!(
+        usual
+            .notes
+            .iter()
+            .any(|note| note.contains("100 mV peak") && note.contains(OURS)),
+        "{:#?}",
+        usual.notes
+    );
+}
+
+/// A measurement under conditions that give no level was at 100 mV, and
+/// only the command's help said so. It is at the input's stated level,
+/// and its answer says which it was; a level in the conditions is that
+/// level whatever the circuit states, and nothing is said.
+#[tokio::test]
+async fn a_measurement_with_no_level_is_at_the_one_the_input_states_and_says_whose_it_is() {
+    if !ngspice() {
+        return;
+    }
+    let bench = Bench::new();
+    let found = |circuit: Circuit, conditions: Value| {
+        let bench = &bench;
+        async move {
+            let conditions = serde_json::from_value(conditions).unwrap();
+            let names = ["thd".to_owned(), "input_level".to_owned()];
+            daudio_server::measure::measure(
+                &bench.runner,
+                Library::generic(),
+                &circuit,
+                Path::new(bench.directory.path()),
+                &ProjectPath::root(),
+                &conditions,
+                &names,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let value = |found: &daudio_server::measure::Found, name: &str| {
+        let value = found
+            .values
+            .iter()
+            .find(|value| value.quantity == name)
+            .unwrap_or_else(|| panic!("{name}: {:?}", found.missing));
+        (value.value, value.note.clone())
+    };
+    let stated = found(clipper_fed("2"), json!({})).await;
+    let given = found(clipper(), json!({"level": "2V"})).await;
+    let stated_note = "the largest the source of the input `line` gives, as the circuit states \
+                       (its `level`)";
+    assert_eq!(value(&stated, "input_level"), (2.0, stated_note.to_owned()));
+    assert_eq!(value(&given, "input_level"), (2.0, String::new()));
+    assert!(value(&given, "thd").0 > 5.0);
+    assert_eq!(value(&stated, "thd").0, value(&given, "thd").0);
+    // A level in the conditions is that level, whatever the input says.
+    let over = found(clipper_fed("2"), json!({"level": "100mV"})).await;
+    assert_eq!(value(&over, "input_level"), (0.1, String::new()));
+    // With none anywhere it is ours, and said to be.
+    let usual = found(clipper(), json!({})).await;
+    assert_eq!(
+        value(&usual, "input_level"),
+        (
+            0.1,
+            "ours, about what a guitar's pickup gives: neither the circuit's input nor the \
+             conditions state a level"
+                .to_owned()
+        )
+    );
+    assert_eq!(value(&usual, "thd").0, value(&over, "thd").0);
+    // And it is said with whatever is measured, asked for or not: a
+    // kept measurement is known by it to have been made at that level.
+    let conditions = serde_json::from_value(json!({})).unwrap();
+    let only = daudio_server::measure::measure(
+        &bench.runner,
+        Library::generic(),
+        &clipper_fed("2"),
+        Path::new(bench.directory.path()),
+        &ProjectPath::root(),
+        &conditions,
+        &["gain".to_owned()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(value(&only, "input_level"), (2.0, stated_note.to_owned()));
+}

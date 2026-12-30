@@ -55,14 +55,14 @@ What a set of measurements is made under. Whatever is not said is the usual.
 | | Usual | |
 | --- | --- | --- |
 | `frequency` | 1 kHz | Where the gain and the impedances are read, and the sine's own. |
-| `level` | 100 mV | The source's own peak voltage for the sine. |
+| `level` | the input's own, or 100 mV | The source's own peak voltage for the sine. With none given it is the `level` the circuit's input port states, the largest its source gives; where the port states none it is 100 mV, which is ours and about what a guitar's pickup gives. The answer says which of the two it was. |
 | `power` | | In place of `level`: the output power into the load. |
 | `clips_at` | 1 % | The distortion that counts as clipping, from 0.01 % to 30 %. |
 | `input`, `output` | the first ports | As an analysis has them. |
 | `driver`, `load` | the ports' own | As an analysis has them. |
 | `controls` | as the circuit has them | Potentiometers and switches held somewhere else: `{"RV1": 0.5, "SW1": "bright"}`. |
 
-The same conditions are the same however they are written (`"1kHz"` or `1000`, said or left at the usual): `Conditions::key` writes them the one way they are kept by.
+The same conditions are the same however they are written (`"1kHz"` or `1000`, said or left at the usual): `Conditions::key` writes them the one way they are kept by. A `level` that is given is the exception: it is kept even at 100 mV, since with none given the sine is the circuit's to say.
 
 ## The history
 
