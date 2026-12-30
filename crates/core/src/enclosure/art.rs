@@ -32,6 +32,10 @@ pub const SWEEP: i32 = 300;
 pub const KNOB: i32 = 15_000;
 /// How near the edge of its panel a mark may come.
 pub const SAFE: i32 = 1_500;
+
+/// How many places each way a picture that may be cut is counted at,
+/// for how much of it is off its panel or under something.
+const CUT_GRID: i64 = 64;
 /// How far the box's colour is carried past the panel's edge in a file
 /// for printing.
 pub const BLEED: i32 = 2_000;
@@ -131,6 +135,12 @@ pub struct Mark {
     /// Its ink, where it is not the artwork's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<String>,
+    /// Said of a picture that is meant to run off its panel or to lie
+    /// partly under what is on it: it is cut at the panel's edge, and
+    /// being over an edge or partly under a knob or a nut is not a
+    /// fault of it. Only of a mark that [`Drawn::may_be_cut`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_be_cut: bool,
     pub mark: Drawn,
 }
 
@@ -329,6 +339,19 @@ impl Drawn {
                 | Self::Gradient { .. }
                 | Self::Painting { .. }
                 | Self::Image { .. }
+        )
+    }
+
+    /// Whether it can be said to be a picture that may be cut: a
+    /// graphic, or a rectangle or a circle that is filled. Letters, a
+    /// scale and a line are to be read whole, and a ground is the whole
+    /// of its panel already.
+    pub fn may_be_cut(&self) -> bool {
+        matches!(
+            self,
+            Self::Graphic { .. }
+                | Self::Rect { width: None, .. }
+                | Self::Circle { width: None, .. }
         )
     }
 
@@ -991,8 +1014,29 @@ impl Enclosure {
             .collect()
     }
 
-    /// A mark as SVG, in millimetres on its panel, in one colour.
+    /// A mark as SVG, in millimetres on its panel, in one colour. A
+    /// picture that may be cut is drawn through a clip the size of its
+    /// panel, which cuts it at the panel's edge: so it is in every
+    /// drawing and every file made of it. The clip has a name of its
+    /// own for each ink the mark is drawn in.
     pub fn mark_svg(&self, mark: &Mark, ink: &str) -> String {
+        let drawn = self.mark_whole(mark, ink);
+        match self.shape.as_ref().and_then(|s| s.panel(&mark.panel)) {
+            Some([w, h]) if mark.is_cut() && !drawn.is_empty() => {
+                let name = format!("cut-{}-{}", mark.id, ink.trim_start_matches('#'));
+                format!(
+                    "<clipPath id=\"{name}\"><rect width=\"{}\" height=\"{}\"/></clipPath>\
+                     <g clip-path=\"url(#{name})\">{drawn}</g>",
+                    n(w),
+                    n(h)
+                )
+            }
+            _ => drawn,
+        }
+    }
+
+    /// A mark as it is where nothing cuts it.
+    fn mark_whole(&self, mark: &Mark, ink: &str) -> String {
         let mut svg = String::new();
         match &mark.mark {
             Drawn::Text {
@@ -1573,6 +1617,14 @@ impl Enclosure {
                     if kind == "image" { "an" } else { "a" }
                 ));
             }
+            if mark.may_be_cut && !mark.mark.may_be_cut() {
+                let kind = mark.mark.kind();
+                found.push(format!(
+                    "the mark `{id}` is said to be a picture that may be cut, and {} {kind} is \
+                     not one: a graphic is, and a rectangle or a circle that is filled",
+                    if kind == "image" { "an" } else { "a" }
+                ));
+            }
         }
         found
     }
@@ -1617,7 +1669,9 @@ impl Enclosure {
                 }
                 continue;
             };
-            if left < SAFE || top < SAFE || right > w - SAFE || bottom > h - SAFE {
+            if mark.is_cut() {
+                self.cut_check(mark, [left, top, right, bottom], [w, h], faults, notes);
+            } else if left < SAFE || top < SAFE || right > w - SAFE || bottom > h - SAFE {
                 faults.push(format!(
                     "the mark `{id}` is within {} of the edge of the {}, or over it",
                     said(SAFE),
@@ -1635,7 +1689,11 @@ impl Enclosure {
                 ),
                 _ => (None, vec![[left, top, right, bottom]]),
             };
-            for item in self.items.iter().filter(|item| item.panel == mark.panel) {
+            for item in self
+                .items
+                .iter()
+                .filter(|item| item.panel == mark.panel && !mark.is_cut())
+            {
                 let reach = item.cover() / 2;
                 if reach == 0 {
                     continue;
@@ -1746,6 +1804,108 @@ impl Enclosure {
                 said(KNOB),
                 said(LEAST_LETTERS),
                 said(LEAST_LINE)
+            ));
+        }
+    }
+
+    /// What there is to say of a picture that may be cut: what of it
+    /// the panel's edge cuts off and what lies under what is on the
+    /// panel, as notes, each with how much of the rectangle the mark
+    /// takes that is, counted at [`CUT_GRID`] places each way. Nothing
+    /// of it left to see is a fault.
+    fn cut_check(
+        &self,
+        mark: &Mark,
+        [left, top, right, bottom]: [i32; 4],
+        [w, h]: [i32; 2],
+        faults: &mut Vec<String>,
+        notes: &mut Vec<String>,
+    ) {
+        let (id, panel) = (&mark.id, &mark.panel);
+        let covers: Vec<(&Item, i64)> = self
+            .items
+            .iter()
+            .filter(|item| &item.panel == panel)
+            .map(|item| (item, i64::from(item.cover().max(item.drill()) / 2)))
+            .filter(|(_, reach)| *reach > 0)
+            .collect();
+        let mut under = vec![false; covers.len()];
+        let (mut on, mut hidden) = (0_i64, 0_i64);
+        let place = |from: i32, to: i32, step: i64| {
+            // The middle of each of the grid's cells.
+            i64::from(from) + (i64::from(to) - i64::from(from)) * (2 * step + 1) / (2 * CUT_GRID)
+        };
+        for row in 0..CUT_GRID {
+            for column in 0..CUT_GRID {
+                let (x, y) = (place(left, right, column), place(top, bottom, row));
+                if x < 0 || y < 0 || x >= i64::from(w) || y >= i64::from(h) {
+                    continue;
+                }
+                on += 1;
+                let mut covered = false;
+                for (index, (item, reach)) in covers.iter().enumerate() {
+                    let (dx, dy) = (x - i64::from(item.at[0]), y - i64::from(item.at[1]));
+                    if dx * dx + dy * dy < reach * reach {
+                        under[index] = true;
+                        covered = true;
+                    }
+                }
+                hidden += i64::from(covered);
+            }
+        }
+        let by: Vec<String> = covers
+            .iter()
+            .zip(&under)
+            .filter(|(_, under)| **under)
+            .map(|((item, _), _)| item.covered_by())
+            .collect();
+        // A part too small to count is still said: never nothing.
+        let share = |part: i64, of: i64| (100 * part + of / 2) / of.max(1);
+        let about = |part: i64, of: i64| match share(part, of) {
+            0 => "under 1 %".to_owned(),
+            share => format!("about {share} %"),
+        };
+        if on == 0 {
+            faults.push(format!(
+                "the mark `{id}` is wholly off the {panel}: nothing of it is seen"
+            ));
+            return;
+        }
+        if hidden == on {
+            faults.push(format!(
+                "the mark `{id}` on the {panel} is wholly under {}: nothing of it is seen",
+                by.join(", ")
+            ));
+            return;
+        }
+        let all = CUT_GRID * CUT_GRID;
+        if on < all {
+            let edges: Vec<&str> = [
+                (left < 0, "left"),
+                (top < 0, "top"),
+                (right > w, "right"),
+                (bottom > h, "bottom"),
+            ]
+            .iter()
+            .filter(|(over, _)| *over)
+            .map(|(_, edge)| *edge)
+            .collect();
+            notes.push(format!(
+                "the mark `{id}` runs over the {} of the {panel} and is cut there: {} of the \
+                 rectangle it takes is off the panel",
+                match edges.as_slice() {
+                    [one] => format!("{one} edge"),
+                    many => format!("{} edges", many.join(" and ")),
+                },
+                about(all - on, all)
+            ));
+        }
+        if hidden > 0 {
+            notes.push(format!(
+                "the mark `{id}` on the {panel} goes under {}: {} of the rectangle it takes \
+                 on the panel is not seen",
+                by.join(", "),
+                about(hidden, on)
             ));
         }
     }
@@ -2401,6 +2561,7 @@ impl Enclosure {
             let knob = item.cover();
             let radius = (knob / 2 + 1_000).min((nearest / 2 - TICK - 200).max(knob / 2));
             made.push(Mark {
+                may_be_cut: false,
                 id: format!("scale-{}", item.what),
                 panel: item.panel.clone(),
                 colour: None,
@@ -2413,6 +2574,7 @@ impl Enclosure {
                 },
             });
             made.push(Mark {
+                may_be_cut: false,
                 id: format!("name-{}", item.what),
                 panel: item.panel.clone(),
                 colour: None,
@@ -2484,6 +2646,7 @@ impl Enclosure {
                 ));
             }
             made.push(Mark {
+                may_be_cut: false,
                 id: "title".to_owned(),
                 panel,
                 colour: None,
@@ -2593,6 +2756,12 @@ pub fn process_named(name: &str) -> Result<Process, String> {
 pub const EDGES: [&str; 6] = ["left", "centre", "right", "top", "middle", "bottom"];
 
 impl Mark {
+    /// Whether it is a picture that may be cut: said so, and of a kind
+    /// that can be.
+    pub fn is_cut(&self) -> bool {
+        self.may_be_cut && self.mark.may_be_cut()
+    }
+
     /// Moved by so much; a scale stays round its control.
     pub fn moved(&mut self, [dx, dy]: [i32; 2]) -> Result<(), String> {
         let by = |at: &mut [i32; 2]| {

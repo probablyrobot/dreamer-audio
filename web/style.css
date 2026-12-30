@@ -2772,6 +2772,14 @@ body.pane {
   cursor: pointer;
 }
 
+.chassis-marks {
+  margin-top: 0.5rem;
+}
+
+.chassis-marks tbody tr {
+  cursor: default;
+}
+
 .chassis-things tbody tr[aria-selected="true"] {
   background: color-mix(in srgb, var(--mark) 16%, transparent);
   box-shadow: inset 2px 0 0 var(--mark);

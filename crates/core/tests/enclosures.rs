@@ -1059,6 +1059,7 @@ fn the_schema_of_operations_names_every_operation() {
             "view": [0, 0, 24000, 36000], "paths": ["M0 0L1 1Z"], "source": "bolt.svg" } },
         { "op": "unart", "ids": ["a"] },
         { "op": "art_move", "ids": ["a"], "by": [1000, -1000] },
+        { "op": "art_cut", "ids": ["f"], "may": true },
         { "op": "art_align", "ids": ["a", "c"], "edge": "left" },
         { "op": "art_colours", "colour": "#2f3338", "ink": "none" },
         { "op": "art_first", "title": "OVERDRIVE", "font": "deco" },
@@ -4256,5 +4257,243 @@ fn the_prompt_is_built_from_the_box() {
         found
             .asked(&Target::Panel("lid".to_owned()), "a heron")
             .is_err()
+    );
+}
+/// A picture that is meant to run off its panel and to lie partly under
+/// what is on it can be said to be one. Until it is said, being over the
+/// edge and under a nut are faults, as of any mark; said, they are notes
+/// of what is cut and hidden, the mark is cut at the panel's edge in
+/// every drawing and file, and only nothing left to see is a fault.
+#[test]
+fn a_picture_that_may_be_cut_runs_over_the_edge_and_under_a_nut() {
+    use daudio_core::enclosure::art::Process;
+    let (circuit, catalogue, found) = overdrive_box();
+    // The lamp in the bottom right corner, and a graphic over the
+    // corner and the lamp: 30 mm square, 7.5 mm of it past each edge.
+    let graphic = |at: [i32; 2], size: [i32; 2]| {
+        json!({ "op": "art", "id": "corner", "panel": "top", "colour": "#e8a23d", "mark": {
+            "kind": "graphic", "at": at, "size": size, "view": [0, 0, 24000, 36000],
+            "paths": [BOLT], "source": "bolt.svg" } })
+    };
+    let boxed = made(
+        &circuit,
+        None,
+        &catalogue,
+        &found,
+        json!([
+            { "op": "place", "what": "lamp", "panel": "top", "at": [57000, 112000] },
+            graphic([58000, 113700], [30000, 30000]),
+        ]),
+    );
+    let of_it = |found: &Enclosure| {
+        let check = found.check(&circuit, None, &catalogue);
+        let about = |lines: Vec<String>| -> Vec<String> {
+            lines
+                .into_iter()
+                .filter(|line| line.contains("`corner`"))
+                .collect()
+        };
+        (about(check.faults), about(check.notes))
+    };
+    // Not said: the two faults there have always been.
+    let (faults, notes) = of_it(&boxed);
+    assert_eq!(
+        faults,
+        [
+            "the mark `corner` is within 1.5 mm of the edge of the top, or over it",
+            "the mark `corner` on the top is under lamp's flange"
+        ]
+    );
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(!boxed.to_json().contains("may_be_cut"));
+    let whole = boxed.art_layer("top").unwrap();
+
+    // Said: notes of what is cut and what is hidden, and no fault.
+    let (cut, said) = boxed
+        .changed_by(
+            &circuit,
+            None,
+            &catalogue,
+            &ops(json!([{ "op": "art_cut", "ids": ["corner"], "may": true }]))[0],
+        )
+        .unwrap();
+    assert_eq!(
+        said,
+        "may be cut by the panel's edge and lie partly under what is on the panel: corner"
+    );
+    let (faults, notes) = of_it(&cut);
+    assert!(faults.is_empty(), "{faults:?}");
+    assert_eq!(
+        notes,
+        [
+            "the mark `corner` runs over the right and bottom edges of the top and is cut \
+             there: about 44 % of the rectangle it takes is off the panel",
+            "the mark `corner` on the top goes under lamp's flange: about 15 % of the rectangle it \
+             takes on the panel is not seen"
+        ]
+    );
+    // It is written, and read again as it was; a file without the word
+    // reads as before.
+    let written = cut.to_json();
+    assert!(written.contains("\"may_be_cut\": true"), "{written}");
+    assert_eq!(Enclosure::from_json(&written).unwrap(), cut);
+    // Drawn through a clip the size of the panel, which cuts it: on
+    // the solid, in the panels' drawing, and in every file for whoever
+    // prints or etches it; the other marks are as they were.
+    let clip = |ink: &str| {
+        format!(
+            "<clipPath id=\"cut-corner-{ink}\"><rect width=\"65.5\" height=\"121.2\"/>\
+             </clipPath><g clip-path=\"url(#cut-corner-{ink})\"><g transform="
+        )
+    };
+    let own = clip("e8a23d");
+    let layer = cut.art_layer("top").unwrap();
+    assert_eq!(layer.matches(&own).count(), 1);
+    assert_eq!(
+        layer
+            .replace(&own, "<g transform=")
+            .replacen("</g></g></g></svg>", "</g></g></svg>", 1),
+        whole
+    );
+    for process in [
+        Process::Uv,
+        Process::Etch,
+        Process::Screen,
+        Process::Waterslide,
+        Process::WaterslideMirrored,
+    ] {
+        let file = cut.art_sheet("top", process).unwrap().svg;
+        // In its own ink where the file is in colour, in black where it
+        // is a film or what is etched, and under its ink too where a
+        // printer lays white.
+        let (inked, black) = match process {
+            Process::Uv => (1, 1),
+            Process::Etch | Process::Screen => (0, 1),
+            _ => (1, 0),
+        };
+        assert_eq!(file.matches(&own).count(), inked, "{process:?}");
+        assert_eq!(file.matches(&clip("000000")).count(), black, "{process:?}");
+        assert!(
+            !boxed
+                .art_sheet("top", process)
+                .unwrap()
+                .svg
+                .contains("clipPath")
+        );
+    }
+    let drawing = daudio_core::enclosure::scene::drawing(
+        &cut,
+        &circuit,
+        &catalogue,
+        daudio_core::enclosure::scene::Seen::default(),
+    );
+    let piece = drawing
+        .items
+        .iter()
+        .find(|item| item.key == "art:corner")
+        .unwrap();
+    assert!(
+        piece.svg.contains("clip-path=\"url(#cut-corner-e8a23d)\""),
+        "{}",
+        piece.svg
+    );
+
+    // Laid again under the same name it is still such a picture; made a
+    // kind that cannot be one, it is not.
+    let (again, _) = cut
+        .changed_by(
+            &circuit,
+            None,
+            &catalogue,
+            &ops(json!([graphic([58000, 113700], [28000, 28000])]))[0],
+        )
+        .unwrap();
+    assert!(again.artwork.marks.iter().any(|mark| mark.may_be_cut));
+    let line = json!({ "op": "art", "id": "corner", "panel": "top", "mark":
+        { "kind": "line", "from": [43000, 100000], "to": [70000, 125000], "width": 400 } });
+    let (lined, _) = cut
+        .changed_by(&circuit, None, &catalogue, &ops(json!([line]))[0])
+        .unwrap();
+    assert!(!lined.artwork.marks.iter().any(|mark| mark.may_be_cut));
+    assert_eq!(of_it(&lined).0.len(), 2);
+
+    // Nothing of it left to see is still a fault: wholly under the
+    // lamp, and wholly off the panel.
+    let (hidden, _) = cut
+        .changed_by(
+            &circuit,
+            None,
+            &catalogue,
+            &ops(json!([graphic([57000, 112000], [6000, 6000])]))[0],
+        )
+        .unwrap();
+    assert_eq!(
+        of_it(&hidden),
+        (
+            vec![
+                "the mark `corner` on the top is wholly under lamp's flange: nothing of it is \
+                 seen"
+                    .to_owned()
+            ],
+            vec![]
+        )
+    );
+    let (off, _) = cut
+        .changed_by(
+            &circuit,
+            None,
+            &catalogue,
+            &ops(json!([graphic([80000, 60000], [10000, 10000])]))[0],
+        )
+        .unwrap();
+    assert_eq!(
+        of_it(&off).0,
+        ["the mark `corner` is wholly off the top: nothing of it is seen"]
+    );
+
+    // Said no more, the faults are back; and letters, a scale, a line
+    // and a ground cannot be said to be such a picture.
+    let (back, said) = cut
+        .changed_by(
+            &circuit,
+            None,
+            &catalogue,
+            &ops(json!([{ "op": "art_cut", "ids": ["corner"], "may": false }]))[0],
+        )
+        .unwrap();
+    assert_eq!(
+        said,
+        "to be whole, clear of the edge and of what is on the panel: corner"
+    );
+    assert_eq!(back, boxed);
+    for (id, kind) in [("title", "a text"), ("scale-RV1", "a scale")] {
+        let refused = cut
+            .changed_by(
+                &circuit,
+                None,
+                &catalogue,
+                &ops(json!([{ "op": "art_cut", "ids": [id], "may": true }]))[0],
+            )
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            format!(
+                "the mark `{id}` is {kind}, which is not a picture that may be cut: a graphic \
+                 is, and a rectangle or a circle that is filled"
+            )
+        );
+    }
+    // Written into a file by hand of a mark that cannot be one, the
+    // file says so.
+    let by_hand = written.replacen(
+        "\"id\": \"title\",",
+        "\"id\": \"title\",\n   \"may_be_cut\": true,",
+        1,
+    );
+    assert_ne!(by_hand, written);
+    assert_eq!(
+        Enclosure::from_json(&by_hand).unwrap_err().to_string(),
+        "the mark `title` is said to be a picture that may be cut, and a text is not one: a \
+         graphic is, and a rectangle or a circle that is filled"
     );
 }

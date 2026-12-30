@@ -609,6 +609,7 @@ pub fn drawing(
         items.push(Item { key, svg, bounds });
     }
     // The artwork, each mark a piece, in the order it is printed.
+    let mut cut: Vec<String> = Vec::new();
     for mark in &enclosure.artwork.marks {
         let Some(face) = faces.iter().find(|face| face.name == mark.panel) else {
             continue;
@@ -624,25 +625,52 @@ pub fn drawing(
             face.place.matrix(),
             enclosure.mark_svg(mark, &ink)
         );
-        about.insert(
-            key.clone(),
-            vec![
-                row("artwork", mark.mark.kind().to_owned()),
-                row("name", mark.id.clone()),
-                row("panel", mark.panel.clone()),
-                row("ink", ink),
-                row(
-                    "takes",
-                    format!(
-                        "{} by {}",
-                        said(taken[2] - taken[0]),
-                        said(taken[3] - taken[1])
-                    ),
+        let mut rows = vec![
+            row("artwork", mark.mark.kind().to_owned()),
+            row("name", mark.id.clone()),
+            row("panel", mark.panel.clone()),
+            row("ink", ink),
+            row(
+                "takes",
+                format!(
+                    "{} by {}",
+                    said(taken[2] - taken[0]),
+                    said(taken[3] - taken[1])
                 ),
+            ),
+        ];
+        if mark.is_cut() {
+            rows.push(row(
+                "may be cut",
+                "by the panel's edge, and lie partly under what is on the panel".to_owned(),
+            ));
+        }
+        about.insert(key.clone(), rows);
+        // What is seen of a picture that may be cut is what is on its
+        // panel.
+        let seen = match enclosure.shape.as_ref().and_then(|s| s.panel(&mark.panel)) {
+            Some([w, h]) if mark.is_cut() => [
+                taken[0].clamp(0, w),
+                taken[1].clamp(0, h),
+                taken[2].clamp(0, w),
+                taken[3].clamp(0, h),
             ],
-        );
-        let bounds = face.place.about(taken.map(mm));
-        items.push(Item { key, svg, bounds });
+            _ => taken,
+        };
+        let bounds = face.place.about(seen.map(mm));
+        if mark.is_cut() {
+            // It lies under what is on its panel, as it does on the
+            // box: over the panels, under everything else, such marks
+            // in their own order.
+            let under = items
+                .iter()
+                .position(|item| !item.key.starts_with("panel:") && !cut.contains(&item.key))
+                .unwrap_or(items.len());
+            cut.push(key.clone());
+            items.insert(under, Item { key, svg, bounds });
+        } else {
+            items.push(Item { key, svg, bounds });
+        }
     }
     let [l, t, r, b] = all.unwrap_or([0.0, 0.0, 60.0, 40.0]);
     Drawing {
