@@ -114,8 +114,8 @@ async fn a_circuit_is_measured_changed_and_measured_again_and_both_are_in_the_hi
             .map(|value| value.quantity.as_str())
             .collect::<Vec<_>>(),
         // And what went in, which nothing here states: it is said
-        // with whatever is asked for.
-        ["gain", "clipping", "supply_current", "input_level"]
+        // with whatever is asked for, in its place among them.
+        ["gain", "input_level", "clipping", "supply_current"]
     );
 
     // Measured again as it is, nothing is written: the same entry, and
@@ -214,7 +214,7 @@ async fn a_circuit_is_measured_changed_and_measured_again_and_both_are_in_the_hi
             .iter()
             .map(|value| value.quantity.as_str())
             .collect::<Vec<_>>(),
-        ["gain", "thd", "clipping", "supply_current"]
+        ["gain", "thd", "input_level", "clipping", "supply_current"]
     );
 
     // The circuit as a commit has it is measured from that commit, and
