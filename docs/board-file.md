@@ -10,6 +10,8 @@ daudio board check                # what is wrong with the file itself
 daudio board footprint Q5 TO-220  # say which footprint something has
 daudio board fill                 # footprints for what the circuit has gained
 daudio board prune                # let go of what the circuit no longer has
+daudio board off V1 --where "the chassis"   # a part that is not on the board, wired to its pads
+daudio board off                  # what is off the board, and the pad each pin's wire goes to
 ```
 
 ## Lengths and directions
@@ -25,6 +27,7 @@ Lengths are whole micrometres: 2.54 mm is `2540`. X grows to the right and Y dow
   "outline": [[0, 0], [60000, 0], [60000, 40000], [0, 40000]],
   "enclosure": "125B",
   "keepouts": [{"name": "heatsink", "area": [20000, 2000, 38000, 9000], "why": "the heatsink"}],
+  "off": [{"ref": "T1", "where": "the chassis", "to": {"T1.s1": "out"}}, {"net": "heater"}],
   "rules": {"set": "jlcpcb", "also": ["separation"], "widths": [{"class": "supply", "width": 800}]},
   "footprints": [],
   "parts": [
@@ -49,6 +52,7 @@ Lengths are whole micrometres: 2.54 mm is `2540`. X grows to the right and Y dow
 | `format` | `1`. A file of a later format is said to be from a newer version, and not read. |
 | `layers` | How many copper layers: 2, 4 or 6. They are called `front`, `inner1`, `inner2` …, `back`. |
 | `outline` | The board's edge, as the corners of one closed shape, in order; the last joins the first. Empty while it has none. |
+| `off` | What of the circuit is not on the board ([below](#what-is-off-the-board)). Written only where there is any. |
 | `footprints` | Footprints of the board's own, beside the ones that come with the app ([footprints.md](footprints.md)). |
 | `parts` | What is on the board. |
 | `tracks` | Runs of copper on one layer, each of one net and one width, from point to point. |
@@ -65,7 +69,28 @@ A thing in `parts` is exactly one of:
 
 It has a `footprint`, and once it is placed an `at` (where its footprint's middle is), a `side` (`front` unless said) and a `rot`. `locked` keeps a step that places everything from moving it. A part or a port says no net: those are the circuit's.
 
-The file is written one way: keys in this order, what says nothing left out, one thing a line, parts by reference then ports then pads, copper by net, layer and place. The same board is the same bytes whatever order it was made in. `schema/board.schema.json` describes its shape.
+### What is off the board
+
+A board for a chassis carries the small parts, and the transformers, the choke, the filter cans, the sockets and the controls stay on the metal, each wired to the board. A thing in `off` is exactly one of:
+
+- `ref`: a part of the circuit that is not on the board, by its device's reference.
+- `port`: one of the circuit's ports whose wire does not come to the board.
+- `net`: a net that is joined by wire, point to point, and gets no copper: a heater's.
+
+A part or a port that is off the board has no footprint and no place, and is not asked for one. `where` says where it is, in a few words. Each of its pins has a wire, and where that wire goes is worked out from the circuit each time:
+
+| | |
+| --- | --- |
+| to a pad | The board has one pad for a wire on the pin's net: a wire's pad (`pad`), or the pad of a port that is on the board. |
+| to any of several | The net has more than one such pad. They are one net, so any will do; `to` says which where it matters (`"to": {"V1a.p": "plate"}`, or `"port:out"` for a port's pad). |
+| off the board | Nothing on the board is on the pin's net (a transformer's primary between a tube and the supply), or its net is itself in `off`. The schematic says what it is wired to. |
+| to none | Something on the board is on the pin's net and no pad is. That is left to do, as `wire`. |
+
+`daudio board off` with nothing named lists them, and `daudio board` has them after the parts. A net in `off` is not counted as unrouted, the router lays nothing for it, and copper that is on it stays. The production plan has a wire for each pin that goes to a pad ([build.md](build.md)).
+
+A part on pads for wires (`WIRE-2` to `WIRE-6`) is the other way to say nearly the same: it keeps a footprint and a place on the board, a pad beside a pad for its pins, and suits a control whose wires land together. `off` is for what has no such place.
+
+The file is written one way: keys in this order, what says nothing left out, one thing a line, what is off the board by reference then ports then nets, parts by reference then ports then pads, copper by net, layer and place. The same board is the same bytes whatever order it was made in. `schema/board.schema.json` describes its shape.
 
 ## What is wrong, and what is left
 
@@ -78,8 +103,9 @@ Two different things, kept apart.
 | | |
 | --- | --- |
 | `outline` | The board has no edge yet. |
-| `footprint` | A part or a port of the circuit is not on the board. |
-| `gone` | Something on the board is no longer in the circuit, or a wire's pad is on a net that is gone. |
+| `footprint` | A part or a port of the circuit is neither on the board nor said to be off it. |
+| `gone` | Something on the board is no longer in the circuit, or a wire's pad is on a net that is gone; or something said to be off the board is no longer in the circuit. |
+| `wire` | A pin of something that is off the board has no pad for its wire, though its net is on the board; or the pad said for it is not there, or is on another net. |
 | `pins` | Nothing settles which pad a pin is on, or two pins of different nets are on one pad ([footprints.md](footprints.md)). |
 | `place` | It has a footprint and no place, a place off the board, or it reaches over the edge. |
 | `keepout` | It is in an area that is kept free. |
@@ -97,13 +123,15 @@ A change is a `BoardOp` (`crates/core/src/board/op.rs`, `schema/board-op.schema.
 
 | Operation | Command | |
 | --- | --- | --- |
-| `fill` | `daudio board fill` | Whatever of the circuit is not on the board gets its usual footprint: each part, and a pad for each port. |
+| `fill` | `daudio board fill` | Whatever of the circuit is neither on the board nor said to be off it gets its usual footprint: each part, and a pad for each port. |
 | `footprint` | `daudio board footprint R1 AXIAL-12.7` | Which footprint something has. Its place stays. |
 | `outline` | `daudio board outline 60x40`, `outline 0,0 60,0 60,30 40,40 0,40` | The edge. |
 | `layers` | `daudio board layers 4` | Refused while there is copper on a layer that would go. |
 | `pad` | `daudio board pad shield gnd` | A pad for a wire on a net. |
 | `forget` | `daudio board forget pad:shield` | Takes off a wire's pad, or something the circuit no longer has. A part that is in the circuit is not let go of. |
-| `prune` | `daudio board prune` | Takes off everything the circuit no longer has, and the copper on nets that are gone. |
+| `off` | `daudio board off V1 --where "the chassis"`, `off port:HT`, `off net:heater`, `off T1 --to T1.s1=out` | Says that a part, a port or a net is not on the board. A part or a port gives up its footprint and its place; the answer says where each pin's wire goes. Refused for what the circuit has not, and for a pad in `--to` that is not on the board or not on the pin's net. |
+| `on` | `daudio board on V1` | Says it is on the board after all; `fill` then gives it a footprint. |
+| `prune` | `daudio board prune` | Takes off everything the circuit no longer has, the copper on nets that are gone, and what is said to be off the board and is gone from the circuit. |
 | `import` | `daudio board import FILE --source … --licence …` | A footprint of the board's own, from a KiCad file. |
 | `unimport` | `daudio board unimport NAME` | Takes one away, if nothing uses it. |
 | `place` | `daudio board place R1 12.7,9 [--side back] [--rot 90]`, `place R1 --hole 3,1` | Where its footprint's middle is; or, on a stripboard, the hole its first lead goes in. |

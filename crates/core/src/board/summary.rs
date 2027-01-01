@@ -1,7 +1,7 @@
 //! A board in words, for the command and the agent.
 
 use super::left::{Left, devices};
-use super::{Board, Key, said};
+use super::{Board, Key, OffKey, said};
 use crate::circuit::Circuit;
 use crate::parts::Part;
 
@@ -63,6 +63,12 @@ impl Board {
             plural(self.vias.len(), "via"),
             plural(self.zones.len(), "zone"),
         );
+        if !self.off.is_empty() {
+            text.insert_str(
+                text.len() - 1,
+                &format!("; {} off the board", plural(self.off.len(), "thing")),
+            );
+        }
         let devices = devices(circuit);
         let pads = self.pads(circuit, catalogue);
         for part in &self.parts {
@@ -114,6 +120,7 @@ impl Board {
                 text.push_str(&format!("    pads: {}\n", on.join(" ")));
             }
         }
+        text.push_str(&self.off_text(circuit));
         for footprint in &self.footprints {
             text.push_str(&format!("  its own footprint {}", footprint.line()));
             if !footprint.licence.is_empty() || !footprint.source.is_empty() {
@@ -132,6 +139,37 @@ impl Board {
                 ));
             }
             text.push('\n');
+        }
+        text
+    }
+}
+
+impl Board {
+    /// What is off the board, in words: each thing, where it is, and
+    /// where the wire of each of its pins goes. Nothing where nothing
+    /// is off it.
+    pub fn off_text(&self, circuit: &Circuit) -> String {
+        let devices = devices(circuit);
+        let wires = self.off_wires(circuit);
+        let mut text = String::new();
+        for off in &self.off {
+            let Some(key) = off.key() else { continue };
+            let name = match key {
+                OffKey::Part(reference) => devices
+                    .iter()
+                    .find(|device| device.reference == reference)
+                    .map_or_else(|| reference.to_owned(), super::Device::said),
+                other => other.to_string(),
+            };
+            text.push_str(&format!("  {name}: {}", off.place_said()));
+            if matches!(key, OffKey::Net(_)) {
+                text.push_str(", joined by wire");
+            }
+            text.push('\n');
+            let of = key.to_string();
+            for wire in wires.iter().filter(|wire| wire.of == of) {
+                text.push_str(&format!("    {}\n", wire.text));
+            }
         }
         text
     }

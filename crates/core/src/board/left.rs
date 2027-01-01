@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::footprint::{By, Section, Seen, Wanted, chosen, pads_of};
-use super::{Board, Footprint, Key, Placed, Point, said};
+use super::{Board, Footprint, Key, OffKey, Placed, Point, said};
 use crate::bom::NOT_PARTS;
 use crate::circuit::{Circuit, Component, natural_order, split_reference};
 use crate::parts::{self, Part};
@@ -186,7 +186,7 @@ fn supply(circuit: &Circuit) -> f64 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Left {
     /// What kind of thing: `outline`, `footprint`, `pins`, `place`,
-    /// `gone`, `unrouted`, `stray`.
+    /// `gone`, `wire`, `unrouted`, `stray`.
     pub what: &'static str,
     /// What it is about: a part, a port, a pad or a net.
     pub about: String,
@@ -266,6 +266,27 @@ pub struct Airwire {
     pub to: String,
     pub a: Point,
     pub b: Point,
+}
+
+/// The wire of one pin of something that is off the board: which pad of
+/// the board it goes to, or why it goes to none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OffWire {
+    /// What is off the board: `V1`, `port HT`.
+    pub of: String,
+    /// The pin: `V1a.p`, `port HT`.
+    pub pin: String,
+    pub net: String,
+    /// The pads it can go to: `pad plate`, `port in`. One, but where
+    /// the net has several pads and none is said.
+    pub to: Vec<String>,
+    /// `pad` (it goes to one pad), `any` (to any of several on its
+    /// net), `said` (to the one that was said), `chassis` (nothing on
+    /// the board is on its net), `wired` (its net is joined by wire),
+    /// `none` (the board has its net and no pad for the wire), `wrong`
+    /// (the pad said is not there, or not on its net).
+    pub how: &'static str,
+    pub text: String,
 }
 
 /// What a thing on the board is in the circuit, and the net of each of
@@ -574,6 +595,10 @@ impl Board {
         let pads = self.pads(circuit, catalogue);
         let mut wires = Vec::new();
         for (net, mut pieces) in self.pieces(&pads) {
+            // A net that is joined by wire, off the board, asks no copper.
+            if self.is_off(OffKey::Net(&net)) {
+                continue;
+            }
             // Join the piece nearest to the first until one is left.
             let mut grown = pieces.remove(0);
             while !pieces.is_empty() {
@@ -602,6 +627,153 @@ impl Board {
         wires
     }
 
+    /// Where the wire of each pin of what is off the board goes: the pad
+    /// of the board on the pin's net, the one said where there are
+    /// several, or none where nothing on the board is on that net. A
+    /// pin on no net has no wire.
+    pub fn off_wires(&self, circuit: &Circuit) -> Vec<OffWire> {
+        let all = devices(circuit);
+        // What of the board is on a net: the parts and ports that are
+        // not off it.
+        let on_board = |net: &str| {
+            all.iter().any(|device| {
+                !self.is_off(OffKey::Part(&device.reference))
+                    && device.components.iter().any(|component| {
+                        component.pins.values().any(|on| on.as_deref() == Some(net))
+                    })
+            })
+        };
+        // The pads a wire on a net can go to: a wire's pad, and the pad
+        // of a port that is on the board.
+        let pads_on = |net: &str| -> Vec<String> {
+            let mut found: Vec<String> = self
+                .parts
+                .iter()
+                .filter(|placed| placed.pad.is_some() && placed.net.as_deref() == Some(net))
+                .filter_map(|placed| placed.key().map(|key| key.to_string()))
+                .collect();
+            found.extend(
+                circuit
+                    .ports
+                    .iter()
+                    .filter(|port| port.net == net && !self.is_off(OffKey::Port(&port.name)))
+                    .map(|port| Key::Port(&port.name).to_string()),
+            );
+            found.sort();
+            found
+        };
+        let mut wires = Vec::new();
+        let mut wire = |of: &str, pin: String, said: Option<&String>, net: &str| {
+            let pads = pads_on(net);
+            let (to, how, text) = if let Some(said) = said {
+                // As the file names it: a pad's own name, or `port:NAME`.
+                let wanted = said.strip_prefix("port:").map_or_else(
+                    || Key::Pad(said).to_string(),
+                    |port| Key::Port(port).to_string(),
+                );
+                if pads.contains(&wanted) {
+                    (
+                        vec![wanted.clone()],
+                        "said",
+                        format!("{pin} (net {net}) goes to {wanted}, as said"),
+                    )
+                } else {
+                    let on_board = self
+                        .parts
+                        .iter()
+                        .any(|placed| placed.key().is_some_and(|key| key.to_string() == wanted));
+                    (
+                        Vec::new(),
+                        "wrong",
+                        if on_board {
+                            format!(
+                                "{pin} is said to go to {wanted}, which is not on its net {net}"
+                            )
+                        } else {
+                            format!(
+                                "{pin} (net {net}) is said to go to {wanted}, which the board \
+                                 has not"
+                            )
+                        },
+                    )
+                }
+            } else if self.is_off(OffKey::Net(net)) {
+                (
+                    Vec::new(),
+                    "wired",
+                    format!("{pin} (net {net}) is wired off the board, as its net is"),
+                )
+            } else {
+                match pads.as_slice() {
+                    [] if on_board(net) => (
+                        Vec::new(),
+                        "none",
+                        format!(
+                            "{pin} (net {net}) has no pad on the board for its wire: `daudio \
+                             board pad NAME {net}` makes one"
+                        ),
+                    ),
+                    [] => (
+                        Vec::new(),
+                        "chassis",
+                        format!(
+                            "{pin} (net {net}) is wired off the board: nothing on the board is \
+                             on {net}"
+                        ),
+                    ),
+                    [one] => (
+                        vec![one.clone()],
+                        "pad",
+                        format!("{pin} (net {net}) goes to {one}"),
+                    ),
+                    several => (
+                        several.to_vec(),
+                        "any",
+                        format!(
+                            "{pin} (net {net}) goes to any of {}: they are one net",
+                            several.join(", ")
+                        ),
+                    ),
+                }
+            };
+            wires.push(OffWire {
+                of: of.to_owned(),
+                pin,
+                net: net.to_owned(),
+                to,
+                how,
+                text,
+            });
+        };
+        for off in &self.off {
+            match off.key() {
+                Some(OffKey::Part(reference)) => {
+                    let Some(device) = all.iter().find(|device| device.reference == reference)
+                    else {
+                        continue;
+                    };
+                    for component in &device.components {
+                        for (name, net) in &component.pins {
+                            let Some(net) = net.as_deref() else { continue };
+                            let pin = format!("{}.{name}", component.reference);
+                            let said = off.to.get(&pin);
+                            wire(reference, pin, said, net);
+                        }
+                    }
+                }
+                Some(OffKey::Port(name)) => {
+                    let Some(port) = circuit.ports.iter().find(|port| port.name == name) else {
+                        continue;
+                    };
+                    let of = OffKey::Port(name).to_string();
+                    wire(&of, of.clone(), off.to.get(name), &port.net);
+                }
+                _ => {}
+            }
+        }
+        wires
+    }
+
     /// What is left to do before the board is its circuit, in the order
     /// it is done: an outline, a footprint for every part, a place for
     /// each, then the connections.
@@ -616,7 +788,9 @@ impl Board {
         }
         // What the circuit has and the board does not.
         for device in devices(circuit) {
-            if self.placed(Key::Part(&device.reference)).is_none() {
+            if self.placed(Key::Part(&device.reference)).is_none()
+                && !self.is_off(OffKey::Part(&device.reference))
+            {
                 left.push(Left::new(
                     "footprint",
                     &device.reference,
@@ -625,7 +799,9 @@ impl Board {
             }
         }
         for port in &circuit.ports {
-            if self.placed(Key::Port(&port.name)).is_none() {
+            if self.placed(Key::Port(&port.name)).is_none()
+                && !self.is_off(OffKey::Port(&port.name))
+            {
                 left.push(Left::new(
                     "footprint",
                     format!("port {}", port.name),
@@ -721,6 +897,31 @@ impl Board {
                 }
             }
         }
+        // What is off the board: gone from the circuit, or a pin whose
+        // wire has no pad to go to.
+        let all_nets = nets(circuit);
+        for off in &self.off {
+            let Some(key) = off.key() else { continue };
+            let there = match key {
+                OffKey::Part(reference) => devices(circuit)
+                    .iter()
+                    .any(|device| device.reference == reference),
+                OffKey::Port(name) => circuit.ports.iter().any(|port| port.name == name),
+                OffKey::Net(name) => all_nets.contains(name),
+            };
+            if !there {
+                left.push(Left::new(
+                    "gone",
+                    key.to_string(),
+                    format!("{key} is said to be off the board, and the circuit no longer has it"),
+                ));
+            }
+        }
+        for wire in self.off_wires(circuit) {
+            if matches!(wire.how, "none" | "wrong") {
+                left.push(Left::new("wire", &wire.of, wire.text));
+            }
+        }
         // Things in each other's way.
         let rooms = self.rooms();
         for (index, room) in rooms.iter().enumerate() {
@@ -745,7 +946,7 @@ impl Board {
         let pads = self.pads(circuit, catalogue);
         let wires = self.airwires(circuit, catalogue);
         for (net, pieces) in self.pieces(&pads) {
-            if pieces.len() < 2 {
+            if pieces.len() < 2 || self.is_off(OffKey::Net(&net)) {
                 continue;
             }
             let of_net: Vec<String> = wires

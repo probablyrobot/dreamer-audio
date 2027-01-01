@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-use super::{Board, Hole, Keepout, Key, Placed, Point, Text, Track, Via, Zone};
+use super::{Board, Hole, Keepout, Key, Off, OffKey, Placed, Point, Text, Track, Via, Zone};
 use crate::circuit::natural_order;
 
 fn quoted(text: &str) -> String {
@@ -93,6 +93,24 @@ fn keepout(keepout: &Keepout) -> String {
     ])
 }
 
+fn off(off: &Off) -> String {
+    let named = |key: &'static str, value: &Option<String>| {
+        value.as_ref().map(|value| (key, quoted(value)))
+    };
+    let to: Vec<String> = off
+        .to
+        .iter()
+        .map(|(pin, pad)| format!("{}: {}", quoted(pin), quoted(pad)))
+        .collect();
+    line(vec![
+        named("ref", &off.reference),
+        named("port", &off.port),
+        named("net", &off.net),
+        (!off.place.is_empty()).then(|| ("where", quoted(&off.place))),
+        (!to.is_empty()).then(|| ("to", format!("{{{}}}", to.join(", ")))),
+    ])
+}
+
 fn hole(hole: &Hole) -> String {
     line(vec![
         Some(("at", point(hole.at))),
@@ -159,6 +177,24 @@ impl Board {
             strips.links.sort();
             strips.links.dedup();
         }
+        self.off.sort_by(|a, b| {
+            let rank = |off: &Off| match off.key() {
+                Some(OffKey::Part(_)) => 0,
+                Some(OffKey::Port(_)) => 1,
+                Some(OffKey::Net(_)) => 2,
+                None => 3,
+            };
+            let name = |off: &Off| {
+                off.reference
+                    .clone()
+                    .or_else(|| off.port.clone())
+                    .or_else(|| off.net.clone())
+                    .unwrap_or_default()
+            };
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| natural_order(&name(a), &name(b)))
+        });
         self.rules.also.sort();
         self.rules.also.dedup();
         // A net's own width before a class's, each by name.
@@ -214,6 +250,13 @@ impl Board {
             out.push_str(&section(
                 "keepouts",
                 ordered.keepouts.iter().map(keepout).collect(),
+                false,
+            ));
+        }
+        if !ordered.off.is_empty() {
+            out.push_str(&section(
+                "off",
+                ordered.off.iter().map(off).collect(),
                 false,
             ));
         }

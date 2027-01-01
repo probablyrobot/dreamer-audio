@@ -66,6 +66,32 @@
       }
     },
     {
+      "description": "Say that something of the circuit is not on the board, with exactly one of `ref`, `port` and `net`: a part or a port that is on the chassis or a panel, each pin wired to a pad of the board on its net, or a net that is joined by wire and gets no copper. A part or a port gives up its footprint and its place, and what is left asks only a pad for each wire.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "off" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "net": { "type": "string" },
+        "where": { "description": "Where it is, in a few words: the chassis. Not given, as it was.", "type": "string", "maxLength": 80 },
+        "to": { "description": "The pad a pin's wire goes to, where its net has more than one: a pin (`V1a.p`, or `p` where the case has one section; a port's own name) to a pad's name, or to `port:NAME` for a port's pad. The ones not given stay.", "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    {
+      "description": "Say that a part, a port or a net is on the board after all: exactly one of `ref`, `port` and `net`.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "on" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "net": { "type": "string" }
+      }
+    },
+    {
       "description": "Take off the board everything the circuit no longer has, and the copper on nets it no longer has.",
       "type": "object",
       "required": ["op"],
