@@ -44,6 +44,8 @@ A result is an address, a title, a short extract (at most 600 characters), who f
 
 A search writes nothing: not to the projects repository, not to `bench.sqlite`. What is used is recorded with `daudio ref add` (`docs/references.md`), so every stored reference still says where it came from, and a model found this way is brought in with `daudio models import` and goes through the same checks as any other (`docs/models.md`).
 
+`daudio models find` asks the same provider for a part's model and lists the candidates with their makers' terms; it keeps nothing either. Its `--take` asks no provider: it fetches a file from a maker's own site under rules of its own, and imports it (`docs/models.md`).
+
 Two commands keep something of what they read, and say so: `daudio bom source` keeps what a seller's page states of a part as an offer, and `daudio parts confirm` writes into a part's record the page that names its number ([buying.md](buying.md)). Both go through the same provider, key and limits.
 
 ## What comes back is text from the web

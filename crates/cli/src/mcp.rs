@@ -365,6 +365,46 @@ pub fn tools() -> Value {
             },
         },
         {
+            "name": "models_find",
+            "description": format!("Find the maker's own SPICE model of a part, and bring it \
+                in. {} There is no way to fetch from a site off the makers' list from here: \
+                that is said with the command the user can run themselves.", models::FIND_ABOUT),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "part": { "type": "string", "description":
+                        "The part, by its maker's number: TL072, BC550C, 1N4148." },
+                    "maker": { "type": "string", "description":
+                        "When searching: the maker to look at first." },
+                    "provider": { "type": "string", "enum": ["parallel", "exa", "both"],
+                        "description": "When searching: who to ask." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 25 },
+                    "take": { "type": "string", "description":
+                        "The address of a model file or ZIP on a maker's site, to fetch and \
+                         bring in: https://..." },
+                    "look": { "type": "boolean", "description":
+                        "With `take`: say what the file holds, and keep nothing." },
+                    "names": { "type": "array", "items": { "type": "string" }, "description":
+                        "With `take`: the model of the file that is the part's, where its \
+                         name does not say." },
+                    "for": { "type": "string", "description":
+                        "With `take`: the kind of component a subcircuit is a model of; the \
+                         part's own kind without it, where the part is in the catalogue." },
+                    "pins": { "type": "array", "items": { "type": "string" }, "description":
+                        "With `take`: our pin on each of the subcircuit's pins, in its order." },
+                    "what": { "type": "string" },
+                    "license": { "type": "string", "description":
+                        "With `take`: what is known of the right to copy it, if you read the \
+                         terms; without it, what is known here of the maker's." },
+                    "replace": { "type": "boolean" },
+                    "use": { "type": "boolean", "description":
+                        "With `take`: make it the model of the part in the catalogue." },
+                },
+                "required": ["part"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "models_jfet",
             "description": "Make a model of the JFET on the bench from two readings, and keep \
                 it: `vp`, its pinch-off voltage (the gate voltage at which it stops conducting), \
@@ -3843,6 +3883,59 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     return Err("give the model as `text`, or a `file` to read it from".into());
                 }
                 models::import(projects, &import).await?.text()
+            }
+            "models_find" => {
+                let part = arguments["part"].as_str().ok_or("`part` is missing")?;
+                let words = |name: &str| -> Option<Vec<String>> {
+                    arguments[name].as_array().map(|all| {
+                        all.iter()
+                            .filter_map(|one| one.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                };
+                match arguments["take"].as_str() {
+                    None => {
+                        let ask = match arguments["provider"].as_str() {
+                            None => None,
+                            Some(name) => Some(
+                                daudio_server::websearch::Ask::named(name)
+                                    .ok_or("`provider` is parallel, exa or both")?,
+                            ),
+                        };
+                        let limit = match &arguments["limit"] {
+                            Value::Null => None,
+                            limit => Some(
+                                limit
+                                    .as_u64()
+                                    .and_then(|limit| u32::try_from(limit).ok())
+                                    .ok_or("`limit` is a number from 1 to 25")?,
+                            ),
+                        };
+                        models::find(part, arguments["maker"].as_str(), ask, limit)
+                            .await?
+                            .1
+                    }
+                    Some(address) => {
+                        // A tool never fetches from a site off the
+                        // makers' list: only a person at the command
+                        // line says that, and the tool has no way to.
+                        let take = models::Take {
+                            part: part.to_owned(),
+                            address: address.to_owned(),
+                            any_host: false,
+                            look: arguments["look"] == true,
+                            names: words("names").unwrap_or_default(),
+                            kind: arguments["for"].as_str().map(str::to_owned),
+                            pins: words("pins"),
+                            trust: None,
+                            what: arguments["what"].as_str().map(str::to_owned),
+                            license: arguments["license"].as_str().map(str::to_owned),
+                            replace: arguments["replace"] == true,
+                            use_it: arguments["use"] == true,
+                        };
+                        models::take(projects, &take).await?.1
+                    }
+                }
             }
             "models_jfet" => {
                 let text = |name: &str| arguments[name].as_str().unwrap_or_default();

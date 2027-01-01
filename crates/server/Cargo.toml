@@ -15,6 +15,7 @@ claxon = "0.4.3"
 daudio-core.workspace = true
 daudio-dsp.workspace = true
 daudio-live.workspace = true
+flate2 = "1.1.11"
 futures-util = "0.3.34"
 getrandom = "0.4.4"
 include_dir = "0.7.4"
