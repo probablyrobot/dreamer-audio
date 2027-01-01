@@ -436,6 +436,84 @@ fn a_board_is_started_from_the_circuit_and_follows_it() {
     assert!(json["left"].as_array().unwrap().len() >= 12);
 }
 
+/// A switch that stays on the face of its box is said to be off the
+/// board, by the command and by the tool: it is asked no footprint, and
+/// each of its wires a pad.
+#[test]
+fn what_is_not_on_the_board_is_said_and_wired_to_its_pads() {
+    let home = Home::new();
+    home.board(&["new", "--size", "50x30", "--no-run"]).unwrap();
+    assert_eq!(
+        home.board(&["off"]).unwrap(),
+        "booster: nothing is said to be off the board"
+    );
+    let off = home.board(&["off", "SW1", "--where", "the face"]).unwrap();
+    assert!(
+        off.contains(
+            "  SW1 is off the board, on the face (it had the footprint TOGGLE-3, not placed)\n  \
+             SW1.1 (net o) has no pad on the board for its wire: `daudio board pad NAME o` \
+             makes one\n"
+        ),
+        "{off}"
+    );
+    home.board(&["pad", "bright-a", "o"]).unwrap();
+    home.board(&["pad", "bright-b", "sw"]).unwrap();
+    let left = home.ran(&["board", "--project", "booster", "left"]).1;
+    assert!(!left.contains("SW1") && !left.contains("wire"), "{left}");
+    assert_eq!(
+        home.board(&["off"]).unwrap(),
+        "booster:\n  SW1 (switch_spst): off the board, on the face\n    SW1.1 (net o) goes to \
+         pad bright-a\n    SW1.2 (net sw) goes to pad bright-b"
+    );
+    let shown = home.board(&[]).unwrap();
+    assert!(shown.contains("; 1 thing off the board\n"), "{shown}");
+    assert!(
+        shown.contains("    SW1.2 (net sw) goes to pad bright-b\n"),
+        "{shown}"
+    );
+    for (arguments, said) in [
+        (
+            &["off", "SW1", "--to", "1=bright-b"][..],
+            "pad bright-b is on net sw, and SW1.1 is on o",
+        ),
+        (&["off", "SW1", "--to", "1"], "`1` is not PIN=PAD"),
+        (&["off", "--where", "x"], "say what is off the board"),
+        (&["off", "net:nowhere"], "the circuit has no net `nowhere`"),
+        (&["on", "R1"], "R1 is not said to be off the board"),
+        (
+            &["footprint", "SW1", "WIRE-2"],
+            "SW1 is said to be off the board, where it has no footprint",
+        ),
+    ] {
+        let refused = home.board(arguments).unwrap_err();
+        assert!(refused.contains(said), "{arguments:?}: {refused}");
+    }
+    let made = home.tools(&[
+        (
+            "board_edit",
+            json!({ "project": "booster", "run": false, "ops": [
+                { "op": "off", "port": "out" }, { "op": "off", "net": "vcc" },
+                { "op": "on", "ref": "SW1" }, { "op": "fill" },
+            ] }),
+        ),
+        ("board_read", json!({ "project": "booster" })),
+    ]);
+    let edited = made[0].as_deref().unwrap();
+    assert!(
+        edited.contains("  SW1 is on the board again: `fill` gives it a footprint\n"),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("  net vcc is wired off the board: it gets no copper"),
+        "{edited}"
+    );
+    let read = made[1].as_deref().unwrap();
+    assert!(
+        read.contains("  port out: off the board\n") && read.contains("; 2 things off the board"),
+        "{read}"
+    );
+}
+
 #[test]
 fn a_new_board_and_its_tools_work_on_a_project_named_to_them() {
     let home = Home::new();
