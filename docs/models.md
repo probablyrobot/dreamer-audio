@@ -7,11 +7,13 @@ daudio models list                    # all of them; --for opamp, --imported
 daudio models show QN_SMALL           # what is known of one, and its text
 daudio models show 2N5088             # a part is not a model: says which model is of its class
 daudio models import tl072.lib --for opamp --trust vendor --source https://...
+daudio models find TL072              # where its maker's own model may be had, and under what terms
+daudio models find TL072 --take https://www.ti.com/lit/zip/SLOJ067   # fetch it from the maker and bring it in
 daudio models jfet J201_A --vp -0.62 --idss 0.31m
 daudio models remove J201_A
 ```
 
-The agent's tools are the same: `models_list`, `models_show`, `models_import`, `models_jfet`, `models_remove`. A `file` a tool is given (here, in `import_spice` and its kind, and in `ref_add`) is named from the projects repository or whole, from the root: a relative path that climbs out with `..`, or leads out through a link, is refused and not read.
+The agent's tools are the same: `models_list`, `models_show`, `models_import`, `models_find`, `models_jfet`, `models_remove`. A `file` a tool is given (here, in `import_spice` and its kind, and in `ref_add`) is named from the projects repository or whole, from the root: a relative path that climbs out with `..`, or leads out through a link, is refused and not read.
 
 ## The models that come with the app
 
@@ -34,7 +36,7 @@ A line that starts `*>` before a model in that file says what is known of it: th
 
 What the generic models leave out is said in their notes. The pentodes are Koren's, whose screen takes no more current as the plate swings low and whose knee is sharper than a tube's: an output stage of them clips later than a real one. The reference tube amplifier gives about 90 W at 5 % distortion where its kind is rated 50 W, and a test holds that bound (`crates/server/tests/known_answers.rs`). Trust their bias point and small-signal gain, not their power. The op-amps have one pole and a slew limit (`OPAMP_AUDIO` has none), no noise of their own, and take no current from their supplies. A JFET's is the middle of its type; see below.
 
-A transformer is not a model: its value gives its impedances and, where it is known, its primary inductance (`3.4k:8 40H`). Without one, the inductance puts the low corner at 17 Hz.
+A transformer is not a model: its value gives its impedances and, where they are known, its primary inductance, the resistance of each winding and how closely the windings are coupled: `3.4k:8 40H rp=150 rs=0.6 k=0.998 kh=0.9995`. `rp=` and `rs=` are the primary's and the secondary's resistance in ohms, `k=` the coupling between the primary and the secondary, `kh=` the coupling between the two halves of a winding with a centre tap; each is said at most once, in any order after the impedances. What is not said is ours (`crates/core/src/netlist.rs`): an inductance that puts the low corner at 17 Hz, 2.65 % of the primary's impedance and 5 % of the secondary's as resistance, and couplings of 0.9995 and 0.9997. Nothing of the core is said or simulated: no saturation, no losses, no capacitance of the windings.
 
 ## Trust
 
@@ -96,6 +98,62 @@ A model's text is given to ngspice as it is, and ngspice does what a deck says: 
 The same holds for what is read back from `bench.sqlite`, which may be someone else's writing in a repository that was synced: a row is a model only if its text reads as exactly the one device it is named for. A row that is not is left out of the library and said (`daudio models list` notes it), and `remove` takes it out, its text kept in the trash as comments.
 
 A name that a model of the app has is refused. One that was imported before is refused unless `--replace` is given.
+
+## Finding a maker's model
+
+`daudio models find PART` looks for the maker's own SPICE model of a part number, and with `--take` fetches it from the maker's site and brings it in. The tool is `models_find`.
+
+```sh
+daudio models find TL072                       # candidates, each with its maker's terms; keeps nothing
+daudio models find 2N5088 --maker onsemi
+daudio models find TL072 --take https://www.ti.com/lit/zip/SLOJ067 --look    # what the file holds; keeps nothing
+daudio models find TL072 --take https://www.ti.com/lit/zip/SLOJ067           # fetch, check, keep
+daudio models find TL072 --take https://www.ti.com/lit/zip/SLOJ067 --use     # and make it the part's model
+```
+
+**Searching** goes through the search provider (`docs/search.md`, and so needs its key): one search for the part's model. Each result is a candidate: its address, whether it looks to be a model file, a ZIP or a page about the part (from the address alone), whether it is on a maker's site, and what is known of that maker's terms. A maker's files come first, then its pages, then everybody else's. Nothing is fetched and nothing is kept. A candidate's title and extract are text from the web.
+
+**Taking** needs no key. The address is fetched by `daudio` itself, in the command's own process (`crates/server/src/modelfetch.rs`), under these rules, at the address and again at every redirect:
+
+- `https`, the usual port, a site by its name, nobody named in the address.
+- A site on the makers' list (`MAKERS` in `crates/core/src/websearch.rs`: the sites a search already puts first). `--any-host` lifts this, and only this, for an address somebody has read and wants all the same; it is a flag of the command line only. The tool has no such argument: it refuses an address off the list and says the command to run.
+- The site's name is looked up once, by `daudio`. Every address the name has must be of the public internet: not this computer, not a private, shared or link-local network. The request is then made to the address that was checked and the name is not looked up again, so an answer that changes between the check and the connection has nothing to change. No proxy is used, since a proxy would look the name up somewhere else.
+- Nothing goes with the request but the program's name: no key, no cookie, nothing of the user or their projects.
+- A redirect is not followed by the HTTP client. Its address is read, held to every rule above, and asked as a new request; three at most.
+- 40 seconds for each request, and 4 MB.
+
+What comes back is bytes in memory, written nowhere, and nothing of it is run. A ZIP, which is how some makers pack a model, is unpacked in memory: at most 256 entries, each to at most 4 MB and all to 16 MB, an entry that unpacks to more than it says is left, and an entry's name is only ever shown. Each file is then read as SPICE text by the same reader as every import, so "What a model may hold" below is what is taken: a file with a `.control` block, an `.include`, a quoted text or anything else that is no device's description is refused with its line, before anything reaches ngspice. A page, a file encrypted for one simulator, and a file that is not text are said to be that. `--look` stops here and says what each file holds.
+
+The model that is the part's is the one whose name is the part's number, or has it in it, or begins it (`TL072` for a `TL072CP`); where none or several are, they are listed and one is named with `--name`. A `.subckt` needs its kind (`--for`), which is the part's own kind where the part is in the catalogue, and `--pins` where its order is not ours. It is then imported like any other: run in its kind's test circuit and kept in the projects repository, never in the app's, with
+
+| | |
+| --- | --- |
+| trust | `vendor`, from a maker's site. From any other (`--any-host`) it must be said with `--trust` |
+| source | the address that was asked |
+| license | `--license`, or what is known here of the maker's terms with the page and the day it was read, or `not established` |
+| note | the day, the address it redirected to, the bytes and their SHA-256, the file of the ZIP, and what was and was not verified |
+
+The answer says what the check found, what was not verified (nothing compares a model's figures with its datasheet yet), the terms, and how live play takes a model of its sort (`docs/live.md`): a diode's, a transistor's or a JFET's card is read figure for figure; a maker's op-amp is a macromodel, which live play takes as ideal unless it is made of what the engine plays, so that ngspice and live play differ by the part's own bandwidth, slew rate and swing until those are stated (`daudio parts live ID --stated`). The part's record is changed only with `--use`.
+
+A maker that asks for a login (Nisshinbo, for the 4558), refuses a program, or gives only an encrypted file gives nothing that can be taken: download it yourself and use `daudio models import`.
+
+### What is known of makers' terms
+
+Ours: a summary of what a page said on a day (`TERMS` in `crates/core/src/modelfind.rs`), shown with every candidate and every model taken, always with the page. It is not the terms and it is not legal advice; a model file may state terms of its own. A maker that is not in the table has terms nobody here has read. Whatever they say, a fetched model goes into your projects repository only, and whether that repository may be shared with it in is for you to find out.
+
+| Maker | What the page said | Read |
+| --- | --- | --- |
+| Texas Instruments | The site's terms allow downloading, reproducing and distributing what it offers unmodified, with its notices kept, solely for non-commercial or personal use; anything else needs TI's written consent. Software is under the licence terms that come with it | [the page](https://www.ti.com/legal/terms-conditions/terms-of-use.html), 2027-01-01 |
+| Nisshinbo Micro Devices (JRC, NJR) | Macromodels are for simulation and are downloaded after logging in, which is taken as agreeing to the terms. Passing one on is not spoken of | [the page](https://www.nisshinbo-microdevices.co.jp/en/design-support/macromodel/), 2027-01-01 |
+| Vishay | Design data is free of charge for your use and remains Vishay's property. Passing it on is not spoken of | [the page](https://www.vishay.com/en/product/81857/tab/designtools-ppg/), 2027-01-01 |
+| ROHM | A model may be used and copied for your own simulation; selling, lending, renting, leasing or redistributing it is not authorized | [the page](https://micro.rohm.com/en/spice-models), 2026-12-26 |
+| Nexperia | Not established: [the terms page](https://www.nexperia.com/about/terms-and-policies/terms-of-use) refused to be read. A search's summary of it says distributing or reproducing the site's content needs Nexperia's written consent | not read, 2027-01-01 |
+| Analog Devices | Not established: [the licence page](https://www.analog.com/en/license/spice-models.html) did not open. A search's summary of an older copy says unmodified copies of its own models may be included with software, and models others developed may not | not read, 2027-01-01 |
+| Diodes Incorporated | Not established: [the models' page](https://www.diodes.com/design/tools/spice-models) refused to be read | not read, 2027-01-01 |
+| onsemi | Not established: no terms for its models were found on [the pages that opened](https://www.onsemi.com/design/resources/design-resources/models) | not found, 2027-01-01 |
+| STMicroelectronics | Not established: the product page did not open | not read, 2027-01-01 |
+
+**Tried once against a real site.** On 2027-01-01 Texas Instruments' TL072 model was fetched by hand: a plain request for `https://www.ti.com/lit/zip/SLOJ067` redirects once, on the same site, to a ZIP of 668 bytes with one file of SPICE text, which states no terms of its own. Given to `models find --take` through a stand-in, it was read, run as a follower by ngspice 47 and kept. Every test asks stand-ins on this computer, with models written for the tests; no other maker's site has been tried, and several refuse a program (above), so the first take from each is its first real test.
 
 ## A measured JFET
 

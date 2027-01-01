@@ -375,6 +375,17 @@ fn on(address: &str, sites: &[&str]) -> bool {
         .any(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
+/// The maker's site an address is on, as the makers' list has it: where
+/// a datasheet or a model is the maker's own, and the only sites a model
+/// is fetched from unless somebody says otherwise at the command line.
+pub fn maker_site(address: &str) -> Option<&'static str> {
+    let host = host(address);
+    MAKERS
+        .iter()
+        .copied()
+        .find(|site| host == *site || host.ends_with(&format!(".{site}")))
+}
+
 /// The path of an address, in small letters, without what follows it.
 fn path(address: &str) -> String {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
