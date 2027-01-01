@@ -188,6 +188,36 @@ pub enum BoardOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
     },
+    /// A hole for a screw or a standoff at a place, or another size for
+    /// the one there; with no `drill`, takes the one there away.
+    Hole {
+        at: Point,
+        /// Its diameter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drill: Option<i32>,
+        /// Whether its wall is plated; not given, as it was, or not.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plated: Option<bool>,
+        /// How far about its edge no copper is to come; not given, as
+        /// it was, or nothing more than the rules ask.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clear: Option<i32>,
+    },
+    /// Words printed on a side at a place, or other words for the ones
+    /// there; with no `text`, takes the ones there away.
+    Text {
+        at: Point,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        /// `front` unless said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        side: Option<String>,
+        /// The height of a capital; not given, as it was, or 1 mm.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rot: Option<u16>,
+    },
     /// Copper between pads of one net: from one pad to another, by a
     /// way that is looked for; or along the points said, on a layer.
     Route {
@@ -282,7 +312,7 @@ pub enum BoardOp {
     StripAll {},
 }
 
-pub const OP_NAMES: [&str; 33] = [
+pub const OP_NAMES: [&str; 35] = [
     "fill",
     "footprint",
     "outline",
@@ -304,6 +334,8 @@ pub const OP_NAMES: [&str; 33] = [
     "place_all",
     "enclosure",
     "keepout",
+    "hole",
+    "text",
     "route",
     "unroute",
     "via",
@@ -342,6 +374,8 @@ impl BoardOp {
             Self::PlaceAll {} => "place_all",
             Self::Enclosure { .. } => "enclosure",
             Self::Keepout { .. } => "keepout",
+            Self::Hole { .. } => "hole",
+            Self::Text { .. } => "text",
             Self::Route { .. } => "route",
             Self::Unroute { .. } => "unroute",
             Self::Via { .. } => "via",
@@ -1289,6 +1323,137 @@ impl Board {
                             match known {
                                 Some(known) => self.keepouts[known] = wanted,
                                 None => self.keepouts.push(wanted),
+                            }
+                        }
+                    }
+                }
+            }
+            BoardOp::Hole {
+                at,
+                drill,
+                plated,
+                clear,
+            } => {
+                let place = format!("{}, {}", said(at[0]).trim_end_matches(" mm"), said(at[1]));
+                let known = self.holes.iter().position(|hole| hole.at == *at);
+                match (drill, known) {
+                    (None, None) => return Err(format!("there is no hole at {place}")),
+                    (None, Some(known)) => {
+                        if plated.is_some() || clear.is_some() {
+                            return Err(
+                                "say the hole's `drill` with what else it is to be".to_owned()
+                            );
+                        }
+                        self.holes.remove(known);
+                        changes.push(format!("the hole at {place} is gone"));
+                    }
+                    (Some(drill), known) => {
+                        if self.strips.is_some() {
+                            return Err(
+                                "a stripboard's holes are its own: drill one by hand".to_owned()
+                            );
+                        }
+                        let before = known.map(|known| self.holes[known].clone());
+                        let wanted = super::Hole {
+                            at: *at,
+                            drill: *drill,
+                            plated: plated
+                                .or(before.as_ref().map(|hole| hole.plated))
+                                .unwrap_or(false),
+                            clear: clear
+                                .or(before.as_ref().map(|hole| hole.clear))
+                                .unwrap_or(0),
+                        };
+                        let mut tried = Self::empty();
+                        tried.holes.push(wanted.clone());
+                        if let Some(problem) = tried.problems().into_iter().next() {
+                            return Err(problem.message);
+                        }
+                        if before.as_ref() != Some(&wanted) {
+                            changes.push(format!(
+                                "a hole of {} at {place}, {}{}",
+                                said(wanted.drill),
+                                if wanted.plated {
+                                    "plated"
+                                } else {
+                                    "not plated"
+                                },
+                                if wanted.clear > 0 {
+                                    format!(
+                                        ", with {} about it kept clear of copper",
+                                        said(wanted.clear)
+                                    )
+                                } else {
+                                    String::new()
+                                }
+                            ));
+                            match known {
+                                Some(known) => self.holes[known] = wanted,
+                                None => self.holes.push(wanted),
+                            }
+                        }
+                    }
+                }
+            }
+            BoardOp::Text {
+                at,
+                text,
+                side,
+                size,
+                rot,
+            } => {
+                let side = side.as_deref().unwrap_or("front");
+                if !SIDES.contains(&side) {
+                    return Err(format!("`{side}` is not a side; `front` or `back`"));
+                }
+                let place = format!(
+                    "{}, {} on the {side}",
+                    said(at[0]).trim_end_matches(" mm"),
+                    said(at[1])
+                );
+                let known = self
+                    .texts
+                    .iter()
+                    .position(|known| known.at == *at && known.side == side);
+                match (text, known) {
+                    (None, None) => return Err(format!("there are no words at {place}")),
+                    (None, Some(known)) => {
+                        let gone = self.texts.remove(known);
+                        changes.push(format!("`{}` at {place} is gone", gone.text));
+                    }
+                    (Some(text), known) => {
+                        if self.strips.is_some() {
+                            return Err("a stripboard has nothing printed on it".to_owned());
+                        }
+                        let before = known.map(|known| self.texts[known].clone());
+                        let wanted = super::Text {
+                            text: text.trim().to_owned(),
+                            at: *at,
+                            side: side.to_owned(),
+                            size: size
+                                .or(before.as_ref().map(|known| known.size))
+                                .unwrap_or(super::PRINT_TALL),
+                            rot: rot.or(before.as_ref().map(|known| known.rot)).unwrap_or(0),
+                        };
+                        let mut tried = Self::empty();
+                        tried.texts.push(wanted.clone());
+                        if let Some(problem) = tried.problems().into_iter().next() {
+                            return Err(problem.message);
+                        }
+                        if before.as_ref() != Some(&wanted) {
+                            changes.push(format!(
+                                "`{}` is printed at {place}, {} tall{}",
+                                wanted.text,
+                                said(wanted.size),
+                                if wanted.rot == 0 {
+                                    String::new()
+                                } else {
+                                    format!(", turned {}°", wanted.rot)
+                                }
+                            ));
+                            match known {
+                                Some(known) => self.texts[known] = wanted,
+                                None => self.texts.push(wanted),
                             }
                         }
                     }

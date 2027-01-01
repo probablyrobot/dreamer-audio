@@ -347,6 +347,44 @@ pub enum BoardCommand {
         #[arg(long)]
         why: Option<String>,
     },
+    /// A hole for a screw or a standoff, by its place and its diameter
+    /// in millimetres: `hole 3.5,3.5 3.2 --clear 2`. It is drilled with
+    /// the maker's other holes, nothing is placed over it, and no copper
+    /// comes nearer than what is kept clear. With no diameter, take the
+    /// hole there away.
+    Hole {
+        #[arg(value_name = "X,Y")]
+        at: String,
+        #[arg(value_name = "DIAMETER")]
+        drill: Option<String>,
+        /// Its wall is plated. [default: not]
+        #[arg(long, conflicts_with = "bare")]
+        plated: bool,
+        /// Its wall is not plated, where it was.
+        #[arg(long)]
+        bare: bool,
+        /// How far about its edge no copper is to come, for a screw's
+        /// head, a washer or a standoff. [default: what the rules ask]
+        #[arg(long, value_name = "MM")]
+        clear: Option<String>,
+    },
+    /// Words printed on a side, by the middle of where they go:
+    /// `text 30,4 "REV A" --size 1.5`. With no words, take the ones
+    /// there away.
+    Text {
+        #[arg(value_name = "X,Y")]
+        at: String,
+        words: Option<String>,
+        /// [default: front]
+        #[arg(long)]
+        side: Option<String>,
+        /// The height of a capital. [default: 1]
+        #[arg(long, value_name = "MM")]
+        size: Option<String>,
+        /// Turned by so many degrees, counter-clockwise.
+        #[arg(long)]
+        rot: Option<u16>,
+    },
     /// Write what a maker needs into a directory: Gerber for each layer,
     /// the drill files, where each part goes, the bill of materials with
     /// footprints, a KiCad board file, and the enclosure's drilling
@@ -1390,6 +1428,37 @@ pub async fn run(
                 _ => return Err("an area is two opposite corners: 20,2 38,9".into()),
             },
             why,
+        },
+        BoardCommand::Hole {
+            at,
+            drill,
+            plated,
+            bare,
+            clear,
+        } => BoardOp::Hole {
+            at: point(&at)?,
+            drill: drill.as_deref().map(length).transpose()?,
+            plated: if plated {
+                Some(true)
+            } else if bare {
+                Some(false)
+            } else {
+                None
+            },
+            clear: clear.as_deref().map(length).transpose()?,
+        },
+        BoardCommand::Text {
+            at,
+            words,
+            side,
+            size,
+            rot,
+        } => BoardOp::Text {
+            at: point(&at)?,
+            text: words,
+            side,
+            size: size.as_deref().map(length).transpose()?,
+            rot,
         },
         BoardCommand::Render {
             svg,

@@ -115,6 +115,8 @@ fn hole(hole: &Hole) -> String {
     line(vec![
         Some(("at", point(hole.at))),
         Some(("drill", hole.drill.to_string())),
+        hole.plated.then(|| ("plated", "true".to_owned())),
+        (hole.clear != 0).then(|| ("clear", hole.clear.to_string())),
     ])
 }
 
@@ -218,7 +220,8 @@ impl Board {
                 .then_with(|| a.layer.cmp(&b.layer))
                 .then_with(|| a.outline.cmp(&b.outline))
         });
-        self.holes.sort_by_key(|hole| (hole.at, hole.drill));
+        self.holes
+            .sort_by_key(|hole| (hole.at, hole.drill, hole.plated, hole.clear));
         self.texts.sort_by(|a, b| {
             (a.at, &a.side, &a.text, a.size, a.rot).cmp(&(b.at, &b.side, &b.text, b.size, b.rot))
         });
