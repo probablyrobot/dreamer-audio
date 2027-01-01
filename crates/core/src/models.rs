@@ -335,6 +335,23 @@ impl Model {
                 return Some(format!("line {} of its text: {problem}", number + 1));
             }
         }
+        // What is said about it is shown where it is listed: text only.
+        let about = &self.about;
+        let said = [
+            &about.what,
+            &about.source,
+            &about.license,
+            &about.imported,
+            &about.note,
+        ];
+        let not_text = |text: &String| text.chars().any(char::is_control);
+        if said.into_iter().any(not_text)
+            || about.kinds.iter().any(not_text)
+            || about.like.iter().any(not_text)
+            || self.pins.iter().flatten().any(not_text)
+        {
+            return Some("what is said about it holds a character that is not text".to_owned());
+        }
         // Its text is the one device it is named for, and nothing after.
         match Library::parse(&self.text) {
             Err(problem) => Some(problem),
@@ -796,6 +813,16 @@ mod tests {
             said(with("d1", "")),
             "its text is not the one device it is named for"
         );
+        // What is said about it is text too, in every place it is said.
+        let mut told = sound.clone();
+        told.about.note = "measured\u{1b}[2J".to_owned();
+        assert!(said(told).contains("not text"));
+        let mut told = sound.clone();
+        told.about.like = vec!["1N4148\u{9b}31m".to_owned()];
+        assert!(said(told).contains("not text"));
+        let mut told = sound.clone();
+        told.pins = Some(vec!["in\u{7}".to_owned()]);
+        assert!(said(told).contains("not text"));
     }
 
     #[test]
