@@ -535,3 +535,155 @@ fn a_model_is_brought_in_used_and_taken_out() {
         .unwrap();
     assert!(op.contains("supplies: 9V at 9.00 V gives 3.92 mA"), "{op}");
 }
+
+#[test]
+fn a_models_figures_are_held_against_the_records_of_its_parts() {
+    if !ngspice() {
+        return;
+    }
+    let home = Home::with("overdrive");
+    // Without a backend, and for a model that comes with the app: every
+    // part that names it, each against its own record.
+    let said = home.run(&["models", "verify", "QN_SMALL"]).unwrap();
+    assert!(
+        said.starts_with(
+            "QN_SMALL beside the record of 2N5088:\n  current gain 279 at 101 µA with 5.61 V \
+             from collector to emitter: DIFFERS from the record's 300 to 900\n  current gain 351 \
+             at 1.00 mA with 5.67 V from collector to emitter: agrees with the record's 300 to \
+             900\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("\nQN_SMALL beside the record of BC550C:\n"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with(
+            "A single figure of a record is taken as a typical one, which a model agrees with \
+             from a third less to a half more (ours)."
+        ),
+        "{said}"
+    );
+    // One part, said.
+    let said = home
+        .run(&["models", "verify", "OPAMP_JFET", "--part", "TL072"])
+        .unwrap();
+    assert!(
+        said.starts_with("OPAMP_JFET beside the record of TL072:\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains(": agrees with the record's 3.00 MHz\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains(": agrees with the record's 13.0 V/µs\n"),
+        "{said}"
+    );
+    assert!(!said.contains("DIFFERS"), "{said}");
+    let json = home
+        .run(&[
+            "models",
+            "verify",
+            "OPAMP_JFET",
+            "--part",
+            "TL072",
+            "--json",
+        ])
+        .unwrap();
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["for"], "opamp");
+    assert_eq!(json["beside"][0]["part"], "TL072");
+    assert_eq!(json["beside"][0]["figures"][2]["name"], "gbw");
+    assert_eq!(json["beside"][0]["figures"][2]["verdict"], "agrees");
+    assert_eq!(json["beside"][0]["figures"][0]["verdict"], "not_stated");
+    // A part of another kind is said to be one.
+    let said = home
+        .run(&["models", "verify", "QN_SMALL", "--part", "TL072"])
+        .unwrap();
+    assert!(
+        said.starts_with("TL072 is a opamp, and QN_SMALL was measured as a npn\n"),
+        "{said}"
+    );
+    // What has no figure, what is no model, what is not for the kind.
+    assert_eq!(
+        home.run(&["models", "verify", "TRIODE_12AX7"]).unwrap(),
+        "TRIODE_12AX7 as triode: no figure a record has is measured from a model of this kind"
+    );
+    assert_eq!(
+        home.run(&["models", "verify", "NOPE"]).unwrap_err(),
+        "daudio: there is no model NOPE: `daudio models list` gives the ones there are"
+    );
+    assert_eq!(
+        home.run(&["models", "verify", "QN_SMALL", "--for", "pnp"])
+            .unwrap_err(),
+        "daudio: QN_SMALL is not a model for pnp: it is for npn"
+    );
+    assert!(
+        home.run(&["models", "verify", "QN_SMALL", "--part", "NOPE"])
+            .unwrap_err()
+            .contains("NOPE"),
+    );
+    // The tool says the same.
+    let tool = home.tools(&[(
+        "models_verify",
+        json!({ "name": "OPAMP_JFET", "parts": ["TL072"] }),
+    )]);
+    assert_eq!(both(&tool[0]).unwrap().trim_end(), said_of(&home));
+
+    // Brought in beside a part: the answer says how it stands, and the
+    // model keeps that in its note. A model nothing names is measured
+    // and held against nothing.
+    home.with_backend(|| {
+        let file = fixture("2n5088-class.lib");
+        let said = home
+            .run(&[
+                "models", "import", &file, "--trust", "measured", "--part", "2N5088",
+            ])
+            .unwrap();
+        assert!(
+            said.contains("\nQ2N5088_CLASS beside the record of 2N5088:\n  current gain "),
+            "{said}"
+        );
+        assert!(!said.contains("DIFFERS"), "{said}");
+        let shown = home
+            .run(&["models", "show", "Q2N5088_CLASS", "--json"])
+            .unwrap();
+        let shown: Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(
+            shown["note"].as_str().unwrap(),
+            format!(
+                "Held against the record of 2N5088 on {}: gain as the record says.",
+                shown["imported"].as_str().unwrap()
+            )
+        );
+        let said = home.run(&["models", "verify", "Q2N5088_CLASS"]).unwrap();
+        assert!(
+            said.starts_with("Q2N5088_CLASS as it was measured:\n  current gain ")
+                && said.ends_with(
+                    "held against nothing: no part of the catalogue names this model; say one \
+                     with --part"
+                ),
+            "{said}"
+        );
+        // Through the tool, with the part named; a record is never given.
+        let tool = home.tools(&[(
+            "models_import",
+            json!({
+                "file": file, "trust": "measured", "replace": true, "part": "BC550C",
+                "beside": { "id": "X", "kind": "npn" },
+            }),
+        )]);
+        let said = both(&tool[0]).unwrap();
+        assert!(
+            said.contains("Q2N5088_CLASS beside the record of BC550C:"),
+            "{said}"
+        );
+    });
+}
+
+fn said_of(home: &Home) -> String {
+    home.run(&["models", "verify", "OPAMP_JFET", "--part", "TL072"])
+        .unwrap()
+}

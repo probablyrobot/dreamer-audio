@@ -359,6 +359,9 @@ pub fn tools() -> Value {
                     "note": { "type": "string" },
                     "replace": { "type": "boolean", "description":
                         "Take the place of a model imported before under the same name." },
+                    "part": { "type": "string", "description":
+                        "The part of the catalogue it is a model of: its figures are measured \
+                         and held against that part's record, as `models_verify` does." },
                 },
                 "required": ["trust"],
                 "additionalProperties": false,
@@ -401,6 +404,28 @@ pub fn tools() -> Value {
                         "With `take`: make it the model of the part in the catalogue." },
                 },
                 "required": ["part"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "models_verify",
+            "description": "Measure what a model does and hold it against the record of the \
+                part it stands for: a transistor's current gain at three currents, a JFET's \
+                saturation current and cut-off voltage, a zener's voltage, an op-amp's \
+                gain-bandwidth product, slew rate and output swing. Each figure says where it \
+                was measured and whether it agrees with the record, differs from it, or the \
+                record states none. The record is the catalogue's; no datasheet is read. \
+                Without `parts`: every part that names the model. Runs ngspice; changes nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "parts": { "type": "array", "items": { "type": "string" },
+                        "description": "The parts whose records it is held against." },
+                    "for": { "type": "string",
+                        "description": "The kind it is measured as, where it is for several." },
+                },
+                "required": ["name"],
                 "additionalProperties": false,
             },
         },
@@ -3864,6 +3889,9 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     let mut given = arguments.clone();
                     if let Some(given) = given.as_object_mut() {
                         given.remove("file");
+                        given.remove("part");
+                        // A record is read from the catalogue, never given.
+                        given.remove("beside");
                         given.entry("text").or_insert(json!(""));
                     }
                     serde_json::from_value(given)
@@ -3881,6 +3909,9 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 }
                 if import.text.is_empty() {
                     return Err("give the model as `text`, or a `file` to read it from".into());
+                }
+                if let Some(id) = arguments["part"].as_str() {
+                    import.beside = Some(crate::parts::shown(projects, id)?);
                 }
                 models::import(projects, &import).await?.text()
             }
@@ -3936,6 +3967,20 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                         models::take(projects, &take).await?.1
                     }
                 }
+            }
+            "models_verify" => {
+                let name = arguments["name"].as_str().ok_or("`name` is missing")?;
+                let parts: Vec<String> = arguments["parts"]
+                    .as_array()
+                    .map(|all| {
+                        all.iter()
+                            .filter_map(|one| one.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                models::verify(projects, name, &parts, arguments["for"].as_str())
+                    .await?
+                    .1
             }
             "models_jfet" => {
                 let text = |name: &str| arguments[name].as_str().unwrap_or_default();
