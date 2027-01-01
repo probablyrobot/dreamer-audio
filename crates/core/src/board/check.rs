@@ -468,6 +468,18 @@ impl Board {
                     format!("a hole of {} micrometres there is not a hole", hole.drill),
                 );
             }
+            if !(0..=50_000).contains(&hole.clear) {
+                report(
+                    format!("holes[{index}]"),
+                    "what is kept clear about a hole is from nothing to 50 mm".to_owned(),
+                );
+            }
+            if self.holes[..index].iter().any(|other| other.at == hole.at) {
+                report(
+                    format!("holes[{index}]"),
+                    "there are two holes at this place".to_owned(),
+                );
+            }
         }
         for (index, text) in self.texts.iter().enumerate() {
             let at = format!("texts[{index}]");
@@ -487,7 +499,16 @@ impl Board {
                 );
             }
             if text.size <= 0 || text.size > 50_000 || text.rot >= 360 || !near(text.at) {
-                report(at, "its size, turn or place is not one".to_owned());
+                report(at.clone(), "its size, turn or place is not one".to_owned());
+            }
+            if self.texts[..index]
+                .iter()
+                .any(|other| other.at == text.at && other.side == text.side)
+            {
+                report(
+                    at,
+                    "there are two texts at this place on this side".to_owned(),
+                );
             }
         }
         problems

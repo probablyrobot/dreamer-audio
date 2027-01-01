@@ -42,7 +42,7 @@ Lengths are whole micrometres: 2.54 mm is `2540`. X grows to the right and Y dow
   ],
   "vias": [{"net": "gnd", "at": [30000, 30000], "drill": 400, "size": 800}],
   "zones": [{"net": "gnd", "layer": "back", "outline": [[0, 0], [60000, 0], [60000, 40000], [0, 40000]]}],
-  "holes": [{"at": [3000, 3000], "drill": 3200}],
+  "holes": [{"at": [3000, 3000], "drill": 3200, "clear": 2000}],
   "texts": [{"text": "IN", "at": [3000, 23000], "size": 1000}]
 }
 ```
@@ -58,8 +58,8 @@ Lengths are whole micrometres: 2.54 mm is `2540`. X grows to the right and Y dow
 | `tracks` | Runs of copper on one layer, each of one net and one width, from point to point. |
 | `vias` | Plated holes that join every layer, each of one net. |
 | `zones` | Areas of one layer filled with copper of one net. |
-| `holes` | Holes with no copper, for screws and standoffs. |
-| `texts` | Words printed on a side: `size` is the height of a capital. |
+| `holes` | Holes that are no pad's and no via's, for screws and standoffs: `drill` is the diameter, `plated` says its wall is plated (not unless said), and `clear` how far about its edge no copper is to come, where that is more than the rule set asks of any hole. A hole is on no net. |
+| `texts` | Words printed on a side, by the middle of where they go: `size` is the height of a capital. |
 
 A thing in `parts` is exactly one of:
 
@@ -109,7 +109,7 @@ Two different things, kept apart.
 | `pins` | Nothing settles which pad a pin is on, or two pins of different nets are on one pad ([footprints.md](footprints.md)). |
 | `place` | It has a footprint and no place, a place off the board, or it reaches over the edge. |
 | `keepout` | It is in an area that is kept free. |
-| `overlap` | Two things take the same room: their courtyards overlap on one side, or a drilled pad of one comes through into the other on the opposite side. Under a part that stands 1.5 mm or more off the board on its pins (`clear`, [footprints.md](footprints.md)) only its pads are in the way. |
+| `overlap` | A thing is over one of the board's holes, with what the hole keeps clear. Or two things take the same room: their courtyards overlap on one side, or a drilled pad of one comes through into the other on the opposite side. Under a part that stands 1.5 mm or more off the board on its pins (`clear`, [footprints.md](footprints.md)) only its pads are in the way. |
 | `unrouted` | A net's pads are in more than one piece: the connections still to make, each named by its two nearest pads. |
 | `stray` | Tracks, vias or zones on a net the circuit no longer has. |
 
@@ -144,6 +144,8 @@ A change is a `BoardOp` (`crates/core/src/board/op.rs`, `schema/board-op.schema.
 | `place_all` | `daudio board place-all` | Places everything that is not locked. |
 | `enclosure` | `daudio board enclosure 125B`, `enclosure none` | The box the board is for, which gives it its outline. |
 | `keepout` | `daudio board keepout heatsink 20,2 38,9 --why "the heatsink"` | An area kept free; with no corners, takes it away. |
+| `hole` | `daudio board hole 3.5,3.5 3.2 [--plated] [--clear 2]`, `hole 3.5,3.5` | A hole for a screw or a standoff, by its place and its diameter; said again, another size, plating or clearing for the one there. With no diameter, takes the hole there away. Refused on a stripboard. |
+| `text` | `daudio board text 30,4 "REV A" [--side back] [--size 1.5] [--rot 90]`, `text 30,4` | Words printed on a side; said again, other words for the ones there. With no words, takes the ones there away. |
 | `route` | `daudio board route R1.1 Q1.b`, `route --net in --layer front 2,3 10,3 10,8` | Copper between two pads by a way that is looked for, or a track along the points said. |
 | `unroute` | `daudio board unroute in`, `unroute --all` | Takes a net's tracks and vias away. Pours stay. |
 | `via` | `daudio board via gnd 12,9` | A plated hole that joins every layer. |
@@ -192,6 +194,14 @@ Nothing is put over a locked thing or in a keep-out, half a millimetre is left b
 
 A keep-out is a named rectangle nothing is to be placed in, with what it is for: under a heatsink, about a tube, where a transformer stands. Place all leaves it free, and a thing put there by hand is said in what is left. A control is the exception: it goes where the face is drilled, and if that is in a keep-out, what is left says so.
 
+No track and no via goes into one either. The router lays none with any of its copper in a keep-out, and the check faults one laid there by hand (`keepout`). A pad of a part that stands in a keep-out stays its net's, so a connection to it has no way and is left unrouted, and said. A pour may lie under a keep-out: what it is kept free for is often a thing that stands over copper.
+
+### Holes and words
+
+A hole for a screw or a standoff (`daudio board hole 3.5,3.5 3.2`) is one of the board's own: no part's and on no net. It is drilled with the maker's other holes, in the file of plated holes if it is `plated` and in the other if not. Place all puts nothing over it and a thing put over it by hand is left to move (`overlap`). No copper comes nearer its edge than the rule set's clearance, or than what it says it keeps `clear` where that is more: the room of a screw's head, a washer or a standoff. The router keeps that, a pour is cut back by it, and the check faults a track laid nearer by hand. A hole has no ring of copper of its own; one that is to be bonded to a net is a pad for a wire instead.
+
+Words (`daudio board text 30,4 "REV A"`) are printed on the side said, their middle at the place. A part's name is moved off them, as it is off a pad.
+
 ## Routing
 
 A track gets its net's width: what `width` says for the net, else for its class, else the rule set's usual (0.3 mm for a signal, 0.6 mm for a supply or the ground). A via gets the rule set's usual hole and copper (0.4 and 0.8 mm).
@@ -200,7 +210,7 @@ Where the circuit's run at rest is known, the router is held to what the check h
 
 `route` between two pads (`R1.1`, `port in`, `pad gnd`, as what is left names them) looks for a way and lays it; `route` along points lays exactly what is said, on the layer said, and is not checked for what it touches: the check says that afterwards.
 
-**Route all** (`daudio board route-all`, `crates/core/src/board/route.rs`) routes every connection that is not made, on the front and the back, whatever the board's layers. A way goes along a grid of 0.635 mm and its diagonals, changes sides through a pad's own hole for nothing or through a via at a cost, and keeps the rule set's clearance from every other net's copper, from holes, and the edge distance from the outline. Each net's pieces are joined one after another, the smallest piece first, to the nearest copper of the net, so a track may end on another track. Three orders of nets are tried (signals first, the ground and supplies first, the shortest first) and the one that leaves least is kept. What has no way stays unrouted and is said: nothing is forced, and nothing that was on the board is moved or taken away. The same board gives the same copper.
+**Route all** (`daudio board route-all`, `crates/core/src/board/route.rs`) routes every connection that is not made, on the front and the back, whatever the board's layers. A way goes along a grid of 0.635 mm and its diagonals, changes sides through a pad's own hole for nothing or through a via at a cost, and keeps the rule set's clearance from every other net's copper and from holes (more from a hole that keeps more clear), the edge distance from the outline, and out of every keep-out. Each net's pieces are joined one after another, the smallest piece first, to the nearest copper of the net, so a track may end on another track. Three orders of nets are tried (signals first, the ground and supplies first, the shortest first) and the one that leaves least is kept. What has no way stays unrouted and is said: nothing is forced, and nothing that was on the board is moved or taken away. The same board gives the same copper.
 
 It is good enough for a pedal or a small amplifier, and no rival to a tool made for routing: it does not push a track aside to let another by, so on a crowded board move a part or lay the hard connection by hand first. A pour is taken as whole: a zone joins whatever of its net lies in it, and neither the router nor the check works out whether tracks of other nets have cut it into islands.
 
@@ -216,7 +226,8 @@ It is good enough for a pedal or a small amplifier, and no rival to a tool made 
 | `creepage` | Two nets whose voltages at rest are more than 30 V apart, nearer than that voltage asks: 0.6 mm to 150 V, 1.25 mm to 300 V, 2.5 mm to 500 V and 0.005 mm more for each volt above, after IPC-2221's table for bare conductors on the outside of a board. |
 | `width` | A track thinner than the rule set allows, than its net is to have, or than its current at rest asks (IPC-2221's formula for an outer layer of 35 µm copper and a rise of 10 °C: 0.3 mm for 1 A). |
 | `hole`, `ring` | A hole smaller than the rule set's, or less copper about one than it asks: a footprint's pads once for the footprint, each via, each hole. |
-| `edge` | Copper nearer the outline than the rule set's edge distance, over it, or too near a hole. |
+| `edge` | Copper nearer the outline than the rule set's edge distance, over it, or too near a hole: nearer than the rule set's clearance, or than what the hole keeps clear where that is more. |
+| `keepout` | A track or a via in an area that is kept free. |
 | `courtyard` | Two things in the same room. |
 | `rating` | A part whose footprint is still the usual of its kind, given with no run at rest, and smaller than the one the run asks for: a resistor or a transistor by twice what it dissipates, a capacitor by 1.25 times the voltage across it ([footprints.md](footprints.md)). A footprint that was said, or that a part's record gives, is not held. Only with a run. |
 | `panel` | A `POT-16` that is where it was put while that footprint had its shaft 7.5 mm from its pins, which no terminal of the part has: its shaft is 16 mm from them ([footprints.md](footprints.md)), so it is 8.5 mm from the hole it was put under. Nothing is moved for you: move the part and route it again, or let the enclosure's `refit` drill where the shaft is; the enclosure's check says where each hole is off its part. |
@@ -278,6 +289,7 @@ The circuit pane draws the board as it draws the schematic: **Board** at its top
 | Thin lines | The connections still to make. |
 | A dashed box under the board | What has no place yet, set out in rows. Nothing there is connected yet. |
 | A dashed, shaded area with a name | A keep-out. |
+| A dark circle, with a dashed one about it | A hole for a screw, and what it keeps clear of copper. |
 
 `X`, or **From the back**, turns the board over: everything is mirrored left to right. Each copper layer, the print and the unrouted lines can be hidden. Pointing at a thing says what it is and what it measures: a part's footprint, place and the room it takes, with each pad's pins and net; a net's tracks, their length and widths; a connection's length; the board's size. The status line gives where the pointer is in millimetres. The pane remembers, for each project, which view it was in and how the board was seen.
 

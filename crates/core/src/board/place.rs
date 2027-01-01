@@ -63,7 +63,7 @@ impl Placer<'_> {
     }
 
     /// Whether `index` can be at `at`: on the board with a margin, in no
-    /// keep-out and in nothing's way.
+    /// keep-out, over no hole and in nothing's way.
     fn fits(&self, index: usize, at: Point) -> bool {
         let Some(room) = self.room(index, at) else {
             return false;
@@ -80,6 +80,7 @@ impl Placer<'_> {
                 .keepouts
                 .iter()
                 .any(|keepout| overlap(keepout.area, room.yard))
+            && self.board.hole_in(room.yard).is_none()
             && !self.taken.iter().any(|other| room.clashes(other, GAP))
     }
 

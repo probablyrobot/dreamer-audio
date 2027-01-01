@@ -1,0 +1,3 @@
+holes[1]: what is kept clear about a hole is from nothing to 50 mm
+holes[1]: there are two holes at this place
+texts[1]: there are two texts at this place on this side
