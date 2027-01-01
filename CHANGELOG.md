@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: a measurement that leaves the level to the circuit gives `input_level` in its place among the quantities, as the history does, and not alone where nothing else was measured. The simulations check now runs the measurement and any-analysis tests with ngspice.
 - Added: the heat says what it comes to first, in words: the legend's first line in every view, and the last line of `daudio heat` and `heat_show`. Where nothing is near what it may take it says so, with the watts in the box, the air inside against the room, the outside against what may be touched and the hottest part; where a part or the box is over or near, that leads.
 - Changed: **Heat** on the enclosure no longer takes the shaded solid away. The solid stays as it is turned, with a wash of the scale's colour of the box's outside over its own finish, most at its sides and little on its top, so that its artwork stays as it is; the verdict is over it and a list beside it.
 - Changed: the parts inside a box are in a list at the pane's text size, the most of what they may take first, each with a bar of its share in its step's colour, and under them what takes the heat away. They were small tags in a corner of the drawing; a picture file keeps those.
