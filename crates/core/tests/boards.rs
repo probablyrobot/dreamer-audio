@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use daudio_core::board::{
-    Board, BoardOp, FORMAT, Left, OP_NAMES, PAD_SHAPES, SIDES, What, devices,
+    Board, BoardOp, FORMAT, Key, Left, OP_NAMES, PAD_SHAPES, SIDES, What, devices,
 };
 use daudio_core::circuit::{Circuit, CircuitOp};
 use daudio_core::parts::{self, Part};
@@ -265,7 +265,7 @@ fn changing_the_circuit_changes_what_is_left_to_do() {
     assert_eq!(
         kept.to_string(),
         "forget (1): R1 is in the circuit, and a board has every part of its circuit; take it \
-         out of the circuit first"
+         out of the circuit first, or say with `off` that it is on the chassis"
     );
     let (pruned, changes) = filled
         .changed_by(&[BoardOp::Prune {}], &circuit, &catalogue)
@@ -623,6 +623,7 @@ fn an_operation_says_what_it_changed_or_why_it_cannot() {
         { "op": "fill" }, { "op": "footprint", "ref": "R1", "footprint": "x" },
         { "op": "outline", "points": [] }, { "op": "layers", "layers": 2 },
         { "op": "pad", "name": "a", "net": "b" }, { "op": "forget", "pad": "a" },
+        { "op": "off", "ref": "R1" }, { "op": "on", "ref": "R1" },
         { "op": "prune" }, { "op": "import", "footprint": own }, { "op": "unimport", "name": "x" },
         { "op": "place", "ref": "R1", "at": [0, 0] }, { "op": "turn", "ref": "R1", "rot": 90 },
         { "op": "flip", "ref": "R1" }, { "op": "move", "things": ["R1"], "by": [0, 0] },
@@ -639,6 +640,282 @@ fn an_operation_says_what_it_changed_or_why_it_cannot() {
     .map(BoardOp::name)
     .collect();
     assert_eq!(named, OP_NAMES);
+}
+
+/// One stage about a tube that stands on the chassis, with a heater
+/// wired point to point: made up for this test.
+fn on_a_chassis() -> Circuit {
+    Circuit::from_json(
+        &json!({
+            "format": 1,
+            "components": [
+                { "ref": "R1", "kind": "resistor", "value": "100k", "pins": { "1": "ht", "2": "plate" } },
+                { "ref": "R2", "kind": "resistor", "value": "1k5", "pins": { "1": "cathode", "2": "gnd" } },
+                { "ref": "R3", "kind": "resistor", "value": "1M", "pins": { "1": "in", "2": "gnd" } },
+                { "ref": "R4", "kind": "resistor", "value": "100", "pins": { "1": "heater", "2": "gnd" } },
+                { "ref": "V1a", "kind": "triode", "pins": { "p": "plate", "g": "in", "k": "cathode" } },
+                { "ref": "V1b", "kind": "triode", "pins": { "p": "ht", "g": "plate", "k": "follower" } },
+                { "ref": "L1", "kind": "inductor", "value": "5", "pins": { "1": "raw", "2": "ht" } },
+            ],
+            "nets": [{ "name": "gnd", "class": "ground" }, { "name": "ht", "class": "supply" }],
+            "ports": [
+                { "name": "in", "kind": "input", "net": "in", "source": { "kind": "ideal" } },
+                { "name": "out", "kind": "output", "net": "follower",
+                  "load": { "kind": "resistive", "resistance": "1M" } },
+                { "name": "HT", "kind": "supply", "net": "raw", "voltage": "300" },
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn what_is_on_the_chassis_is_off_the_board_and_wired_to_its_pads() {
+    let circuit = on_a_chassis();
+    let (board, _) = Board::started(&circuit, &[]).unwrap();
+    let change = |board: &Board, given: Value| board.changed_by(&ops(given), &circuit, &[]);
+    let wires = |board: &Board| -> Vec<String> { kinds(&board.left(&circuit, &[]), "wire") };
+
+    // The tube goes on the chassis: it gives up its footprint, and each
+    // pin's wire is said with the pad it goes to. Nothing on the board
+    // is a pad for the plate or the cathode yet, and that is left.
+    let (off, changes) = change(
+        &board,
+        json!([{ "op": "off", "ref": "V1", "where": "the chassis" }]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        [
+            "V1 is off the board, on the chassis (it had the footprint NOVAL, not placed)",
+            "V1a.g (net in) goes to port in",
+            "V1a.k (net cathode) has no pad on the board for its wire: `daudio board pad NAME \
+             cathode` makes one",
+            "V1a.p (net plate) has no pad on the board for its wire: `daudio board pad NAME \
+             plate` makes one",
+            "V1b.g (net plate) has no pad on the board for its wire: `daudio board pad NAME \
+             plate` makes one",
+            "V1b.k (net follower) goes to port out",
+            "V1b.p (net ht) has no pad on the board for its wire: `daudio board pad NAME ht` \
+             makes one",
+        ]
+    );
+    assert!(off.placed(Key::Part("V1")).is_none());
+    assert!(off.problems().is_empty());
+    assert_eq!(wires(&off).len(), 4);
+    assert!(kinds(&off.left(&circuit, &[]), "footprint").is_empty());
+    // It is written, and read back the same.
+    assert!(
+        off.to_json()
+            .contains("\"off\": [\n    {\"ref\": \"V1\", \"where\": \"the chassis\"}\n  ],"),
+        "{}",
+        off.to_json()
+    );
+    assert_eq!(Board::from_json(&off.to_json()).unwrap(), off);
+    // `fill` gives it no footprint again, and it cannot be given one.
+    let (filled, changes) = change(&off, json!([{ "op": "fill" }])).unwrap();
+    assert_eq!((filled, changes), (off.clone(), Vec::new()));
+    assert_eq!(
+        change(
+            &off,
+            json!([{ "op": "footprint", "ref": "V1", "footprint": "NOVAL" }])
+        )
+        .unwrap_err()
+        .to_string(),
+        "footprint (1): V1 is said to be off the board, where it has no footprint: `on` puts \
+         it back"
+    );
+
+    // A pad for each wire, and the tube leaves nothing to do.
+    let (padded, _) = change(
+        &off,
+        json!([
+            { "op": "pad", "name": "plate", "net": "plate" },
+            { "op": "pad", "name": "cathode", "net": "cathode" },
+            { "op": "pad", "name": "ht", "net": "ht" },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(wires(&padded), Vec::<String>::new());
+    assert_eq!(
+        padded
+            .off_wires(&circuit)
+            .iter()
+            .map(|wire| (wire.pin.as_str(), wire.how, wire.to.join(" ")))
+            .collect::<Vec<_>>(),
+        [
+            ("V1a.g", "pad", "port in".to_owned()),
+            ("V1a.k", "pad", "pad cathode".to_owned()),
+            ("V1a.p", "pad", "pad plate".to_owned()),
+            ("V1b.g", "pad", "pad plate".to_owned()),
+            ("V1b.k", "pad", "port out".to_owned()),
+            ("V1b.p", "pad", "pad ht".to_owned()),
+        ]
+    );
+
+    // The choke and the supply's wire are on the chassis too. The net
+    // between them is on nothing of the board and asks no pad; the
+    // choke's other end goes to the board's pad for the supply.
+    let (chassis, changes) = change(
+        &padded,
+        json!([{ "op": "off", "ref": "L1" }, { "op": "off", "port": "HT" }]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        [
+            "L1 is off the board (it had the footprint WIRE-2, not placed)",
+            "L1.1 (net raw) goes to port HT",
+            "L1.2 (net ht) goes to pad ht",
+            "port HT is off the board (it had the footprint WIRE-1, not placed)",
+            "port HT (net raw) is wired off the board: nothing on the board is on raw",
+        ],
+        "{changes:#?}"
+    );
+    assert_eq!(
+        chassis.off_wires(&circuit)[0].text,
+        "L1.1 (net raw) is wired off the board: nothing on the board is on raw"
+    );
+
+    // A net with two pads: the wire goes to either until one is said,
+    // and a pad that is not on the pin's net is refused.
+    let (two, _) = change(
+        &chassis,
+        json!([{ "op": "pad", "name": "ht2", "net": "ht" }]),
+    )
+    .unwrap();
+    assert_eq!(
+        two.off_wires(&circuit)[1].text,
+        "L1.2 (net ht) goes to any of pad ht, pad ht2: they are one net"
+    );
+    let (said, changes) = change(
+        &two,
+        json!([{ "op": "off", "ref": "L1", "to": { "2": "ht2" } }]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        [
+            "L1 is off the board",
+            "L1.1 (net raw) is wired off the board: nothing on the board is on raw",
+            "L1.2 (net ht) goes to pad ht2, as said",
+        ]
+    );
+    for (op, why) in [
+        (
+            json!({ "op": "off", "ref": "L1", "to": { "2": "plate" } }),
+            "off (1): pad plate is on net plate, and L1.2 is on ht",
+        ),
+        (
+            json!({ "op": "off", "ref": "L1", "to": { "2": "nowhere" } }),
+            "off (1): pad nowhere is not on the board",
+        ),
+        (
+            json!({ "op": "off", "ref": "L1", "to": { "3": "ht" } }),
+            "off (1): L1 has no pin `3`: it has L1.1, L1.2",
+        ),
+        (
+            json!({ "op": "off", "ref": "V1", "to": { "p": "plate" } }),
+            "off (1): V1 has more than one pin `p`: say which section's, as in V1a.p",
+        ),
+        (
+            json!({ "op": "off", "ref": "Q9" }),
+            "off (1): the circuit has no part `Q9`",
+        ),
+        (
+            json!({ "op": "off", "ref": "L1", "port": "HT" }),
+            "off (1): say what with exactly one of `ref`, `port` and `net`",
+        ),
+        (
+            json!({ "op": "on", "ref": "R1" }),
+            "on (1): R1 is not said to be off the board",
+        ),
+    ] {
+        assert_eq!(change(&two, json!([op])).unwrap_err().to_string(), why);
+    }
+    // The pad that was said goes: the wire has nowhere to go, and that
+    // is left to do, not a broken file.
+    let (gone, _) = change(&said, json!([{ "op": "forget", "pad": "ht2" }])).unwrap();
+    assert!(gone.problems().is_empty());
+    assert_eq!(
+        wires(&gone),
+        ["L1.2 (net ht) is said to go to pad ht2, which the board has not"]
+    );
+
+    // The heater is wired point to point: its net gets no copper, and
+    // what is on it is not left to route.
+    let placed = |board: &Board| {
+        change(
+            board,
+            json!([
+                { "op": "outline", "points": [[0, 0], [60000, 0], [60000, 40000], [0, 40000]] },
+                { "op": "pad", "name": "heater", "net": "heater" },
+                { "op": "place", "ref": "R4", "at": [20000, 20000] },
+                { "op": "place", "pad": "heater", "at": [40000, 20000] },
+            ]),
+        )
+        .unwrap()
+        .0
+    };
+    let routed = placed(&said);
+    assert_eq!(
+        kinds(&routed.left(&circuit, &[]), "unrouted"),
+        ["net heater: 1 connection not routed: R4.1 to pad heater"]
+    );
+    let (wired, changes) = change(
+        &routed,
+        json!([{ "op": "off", "net": "heater", "where": "the tube sockets" }]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        [
+            "net heater is wired off the board, on the tube sockets: it gets no copper, and what \
+          is there stays"
+        ]
+    );
+    assert!(kinds(&wired.left(&circuit, &[]), "unrouted").is_empty());
+    assert!(wired.airwires(&circuit, &[]).is_empty());
+    assert_eq!(
+        wired.off_text(&circuit),
+        "  L1 (inductor, 5): off the board\n    L1.1 (net raw) is wired off the board: nothing \
+         on the board is on raw\n    L1.2 (net ht) goes to pad ht2, as said\n  V1 (triode): \
+         off the board, on the chassis\n    V1a.g (net in) goes to port in\n    V1a.k (net \
+         cathode) goes to pad cathode\n    V1a.p (net plate) goes to pad plate\n    V1b.g (net \
+         plate) goes to pad plate\n    V1b.k (net follower) goes to port out\n    V1b.p (net \
+         ht) goes to any of pad ht, pad ht2: they are one net\n  port HT: off the board\n    port HT (net raw) is \
+         wired off the board: nothing on the board is on raw\n  net heater: off the board, on \
+         the tube sockets, joined by wire\n"
+    );
+
+    // Back on the board, it wants its footprint again; and what the
+    // circuit no longer has is said, and pruned.
+    let (back, changes) = change(&wired, json!([{ "op": "on", "ref": "V1" }])).unwrap();
+    assert_eq!(
+        changes,
+        ["V1 is on the board again: `fill` gives it a footprint"]
+    );
+    assert_eq!(
+        kinds(&back.left(&circuit, &[]), "footprint"),
+        ["V1 (triode) has no footprint: it is not on the board"]
+    );
+    let mut without = circuit.clone();
+    without
+        .components
+        .retain(|component| component.reference != "L1");
+    assert_eq!(
+        kinds(&wired.left(&without, &[]), "gone"),
+        ["L1 is said to be off the board, and the circuit no longer has it"]
+    );
+    let (pruned, changes) = wired
+        .changed_by(&[BoardOp::Prune {}], &without, &[])
+        .unwrap();
+    assert_eq!(
+        changes,
+        ["1 thing said to be off the board, which the circuit no longer has, is forgotten"]
+    );
+    assert!(kinds(&pruned.left(&without, &[]), "gone").is_empty());
 }
 
 #[test]
@@ -750,6 +1027,12 @@ fn the_schema_lists_what_the_code_knows() {
     board
         .holes
         .push(serde_json::from_value(json!({ "at": [0, 0], "drill": 3200 })).unwrap());
+    board.off = serde_json::from_value(json!([
+        { "ref": "V1", "where": "the chassis", "to": { "V1a.p": "plate" } },
+        { "port": "HT" },
+        { "net": "heater" },
+    ]))
+    .unwrap();
     let written: Value = serde_json::from_str(&board.to_json()).unwrap();
     let keys = |value: &Value| -> Vec<String> {
         let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
@@ -796,6 +1079,7 @@ fn the_schema_lists_what_the_code_knows() {
     assert_eq!(width_keys, keys(&defs["width"]["properties"]));
     for (section, def) in [
         ("keepouts", "keepout"),
+        ("off", "off"),
         ("footprints", "footprint"),
         ("parts", "placed"),
         ("tracks", "track"),
@@ -848,6 +1132,12 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "forget", "ref": "R1" },
         { "op": "forget", "port": "in" },
         { "op": "forget", "pad": "gnd" },
+        { "op": "off", "ref": "V1", "where": "the chassis", "to": { "V1a.p": "plate" } },
+        { "op": "off", "port": "in" },
+        { "op": "off", "net": "heater" },
+        { "op": "on", "ref": "V1" },
+        { "op": "on", "port": "in" },
+        { "op": "on", "net": "heater" },
         { "op": "prune" },
         { "op": "import", "footprint": own },
         { "op": "unimport", "name": "OWN" },

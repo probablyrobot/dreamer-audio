@@ -124,6 +124,29 @@ pub enum BoardCommand {
         /// A part (R1), `port:NAME` or `pad:NAME`.
         what: String,
     },
+    /// Say that something of the circuit is not on the board: a part or
+    /// a port that is on the chassis or a panel, each pin wired to a
+    /// pad of the board on its net (`off V1 --where "the chassis"`), or
+    /// a net that is joined by wire and gets no copper (`off
+    /// net:heater`). It needs no footprint and no place, and what is
+    /// left asks only a pad for each wire. With nothing named: what is
+    /// off the board, and which pad each pin's wire goes to.
+    Off {
+        /// A part (V1), `port:NAME` or `net:NAME`.
+        what: Option<String>,
+        /// Where it is, in a few words: "the chassis".
+        #[arg(long = "where", value_name = "TEXT")]
+        place: Option<String>,
+        /// The pad a pin's wire goes to, where its net has more than
+        /// one: `--to V1a.p=plate`, `--to p=port:out`.
+        #[arg(long, value_name = "PIN=PAD")]
+        to: Vec<String>,
+    },
+    /// Say that a part, a port or a net is on the board after all.
+    On {
+        /// A part (V1), `port:NAME` or `net:NAME`.
+        what: String,
+    },
     /// Take off the board everything the circuit no longer has, and the
     /// copper on nets it no longer has.
     Prune,
@@ -839,6 +862,18 @@ pub(crate) async fn edit(
 }
 
 /// What a change did, and what is left.
+/// What an `off` or an `on` names: `V1`, `port:HT`, `net:heater`.
+fn off_what(text: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let text = text.trim();
+    if let Some(port) = text.strip_prefix("port:") {
+        (None, Some(port.to_owned()), None)
+    } else if let Some(net) = text.strip_prefix("net:") {
+        (None, None, Some(net.to_owned()))
+    } else {
+        (Some(text.to_owned()), None, None)
+    }
+}
+
 pub(crate) fn edited_text(project: &ProjectPath, made: &Edited) -> String {
     let mut text = format!("{project}:\n");
     if made.changes.is_empty() {
@@ -1040,6 +1075,56 @@ pub async fn run(
         BoardCommand::Forget { what } => BoardOp::Forget {
             what: What::parse(&what),
         },
+        BoardCommand::Off {
+            what: None,
+            place,
+            to,
+        } => {
+            if place.is_some() || !to.is_empty() {
+                return Err("say what is off the board: a part (V1), port:NAME or net:NAME".into());
+            }
+            let (project, view) = shown(&projects, chosen).await?;
+            if target.json {
+                println!(
+                    "{:#}",
+                    json!({ "project": project, "off": view.board.off, "wires": view.wires })
+                );
+            } else if view.off.is_empty() {
+                println!("{project}: nothing is said to be off the board");
+            } else {
+                print!("{project}:\n{}", view.off);
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        BoardCommand::Off {
+            what: Some(what),
+            place,
+            to,
+        } => {
+            let (reference, port, net) = off_what(&what);
+            let mut pads = std::collections::BTreeMap::new();
+            for pair in to {
+                let (pin, pad) = pair
+                    .split_once('=')
+                    .ok_or_else(|| format!("`{pair}` is not PIN=PAD: --to V1a.p=plate"))?;
+                pads.insert(pin.trim().to_owned(), pad.trim().to_owned());
+            }
+            BoardOp::Off {
+                reference,
+                port,
+                net,
+                place,
+                to: pads,
+            }
+        }
+        BoardCommand::On { what } => {
+            let (reference, port, net) = off_what(&what);
+            BoardOp::On {
+                reference,
+                port,
+                net,
+            }
+        }
         BoardCommand::Prune => BoardOp::Prune {},
         BoardCommand::Import {
             file,

@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use daudio_core::board::Board;
+use daudio_core::board::{Board, BoardOp};
 use daudio_core::bom::{Kept, derive as bill};
 use daudio_core::build::{
     BuildOp, Choices, HEADINGS, Inputs, Plan, ROUND, Reading, SLACK, Tests, Unit, batch_bill,
@@ -262,6 +262,51 @@ fn the_wiring_is_of_the_jacks_the_footswitch_the_supply_and_the_lamp() {
             "no wire {number}"
         );
     }
+}
+
+/// What is said to be off the board gets a wire from each pin to the
+/// board's pad on its net, as long as the two places say; a pin with no
+/// pad gets none, which the board's own list of what is left says.
+#[test]
+fn what_is_off_the_board_is_wired_to_the_pads_said_for_it() {
+    let mut made = overdrive();
+    let ops: Vec<BoardOp> = serde_json::from_value(serde_json::json!([
+        { "op": "off", "ref": "RV1", "where": "the face" },
+        { "op": "pad", "name": "drive", "net": "d1" },
+        { "op": "place", "pad": "drive", "at": [30000, 20000] },
+    ]))
+    .unwrap();
+    made.board = made
+        .board
+        .changed_by(&ops, &made.circuit, &made.catalogue)
+        .unwrap()
+        .0;
+    let plan = plan_with(&made, &Choices::default(), None, &[]);
+    let ends: Vec<String> = plan
+        .wiring
+        .iter()
+        .filter(|wire| wire.to.contains("RV1"))
+        .map(|wire| {
+            format!(
+                "{} | {} | {} | {:?}",
+                wire.from, wire.to, wire.carries, wire.length
+            )
+        })
+        .collect();
+    // The pad and the control both have a place, so the wire has a
+    // length; the wiper's net has no pad yet, and no wire.
+    assert_eq!(
+        ends,
+        ["the board's pad drive | the potentiometer RV1, its pin 1 | d1 | Some(60)"]
+    );
+    assert_eq!(
+        made.board
+            .left(&made.circuit, &made.catalogue)
+            .iter()
+            .filter(|left| left.what == "wire")
+            .count(),
+        2
+    );
 }
 
 /// The same build as another circuit would have it: its ground is

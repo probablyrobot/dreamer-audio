@@ -23,6 +23,11 @@
       "type": "array",
       "items": { "$ref": "#/$defs/keepout" }
     },
+    "off": {
+      "description": "What of the circuit is not on the board: on the chassis or a panel and wired to the board's pads, or a net joined by wire.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/off" }
+    },
     "strips": {
       "description": "On a stripboard: its holes, a tenth of an inch apart, its cuts and its links. Holes are counted from 1, across from the left and down from the top, seen from the parts' side. A board with strips has no tracks, vias or zones, and its outline is its holes'.",
       "type": "object",
@@ -133,6 +138,18 @@
         "net": { "type": "string" },
         "class": { "enum": ["signal", "supply", "ground"] },
         "width": { "type": "integer", "minimum": 50, "maximum": 20000 }
+      }
+    },
+    "off": {
+      "description": "Something of the circuit that is not on the board: exactly one of a part (`ref`) or a port (`port`) that is on the chassis or a panel, each pin wired to a pad of the board on its net, or a net (`net`) that is joined by wire and gets no copper. It has no footprint and no place.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "net": { "type": "string" },
+        "where": { "description": "Where it is, in a few words: the chassis.", "type": "string", "maxLength": 80 },
+        "to": { "description": "The pad a pin's wire goes to, where that is said: a pin (`V1a.p`, a port's own name) to a pad's name, or to `port:NAME` for a port's pad.", "type": "object", "additionalProperties": { "type": "string" } }
       }
     },
     "keepout": {
