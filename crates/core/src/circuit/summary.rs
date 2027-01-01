@@ -47,6 +47,7 @@ fn port_line(port: &Port) -> String {
                 ("C", &termination.capacitance),
                 ("fs", &termination.resonance),
                 ("Q", &termination.q),
+                ("part", &termination.part),
             ];
             for (letter, value) in parts {
                 if let Some(value) = value {

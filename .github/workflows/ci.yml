@@ -82,7 +82,7 @@ jobs:
           cargo test --locked --no-fail-fast
           -p daudio-server --test fixtures --test netlist --test sim --test analyses
           --test any_analysis --test measure --test models --test known_answers --test live
-          --test passives --test pot
+          --test passives --test pot --test records
           -p daudio-cli --test sim --test measure --test models --test models_find --test live
         env:
           # No ngspice, or one that is not found, fails here.

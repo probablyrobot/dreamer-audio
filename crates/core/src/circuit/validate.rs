@@ -715,6 +715,23 @@ impl Check<'_> {
                 );
             }
         }
+        // And only a speaker is a part of the catalogue.
+        if let Some(part) = &termination.part {
+            if termination.kind != "speaker" {
+                self.report(
+                    format!("{at}.part"),
+                    format!(
+                        "only a speaker is a part of the catalogue; this is a {} {what}",
+                        termination.kind
+                    ),
+                );
+            } else if part.trim().is_empty() {
+                self.report(
+                    format!("{at}.part"),
+                    "empty; write the id of a speaker's record, or leave it out".to_owned(),
+                );
+            }
+        }
         if termination.kind != "ideal" && termination.resistance.is_none() {
             self.report(
                 format!("{at}.resistance"),

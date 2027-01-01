@@ -840,3 +840,127 @@ fn a_potentiometer_is_run_turned_and_drawn_as_its_part_says_it_is_made() {
         "{ohms:?} {along}"
     );
 }
+
+/// A transformer's and a loudspeaker's records reach the netlist of a
+/// circuit that names them, from the command line: the tube amplifier's
+/// output transformer and its speaker. The figures are made up.
+#[test]
+fn a_transformers_and_a_speakers_records_are_in_the_netlist() {
+    let home = Home::with("tube-amp");
+    let project = ["--project", "tube-amp"];
+    let netlist = |home: &Home| {
+        home.run(&[&["sim", "netlist"][..], &project[..]].concat())
+            .unwrap()
+    };
+    let lines = |text: &str, starts: &[&str]| -> Vec<String> {
+        text.lines()
+            .filter(|line| starts.iter().any(|start| line.starts_with(start)))
+            .map(str::to_owned)
+            .collect()
+    };
+    let before = netlist(&home);
+    home.with_backend(|| {
+        home.run(&[
+            "parts",
+            "add",
+            "OT-TEST",
+            "--kind",
+            "transformer",
+            "--param",
+            "primary_inductance=32H",
+            "--param",
+            "primary_dcr=180",
+            "--param",
+            "secondary_dcr=0.6",
+            "--param",
+            "leakage_inductance=16mH",
+        ])
+        .unwrap();
+        home.run(&[
+            "parts", "add", "SPK-TEST", "--kind", "speaker", "--param", "re=6.2", "--param",
+            "le=0.9mH", "--param", "fs=80Hz", "--param", "qms=8", "--param", "qes=0.8",
+        ])
+        .unwrap();
+        home.run(
+            &[
+                &["circuit", "set", "T1", "part", "OT-TEST"][..],
+                &project[..],
+            ]
+            .concat(),
+        )
+        .unwrap();
+        // Only a speaker is a part of the catalogue.
+        let refused = home
+            .run(
+                &[
+                    &[
+                        "circuit",
+                        "add-port",
+                        "spk",
+                        "output",
+                        "spk",
+                        "--load",
+                        "resistive",
+                    ][..],
+                    &["--resistance", "8", "--part", "SPK-TEST"][..],
+                    &project[..],
+                ]
+                .concat(),
+            )
+            .unwrap_err();
+        assert!(
+            refused.contains("only a speaker is a part of the catalogue"),
+            "{refused}"
+        );
+        home.run(&[&["circuit", "remove-port", "spk"][..], &project[..]].concat())
+            .unwrap();
+        let said = home
+            .run(
+                &[
+                    &[
+                        "circuit", "add-port", "spk", "output", "spk", "--load", "speaker",
+                    ][..],
+                    &["--resistance", "8", "--part", "SPK-TEST"][..],
+                    &project[..],
+                ]
+                .concat(),
+            )
+            .unwrap();
+        println!("{said}");
+        let shown = home
+            .run(&[&["circuit", "read"][..], &project[..]].concat())
+            .unwrap();
+        assert!(shown.contains("load speaker R=8 part=SPK-TEST"), "{shown}");
+    });
+    let after = netlist(&home);
+    // The primary is in halves about its centre tap: a quarter of the
+    // inductance and half of the resistance each; the secondary is whole.
+    let wound = ["L_T1_", "R_T1_", "K_T1_1 ", "K_T1_2 "];
+    assert_ne!(lines(&before, &wound), lines(&after, &wound));
+    let k = (1.0_f64 - 16e-3 / 32.0).sqrt();
+    let number = |line: &str| -> f64 { line.rsplit(' ').next().unwrap().parse().unwrap() };
+    let named = |name: &str| -> f64 {
+        number(
+            after
+                .lines()
+                .find(|line| line.starts_with(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("{name}: {after}")),
+        )
+    };
+    assert_eq!(named("L_T1_p1"), 8.0);
+    assert_eq!(named("R_T1_p1"), 90.0);
+    assert_eq!(named("R_T1_s"), 0.6);
+    assert!((named("L_T1_s") - 32.0 * 8.0 / 3400.0).abs() < 1e-9);
+    // Between a half of the primary and the secondary: what the leakage
+    // makes it; between the halves: ours, as before.
+    assert!((named("K_T1_2") - k).abs() < 1e-9, "{after}");
+    assert_eq!(lines(&before, &["K_T1_1 "]), lines(&after, &["K_T1_1 "]));
+    // The speaker: its coil, and 6.2 Ω x 8 / 0.8 at 80 Hz with a Q of 8.
+    assert_eq!(named("R_spk_coil"), 6.2);
+    assert_eq!(named("L_spk_coil"), 0.9e-3);
+    assert_eq!(named("R_spk_cone"), 62.0);
+    let (henries, farads) = (named("L_spk_cone"), named("C_spk_cone"));
+    let hertz = 1.0 / (std::f64::consts::TAU * (henries * farads).sqrt());
+    assert!((hertz - 80.0).abs() < 1e-6, "{hertz}");
+    assert!((62.0 * (farads / henries).sqrt() - 8.0).abs() < 1e-4);
+}
