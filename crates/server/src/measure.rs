@@ -705,7 +705,23 @@ pub async fn measure(
             })
         });
     }
-    all.values.extend(level_unsaid);
+    // With what was measured, where it stands among the quantities, as
+    // a kept measurement has it; and not alone, where nothing was.
+    if let Some(input) = level_unsaid.filter(|_| !all.values.is_empty()) {
+        let place = |name: &str| {
+            QUANTITIES
+                .iter()
+                .position(|quantity| Some(quantity.name) == name.split('.').next())
+                .unwrap_or(QUANTITIES.len())
+        };
+        let own = place("input_level");
+        let at = all
+            .values
+            .iter()
+            .position(|value| place(&value.quantity) > own)
+            .unwrap_or(all.values.len());
+        all.values.insert(at, input);
+    }
     Ok(all)
 }
 
