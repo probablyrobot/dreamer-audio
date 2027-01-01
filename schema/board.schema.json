@@ -170,13 +170,15 @@
       }
     },
     "hole": {
-      "description": "A hole with no copper, for a screw or a standoff.",
+      "description": "A hole that is no pad's and no via's, for a screw or a standoff. It is on no net.",
       "type": "object",
       "required": ["at", "drill"],
       "additionalProperties": false,
       "properties": {
         "at": { "$ref": "#/$defs/point" },
-        "drill": { "type": "integer", "minimum": 1 }
+        "drill": { "type": "integer", "minimum": 1 },
+        "plated": { "description": "Whether its wall is plated; not unless said.", "type": "boolean" },
+        "clear": { "description": "How far about its edge no copper is to come; no more than the rules ask of any hole unless said.", "type": "integer", "minimum": 1 }
       }
     },
     "text": {

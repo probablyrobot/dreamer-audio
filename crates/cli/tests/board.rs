@@ -514,6 +514,69 @@ fn what_is_not_on_the_board_is_said_and_wired_to_its_pads() {
     );
 }
 
+/// A hole for a screw and words on the board, by the commands and by
+/// the tool, and in what a maker is given.
+#[test]
+fn a_hole_and_words_are_put_on_the_board_and_given_to_a_maker() {
+    let home = Home::new();
+    home.board(&["new", "--size", "50x30", "--no-run"]).unwrap();
+    let hole = home
+        .board(&["hole", "3.5,3.5", "3.2", "--clear", "2"])
+        .unwrap();
+    assert!(
+        hole.contains(
+            "  a hole of 3.2 mm at 3.5, 3.5 mm, not plated, with 2 mm about it kept clear of \
+             copper\n"
+        ),
+        "{hole}"
+    );
+    let plated = home.board(&["hole", "3.5,3.5", "3.2", "--plated"]).unwrap();
+    assert!(
+        plated.contains("  a hole of 3.2 mm at 3.5, 3.5 mm, plated, with 2 mm about it kept"),
+        "{plated}"
+    );
+    let words = home
+        .board(&["text", "25,3", "REV A", "--size", "1.5", "--side", "back"])
+        .unwrap();
+    assert!(
+        words.contains("  `REV A` is printed at 25, 3 mm on the back, 1.5 mm tall\n"),
+        "{words}"
+    );
+    for (arguments, said) in [
+        (&["hole", "9,9"][..], "there is no hole at 9, 9 mm"),
+        (&["hole", "9", "3"], "`9` is not a place"),
+        (
+            &["text", "9,9"],
+            "there are no words at 9, 9 mm on the front",
+        ),
+    ] {
+        let refused = home.board(arguments).unwrap_err();
+        assert!(refused.contains(said), "{arguments:?}: {refused}");
+    }
+    let made = home.tools(&[(
+        "board_edit",
+        json!({ "project": "booster", "run": false, "ops": [
+            { "op": "hole", "at": [46500, 26500], "drill": 3200 },
+            { "op": "text", "at": [25000, 3000], "side": "back" },
+            { "op": "place_all" },
+        ] }),
+    )]);
+    let edited = made[0].as_deref().unwrap();
+    assert!(
+        edited.contains("  a hole of 3.2 mm at 46.5, 26.5 mm, not plated\n")
+            && edited.contains("  `REV A` at 25, 3 mm on the back is gone\n"),
+        "{edited}"
+    );
+    // Both holes are drilled, each in the file of its kind.
+    let out = home.dir.path().join("made");
+    home.board(&["export", out.to_str().unwrap()]).unwrap();
+    let read = |name: &str| fs::read_to_string(out.join(name)).unwrap();
+    // A drill file's Y grows upwards, from the board's lower edge.
+    let (bare, walled) = (read("booster-NPTH.drl"), read("booster-PTH.drl"));
+    assert!(bare.contains("X46.500Y3.500"), "{bare}");
+    assert!(walled.contains("X3.500Y26.500"), "{walled}");
+}
+
 #[test]
 fn a_new_board_and_its_tools_work_on_a_project_named_to_them() {
     let home = Home::new();

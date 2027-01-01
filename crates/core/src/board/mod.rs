@@ -326,12 +326,33 @@ pub struct Zone {
     pub outline: Vec<Point>,
 }
 
-/// A hole with no copper: for a screw or a standoff.
+/// A hole that is no pad's and no via's: for a screw or a standoff. It
+/// has no copper of its own and is on no net.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hole {
     pub at: Point,
     pub drill: i32,
+    /// Whether its wall is plated; a maker drills the two kinds apart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plated: bool,
+    /// How far about its edge no copper is to come: the room a screw's
+    /// head, a washer or a standoff takes. Nothing where the rule
+    /// set's clearance is enough.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub clear: i32,
+}
+
+fn is_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+impl Hole {
+    /// How far from its edge copper is to stay, under a rule set that
+    /// asks `clearance` of any hole: the more of the two.
+    pub fn keeps(&self, clearance: i32) -> i32 {
+        self.clear.max(clearance)
+    }
 }
 
 /// Words printed on a side.

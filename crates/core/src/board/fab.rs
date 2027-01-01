@@ -316,7 +316,7 @@ impl Board {
             holes.push(Drilled {
                 drill: hole.drill,
                 at: hole.at,
-                plated: false,
+                plated: hole.plated,
             });
         }
         holes.sort();
@@ -415,10 +415,19 @@ impl Board {
                         2.0 * f64::from(rules.edge),
                     );
                 }
-                for hole in holes.iter().filter(|hole| !hole.plated) {
+                // A hole of the board's own keeps what it says clear,
+                // plated or not: it has no copper for the pour to be
+                // cut back from.
+                let own = |at: Point| self.holes.iter().find(|hole| hole.at == at);
+                for hole in &holes {
+                    let back = match own(hole.at) {
+                        Some(own) => own.keeps(rules.edge),
+                        None if !hole.plated => rules.edge,
+                        None => continue,
+                    };
                     gerber.flash(
                         [f64::from(hole.at[0]), f64::from(hole.at[1])],
-                        f64::from(hole.drill + 2 * rules.edge),
+                        f64::from(hole.drill + 2 * back),
                     );
                 }
                 for piece in &copper {
@@ -906,11 +915,16 @@ impl Board {
             let _ = writeln!(
                 text,
                 "  (footprint \"daudio:HOLE\" (layer \"F.Cu\")\n    (tedit 0) {}\n    (at {} {})\n    \
-                 (pad \"\" np_thru_hole circle (at 0 0) (size {} {}) (drill {}) (layers *.Cu \
+                 (pad \"\" {} circle (at 0 0) (size {} {}) (drill {}) (layers *.Cu \
                  *.Mask) {})\n  )",
                 stamp(),
                 k(hole.at[0]),
                 k(hole.at[1]),
+                if hole.plated {
+                    "thru_hole"
+                } else {
+                    "np_thru_hole"
+                },
                 k(hole.drill),
                 k(hole.drill),
                 k(hole.drill),

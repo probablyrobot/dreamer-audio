@@ -8,7 +8,7 @@
 //! other's room: a lead stands out of the far side of the board, and
 //! what is there has to stand clear of it.
 
-use super::{Board, Footprint, Key, Placed, Point};
+use super::{Board, Footprint, Hole, Key, Placed, Point};
 
 /// How much nearer than its courtyard a part may stand on a stripboard,
 /// on each side.
@@ -136,7 +136,27 @@ fn inside(shape: &[Point], point: Point) -> bool {
     within
 }
 
+impl Hole {
+    /// The box it fits in with what is kept clear about it: a screw and
+    /// its washer go through the board, so it is in the way on both
+    /// sides.
+    pub(crate) fn yard(&self) -> [i32; 4] {
+        let half = self.drill / 2 + self.clear;
+        [
+            self.at[0] - half,
+            self.at[1] - half,
+            self.at[0] + half,
+            self.at[1] + half,
+        ]
+    }
+}
+
 impl Board {
+    /// The hole of the board's own that a room lies over, if any.
+    pub(crate) fn hole_in(&self, yard: [i32; 4]) -> Option<&Hole> {
+        self.holes.iter().find(|hole| overlap(hole.yard(), yard))
+    }
+
     /// The room of everything that has a place and a footprint, in the
     /// board's order.
     pub fn rooms(&self) -> Vec<Room> {

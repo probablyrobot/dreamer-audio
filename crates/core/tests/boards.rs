@@ -630,6 +630,7 @@ fn an_operation_says_what_it_changed_or_why_it_cannot() {
         { "op": "align", "things": ["R1"], "along": "row" }, { "op": "lock", "things": ["R1"] },
         { "op": "unplace", "things": ["R1"] }, { "op": "place_all" },
         { "op": "enclosure", "name": "125B" }, { "op": "keepout", "name": "a" },
+        { "op": "hole", "at": [0, 0] }, { "op": "text", "at": [0, 0] },
         { "op": "route" }, { "op": "unroute" }, { "op": "via", "net": "a", "at": [0, 0] },
         { "op": "zone", "net": "a", "layer": "back" }, { "op": "unzone", "net": "a" },
         { "op": "width" }, { "op": "rules" }, { "op": "route_all" },
@@ -918,6 +919,175 @@ fn what_is_on_the_chassis_is_off_the_board_and_wired_to_its_pads() {
     assert!(kinds(&pruned.left(&without, &[]), "gone").is_empty());
 }
 
+/// A board is held up by screws: a hole is drilled with the maker's
+/// other holes, nothing is placed over it, and no copper comes into the
+/// room it keeps clear or into an area that is kept free, by the router
+/// or by hand.
+#[test]
+fn holes_and_areas_kept_free_are_kept_by_placing_routing_and_the_check() {
+    let circuit = divider();
+    let change = |board: &Board, given: Value| board.changed_by(&ops(given), &circuit, &[]);
+    let (board, _) = Board::started(&circuit, &[]).unwrap();
+    // R1 and R2 either side of the middle, where a standoff goes: the
+    // straight way between them is through it.
+    let (placed, changes) = change(
+        &board,
+        json!([
+            { "op": "outline", "points": [[0, 0], [60000, 0], [60000, 30000], [0, 30000]] },
+            { "op": "place", "ref": "R1", "at": [12000, 15000] },
+            { "op": "place", "ref": "R2", "at": [48000, 15000] },
+            { "op": "hole", "at": [30000, 15000], "drill": 3200, "clear": 3000 },
+            { "op": "text", "at": [30000, 4000], "text": " REV A " },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes[3..],
+        [
+            "a hole of 3.2 mm at 30, 15 mm, not plated, with 3 mm about it kept clear of copper",
+            "`REV A` is printed at 30, 4 mm on the front, 1 mm tall",
+        ]
+    );
+    assert!(placed.problems().is_empty());
+    let text = placed.to_json();
+    assert!(
+        text.contains(
+            "\"holes\": [\n    {\"at\": [30000, 15000], \"drill\": 3200, \"clear\": 3000}\n  ],"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("{\"text\": \"REV A\", \"at\": [30000, 4000], \"size\": 1000}"));
+    assert_eq!(Board::from_json(&text).unwrap(), placed);
+
+    // The router goes about the hole's room; the check measures what it
+    // laid and finds nothing.
+    let (routed, _) = change(
+        &placed,
+        json!([{ "op": "route", "from": "R1.2", "to": "R2.1" }]),
+    )
+    .unwrap();
+    assert!(!routed.tracks.is_empty());
+    let near = |board: &Board| {
+        board
+            .faults(&circuit, &[], None)
+            .into_iter()
+            .filter(|fault| fault.rule == "edge" || fault.rule == "keepout")
+            .map(|fault| fault.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(near(&routed), Vec::<String>::new());
+    // Straight through by hand, it is a fault, with the room the hole
+    // keeps and not only the rule set's clearance.
+    let straight = json!({ "op": "route", "net": "mid", "layer": "front",
+                           "points": [[17080, 15000], [27500, 15000], [27500, 12000]] });
+    let (by_hand, _) = change(&placed, json!([straight])).unwrap();
+    assert_eq!(
+        near(&by_hand),
+        ["a track of mid is 0.75 mm from a hole that keeps 3 mm about it clear, at 30, 15 mm"]
+    );
+    // With nothing kept clear the same track is far enough.
+    let (plain, changes) = change(
+        &by_hand,
+        json!([{ "op": "hole", "at": [30000, 15000], "drill": 3200, "clear": 0, "plated": true }]),
+    )
+    .unwrap();
+    assert_eq!(changes, ["a hole of 3.2 mm at 30, 15 mm, plated"]);
+    assert_eq!(near(&plain), Vec::<String>::new());
+
+    // An area kept free: the router goes about it, and a track or a via
+    // laid in it by hand is said.
+    let (kept, _) = change(
+        &placed,
+        json!([
+            { "op": "hole", "at": [30000, 15000] },
+            { "op": "keepout", "name": "bracket", "area": [26000, 2000, 34000, 28000],
+              "why": "the bracket" },
+        ]),
+    )
+    .unwrap();
+    assert!(kept.holes.is_empty());
+    let (about, _) = change(
+        &kept,
+        json!([{ "op": "route", "from": "R1.2", "to": "R2.1" }]),
+    )
+    .unwrap();
+    assert!(!about.tracks.is_empty());
+    assert_eq!(near(&about), Vec::<String>::new());
+    let (through, _) = change(
+        &kept,
+        json!([
+            { "op": "route", "net": "mid", "layer": "back",
+              "points": [[17080, 15000], [42920, 15000]] },
+            { "op": "via", "net": "gnd", "at": [30000, 5000] },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        near(&through),
+        [
+            "a track of mid is in bracket, which is kept free (the bracket), at 30, 15 mm",
+            "a via of gnd is in bracket, which is kept free (the bracket), at 30, 5 mm",
+        ]
+    );
+
+    // Nothing is placed over a hole: place all goes about it, and a
+    // part put there by hand is left to move.
+    let (holed, _) = change(
+        &board,
+        json!([
+            { "op": "outline", "points": [[0, 0], [60000, 0], [60000, 30000], [0, 30000]] },
+            { "op": "hole", "at": [12000, 15000], "drill": 3200, "clear": 2000 },
+            { "op": "place_all" },
+        ]),
+    )
+    .unwrap();
+    assert!(kinds(&holed.left(&circuit, &[]), "overlap").is_empty());
+    assert!(holed.parts.iter().all(|placed| placed.at.is_some()));
+    let (over, _) = change(
+        &holed,
+        json!([{ "op": "place", "ref": "R1", "at": [12000, 15000] }]),
+    )
+    .unwrap();
+    assert!(
+        kinds(&over.left(&circuit, &[]), "overlap")
+            .contains(&"R1 is over the hole at 12, 15 mm".to_owned())
+    );
+
+    // What cannot be: a hole of nothing, words on no side, and taking
+    // away what is not there.
+    for (op, why) in [
+        (
+            json!({ "op": "hole", "at": [1000, 1000], "drill": 0 }),
+            "hole (1): a hole of 0 micrometres there is not a hole",
+        ),
+        (
+            json!({ "op": "hole", "at": [1000, 1000] }),
+            "hole (1): there is no hole at 1, 1 mm",
+        ),
+        (
+            json!({ "op": "hole", "at": [1000, 1000], "drill": 3000, "clear": -1 }),
+            "hole (1): what is kept clear about a hole is from nothing to 50 mm",
+        ),
+        (
+            json!({ "op": "text", "at": [1000, 1000], "text": "A", "side": "top" }),
+            "text (1): `top` is not a side; `front` or `back`",
+        ),
+        (
+            json!({ "op": "text", "at": [1000, 1000], "text": " " }),
+            "text (1): it says nothing, or more than 200 letters",
+        ),
+        (
+            json!({ "op": "text", "at": [30000, 4000], "side": "back" }),
+            "text (1): there are no words at 30, 4 mm on the back",
+        ),
+    ] {
+        assert_eq!(change(&placed, json!([op])).unwrap_err().to_string(), why);
+    }
+    let (gone, changes) = change(&placed, json!([{ "op": "text", "at": [30000, 4000] }])).unwrap();
+    assert_eq!(changes, ["`REV A` at 30, 4 mm on the front is gone"]);
+    assert!(gone.texts.is_empty());
+}
+
 #[test]
 fn every_broken_file_gives_its_message() {
     let directory = fixtures().join("boards/broken");
@@ -1024,9 +1194,12 @@ fn the_schema_lists_what_the_code_knows() {
         }))
         .unwrap(),
     );
-    board
-        .holes
-        .push(serde_json::from_value(json!({ "at": [0, 0], "drill": 3200 })).unwrap());
+    board.holes.push(
+        serde_json::from_value(
+            json!({ "at": [0, 0], "drill": 3200, "plated": true, "clear": 2000 }),
+        )
+        .unwrap(),
+    );
     board.off = serde_json::from_value(json!([
         { "ref": "V1", "where": "the chassis", "to": { "V1a.p": "plate" } },
         { "port": "HT" },
@@ -1157,6 +1330,10 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "enclosure" },
         { "op": "keepout", "name": "heatsink", "area": [0, 0, 20000, 10000], "why": "the heatsink" },
         { "op": "keepout", "name": "heatsink" },
+        { "op": "hole", "at": [3000, 3000], "drill": 3200, "plated": true, "clear": 2000 },
+        { "op": "hole", "at": [3000, 3000] },
+        { "op": "text", "at": [3000, 3000], "text": "IN", "side": "back", "size": 1500, "rot": 90 },
+        { "op": "text", "at": [3000, 3000] },
         { "op": "route", "from": "R1.1", "to": "port in" },
         { "op": "route", "from": "R1.1", "to": "port in", "width": 500 },
         { "op": "route", "net": "in", "layer": "front", "points": [[0, 0], [1000, 0]], "width": 300 },

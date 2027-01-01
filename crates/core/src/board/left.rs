@@ -878,6 +878,17 @@ impl Board {
                         format!("{name} reaches over the board's edge"),
                     ));
                 }
+                if let Some(hole) = self.hole_in(room.yard) {
+                    left.push(Left::new(
+                        "overlap",
+                        name,
+                        format!(
+                            "{name} is over the hole at {}, {}",
+                            said(hole.at[0]).trim_end_matches(" mm"),
+                            said(hole.at[1])
+                        ),
+                    ));
+                }
                 for keepout in &self.keepouts {
                     if super::room::overlap(keepout.area, room.yard) {
                         left.push(Left::new(

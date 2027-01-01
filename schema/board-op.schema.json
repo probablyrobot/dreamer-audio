@@ -224,6 +224,33 @@
       }
     },
     {
+      "description": "A hole for a screw or a standoff at a place, or another size for the one there. It has no copper and is on no net; nothing is placed over it and no copper comes nearer than what it keeps clear. With no `drill`, takes the hole there away.",
+      "type": "object",
+      "required": ["op", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "hole" },
+        "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+        "drill": { "description": "Its diameter.", "type": "integer", "minimum": 1 },
+        "plated": { "description": "Whether its wall is plated. Not given, as it was, or not.", "type": "boolean" },
+        "clear": { "description": "How far about its edge no copper is to come: the room of a screw's head, a washer or a standoff. Not given, as it was, or no more than the rules ask of any hole.", "type": "integer", "minimum": 0 }
+      }
+    },
+    {
+      "description": "Words printed on a side at a place, the middle of where they go, or other words for the ones there. With no `text`, takes the ones there away.",
+      "type": "object",
+      "required": ["op", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "text" },
+        "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+        "text": { "type": "string" },
+        "side": { "description": "front unless said.", "enum": ["front", "back"] },
+        "size": { "description": "The height of a capital. Not given, as it was, or 1000.", "type": "integer", "minimum": 1 },
+        "rot": { "type": "integer", "minimum": 0, "maximum": 359 }
+      }
+    },
+    {
       "description": "Copper between pads of one net. With `from` and `to` (pads as R1.1, port in, pad gnd) a way is looked for on the front and the back that keeps the rules' clearance. With `points`, a track along them on a `layer` for a `net`, as it is said. The width is the net's unless said.",
       "type": "object",
       "required": ["op"],
