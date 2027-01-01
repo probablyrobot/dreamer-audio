@@ -1121,7 +1121,12 @@ async fn controls(
 fn controls_of(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
     let trial = shared.trial.lock().expect("trial lock");
     let none = daudio_core::trial::Positions::new();
-    let knobs = daudio_core::trial::knobs(circuit, trial.get(project).unwrap_or(&none));
+    // With what the catalogue's parts state of their tracks, as a run
+    // of the circuit has them; a library that cannot be read leaves
+    // the knobs as their values say.
+    let library = shared.library().unwrap_or_default();
+    let knobs =
+        daudio_core::trial::knobs_with(circuit, trial.get(project).unwrap_or(&none), &library);
     json!({
         "project": project,
         "tried": knobs.iter().any(|knob| knob.tried),

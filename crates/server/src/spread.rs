@@ -306,6 +306,7 @@ pub async fn spread<'a>(
     if asked.values_only {
         plan.devices.clear();
         plan.undrawn.clear();
+        plan.tapers.clear();
     }
     let problems = matched_problems(&plan, &asked.matched);
     if !problems.is_empty() {
@@ -340,6 +341,11 @@ pub async fn spread<'a>(
         0 => String::new(),
         1 => " and of 1 transistor or JFET within the range its part states".to_owned(),
         many => format!(" and of {many} transistors and JFETs within the ranges their parts state"),
+    };
+    let devices = match plan.tapers.len() {
+        0 => devices,
+        1 => format!("{devices}, and of 1 potentiometer's taper"),
+        many => format!("{devices}, and of {many} potentiometers' tapers"),
     };
     let mut said = format!(
         "{count} draws of {} components within their parts' tolerances{devices} (seed {seed}), \

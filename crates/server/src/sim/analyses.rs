@@ -2770,6 +2770,9 @@ pub async fn run_on(
     report
         .notes
         .extend(daudio_core::netlist::passives_said(&circuit, library));
+    report
+        .notes
+        .extend(daudio_core::netlist::tracks_said(&circuit, library));
     let mut take = |part: Part, at: Option<&str>| {
         report.cached &= part.cached;
         report.seconds += part.seconds;

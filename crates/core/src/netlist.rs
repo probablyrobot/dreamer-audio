@@ -10,7 +10,7 @@ use std::f64::consts::TAU;
 
 use crate::circuit::{
     Circuit, Component, ControlKind, Problem, Setting, Taper, Termination, Unit, kind_named,
-    parse_pot, parse_quantity, parse_transformer, split_reference,
+    parse_quantity, parse_transformer, split_reference,
 };
 use crate::models::{Library, ModelKind};
 
@@ -212,6 +212,49 @@ pub fn passives_said(circuit: &Circuit, library: &Library) -> Option<String> {
     })
 }
 
+/// The potentiometers of a circuit whose track is run as their value
+/// or their part states it is made, in a sentence; nothing where none
+/// states anything.
+pub fn tracks_said(circuit: &Circuit, library: &Library) -> Option<String> {
+    let said: Vec<String> = circuit
+        .components
+        .iter()
+        .filter(|component| matches!(component.kind.as_str(), "potentiometer" | "trimmer"))
+        .filter_map(|component| {
+            let part = component.part.as_deref();
+            let track = track(component.value.as_deref()?, part, library)?;
+            let who = |stated: Stated| match (stated, part) {
+                (Stated::Part, Some(part)) => format!("as its part {part} states"),
+                _ => "as its value states".to_owned(),
+            };
+            let mut parts = Vec::new();
+            if let Some((mid, stated)) = track.mid {
+                parts.push(format!(
+                    "{:.0} % of its track under the wiper at half a turn, {}",
+                    mid * 100.0,
+                    who(stated)
+                ));
+            }
+            if let Some(stated) = track.end_stated {
+                parts.push(format!(
+                    "{} left at each end, {}",
+                    crate::results::eng(track.end, "Ω"),
+                    who(stated)
+                ));
+            }
+            (!parts.is_empty())
+                .then(|| format!("{} with {}", component.reference, parts.join(" and ")))
+        })
+        .collect();
+    (!said.is_empty()).then(|| {
+        format!(
+            "run as made: {}. Between its ends and its middle a track is taken to follow an \
+             exponential curve, which a real one does only nearly",
+            said.join("; ")
+        )
+    })
+}
+
 /// A speaker as it is simulated: a voice coil's resistance and
 /// inductance, then the cone's resonance as a resistor, an inductor and a
 /// capacitor side by side.
@@ -320,13 +363,104 @@ pub fn num(value: f64) -> String {
 }
 
 /// How far along its track a potentiometer's wiper is, from pin 1.
+#[cfg(test)]
 pub(crate) fn travel(turn: f64, taper: Taper) -> f64 {
-    let log = |turn: f64| (LOG_BASE.powf(turn) - 1.0) / (LOG_BASE - 1.0);
+    travel_to(turn, taper, LOG_BASE)
+}
+
+/// The same for a logarithmic track that is the logarithm to `base`.
+fn travel_to(turn: f64, taper: Taper, base: f64) -> f64 {
+    let log = |turn: f64| (base.powf(turn) - 1.0) / (base - 1.0);
     match taper {
         Taper::Linear => turn,
         Taper::Logarithmic => log(turn),
         Taper::ReverseLogarithmic => 1.0 - log(1.0 - turn),
     }
+}
+
+/// A potentiometer as it is simulated: its track, the law its wiper
+/// follows, and what is left at each end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Track {
+    pub ohms: f64,
+    /// The taper its value names.
+    pub named: Taper,
+    /// The law: a taper, and what a logarithmic one is the logarithm
+    /// to. They are the named taper and [`LOG_BASE`] unless a mid-point
+    /// is stated, and then whatever puts that share of the track under
+    /// the wiper at half its rotation.
+    pub taper: Taper,
+    pub base: f64,
+    /// The stated share of the track between pin 1 and the wiper at
+    /// half its rotation, and who states it.
+    pub mid: Option<(f64, Stated)>,
+    /// The least either part of the track is, in ohms, and who states
+    /// it; [`POT_END`] where nobody does.
+    pub end: f64,
+    pub end_stated: Option<Stated>,
+}
+
+/// Who states a figure of a potentiometer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stated {
+    /// The component's own value: `mid=`, `end=`.
+    Value,
+    /// The record of the part chosen for it.
+    Part,
+}
+
+impl Track {
+    /// How far along the track the wiper is, from pin 1, at a rotation
+    /// from 0 to 1.
+    pub fn along(&self, turn: f64) -> f64 {
+        travel_to(turn, self.taper, self.base)
+    }
+
+    /// The share at half a turn, as it is simulated.
+    pub fn half(&self) -> f64 {
+        self.along(0.5)
+    }
+}
+
+/// The law that puts `mid` of a track under the wiper at half its
+/// rotation: an exponential one, as the usual logarithmic track is
+/// taken to be, to the base that gives it. A real track is two or
+/// three straight pieces of carbon and follows no such curve exactly:
+/// the ends and the middle are right, and between them it is near.
+fn law(mid: f64) -> (Taper, f64) {
+    if (mid - 0.5).abs() < 1e-9 {
+        (Taper::Linear, LOG_BASE)
+    } else if mid < 0.5 {
+        (Taper::Logarithmic, ((1.0 - mid) / mid).powi(2))
+    } else {
+        (Taper::ReverseLogarithmic, (mid / (1.0 - mid)).powi(2))
+    }
+}
+
+/// A potentiometer as it is simulated, from its value, the part chosen
+/// for it and what the catalogue's parts state. The value's own
+/// figures go before the part's; what neither states is ours.
+pub fn track(value: &str, part: Option<&str>, library: &Library) -> Option<Track> {
+    let pot = crate::circuit::parse_pot_made(value)?;
+    let record = part.and_then(|part| library.track(part));
+    let mid = pot
+        .mid
+        .map(|mid| (mid, Stated::Value))
+        .or_else(|| Some((record?.mid?, Stated::Part)));
+    let end = pot
+        .end
+        .map(|end| (end, Stated::Value))
+        .or_else(|| Some((record?.end?, Stated::Part)));
+    let (taper, base) = mid.map_or((pot.taper, LOG_BASE), |(mid, _)| law(mid));
+    Some(Track {
+        ohms: pot.ohms,
+        named: pot.taper,
+        taper,
+        base,
+        mid,
+        end: end.map_or(POT_END, |(end, _)| end),
+        end_stated: end.map(|(_, who)| who),
+    })
 }
 
 /// Names that differ even where capitals are not told from small letters.
@@ -828,21 +962,22 @@ impl<'a> Writer<'a> {
                 }
             }
             "potentiometer" | "trimmer" => {
-                let Some((ohms, taper)) = parse_pot(value) else {
+                let Some(track) = track(value, component.part.as_deref(), self.library) else {
                     return;
                 };
+                let ohms = track.ohms;
                 let turn = match self.setting(reference) {
                     Some(Setting::Rotation(turn)) => turn.clamp(0.0, 1.0),
                     _ => 0.5,
                 };
-                let along = travel(turn, taper);
+                let along = track.along(turn);
                 for (end, from, to, share) in [("lo", 0, 1, along), ("hi", 1, 2, 1.0 - along)] {
                     let name = self.element('R', &format!("{reference}_{end}"), origin.clone());
                     self.lines.push(format!(
                         "{name} {} {} {}",
                         nodes[from],
                         nodes[to],
-                        num(share * ohms + POT_END)
+                        num(share * ohms + track.end)
                     ));
                 }
             }
@@ -1292,6 +1427,76 @@ mod tests {
                 (travel(turn, taper) - along).abs() < 1e-12,
                 "{turn} {taper:?}"
             );
+        }
+    }
+
+    /// A track is the named taper and ours unless its value or its
+    /// part's record states how it is made; the value goes first.
+    #[test]
+    fn a_track_is_as_its_value_or_its_part_states_it_is_made() {
+        use crate::parts::Part;
+        let part = |id: &str, params: &[(&str, &str)]| Part {
+            id: id.to_owned(),
+            kind: "potentiometer".to_owned(),
+            params: params
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..Part::default()
+        };
+        let library = Library::default().with_parts(&[
+            part("A-15", &[("taper_mid", "15%"), ("end_resistance", "20")]),
+            part(
+                "A-RANGE",
+                &[("taper_mid_min", "10%"), ("taper_mid_max", "25%")],
+            ),
+            part("PLAIN", &[("taper", "A")]),
+        ]);
+        // As written, nothing is stated: the law is what it was.
+        for taper in ["lin", "log", "revlog"] {
+            let value = format!("100k {taper}");
+            let usual = track(&value, Some("PLAIN"), &library).unwrap();
+            assert_eq!(
+                (usual.mid, usual.end, usual.end_stated),
+                (None, POT_END, None)
+            );
+            for turn in [0.0, 0.3, 0.5, 0.8, 1.0] {
+                assert_eq!(
+                    usual.along(turn),
+                    travel(turn, usual.named),
+                    "{taper} {turn}"
+                );
+            }
+        }
+        // The part's: 15 % at half a turn, whatever the turn the ends
+        // are the ends, and 20 Ω is left at each.
+        let made = track("100k log", Some("A-15"), &library).unwrap();
+        assert_eq!(made.mid, Some((0.15, Stated::Part)));
+        assert_eq!((made.end, made.end_stated), (20.0, Some(Stated::Part)));
+        assert!((made.half() - 0.15).abs() < 1e-12);
+        assert!(made.along(0.0).abs() < 1e-12 && (made.along(1.0) - 1.0).abs() < 1e-12);
+        assert!(made.along(0.25) < made.along(0.5) && made.along(0.5) < made.along(0.75));
+        // A range alone is taken at its middle.
+        let ranged = track("100k log", Some("a-range"), &library).unwrap();
+        assert!((ranged.half() - 0.175).abs() < 1e-12);
+        assert_eq!(ranged.end, POT_END);
+        // The value's own goes before the part's, each figure by itself.
+        let own = track("100k log mid=22%", Some("A-15"), &library).unwrap();
+        assert_eq!(own.mid, Some((0.22, Stated::Value)));
+        assert!((own.half() - 0.22).abs() < 1e-12);
+        assert_eq!(own.end_stated, Some(Stated::Part));
+        // A reverse track, and a linear one that is not quite.
+        let reverse = track("100k revlog mid=85%", None, &library).unwrap();
+        assert!((reverse.half() - 0.85).abs() < 1e-12);
+        assert_eq!(reverse.taper, Taper::ReverseLogarithmic);
+        let linear = track("100k mid=50%", None, &library).unwrap();
+        assert_eq!(linear.taper, Taper::Linear);
+        assert!((linear.along(0.3) - 0.3).abs() < 1e-12);
+        assert!((track("100k mid=45%", None, &library).unwrap().half() - 0.45).abs() < 1e-12);
+        // 10 % is the usual logarithmic track.
+        let tenth = track("100k log mid=10%", None, &library).unwrap();
+        for turn in [0.2, 0.5, 0.9] {
+            assert!((tenth.along(turn) - travel(turn, Taper::Logarithmic)).abs() < 1e-12);
         }
     }
 

@@ -400,7 +400,9 @@ impl Check<'_> {
                     at,
                     format!(
                         "\"{text}\" is not a potentiometer's value; write a resistance and, \
-                         if it is not linear, its taper: 500k log, 10k, 1M revlog"
+                         if it is not linear, its taper: 500k log, 10k, 1M revlog. After \
+                         those, what is known of the part: mid=15% (from 1% to 99%), end=20 \
+                         (ohms, up to 10k)"
                     ),
                 ),
                 Some((resistance, _)) if !(10.0..=1e7).contains(&resistance) => self.report(

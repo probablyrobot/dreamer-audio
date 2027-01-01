@@ -345,6 +345,16 @@ pub(crate) fn spread_said(answer: &Value) -> String {
             one["model"].as_str().unwrap_or_default(),
         ));
     }
+    for one in answer["plan"]["tapers"].as_array().into_iter().flatten() {
+        text.push_str(&format!(
+            "drawn: {}'s taper, from {:.0} % to {:.0} % of its track under the wiper at half a \
+             turn, as its part {} states\n",
+            one["ref"].as_str().unwrap_or_default(),
+            one["mid"][0].as_f64().unwrap_or(f64::NAN) * 100.0,
+            one["mid"][1].as_f64().unwrap_or(f64::NAN) * 100.0,
+            one["part"].as_str().unwrap_or_default(),
+        ));
+    }
     for one in answer["plan"]["fixed"]
         .as_array()
         .into_iter()
