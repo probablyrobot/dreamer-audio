@@ -739,7 +739,7 @@ pub fn standing_in(library: &Library, parts: &[Part]) -> (Library, Vec<String>) 
         })
         .cloned();
     match Library::default().with(kept.chain(cards)) {
-        Ok(with) => (with, names),
+        Ok(with) => (with.with_parts_of(library), names),
         Err(_) => (library.clone(), Vec::new()),
     }
 }

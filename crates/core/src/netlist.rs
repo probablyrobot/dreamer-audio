@@ -180,6 +180,38 @@ impl Default for Options<'_> {
     }
 }
 
+/// The capacitors and inductors of a circuit that are written with a
+/// resistance their part states, in a sentence; nothing where there is
+/// none.
+pub fn passives_said(circuit: &Circuit, library: &Library) -> Option<String> {
+    let said: Vec<String> = circuit
+        .components
+        .iter()
+        .filter(|component| {
+            matches!(
+                component.kind.as_str(),
+                "capacitor" | "capacitor_polarized" | "inductor"
+            )
+        })
+        .filter_map(|component| {
+            let part = component.part.as_deref()?;
+            let passive = library.passive(part)?;
+            Some(format!(
+                "{} with {}, as its part {part} states",
+                component.reference,
+                passive.said(&component.kind)
+            ))
+        })
+        .collect();
+    (!said.is_empty()).then(|| {
+        format!(
+            "run with what their parts state besides a value: {}. A resistance is the same at \
+             every frequency and temperature here, which an ESR is not",
+            said.join("; ")
+        )
+    })
+}
+
 /// A speaker as it is simulated: a voice coil's resistance and
 /// inductance, then the cone's resonance as a resistor, an inductor and a
 /// capacitor side by side.
@@ -713,10 +745,37 @@ impl<'a> Writer<'a> {
             let Some(amount) = parse_quantity(value, unit) else {
                 return;
             };
+            // What its part states of it besides its value: a
+            // resistance in series, on a node of its own, and one
+            // across the whole.
+            let passive = match (letter, component.part.as_deref()) {
+                ('C' | 'L', Some(part)) => writer.library.passive(part).copied(),
+                _ => None,
+            }
+            .unwrap_or_default();
             let name = writer.element(letter, reference, origin.clone());
+            let far = match passive.series {
+                Some(ohms) => {
+                    let what = if letter == 'L' { "dcr" } else { "esr" };
+                    let inside = writer.inner(&format!("{reference}_{what}"), origin.clone());
+                    let series =
+                        writer.element('R', &format!("{reference}_{what}"), origin.clone());
+                    writer
+                        .lines
+                        .push(format!("{series} {inside} {} {}", nodes[1], num(ohms)));
+                    inside
+                }
+                None => nodes[1].clone(),
+            };
             writer
                 .lines
-                .push(format!("{name} {} {}", nodes.join(" "), num(amount)));
+                .push(format!("{name} {} {far} {}", nodes[0], num(amount)));
+            if let Some(ohms) = passive.across {
+                let across = writer.element('R', &format!("{reference}_leak"), origin.clone());
+                writer
+                    .lines
+                    .push(format!("{across} {} {} {}", nodes[0], nodes[1], num(ohms)));
+            }
         };
         let device = |letter: char, types: &[&str], writer: &mut Self, mut nodes: Vec<String>| {
             let Some(subcircuit) = writer.model(component, types, nodes.len()) else {

@@ -687,3 +687,50 @@ fn said_of(home: &Home) -> String {
     home.run(&["models", "verify", "OPAMP_JFET", "--part", "TL072"])
         .unwrap()
 }
+
+/// What a part's record states of a capacitor reaches the netlist of a
+/// circuit that names the part, from the catalogue of the repository.
+#[test]
+fn a_capacitors_stated_esr_is_in_the_netlist_of_a_circuit_that_names_its_part() {
+    let home = Home::with("overdrive");
+    let before = home
+        .run(&["sim", "netlist", "--project", "overdrive"])
+        .unwrap();
+    assert!(!before.to_ascii_lowercase().contains("_esr"), "{before}");
+    home.with_backend(|| {
+        home.run(&[
+            "parts",
+            "add",
+            "CE-TEST-47U",
+            "--kind",
+            "capacitor",
+            "--param",
+            "esr=1.2",
+            "--param",
+            "voltage=25",
+            "--param",
+            "leakage=5u",
+        ])
+        .unwrap();
+        home.run(&[
+            "circuit",
+            "set",
+            "C1",
+            "part",
+            "CE-TEST-47U",
+            "--project",
+            "overdrive",
+        ])
+        .unwrap();
+    });
+    let after = home
+        .run(&["sim", "netlist", "--project", "overdrive"])
+        .unwrap();
+    assert!(after.contains("R_C1_esr c1_esr "), "{after}");
+    assert!(after.contains(" 1.2e0\n"), "{after}");
+    // 25 V over 5 µA.
+    assert!(
+        after.contains("R_C1_leak ") && after.contains(" 5e6\n"),
+        "{after}"
+    );
+}

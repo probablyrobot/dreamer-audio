@@ -61,8 +61,34 @@ A value is text, written as on a schematic: `400`, `625m`, `10M`, `1%`. These na
 | `conducts` | text | whether a material conducts electricity, and so screens what is inside it: `yes` or `no` |
 | `cost_per_kg`, `cost_currency` | text | what a kilogram of a material costs, as money is written (`4.20`), and its currency (`EUR`) |
 | `mu` | number | a triode's amplification factor |
+| `esr` | ohms | a capacitor's equivalent series resistance, as its sheet states it. Simulated, in series with the capacitor (below) |
+| `leakage` | amperes | the current a capacitor leaks at its rated `voltage`. Simulated, as the resistance the two make, across the capacitor |
+| `insulation` | ohms | a capacitor's insulation resistance. Simulated, across the capacitor, and taken before `leakage` where a record has both |
+| `dcr` | ohms | the resistance of an inductor's winding. Simulated, in series with the inductor |
 | `confirmed`, `confirmed_on` | text | the page of its maker or of a seller its number was confirmed on, and the day that page was read; written by `daudio parts confirm` ([buying.md](buying.md)) |
 | `lifecycle` | text | whether it is still made, as a page said: `active`, `nrnd` (not recommended for new designs), `last_buy` or `obsolete` |
+
+### What a part's record puts in the circuit
+
+A capacitor and an inductor are their value and nothing else, unless the part chosen for the component states more. Four parameters are simulated, by ngspice and by live play alike, since both are given the same netlist (`crates/core/src/netlist.rs`):
+
+```sh
+daudio parts add CE-47U-25V --kind capacitor_polarized --param esr=1.2 --param voltage=25 --param leakage=5u --source 'its datasheet, page 3'
+daudio circuit set C5 part CE-47U-25V
+daudio sim netlist        # C5 is now three lines
+```
+
+```
+R_C5_esr c5_esr 0 1.2e0
+C5 vcc c5_esr 4.7e-5
+R_C5_leak vcc 0 5e6
+```
+
+- `esr` and `dcr` are a resistor in series, on a node of its own inside the part. `leakage` with `voltage`, or `insulation`, is a resistor across the whole.
+- **Only what a record states.** Nothing is assumed from a capacitor's dielectric, its size or its kind: a part that states no `esr` is simulated with none, and no part that comes with the app states any of the four, since a figure here has to come from a sheet somebody read. A component with no part chosen is its value.
+- A run says which components it did this for, with the figures and the parts they came from. What the resistance dissipates is counted as the part's, in `op` and in the heat (`docs/heat.md`): a filter capacitor's ripple current warms it through its ESR.
+- **A resistance is one number here.** An electrolytic's ESR falls with frequency and with warmth, by a factor of several between 100 Hz and 100 kHz and between a cold room and a warm box; a sheet states it at one or two frequencies and at 20 degrees. Say the figure for the frequency that matters to the circuit (100 or 120 Hz for a supply's filter, the higher one for decoupling), and the record's `notes` are the place to say which it is. Leakage is stated as a limit after minutes at the rated voltage, and a real part leaks less and settles for hours: the resistor it makes is a worst case and is the same at every voltage, which a real leak is not.
+- Not simulated, whatever a record says: a capacitor's series inductance, its dielectric absorption, the change of a ceramic's capacitance with the voltage across it, an inductor's saturation and the capacitance between its turns, and anything of a resistor but its resistance.
 
 A part may have others (`colour`, `lead_spacing`); they are words, or numbers if they read as plain ones. A parameter's name is small letters, digits and `_`. Where there is a `_min` and its `_max`, the first is not above the second.
 

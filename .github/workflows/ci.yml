@@ -81,7 +81,7 @@ jobs:
         run: >
           cargo test --locked --no-fail-fast
           -p daudio-server --test fixtures --test netlist --test sim --test analyses
-          --test models --test known_answers --test live
+          --test models --test known_answers --test live --test passives
           -p daudio-cli --test sim --test models --test models_find --test live
         env:
           # No ngspice, or one that is not found, fails here.

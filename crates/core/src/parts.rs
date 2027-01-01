@@ -316,11 +316,69 @@ pub const PARAMS: [Param; 46] = [
 pub const CATALOGUE_ONLY: [&str; 2] = ["heatsink", "material"];
 
 /// Further ones: `mu` is here and not above only to keep tubes together.
-const MORE: [Param; 1] = [param(
-    "mu",
-    Measure::Number,
-    "a triode's amplification factor",
-)];
+const MORE: [Param; 5] = [
+    param("mu", Measure::Number, "a triode's amplification factor"),
+    param(
+        "esr",
+        Measure::Of(Unit::Ohm),
+        "a capacitor's equivalent series resistance, as its sheet states it (most state it at \
+         100 Hz or 120 Hz, or at 100 kHz): it is simulated in series with the capacitor",
+    ),
+    param(
+        "leakage",
+        Measure::Of(Unit::Ampere),
+        "the current a capacitor leaks at its rated `voltage`: the two make the resistance that \
+         is simulated across it",
+    ),
+    param(
+        "insulation",
+        Measure::Of(Unit::Ohm),
+        "a capacitor's insulation resistance: it is simulated across the capacitor",
+    ),
+    param(
+        "dcr",
+        Measure::Of(Unit::Ohm),
+        "the resistance of an inductor's winding: it is simulated in series with the inductor",
+    ),
+];
+
+/// What a part's record states of a capacitor or an inductor besides
+/// its value, as a netlist writes it: a resistance in series with it,
+/// and one across it. Only what the record states; nothing is assumed
+/// for a part that states none.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Passive {
+    /// A capacitor's `esr`, or an inductor's `dcr`, in ohms.
+    pub series: Option<f64>,
+    /// A capacitor's `insulation`, or its rated `voltage` over its
+    /// `leakage`, in ohms.
+    pub across: Option<f64>,
+}
+
+impl Passive {
+    /// What it is, in words, for a component of this reference.
+    pub fn said(&self, kind: &str) -> String {
+        let mut parts = Vec::new();
+        if let Some(ohms) = self.series {
+            parts.push(format!(
+                "{} in series ({})",
+                crate::results::eng(ohms, "Ω"),
+                if kind == "inductor" {
+                    "its winding"
+                } else {
+                    "its ESR"
+                }
+            ));
+        }
+        if let Some(ohms) = self.across {
+            parts.push(format!(
+                "{} across it (its leakage)",
+                crate::results::eng(ohms, "Ω")
+            ));
+        }
+        parts.join(" and ")
+    }
+}
 
 /// The parameter of this name, if it has a meaning.
 pub fn param_named(name: &str) -> Option<&'static Param> {
@@ -560,6 +618,31 @@ impl Part {
     /// A parameter as a number, if it has one that reads as one.
     pub fn number(&self, name: &str) -> Option<f64> {
         number(&self.kind, name, self.params.get(name)?)
+    }
+
+    /// What the record states of a capacitor or an inductor that a
+    /// netlist writes beside its value; nothing for another kind, or
+    /// for a record that states none of it.
+    pub fn passive(&self) -> Option<Passive> {
+        let stated = |name: &str| {
+            self.number(name)
+                .filter(|value| value.is_finite() && *value > 0.0)
+        };
+        let passive = match self.kind.as_str() {
+            "capacitor" | "capacitor_polarized" => Passive {
+                series: stated("esr"),
+                across: stated("insulation").or_else(|| {
+                    let (volts, amperes) = (stated("voltage")?, stated("leakage")?);
+                    Some(volts / amperes)
+                }),
+            },
+            "inductor" => Passive {
+                series: stated("dcr"),
+                across: None,
+            },
+            _ => return None,
+        };
+        (passive != Passive::default()).then_some(passive)
     }
 
     /// The record after a change.
