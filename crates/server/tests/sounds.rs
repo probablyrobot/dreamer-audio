@@ -683,3 +683,89 @@ async fn each_kind_of_sound_is_rendered_through_the_overdrive() {
         "{lost}"
     );
 }
+
+/// A render brings its sound to the simulation's rate before ngspice is
+/// run, which takes seconds for a sound of eight: until then there is no
+/// run of ngspice to stop. A cancel stops it all the same, and is
+/// answered while the render works, on a backend that answers from this
+/// one thread as much as on one with many.
+#[tokio::test]
+async fn a_render_still_working_on_its_sound_is_stopped_by_a_cancel() {
+    let bench = Bench::empty();
+    let store = bench.store();
+    let made = store
+        .create(
+            &ProjectPath::root(),
+            "booster",
+            &daudio_server::projects::Start::Empty,
+        )
+        .unwrap();
+    let circuit = format!(
+        "{}/../../fixtures/circuits/booster.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::copy(circuit, store.directory(&made).join("circuit.json")).unwrap();
+    let server = bench.start().await;
+    let info = server.info().clone();
+    let mut events = common::connect(&server).await;
+
+    let run = {
+        let info = info.clone();
+        tokio::spawn(async move {
+            daudio_server::client::post_within(
+                &info,
+                "/api/sim/run",
+                &json!({
+                    "project": "booster",
+                    "settings": {
+                        "name": "sound-render",
+                        "kind": "render",
+                        "signal": { "kind": "sound", "name": "piano" },
+                    },
+                }),
+                std::time::Duration::from_secs(600),
+            )
+            .await
+        })
+    };
+    // Asked until it finds the render.
+    let cancel = async || {
+        daudio_server::client::post(&info, "/api/sim/cancel", &json!({ "project": "booster" }))
+            .await
+            .unwrap()
+    };
+    loop {
+        assert!(!run.is_finished(), "{:?}", run.await);
+        if cancel().await["cancelled"] == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let ended = run.await.unwrap().unwrap_err().to_string();
+    assert!(ended.contains("the run was cancelled"), "{ended}");
+    // Nothing of it is left to stop.
+    assert_eq!(cancel().await["cancelled"], 0);
+    // And it was the render's own work that was stopped: ngspice was
+    // never run for it. A backend that the work keeps from answering
+    // hears of the cancel only once ngspice runs, and stops that.
+    daudio_server::client::post(
+        &info,
+        "/api/project/select",
+        &json!({ "project": "booster" }),
+    )
+    .await
+    .unwrap();
+    loop {
+        match common::next_event(&mut events).await {
+            daudio_core::Event::ProjectSelected { .. } => break,
+            event => assert!(
+                !matches!(
+                    event,
+                    daudio_core::Event::RunStarted { .. } | daudio_core::Event::RunFinished { .. }
+                ),
+                "{event:?}"
+            ),
+        }
+    }
+    server.shutdown().await.unwrap();
+}

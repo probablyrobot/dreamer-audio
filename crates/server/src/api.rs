@@ -15,6 +15,7 @@ use daudio_core::{Event, ProjectOp, ProjectOpResult, ProjectPath};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
 
 use crate::circuits::{self, EditError};
 use crate::guard::{self, refuse};
@@ -1038,17 +1039,51 @@ async fn sim_run(
     let sounds = shared
         .sounds()
         .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
-    let report = analyses::run_on(
-        &shared.runner,
-        &library,
-        &sounds,
-        circuit,
-        &directory,
-        &project,
-        &analysis,
-    )
-    .await
-    .map_err(|error| refused(&error))?;
+    // An analysis does work of its own before and after ngspice: a
+    // sound of some seconds is brought to the simulation's rate and
+    // back, which takes seconds each way. So it is worked out on a
+    // thread of its own and not on one that answers other requests,
+    // and it is listed while it is, so that a cancel of the project
+    // ends it whether ngspice runs for it just then or not.
+    let cancelled = || refused(&RunError::Sim(crate::sim::SimError::Cancelled));
+    let (give_up, mut given_up) = watch::channel(false);
+    let working = Working::listed(&shared, &project, give_up);
+    let work = {
+        let (shared, directory, project, analysis) = (
+            Arc::clone(&shared),
+            directory.clone(),
+            project.clone(),
+            analysis.clone(),
+        );
+        let given_up = given_up.clone();
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            runtime.block_on(analyses::run_on_until(
+                &shared.runner,
+                &library,
+                &sounds,
+                circuit,
+                &directory,
+                &project,
+                &analysis,
+                &given_up,
+            ))
+        })
+    };
+    let report = tokio::select! {
+        done = work => match done {
+            Ok(report) => report.map_err(|error| refused(&error))?,
+            Err(error) => {
+                return Err(refused(&RunError::Io(format!(
+                    "the analysis was not worked out: {error}"
+                ))));
+            }
+        },
+        // Answered at once: the thread ends by itself, at the next
+        // thing it would have started.
+        _ = given_up.wait_for(|given_up| *given_up) => return Err(cancelled()),
+    };
+    drop(working);
     // What it found at rest goes on the drawing, until another does.
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1305,14 +1340,60 @@ async fn sim_signal(
     Ok(Json(json!(picture)))
 }
 
-/// Stops a project's runs that are going or waiting.
+/// Stops a project's runs that are going or waiting, and the analyses
+/// that are being worked out for it. How many it says is how many runs
+/// of ngspice there were to stop, or else how many analyses.
 async fn sim_cancel(
     State(shared): State<Arc<Shared>>,
     Json(of): Json<OfProject>,
 ) -> Result<Json<Value>, Response> {
     let (project, _) = circuit_file(&shared, of.project)?;
-    let cancelled = shared.runner.cancel_of(&project);
-    Ok(Json(json!({ "project": project, "cancelled": cancelled })))
+    let runs = shared.runner.cancel_of(&project);
+    let analyses = shared
+        .working
+        .lock()
+        .expect("working lock")
+        .values()
+        .filter(|(of, _)| *of == project)
+        .filter(|(_, give_up)| give_up.send(true).is_ok())
+        .count();
+    Ok(Json(
+        json!({ "project": project, "cancelled": if runs > 0 { runs } else { analyses } }),
+    ))
+}
+
+/// An analysis that is being worked out, in the list a cancel looks in
+/// for as long as this is kept. Let go of, it is off the list and told
+/// to give up: nobody waits for it any more.
+struct Working {
+    shared: Arc<Shared>,
+    id: u64,
+}
+
+impl Working {
+    fn listed(shared: &Arc<Shared>, project: &ProjectPath, give_up: watch::Sender<bool>) -> Self {
+        let mut working = shared.working.lock().expect("working lock");
+        let id = working.keys().next_back().map_or(0, |last| last + 1);
+        working.insert(id, (project.clone(), give_up));
+        Self {
+            shared: Arc::clone(shared),
+            id,
+        }
+    }
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        if let Some((_, give_up)) = self
+            .shared
+            .working
+            .lock()
+            .expect("working lock")
+            .remove(&self.id)
+        {
+            let _ = give_up.send(true);
+        }
+    }
 }
 
 async fn sim_runs(
