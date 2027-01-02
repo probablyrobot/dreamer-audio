@@ -9380,7 +9380,7 @@ async fn the_analysis_pane_s_line_says_what_a_round_s_seconds_took_and_why_a_pla
     .unwrap();
     page.wait_for(&format!(
         "{word} === 'stopped, and not from this pane: a stop was asked somewhere else: in another \
-         pane, by `daudio live stop` or by an agent'"
+         pane, by the command daudio live stop, or by an agent'"
     ))
     .await;
 
