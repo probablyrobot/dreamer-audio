@@ -386,6 +386,36 @@ pub fn maker_site(address: &str) -> Option<&'static str> {
         .find(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
+/// Names under a maker's own that hold what its visitors wrote: a forum,
+/// a community, a wiki. What is there is anybody's.
+const ANYBODYS: [&str; 12] = [
+    "community",
+    "communities",
+    "forum",
+    "forums",
+    "e2e",
+    "ez",
+    "blog",
+    "blogs",
+    "wiki",
+    "support",
+    "answers",
+    "users",
+];
+
+/// The maker whose own files an address is among: its site, and not a
+/// part of it where visitors write. A model is fetched as a maker's only
+/// from here.
+pub fn maker_files_site(address: &str) -> Option<&'static str> {
+    let site = maker_site(address)?;
+    let host = host(address);
+    let under = host.strip_suffix(site).unwrap_or_default();
+    under
+        .split('.')
+        .all(|label| !ANYBODYS.contains(&label))
+        .then_some(site)
+}
+
 /// The path of an address, in small letters, without what follows it.
 fn path(address: &str) -> String {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);

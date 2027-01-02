@@ -255,20 +255,21 @@ fn beyond_a_device(trimmed: &str) -> Option<String> {
         );
     }
     if first == ".model" {
-        // The name, then the kind, if the kind is on this line. A name
-        // may have a dash or a plus in it, so these are told by the
-        // spaces between them.
+        // The name, then the kind, told as the simulator tells them:
+        // by spaces, brackets, commas and equals signs. A kind that is
+        // not on the line cannot be held to the list, so it has to be.
         let kind = lower
-            .split_whitespace()
-            .nth(2)
-            .map(|kind| kind.split('(').next().unwrap_or_default())
-            .filter(|kind| !kind.is_empty());
-        if let Some(kind) = kind.filter(|kind| !KINDS.contains(kind)) {
-            return Some(format!(
+            .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '='))
+            .filter(|word| !word.is_empty())
+            .nth(2);
+        return match kind {
+            Some(kind) if KINDS.contains(&kind) => None,
+            Some(kind) => Some(format!(
                 "`{kind}` is not a kind of device a model is taken for ({})",
                 KINDS.join(", ")
-            ));
-        }
+            )),
+            None => Some("a `.model` states its kind on its own line, after its name".to_owned()),
+        };
     }
     None
 }
@@ -285,6 +286,14 @@ pub fn line_problem(line: &str) -> Option<String> {
     // text and nothing that moves a terminal's cursor or colours it.
     if trimmed.chars().any(|c| c.is_control() && c != '\t') {
         return Some("it holds a character that is not text".to_owned());
+    }
+    // The simulator runs what follows `*#` as a command, though the
+    // line is a comment to everything else that reads it.
+    if trimmed.starts_with("*#") {
+        return Some(
+            "it begins with `*#`, which the simulator runs as a command; a model holds none"
+                .to_owned(),
+        );
     }
     if trimmed.is_empty() || trimmed.starts_with('*') {
         return None;
@@ -661,6 +670,10 @@ mod tests {
             ("+ d_process(process_file=sh)", "d_process"),
             (".model s d_source(input_file=x)", "d_source"),
             (".model x mystery(a=1)", "not a kind of device"),
+            (".model x(filesrc a=1)", "not a kind of device"),
+            (".model x", "states its kind on its own line"),
+            ("*#shell touch /tmp/x", "runs as a command"),
+            ("  *# shell touch /tmp/x", "runs as a command"),
             ("* \u{1b}[2J", "not text"),
             ("* \u{9b}31m", "not text"),
         ] {

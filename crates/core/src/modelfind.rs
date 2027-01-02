@@ -287,7 +287,7 @@ pub fn candidates(found: &[Found]) -> Vec<Candidate> {
             address: one_line(&found.address),
             title: one_line(&found.title),
             extract: one_line(&found.extract),
-            site: maker_site(&found.address).map(str::to_owned),
+            site: crate::websearch::maker_files_site(&found.address).map(str::to_owned),
             form: form_of(&found.address),
             terms: terms_said(&found.address),
         })

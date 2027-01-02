@@ -7,7 +7,7 @@
 //! rules before anything is asked, and again at every redirect:
 //!
 //! - `https`, the usual port, a host by name, nobody named in it;
-//! - a host on the makers' list (`daudio_core::websearch::maker_site`),
+//! - a host on the makers' list (`daudio_core::websearch::maker_files_site`),
 //!   unless the caller says any host, which only the command line does;
 //! - the host's addresses are looked up here, every one of them must be
 //!   a public one (not this computer, not a private or link-local
@@ -41,7 +41,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use daudio_core::parts::is_address;
-use daudio_core::websearch::maker_site;
+use daudio_core::websearch::maker_files_site;
 use sha2::{Digest as _, Sha256};
 
 /// How long a maker's site is waited for, at each request.
@@ -138,7 +138,7 @@ pub fn address_problem(address: &str, any_host: bool) -> Option<String> {
     }
     // The maker is told from the address as it was read, which is where
     // the request goes, and not from the text that was given.
-    if !any_host && maker_site(url.as_str()).is_none() {
+    if !any_host && maker_files_site(url.as_str()).is_none() {
         return Some(format!(
             "{} is not a maker's site that is known here (`docs/models.md` lists them), and a \
              model is fetched only from those. If you have read the page and want it from \
@@ -543,6 +543,10 @@ mod tests {
             ("https://ti.com.example.org/x.lib", "--any-host"),
             ("https://example.org/ti.com/x.lib", "--any-host"),
             ("https://notti.com/x.lib", "--any-host"),
+            // Where a maker's visitors write is not the maker's.
+            ("https://e2e.ti.com/cfs-file/x.lib", "--any-host"),
+            ("https://ez.analog.com/cfs-file/x.lib", "--any-host"),
+            ("https://community.st.com/x.lib", "--any-host"),
             // Read as the one who connects reads it: somebody else's site.
             ("https://evil.example\\@ti.com/x", "a backslash"),
             ("https://evil.example\\.ti.com/x", "a backslash"),
