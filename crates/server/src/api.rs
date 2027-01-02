@@ -2469,6 +2469,8 @@ async fn live_checked(shared: Arc<Shared>, mut of: LiveModel) -> Result<Json<Val
         // In a line, the sines no stepping there is brings within the
         // limit; nothing where there is none.
         "outside": crate::live::bent_outside(&bent, live.model.over),
+        // And in brief, for the pane: the furthest and how many more.
+        "outside_short": crate::live::bent_outside_short(&bent, live.model.over),
         "bent": bent,
         "meets": meets,
         "said": said,

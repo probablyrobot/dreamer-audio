@@ -5233,7 +5233,8 @@ async fn the_analysis_pane_scrolls_to_what_is_below_its_pane() {
 /// A knob turned changes its figure's words and brings its "stored"
 /// key: neither moves a knob, the one turned or another, at a width
 /// where the knobs stand in more than one row and at one where they
-/// stand in one.
+/// stand in one. The line that says a check found the circuit outside
+/// the limit at every stepping moves none either, and widens nothing.
 #[tokio::test]
 async fn a_knob_s_words_changing_moves_no_knob_in_the_analysis_pane() {
     let Some(mut browser) = Browser::start().await else {
@@ -5305,6 +5306,56 @@ async fn a_knob_s_words_changing_moves_no_knob_in_the_analysis_pane() {
             found["rows"],
             json!(if width == 700 { 2 } else { 1 }),
             "at {width} px: {found}"
+        );
+        // Nor does what a check found outside the limit at every
+        // stepping, which comes while the circuit plays: the line at
+        // its longest, and one no backend writes that has a word with
+        // nowhere to fold, widen nothing and move no knob, and the line
+        // is as tall with them as it is with nothing in it. All of it
+        // is the line's title where it is cut.
+        let found = page
+            .eval(
+                r#"(() => {
+                  const live = document.querySelector('[data-live]');
+                  const line = live.querySelector('[data-live-outside]');
+                  const pane = live.closest('.analysis-pane');
+                  const knobs = [...document.querySelectorAll('[data-knobs] .knob')];
+                  const places = () => JSON.stringify([
+                    ...knobs.map((knob) => {
+                      const box = knob.getBoundingClientRect();
+                      return [box.left, box.top, box.width, box.height];
+                    }),
+                    [live.getBoundingClientRect().width, line.getBoundingClientRect().height, document.documentElement.scrollWidth,
+                     pane.scrollWidth, line.scrollWidth - line.clientWidth],
+                  ].map((one) => one.map((figure) => Math.round(figure * 10))));
+                  const was = [live.hidden, line.textContent];
+                  live.hidden = false;
+                  line.textContent = '';
+                  const before = places();
+                  const says = {};
+                  for (const [name, words] of Object.entries({
+                    longest: 'Outside 0.5 dB at every stepping: 123.45 dB at best at 0.001 V and A control with a long name at 0.25, and 14 more settings. Render with ngspice is the exact one.',
+                    unbroken: 'Outside'.repeat(80),
+                  })) {
+                    line.textContent = words;
+                    says[name] = places() === before;
+                  }
+                  const shown = line.getBoundingClientRect();
+                  const out = {
+                    ...says,
+                    tall: Math.round(shown.height) > 0,
+                    within: shown.right <= live.getBoundingClientRect().right + 0.5,
+                    colour: getComputedStyle(line).color !== getComputedStyle(live.querySelector('[data-live-says]')).color,
+                  };
+                  [live.hidden, line.textContent] = was;
+                  return out;
+                })()"#,
+            )
+            .await;
+        assert_eq!(
+            found,
+            json!({ "longest": true, "unbroken": true, "tall": true, "within": true, "colour": true }),
+            "at {width} px"
         );
     }
     server.shutdown().await.unwrap();
@@ -9711,6 +9762,43 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
         ))
         .await,
         " 1 2 4 8 16"
+    );
+
+    // Where a check does find it outside, the line is the check's
+    // brief one and its title the whole list. The booster is not such
+    // a circuit and one that is takes minutes to check, so the answer
+    // the pane has is given it again with the two said in it, as the
+    // backend gives them.
+    let said = page
+        .eval(&format!(
+            r#"(async () => {{
+              const fetched = window.fetch;
+              const answer = {{ ...{state}.held, outside: 'The whole list: 1 V (3.53 dB at best, stepping 16 times).', outside_short: 'In brief: 3.53 dB.' }};
+              window.fetch = async (...asked) => {{
+                const url = typeof asked[0] === 'string' ? asked[0] : (asked[0]?.url ?? String(asked[0]));
+                if (!url.includes('/api/live/check')) return fetched(...asked);
+                return new Response(JSON.stringify(answer), {{ headers: {{ 'Content-Type': 'application/json' }} }});
+              }};
+              const line = document.querySelector('[data-live-outside]');
+              try {{
+                document.querySelector('[data-live-check]').click();
+                for (let tries = 0; tries < 200 && line.textContent === ''; tries += 1) {{
+                  await new Promise((done) => setTimeout(done, 25));
+                }}
+                return {{ line: line.textContent, title: line.title, said: window.daudioAnalysis.live.outsideSaid() }};
+              }} finally {{
+                window.fetch = fetched;
+              }}
+            }})()"#
+        ))
+        .await;
+    assert_eq!(
+        said,
+        json!({
+            "line": "In brief: 3.53 dB.",
+            "title": "The whole list: 1 V (3.53 dB at best, stepping 16 times).",
+            "said": "In brief: 3.53 dB.",
+        })
     );
 
     // Four times a sample, chosen as a person chooses it: the same
