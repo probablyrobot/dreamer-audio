@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use super::pour::Paint;
 use super::rules::{Copper, Hardware};
 use super::{Board, Key, Placed, Point, Zone, devices, said};
 use crate::bom::csv_field as cell;
@@ -388,7 +389,7 @@ impl Board {
     /// screw in one of its holes, over what those keep themselves: what
     /// its net's voltage from the ground asks. Nothing where no voltage
     /// of the net is known.
-    fn pour_from_ground(
+    pub(super) fn pour_from_ground(
         &self,
         circuit: &Circuit,
         rest: Option<&OperatingPoint>,
@@ -402,7 +403,7 @@ impl Board {
     /// the rule set's clearance, and what the voltage between the two
     /// nets asks where that is known and more. With it, the voltage
     /// that asked more.
-    fn pour_from_net(
+    pub(super) fn pour_from_net(
         &self,
         circuit: &Circuit,
         rest: Option<&OperatingPoint>,
@@ -426,7 +427,7 @@ impl Board {
     /// voltage between the pour's net and the metal asks. Nothing where
     /// the metal is on the pour's net, where it stands clear of the
     /// board by as much, or where a voltage is not known.
-    fn pour_from_hardware(
+    pub(super) fn pour_from_hardware(
         &self,
         circuit: &Circuit,
         rest: Option<&OperatingPoint>,
@@ -461,7 +462,6 @@ impl Board {
         let copper = self.copper(circuit, catalogue);
         let hardware = self.hardware(circuit, catalogue, &copper);
         let layers = self.layer_names();
-        let rules = self.rules.set();
         let holes = self.drilled(circuit, catalogue);
         let outline: Vec<P> = self
             .outline
@@ -472,65 +472,17 @@ impl Board {
         for (index, layer) in layers.iter().enumerate() {
             let bit = 1u8 << index;
             let mut gerber = Gerber::new(frame);
-            for zone in self.zones.iter().filter(|zone| &zone.layer == layer) {
-                let corners: Vec<P> = zone
-                    .outline
-                    .iter()
-                    .map(|point| [f64::from(point[0]), f64::from(point[1])])
-                    .collect();
-                gerber.polarity(true);
-                gerber.region(&corners);
-                gerber.polarity(false);
-                // Back from the edge, from holes with no copper, and
-                // from every other net's copper: by the rules, and by
-                // what the voltage asks where that is known and more.
-                let from_ground = self.pour_from_ground(circuit, rest, zone);
-                for at in 0..outline.len() {
-                    gerber.stroke(
-                        outline[at],
-                        outline[(at + 1) % outline.len()],
-                        2.0 * f64::from(rules.edge.max(from_ground)),
-                    );
-                }
-                // A hole of the board's own keeps what it says clear,
-                // plated or not: it has no copper for the pour to be
-                // cut back from.
-                let own = |at: Point| self.holes.iter().find(|hole| hole.at == at);
-                for hole in &holes {
-                    // A screw fills the hole and what it keeps clear.
-                    let back = match own(hole.at) {
-                        Some(own) => own.keeps(rules.edge).max(if from_ground > 0 {
-                            own.clear + from_ground
-                        } else {
-                            0
-                        }),
-                        None if !hole.plated => rules.edge,
-                        None => continue,
-                    };
-                    gerber.flash(
-                        [f64::from(hole.at[0]), f64::from(hole.at[1])],
-                        f64::from(hole.drill + 2 * back),
-                    );
-                }
-                for piece in &copper {
-                    if piece.layers & bit != 0 && piece.net.as_deref() != Some(zone.net.as_str()) {
-                        let (back, _) =
-                            self.pour_from_net(circuit, rest, zone, piece.net.as_deref());
-                        gerber.piece(piece, f64::from(back));
+            // The pours, as the check's grid has them too.
+            for paint in self.pour_paint(circuit, rest, index, &copper, &hardware, &holes) {
+                match paint {
+                    Paint::Pour(_, corners) => {
+                        gerber.polarity(true);
+                        gerber.region(&corners);
+                        gerber.polarity(false);
                     }
-                }
-                // A part's own metal that is no pad of a net.
-                for metal in &hardware {
-                    if metal.shape.layers & bit != 0
-                        && let Some((back, _)) = self.pour_from_hardware(circuit, rest, zone, metal)
-                    {
-                        gerber.piece(&metal.shape, f64::from(back));
-                    }
-                }
-                // And out of what is kept free of pours.
-                for keepout in self.keepouts.iter().filter(|keepout| keepout.no_pour) {
-                    let [l, t, r, b] = keepout.area.map(f64::from);
-                    gerber.region(&[[l, t], [r, t], [r, b], [l, b]]);
+                    Paint::Region(corners) => gerber.region(&corners),
+                    Paint::Flash(at, across) => gerber.flash(at, across),
+                    Paint::Stroke(a, b, across) => gerber.stroke(a, b, across),
                 }
             }
             gerber.polarity(true);
@@ -801,6 +753,35 @@ impl Board {
                     zone.net,
                     zone.layer,
                     kept.join(", ")
+                ));
+            }
+        }
+        // Two pours of different nets on one layer: the one poured
+        // later takes the place where they meet, and the other is held
+        // back from it.
+        for (index, zone) in self.zones.iter().enumerate() {
+            for other in self.zones[..index]
+                .iter()
+                .filter(|other| other.layer == zone.layer && other.net != zone.net)
+            {
+                let (apart, volts) = self.pour_from_net(circuit, rest, zone, Some(&other.net));
+                notes.push(format!(
+                    "the pour of {} on the {} gives way to the pour of {}, poured after it, \
+                     wherever the two would meet, and is held {} from it: {}. What is cut \
+                     away for the later pour is cut from the earlier too where it reaches \
+                     it. In the KiCad file the two have no order: give the pour of {} the \
+                     higher priority there",
+                    other.net,
+                    zone.layer,
+                    zone.net,
+                    said(apart),
+                    match volts {
+                        Some(volts) => format!("{} between them asks that", eng(volts, "V")),
+                        None => "the rules' clearance, since no voltage between them is known \
+                                 that asks more"
+                            .to_owned(),
+                    },
+                    zone.net
                 ));
             }
         }
@@ -1239,6 +1220,13 @@ impl Board {
                     self.pour_from_net(circuit, rest, zone, piece.net.as_deref())
                         .0
                 })
+                // And another net's pour on its layer.
+                .chain(
+                    self.zones
+                        .iter()
+                        .filter(|other| other.layer == zone.layer && other.net != zone.net)
+                        .map(|other| self.pour_from_net(circuit, rest, zone, Some(&other.net)).0),
+                )
                 .fold(rules.clearance, i32::max)
         };
         for zone in &self.zones {

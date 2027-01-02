@@ -1599,3 +1599,212 @@ fn a_pour_is_held_back_by_voltage_and_a_parts_own_metal_is_what_it_is_on() {
         .unwrap();
     assert_eq!(faults(&routed), Vec::<String>::new());
 }
+
+/// A pour as it is made can leave open what the whole pour joins: the
+/// check says so, and two pours of different nets on a layer are held
+/// apart.
+#[test]
+fn a_pour_that_no_longer_reaches_a_pad_is_said_and_two_pours_are_held_apart() {
+    use daudio_core::results::OperatingPoint;
+    let circuit = with_a_supply();
+    let change = |board: &Board, given: serde_json::Value| {
+        board
+            .changed_by(
+                &serde_json::from_value::<Vec<BoardOp>>(given).unwrap(),
+                &circuit,
+                &[],
+            )
+            .unwrap()
+            .0
+    };
+    let (board, _) = Board::started(&circuit, &[]).unwrap();
+    let board = change(
+        &board,
+        json!([
+            { "op": "outline", "points": [[0, 0], [80000, 0], [80000, 50000], [0, 50000]] },
+            { "op": "place", "ref": "R1", "at": [20000, 15000] },
+            { "op": "place", "ref": "R2", "at": [20000, 35000] },
+            { "op": "place", "ref": "R3", "at": [20000, 44000] },
+            { "op": "place", "pad": "gnd", "at": [70000, 35000] },
+            { "op": "zone", "net": "gnd", "layer": "front" },
+        ]),
+    );
+    let rest = OperatingPoint {
+        nets: [
+            ("ht", 280.0),
+            ("plate", 150.0),
+            ("gnd", 0.0),
+            ("in", 0.0),
+            ("wiper", 0.0),
+        ]
+        .into_iter()
+        .map(|(net, volts)| (net.to_owned(), volts))
+        .collect(),
+        ..OperatingPoint::default()
+    };
+    let pours = |board: &Board, rest: Option<&OperatingPoint>| -> Vec<String> {
+        board
+            .faults(&circuit, &[], rest)
+            .into_iter()
+            .filter(|fault| fault.rule == "pour")
+            .map(|fault| fault.text)
+            .collect()
+    };
+    // Whole, the pour joins the three pads of the ground, and so it
+    // does as it is made: nothing is in its way.
+    assert_eq!(pours(&board, None), Vec::<String>::new());
+    assert_eq!(pours(&board, Some(&rest)), Vec::<String>::new());
+    let unrouted = |board: &Board| {
+        board
+            .faults(&circuit, &[], Some(&rest))
+            .iter()
+            .any(|fault| fault.rule == "unrouted" && fault.about == "gnd")
+    };
+    assert!(!unrouted(&board));
+
+    // The supply's track about a pad of the ground, open by 1.6 mm at
+    // one side. By the rules' 0.25 mm the pour comes in through the
+    // opening; held 1.25 mm from a track at 280 V it does not, and what
+    // is left about the pad is an island. The connections still take
+    // the pour as whole, so only this says that the pad is open.
+    let boxed = change(
+        &board,
+        json!([
+            { "op": "route", "net": "ht", "layer": "front",
+              "points": [[34000, 33900], [34000, 31000], [22000, 31000], [22000, 39000],
+                         [34000, 39000], [34000, 36100]] },
+        ]),
+    );
+    assert_eq!(pours(&boxed, None), Vec::<String>::new());
+    assert_eq!(
+        pours(&boxed, Some(&rest)),
+        [
+            "the pour of gnd does not join R2.2 to the rest of gnd as it is made, held back \
+             from other copper, the edge, holes and keep-outs (by the rules, and by voltage \
+             where that is known and asks more): the copper of it that it is on is an island, \
+             with no neck to the rest as wide as the least track, 0.25 mm. Lay a track to it, \
+             or make room for the pour, at 25.08, 35 mm"
+        ]
+    );
+    assert!(!unrouted(&boxed));
+    // A track to it, and it is joined.
+    let tracked = change(
+        &boxed,
+        json!([
+            { "op": "route", "net": "gnd", "layer": "back",
+              "points": [[25080, 35000], [25080, 44000]] },
+        ]),
+    );
+    assert_eq!(pours(&tracked, Some(&rest)), Vec::<String>::new());
+
+    // A keep-out that takes no pour, over a pad: no copper of the pour
+    // reaches the pad at all.
+    let kept = change(
+        &board,
+        json!([
+            { "op": "keepout", "name": "wire", "area": [23000, 42000, 27000, 46000],
+              "no_pour": true },
+        ]),
+    );
+    assert_eq!(
+        pours(&kept, None),
+        [
+            "the pour of gnd does not join R3.2 to the rest of gnd as it is made, held back \
+             from other copper, the edge, holes and keep-outs (by the rules, and by voltage \
+             where that is known and asks more): none of its copper reaches it. Lay a track to \
+             it, or make room for the pour, at 25.08, 44 mm"
+        ]
+    );
+
+    // A pour of the supply on the same layer, poured after the
+    // ground's: the ground's gives way to it and is held from it by
+    // what 280 V asks; by the rules' clearance where nothing is known.
+    let two = change(
+        &board,
+        json!([
+            { "op": "zone", "net": "ht", "layer": "front",
+              "outline": [[50000, 2000], [78000, 2000], [78000, 20000], [50000, 20000]] },
+        ]),
+    );
+    assert_eq!(pours(&two, Some(&rest)), Vec::<String>::new());
+    let front = |rest: Option<&OperatingPoint>| {
+        let files = two.fabrication_at(&circuit, &[], rest).unwrap();
+        Image::read(file(&files, "-F_Cu.gbr"))
+    };
+    let (run, unrun) = (front(Some(&rest)), front(None));
+    let at = |image: &Image, p: [f64; 2]| image.copper_at(in_file(&two, p));
+    // Inside the supply's pour, 0.75 mm outside it, and 2 mm outside.
+    let (inside, near, far) = (
+        [60_000.0, 10_000.0],
+        [49_250.0, 10_000.0],
+        [48_000.0, 10_000.0],
+    );
+    assert!(at(&run, inside) && !at(&run, near) && at(&run, far));
+    assert!(at(&unrun, inside) && at(&unrun, near) && at(&unrun, far));
+    // Right at the supply's pour the ground's is gone either way.
+    assert!(!at(&unrun, [49_900.0, 10_000.0]));
+    let said = two.fabrication_said_at(&circuit, &[], Some(&rest));
+    assert!(
+        said.contains(
+            &"the pour of gnd on the front gives way to the pour of ht, poured after it, \
+              wherever the two would meet, and is held 1.25 mm from it: 280 V between them asks \
+              that. What is cut away for the later pour is cut from the earlier too where it \
+              reaches it. In the KiCad file the two have no order: give the pour of ht the \
+              higher priority there"
+                .to_owned()
+        ),
+        "{said:#?}"
+    );
+    let unsaid = two.fabrication_said_at(&circuit, &[], None);
+    assert!(
+        unsaid.iter().any(|note| note.contains(
+            "is held 0.25 mm from it: the rules' clearance, since no voltage between them is \
+             known that asks more"
+        )),
+        "{unsaid:#?}"
+    );
+    // In KiCad each zone's one clearance takes the other pour in.
+    let clearances: Vec<i64> = sexp(&two.kicad_at(&circuit, &[], Some(&rest)).unwrap())
+        .all("zone")
+        .map(|zone| zone.one("connect_pads").one("clearance").um(1))
+        .collect();
+    assert_eq!(clearances, [1250, 1250]);
+
+    // The grid the check works on and the files a maker gets are
+    // painted from one list: away from the board's own copper, and but
+    // for the cells at a pour's very edge, they agree everywhere.
+    for (name, board, rest) in [
+        ("boxed", &boxed, Some(&rest)),
+        ("two", &two, Some(&rest)),
+        ("two, not run", &two, None),
+    ] {
+        let files = board.fabrication_at(&circuit, &[], rest).unwrap();
+        let image = Image::read(file(&files, "-F_Cu.gbr"));
+        let poured = board.poured(&circuit, &[], rest).unwrap();
+        assert!((poured.cell - 100.0).abs() < 1e-9);
+        let copper = board.copper(&circuit, &[]);
+        let (mut same, mut differ) = (0, 0);
+        let mut y = 137.0;
+        while y < 50_000.0 {
+            let mut x = 119.0;
+            while x < 80_000.0 {
+                if copper
+                    .iter()
+                    .all(|piece| piece.layers & 1 == 0 || piece.away([x, y]) > 300.0)
+                {
+                    if image.copper_at(in_file(board, [x, y])) == poured.at(1, [x, y]) {
+                        same += 1;
+                    } else {
+                        differ += 1;
+                    }
+                }
+                x += 211.0;
+            }
+            y += 197.0;
+        }
+        assert!(
+            same > 90_000 && differ * 200 < same,
+            "{name}: {same} {differ}"
+        );
+    }
+}
