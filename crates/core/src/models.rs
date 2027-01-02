@@ -285,6 +285,22 @@ fn beyond_a_device(trimmed: &str) -> Option<String> {
     None
 }
 
+/// A line without the comment at its end, as the simulator leaves it
+/// out before it joins lines: from a `;`, from `//`, or from a `$` with
+/// a space or the line's end after it, with the spaces before.
+fn without_its_end(line: &str) -> &str {
+    let ends = line
+        .char_indices()
+        .find(|&(at, c)| {
+            let rest = &line[at + c.len_utf8()..];
+            c == ';'
+                || (c == '/' && rest.starts_with('/'))
+                || (c == '$' && rest.chars().next().is_none_or(char::is_whitespace))
+        })
+        .map_or(line.len(), |(at, _)| at);
+    line[..ends].trim_end()
+}
+
 /// What a model's text holds that goes beyond a device once its lines
 /// are joined as the simulator joins them, if anything. A line that
 /// begins with `+` is more of the one before, with nothing put between,
@@ -299,7 +315,7 @@ fn joined_problem(text: &str) -> Option<String> {
         }
     };
     for line in text.lines() {
-        let trimmed = line.trim();
+        let trimmed = without_its_end(line.trim());
         if trimmed.is_empty() || trimmed.starts_with('*') {
             continue;
         }
@@ -838,6 +854,20 @@ mod tests {
             // A word made of the end of one line and the start of the next.
             (
                 ".model s d\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            // With a comment at the end of the first of them, which the
+            // simulator leaves out before it joins.
+            (
+                ".model s d ; x\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            (
+                ".model s d $ x\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            (
+                ".model s d // x\n+_process(process_file=x)\n",
                 "the model s: it names `d_process`",
             ),
             (

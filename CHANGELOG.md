@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: a model's lines are joined without the comments at their ends, as the simulator joins them, before they are held to describing a device.
 - Fixed: the analysis pane's line for a play stopped from somewhere else had code marks in it, which a pane shows as they are.
 - Fixed: a model's text may hold no line beginning `*#`, which the simulator runs as a command though it reads as a comment; a `.model` states its kind on its own line, told as the simulator tells it, and the kind is one of a device; and a model is fetched as a maker's only from the maker's own files, not from a forum or community under its name.
 - Changed: `daudio board route-all` keeps the optional rules the board asks for. Under `separation` a supply's track is laid no nearer than 1 mm to a signal's, and a signal's to a supply's. Under `star_ground`, where the ground's parts are of more than one stage, each stage's ground is joined in itself and to nothing of another's, and the answer says that the way from each stage back to the ground's pad is left for the hand, with how many connections that is. It used to lay both as if neither rule were asked for, and the check then faulted what it had just laid.
