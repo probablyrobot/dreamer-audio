@@ -1082,10 +1082,15 @@
     "power": "1",
     "package": "noval B9A",
     "channels": "2",
-    "voltage": "300"
+    "voltage": "300",
+    "point_plate": "250",
+    "point_grid": "-2",
+    "plate_current": "1.2m",
+    "gm": "1.6",
+    "plate_resistance": "62.5k"
    },
    "model": "TRIODE_12AX7",
-   "notes": "High-mu twin triode: ECC83, 7025. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit.",
+   "notes": "High-mu twin triode: ECC83, 7025. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit. Its typical characteristics are at 250 V on the plate and -2 V on the grid: those are the operating point and the figures there.",
    "alternates": [],
    "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc83s.pdf"
   },
@@ -1099,10 +1104,15 @@
     "power": "2.5",
     "package": "noval B9A",
     "channels": "2",
-    "voltage": "300"
+    "voltage": "300",
+    "point_plate": "250",
+    "point_grid": "-2",
+    "plate_current": "10m",
+    "gm": "5.5",
+    "plate_resistance": "11k"
    },
    "model": "TRIODE_12AT7",
-   "notes": "Twin triode: ECC81. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit.",
+   "notes": "Twin triode: ECC81. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit. Its typical characteristics are at 250 V on the plate and -2 V on the grid: those are the operating point and the figures there.",
    "alternates": [],
    "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc81.pdf"
   },
@@ -1116,10 +1126,15 @@
     "power": "2.75",
     "package": "noval B9A",
     "channels": "2",
-    "voltage": "300"
+    "voltage": "300",
+    "point_plate": "250",
+    "point_grid": "-8.5",
+    "plate_current": "10.5m",
+    "gm": "2.2",
+    "plate_resistance": "7.7k"
    },
    "model": "TRIODE_12AU7",
-   "notes": "Medium-mu twin triode: ECC82. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit.",
+   "notes": "Medium-mu twin triode: ECC82. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit. Its typical characteristics are at 250 V on the plate and -8.5 V on the grid: those are the operating point and the figures there.",
    "alternates": [],
    "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc82.pdf"
   },
@@ -1131,10 +1146,18 @@
    "params": {
     "power": "25",
     "package": "octal",
-    "voltage": "800"
+    "voltage": "800",
+    "point_plate": "250",
+    "point_screen": "265",
+    "point_grid_min": "-13.5",
+    "point_grid_max": "-10",
+    "plate_current": "100m",
+    "screen_current": "14.9m",
+    "gm": "11",
+    "plate_resistance": "15k"
    },
    "model": "PENTODE_EL34",
-   "notes": "Power pentode: 6CA7. The power is the plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit; the screen's is 450 V.",
+   "notes": "Power pentode: 6CA7. The power is the plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit; the screen's is 450 V. Its typical characteristics are at 250 V on the plate, 265 V on the screen and the suppressor at the cathode, with the grid from -10 V to -13.5 V for an EL34 (the sheet states that range and no one figure; the E34L's, -13.5 V to -16.5 V, is not this part's): those are the operating point and the figures there.",
    "alternates": [
     "6L6GC"
    ],
@@ -1148,10 +1171,15 @@
    "params": {
     "power": "30",
     "package": "octal",
-    "voltage": "500"
+    "voltage": "500",
+    "point_plate": "250",
+    "point_screen": "250",
+    "point_grid": "-14",
+    "plate_current": "72m",
+    "screen_current": "5m"
    },
    "model": "PENTODE_6L6",
-   "notes": "Beam power tetrode. The power is the plate's. In place of an EL34 only where the amplifier's bias and heater supply allow it. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit as a pentode; the screen's is 450 V.",
+   "notes": "Beam power tetrode. The power is the plate's. In place of an EL34 only where the amplifier's bias and heater supply allow it. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit as a pentode; the screen's is 450 V. The operating point is the sheet's class A1 single tube: 250 V on plate and screen, -14 V on the grid. The sheet states no transconductance and no plate resistance there.",
    "alternates": [
     "EL34"
    ],
@@ -1165,10 +1193,17 @@
    "params": {
     "power": "12",
     "package": "noval B9A",
-    "voltage": "300"
+    "voltage": "300",
+    "point_plate": "250",
+    "point_screen": "250",
+    "point_grid": "-7.3",
+    "plate_current": "48m",
+    "screen_current": "5.5m",
+    "gm": "11.3",
+    "plate_resistance": "40k"
    },
    "model": "",
-   "notes": "Power pentode: 6BQ5. The power is the plate's. No model of it comes with the app. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit, and the screen's.",
+   "notes": "Power pentode: 6BQ5. The power is the plate's. No model of it comes with the app. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit, and the screen's. Its typical characteristics are at 250 V on plate and screen and -7.3 V on the grid: those are the operating point and the figures there.",
    "alternates": [],
    "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/el84.pdf"
   },
