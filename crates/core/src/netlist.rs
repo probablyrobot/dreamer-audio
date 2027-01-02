@@ -501,8 +501,26 @@ fn own_opamp(component: &Component, library: &Library) -> Option<Own> {
             let written = figure
                 .split_once(' ')
                 .map_or(figure.as_str(), |(_, rest)| rest);
-            said.push(format!("{called} {written}"));
+            // Which way an input current flows is the record's, or
+            // assumed and said to be.
+            let way = match (
+                *name == "ib" && value > 0.0,
+                library.input_current_out(part),
+            ) {
+                (false, _) => "",
+                (true, Some(true)) => " out of each input",
+                (true, Some(false)) => " into each input",
+                (true, None) => {
+                    " (taken to flow into each input: its record does not say which way)"
+                }
+            };
+            said.push(format!("{called} {written}{way}"));
         }
+        let value = if *name == "ib" && library.input_current_out(part) == Some(true) {
+            -value
+        } else {
+            value
+        };
         params.insert((*name).to_owned(), num(value));
     }
     if !params.contains_key("slew") {
@@ -2481,16 +2499,16 @@ mod tests {
             [
                 "run with their parts' own figures: U1a with a gain-bandwidth of 5.25 MHz, a \
                  slew rate of 20.0 V/µs, a gain of 106 dB, an output that stops short of each \
-                 supply by 1.50 V, an input current of 65.0 pA, an input resistance of 1000 \
+                 supply by 1.50 V, an input current of 65.0 pA (taken to flow into each input: its record does not say which way), an input resistance of 1000 \
                  GΩ, an output resistance of 125 Ω, as its part TL072 states (its sheet's, read 2027-01-02), and with an \
                  input capacitance of 3.00 pF of OPAMP_JFET, a model of its class; U2 with a \
                  gain-bandwidth of 12.0 MHz, a slew rate of 5.00 V/µs, a gain of 100 dB, an \
-                 input current of 200 nA, an input resistance of 300 kΩ, as its part NE5532 \
+                 input current of 200 nA (taken to flow into each input: its record does not say which way), an input resistance of 300 kΩ, as its part NE5532 \
                  states (its sheet's, read 2027-01-02), and with an output that stops short of each supply by 2.00 V, an \
                  input capacitance of 5.00 pF, an output resistance of 30.0 Ω of \
                  OPAMP_LOWNOISE, a model of its class; U3 with a gain-bandwidth of 3.00 MHz, a \
                  slew rate of 1.00 V/µs, a gain of 100 dB, an output that stops short of each \
-                 supply by 2.00 V, an input current of 25.0 nA, an input resistance of 5.00 \
+                 supply by 2.00 V, an input current of 25.0 nA (taken to flow into each input: its record does not say which way), an input resistance of 5.00 \
                  MΩ, as its part NJM4558 states (its sheet's, read 2027-01-02), and with an input capacitance of 2.00 pF, an \
                  output resistance of 60.0 Ω of OPAMP_AUDIO, a model of its class.",
                 "run with their class's figures, which are not the part's: U4 as OPAMP_JFET: \

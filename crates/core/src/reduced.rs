@@ -347,7 +347,9 @@ impl Reduced {
                 found.push(format!("{name} is more than nothing"));
             }
         }
-        for name in ["swing", "ib", "cin", "cgk", "cgp", "cpk", "kvb"] {
+        // An input current below nothing is one that flows out of the
+        // inputs.
+        for name in ["swing", "cin", "cgk", "cgp", "cpk", "kvb"] {
             if !is_card(&self.device) && self.number(name).is_some_and(|value| value < 0.0) {
                 found.push(format!("{name} is not less than nothing"));
             }
@@ -408,7 +410,9 @@ impl Reduced {
                 if of("cin") > 0.0 {
                     lines.push(format!("Cid inp inn {}", num(of("cin"))));
                 }
-                if of("ib") > 0.0 {
+                // A current that flows out of the inputs is written
+                // with its sign.
+                if of("ib") != 0.0 {
                     lines.push(format!("Ibp inp 0 {}", num(of("ib"))));
                     lines.push(format!("Ibn inn 0 {}", num(of("ib"))));
                 }
@@ -783,6 +787,14 @@ mod tests {
             record.from(),
             "as the part's record states them, and written as the model X_LIVE on 2026-12-27; \
              from its record; licence: none stated"
+        );
+        // One that flows out of the inputs is written with its sign.
+        record.params.insert("ib".to_owned(), "-2e-7".to_owned());
+        assert_eq!(record.problems(), Vec::<String>::new());
+        assert!(
+            record
+                .card("X_LIVE")
+                .contains("Ibp inp 0 -2e-7\nIbn inn 0 -2e-7\n")
         );
         // No input current, no lines for it.
         record.params.insert("ib".to_owned(), "0".to_owned());

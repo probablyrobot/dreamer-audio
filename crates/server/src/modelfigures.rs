@@ -405,6 +405,63 @@ const PLATE_STEP: f64 = 0.02;
 /// down to, to see whether its screen then takes more.
 const PLATE_LOW: f64 = 0.1;
 
+/// A transistor's gain at one emitter current, as [`measured`] has it
+/// at three: the collector on 5 V, the emitter pulled to -10 V through
+/// the resistor that sets the current, the base to the ground through
+/// one its current is read across.
+async fn gain_at(
+    runner: &Runner,
+    library: &Library,
+    model: &str,
+    kind: &str,
+    amperes: f64,
+) -> Result<Option<Figure>, String> {
+    let sign = if kind == "pnp" { -1.0 } else { 1.0 };
+    let (emitter, base) = (9.3 / amperes, 10.0 / amperes);
+    // As a schematic writes a resistance.
+    let written = |ohms: f64| format!("{ohms}");
+    let bench = circuit(
+        vec![
+            resistor("R1", &written(base), "b0", "gnd"),
+            resistor("R2", &written(emitter), "e0", "low"),
+            device(
+                "Q1",
+                kind,
+                model,
+                &[("c", "high"), ("b", "b0"), ("e", "e0")],
+            ),
+        ],
+        vec![
+            supply("5V", "high", 5.0 * sign),
+            supply("-10V", "low", -10.0 * sign),
+        ],
+    );
+    let report = run(
+        runner,
+        library,
+        bench,
+        &Analysis::new("figures", Kind::Op),
+        model,
+    )
+    .await?;
+    let volts = operating_point(&report);
+    let (b, e) = (volts("b0") * sign, volts("e0") * sign);
+    let into_base = -b / base;
+    let into_collector = (e + 10.0) / emitter - into_base;
+    Ok((into_base > 0.0 && into_collector > 0.0).then(|| {
+        Figure::new(
+            "gain",
+            into_collector / into_base,
+            format!(
+                "at {} with {} from collector to emitter, the current its record states its \
+                 gain at",
+                eng(into_collector, "A"),
+                eng(5.0 - e, "V")
+            ),
+        )
+    }))
+}
+
 /// The figures of a model held beside one part: those of [`measured`]
 /// and, for a tube, the ones its sheet states at an operating point,
 /// measured at the point the part's record states. A tube's record
@@ -417,6 +474,16 @@ pub async fn measured_beside(
     beside: &daudio_core::parts::Part,
 ) -> Result<Vec<Figure>, String> {
     let mut figures = measured(runner, library, model, kind).await?;
+    // A transistor whose record states the current its gain is stated
+    // at, away from the three it is measured at anyway: there too.
+    if matches!(kind, "npn" | "pnp")
+        && let Some(at) = beside.ranges().and_then(|ranges| ranges.gain_at)
+        && GAIN_AT
+            .iter()
+            .all(|(amperes, _, _)| !(amperes / 1.5..amperes * 1.5).contains(&at))
+    {
+        figures.extend(gain_at(runner, library, model, kind, at).await?);
+    }
     if matches!(kind, "triode" | "pentode") {
         figures.extend(tube(runner, library, model, kind, beside).await?);
     }

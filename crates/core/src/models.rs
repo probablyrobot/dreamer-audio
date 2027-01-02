@@ -202,6 +202,9 @@ pub struct Library {
     /// What each op-amp of the catalogue states of itself, by the names
     /// a record of live figures has for them ([`crate::reduced`]).
     opamps: BTreeMap<String, BTreeMap<&'static str, f64>>,
+    /// The op-amps whose record says which way their input current
+    /// flows, and whether that is out of the inputs.
+    input_out: BTreeMap<String, bool>,
 }
 
 /// The words of a line: letters, digits and `_`, in capitals.
@@ -689,6 +692,7 @@ impl Library {
             known: BTreeSet::new(),
             from: BTreeMap::new(),
             opamps: BTreeMap::new(),
+            input_out: BTreeMap::new(),
         })
     }
 
@@ -725,6 +729,17 @@ impl Library {
             .filter(|part| !part.from.is_empty())
             .map(|part| (crate::parts::key(&part.id), part.from.clone()))
             .collect();
+        self.input_out = parts
+            .iter()
+            .filter_map(|part| {
+                let out = match part.params.get("ib_direction")?.trim() {
+                    "out" => true,
+                    "in" => false,
+                    _ => return None,
+                };
+                Some((crate::parts::key(&part.id), out))
+            })
+            .collect();
         self.opamps = parts
             .iter()
             .filter(|part| crate::reduced::device_of(&part.kind) == Some("opamp"))
@@ -740,6 +755,12 @@ impl Library {
             })
             .collect();
         self
+    }
+
+    /// Whether the input current of the op-amp of this id flows out of
+    /// its inputs, where its record says which way it flows.
+    pub fn input_current_out(&self, part: &str) -> Option<bool> {
+        self.input_out.get(&crate::parts::key(part)).copied()
     }
 
     /// What the op-amp of this id states of itself: its gain-bandwidth,
@@ -810,6 +831,7 @@ impl Library {
         self.known.clone_from(&other.known);
         self.from.clone_from(&other.from);
         self.opamps.clone_from(&other.opamps);
+        self.input_out.clone_from(&other.input_out);
         self
     }
 
