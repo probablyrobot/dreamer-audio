@@ -56,6 +56,9 @@ let sort = { by: null, down: false };
 let onlyMarked = false;
 // Counts loads, so that a slow answer does not replace a newer one.
 let asked = 0;
+// What the list last said of itself in the status line: that there is
+// none, or no line to show; nothing, when there is nothing to say.
+let ofList = "";
 
 function element(name, properties = {}, children = []) {
   const node = document.createElement(name);
@@ -236,12 +239,25 @@ function draw() {
   }
   describe();
   if (!answer) return;
-  state.textContent =
+  listSays(
     rows.length === 0
       ? "The circuit has no parts yet."
       : shown.length === 0
         ? "No line matches."
-        : "";
+        : "",
+  );
+}
+
+// The list says something of itself in the status line, or no longer
+// does. The list is loaded and drawn whenever the backend says
+// something changed, by this pane or not, so only what is new of the
+// list is written, and only the list's own words are taken away: what
+// the line says of something that was done (a file saved, a refusal, a
+// run that goes on) stays said.
+function listSays(message) {
+  if (message === ofList) return;
+  if (message !== "" || state.textContent === ofList) state.textContent = message;
+  ofList = message;
 }
 
 // Everything about the picked row, for the columns that gave way.
@@ -380,22 +396,30 @@ function drawBuying() {
   );
   seller.value = [...seller.options].some((item) => item.value === only) ? only : "";
   buyingSum.textContent = plan ? plan.brief : (buying?.why ?? "");
-  sellers.replaceChildren(
-    ...(plan?.sellers ?? []).map((item) => {
-      const record = buying.sellers.find((candidate) => candidate.id === item.seller);
-      const basket = element("button", {
-        type: "button",
-        "data-basket": item.seller,
-        title: "Save what is bought from it as a file to give to it; nothing is ordered",
-        text: "Basket",
-      });
-      return element("li", { "data-of": item.seller }, [
-        element("span", { class: "fig", text: item.said }),
-        basket,
-        ...(record?.order ? [link(record.order, "Order page")] : []),
-      ]);
-    }),
-  );
+  // A seller's line that is as it was is kept, as a row of the list
+  // is: this is drawn whenever the backend says something changed, and
+  // a Basket made anew between a press and its release would lose the
+  // click.
+  const had = new Map([...sellers.children].map((line) => [line.dataset.of, line]));
+  const made = (plan?.sellers ?? []).map((item) => {
+    const record = buying.sellers.find((candidate) => candidate.id === item.seller);
+    const basket = element("button", {
+      type: "button",
+      "data-basket": item.seller,
+      title: "Save what is bought from it as a file to give to it; nothing is ordered",
+      text: "Basket",
+    });
+    const line = element("li", { "data-of": item.seller }, [
+      element("span", { class: "fig", text: item.said }),
+      basket,
+      ...(record?.order ? [link(record.order, "Order page")] : []),
+    ]);
+    const was = had.get(item.seller);
+    return was && was.outerHTML === line.outerHTML ? was : line;
+  });
+  if (made.length !== sellers.children.length || made.some((line, at) => sellers.children[at] !== line)) {
+    sellers.replaceChildren(...made);
+  }
 }
 
 async function loadBuying() {
@@ -462,7 +486,7 @@ function clear(message) {
   notes.replaceChildren();
   run.hidden = true;
   draw();
-  state.textContent = message;
+  listSays(message);
 }
 
 async function load() {
@@ -493,7 +517,6 @@ async function load() {
   run.hidden = rows.every((row) => row.extra);
   run.textContent = answer.bom.measured ? "Measure again" : "Measure";
   root.classList.toggle("unmeasured", !answer.bom.measured);
-  state.textContent = "";
   draw();
   loadBuying();
 }
@@ -650,6 +673,12 @@ if (!hasToken()) {
       if (event.type === "hello" || event.type === "project.selected") {
         const next = event.data.project ?? null;
         if (next !== project || event.type === "hello") {
+          // What the status line said of another project is not of
+          // this one.
+          if (next !== project) {
+            state.textContent = "";
+            ofList = "";
+          }
           project = next;
           picked = null;
           drawRun();
@@ -670,7 +699,8 @@ if (!hasToken()) {
       }
     },
     (connected) => {
-      if (!connected) state.textContent = "Waiting for the backend…";
+      // Taken away again by the list that loads when it is back.
+      if (!connected) listSays("Waiting for the backend…");
     },
   );
 }

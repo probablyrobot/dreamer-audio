@@ -2984,16 +2984,41 @@ async fn the_bill_of_materials_pane_says_where_to_buy_for_a_region() {
             .contains("2N5088,onsemi,10,Q1,https://www.partsbarn.example/p/2N5088"),
         "{basket}"
     );
-    page.click("[data-basket=\"partsbarn\"]").await;
-    page.wait_for(&format!(
-        "{} === {}",
-        text("[data-state]"),
-        json!(format!(
-            "Saved {}. Nothing is ordered.",
-            basket["name"].as_str().unwrap()
-        ))
-    ))
-    .await;
+    // The list is loaded again whenever the backend says something
+    // changed, and that may fall between the press on Basket and its
+    // release: here it is made to, by the region changed behind the
+    // pane to another country the same shop sells to at the same
+    // prices. The click is not lost for it.
+    let region = |code: &'static str| {
+        let info = info.clone();
+        async move {
+            client::post(
+                &info,
+                "/api/bom/edit",
+                &json!({ "project": "booster", "ops": [{ "op": "region", "region": code }] }),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let saved = json!(format!(
+        "Saved {}. Nothing is ordered.",
+        basket["name"].as_str().unwrap()
+    ));
+    let at = page.place_of("[data-basket=\"partsbarn\"]").await;
+    page.mouse("mousePressed", at, true).await;
+    region("CA").await;
+    page.wait_for(&format!("{}.includes(' in CA')", text("[data-buying]")))
+        .await;
+    page.mouse("mouseReleased", at, false).await;
+    page.wait_for(&format!("{} === {saved}", text("[data-state]")))
+        .await;
+    // And what the pane said stays said when the list is loaded again
+    // for something else: the region is put back behind the pane.
+    region("US").await;
+    page.wait_for(&format!("{}.includes(' in US')", text("[data-buying]")))
+        .await;
+    assert_eq!(page.eval(&text("[data-state]")).await, saved);
 
     // A region that is no country is refused in the backend's words,
     // and the project keeps the one it had.

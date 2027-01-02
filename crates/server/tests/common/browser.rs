@@ -501,6 +501,15 @@ impl Page<'_> {
         at
     }
 
+    /// Where the mouse goes to press the first element matching the
+    /// selector, brought into view: for a press and a release with
+    /// something between them (`mouse`).
+    #[allow(dead_code)]
+    pub async fn place_of(&mut self, selector: &str) -> [f64; 2] {
+        let at = self.middle_of(selector, true).await;
+        [at[0].as_f64().unwrap(), at[1].as_f64().unwrap()]
+    }
+
     /// Clicks the middle of the first element matching the selector, with
     /// the mouse.
     pub async fn click(&mut self, selector: &str) {
