@@ -1979,12 +1979,25 @@ fn catalogue_tools() -> Value {
             "description": "Say what the seed of parts of this build has that the catalogue \
                 has not: records added to the seed since the catalogue was made (materials, \
                 heatsinks), and parameters its records lack (thermal figures). With `add`, \
-                give them to it, which needs the backend; no value that is there is changed.",
+                give them to it, which needs the backend; no value that is there is changed. \
+                It also lists, part by part, where a record says otherwise than the seed (a \
+                catalogue made by an earlier build keeps that build's values), each with \
+                whether the catalogue's value is what the seed said before, so nobody set it, \
+                or is not, so somebody did. `take` gives one part the seed's values for what \
+                is listed under it, all of it or the `figures` named; ask the user before \
+                taking one that was set here. Needs the backend.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "add": { "type": "boolean", "description":
                         "Give them to the catalogue; without it, only say." },
+                    "take": { "type": "string", "description":
+                        "The id of one part to give the seed's values where its record says \
+                         otherwise." },
+                    "figures": { "type": "array", "items": { "type": "string" }, "description":
+                        "With `take`: which to take, each a parameter's name or \
+                         `manufacturer`, `model`, `datasheet`, `notes`. All that differ \
+                         without it." },
                 },
                 "additionalProperties": false,
             },
@@ -4063,11 +4076,22 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 let (project, found) = parts::missing(projects, project.as_ref()).await?;
                 found.text(&project.to_string())
             }
-            "parts_seed" => {
-                parts::seeded(projects, arguments["add"].as_bool().unwrap_or(false))
-                    .await?
-                    .1
-            }
+            "parts_seed" => match arguments["take"].as_str() {
+                Some(id) => {
+                    let figures: Vec<String> = arguments["figures"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|name| name.as_str().map(str::to_owned))
+                        .collect();
+                    parts::seed_taken(projects, id, &figures).await?.1
+                }
+                None => {
+                    parts::seeded(projects, arguments["add"].as_bool().unwrap_or(false))
+                        .await?
+                        .1
+                }
+            },
             "parts_live" => {
                 parts::live(
                     projects,

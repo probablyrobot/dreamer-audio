@@ -362,6 +362,18 @@ fn parts_seed(projects: &Path) -> Check {
         return Check::ok(name, "not read".to_owned());
     };
     let gain = daudio_core::parts::seed_gain(&have);
+    let differs = daudio_core::parts::seed_differs(&have).len();
+    if gain.is_empty() && differs > 0 {
+        return Check::ok(
+            name,
+            format!(
+                "{} parts, with all the seed has; {differs} of them say otherwise than the \
+                 seed of this build: `daudio parts seed` says where",
+                have.len()
+            ),
+        )
+        .optional();
+    }
     if gain.is_empty() {
         return Check::ok(name, format!("{} parts, with all the seed has", have.len()));
     }

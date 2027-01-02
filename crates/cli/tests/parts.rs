@@ -601,12 +601,20 @@ fn a_catalogue_is_told_what_the_seed_gained_and_given_it_only_when_asked() {
         ])
         .unwrap();
         let said = home.run(&["parts", "seed"]).unwrap();
-        assert_eq!(
-            said,
-            "the seed has 1 record and 1 record with parameters it lacked that the catalogue \
-             has not\n  HS-10: a new record, heatsink\n  MJL3281A: tj_max=150\nnothing was \
-             changed; `daudio parts seed --add` gives them to the catalogue, and changes no \
-             value that is there"
+        // The figure its owner changed is listed after, as one the
+        // seed says otherwise, and is not among what there is to add.
+        let differs = "\n1 record of the catalogue says otherwise than the seed of this \
+                       build:\n  MJL3281A\n    power: 180 here, 200 in the seed (not what the \
+                       seed ever said: set here, or from elsewhere)\nnone of these is changed \
+                       by `--add`";
+        assert!(
+            said.starts_with(&format!(
+                "the seed has 1 record and 1 record with parameters it lacked that the \
+                 catalogue has not\n  HS-10: a new record, heatsink\n  MJL3281A: \
+                 tj_max=150\nnothing was changed; `daudio parts seed --add` gives them to the \
+                 catalogue, and changes no value that is there{differs}"
+            )),
+            "{said}"
         );
         // Saying changed nothing, and the doctor says there is something.
         assert!(home.run(&["parts", "show", "HS-10"]).is_err());
@@ -620,10 +628,13 @@ fn a_catalogue_is_told_what_the_seed_gained_and_given_it_only_when_asked() {
         let told = home.tools(&[("parts_seed", json!({}))]);
         assert_eq!(both(&told[0]).unwrap().trim_end(), said);
 
-        assert_eq!(
-            home.run(&["parts", "seed", "--add"]).unwrap(),
-            "added 1 record and 1 record with parameters it lacked\n  HS-10: a new record, \
-             heatsink\n  MJL3281A: tj_max=150"
+        assert!(
+            home.run(&["parts", "seed", "--add"])
+                .unwrap()
+                .starts_with(&format!(
+                    "added 1 record and 1 record with parameters it lacked\n  HS-10: a new \
+                     record, heatsink\n  MJL3281A: tj_max=150{differs}"
+                ))
         );
         let shown = home.run(&["parts", "show", "MJL3281A"]).unwrap();
         assert!(
@@ -631,15 +642,131 @@ fn a_catalogue_is_told_what_the_seed_gained_and_given_it_only_when_asked() {
             "{shown}"
         );
         assert!(home.run(&["parts", "show", "HS-10"]).is_ok());
-        assert_eq!(
-            home.run(&["parts", "seed", "--add"]).unwrap(),
-            "the catalogue has everything the seed of this build has"
+        assert!(
+            home.run(&["parts", "seed", "--add"])
+                .unwrap()
+                .starts_with(&format!(
+                    "the catalogue has everything the seed of this build has{differs}"
+                ))
         );
     });
     // Without a backend it is said, and nothing is given.
-    assert_eq!(
-        home.run(&["parts", "seed"]).unwrap(),
-        "the catalogue has everything the seed of this build has"
+    assert!(
+        home.run(&["parts", "seed"])
+            .unwrap()
+            .starts_with("the catalogue has everything the seed of this build has\n"),
+    );
+}
+
+/// A catalogue that keeps an earlier seed's values, and one its owner
+/// set, is told where it says otherwise than this build's seed and
+/// whose each value is; one part is given the seed's, all of them or
+/// those named, and nothing else is.
+#[test]
+fn where_a_catalogue_differs_from_the_seed_is_listed_and_taken_one_part_at_a_time() {
+    let home = Home::with("booster");
+    home.with_backend(|| {
+        // As a catalogue made before the seed's figures were its
+        // makers' sheets': the TL072's bandwidth as it was, a slew rate
+        // somebody measured, no datasheet; and a zener's power.
+        home.run(&[
+            "parts",
+            "edit",
+            "TL072",
+            "--param",
+            "gbw=3M",
+            "--param",
+            "slew=16",
+            "--datasheet",
+            "",
+        ])
+        .unwrap();
+        home.run(&["parts", "edit", "1N4733A", "--param", "power=1"])
+            .unwrap();
+        let said = home.run(&["parts", "seed"]).unwrap();
+        assert_eq!(
+            said,
+            "the catalogue has everything the seed of this build has\n2 records of the \
+             catalogue say otherwise than the seed of this build:\n  1N4733A\n    power: 1 \
+             here, 1.3 in the seed (what the seed said before: nobody set it here)\n  \
+             TL072\n    gbw: 3M here, 5.25M in the seed (what the seed said before: nobody set \
+             it here)\n    slew: 16 here, 20 in the seed (not what the seed ever said: set \
+             here, or from elsewhere)\n    datasheet: none here, \
+             https://www.ti.com/lit/ds/symlink/tl072.pdf in the seed\nnone of these is changed \
+             by `--add`, and none without being asked for: `daudio parts seed --take ID` gives \
+             one part the seed's for all that is listed under it, and with `--figure NAME` \
+             (more than once) only for those. A value that is said to be set here is its \
+             owner's: take the seed's only where the seed's is the better sourced"
+        );
+        let told = home.tools(&[("parts_seed", json!({}))]);
+        assert_eq!(both(&told[0]).unwrap().trim_end(), said);
+        let json: serde_json::Value =
+            serde_json::from_str(&home.run(&["parts", "seed", "--json"]).unwrap()).unwrap();
+        assert_eq!(json["differs"][1]["id"], "TL072");
+        assert_eq!(json["differs"][1]["figures"][0]["was_the_seeds"], true);
+        assert_eq!(json["differs"][1]["figures"][1]["was_the_seeds"], false);
+        // `--add` gives nothing of it.
+        assert!(
+            home.run(&["parts", "seed", "--add"])
+                .unwrap()
+                .contains("gbw: 3M here")
+        );
+        let doctor = home.command().arg("doctor").output().unwrap();
+        let doctor = String::from_utf8_lossy(&doctor.stdout).into_owned();
+        assert!(
+            doctor.contains("2 of them say otherwise than the seed of this build"),
+            "{doctor}"
+        );
+        // One figure of one part.
+        assert_eq!(
+            home.run(&["parts", "seed", "--take", "TL072", "--figure", "gbw"])
+                .unwrap(),
+            "TL072 now has the seed's for:\n  gbw: 5.25M, where it had 3M"
+        );
+        let shown = home.run(&["parts", "show", "TL072"]).unwrap();
+        assert!(
+            shown.contains("  gbw: 5.25M\n") && shown.contains("  slew: 16\n"),
+            "{shown}"
+        );
+        // What does not differ is not taken, and nothing is.
+        let refused = home
+            .run(&["parts", "seed", "--take", "TL072", "--figure", "gbw"])
+            .unwrap_err();
+        assert!(
+            refused.contains(
+                "TL072 does not differ from the seed in `gbw`; it differs in: slew, datasheet"
+            ),
+            "{refused}"
+        );
+        // All that is left of one part, by the tool; the other part is
+        // as it was.
+        let told = home.tools(&[("parts_seed", json!({ "take": "tl072" }))]);
+        assert_eq!(
+            both(&told[0]).unwrap().trim_end(),
+            "TL072 now has the seed's for:\n  slew: 20, where it had 16\n  datasheet: \
+             https://www.ti.com/lit/ds/symlink/tl072.pdf, where it had none"
+        );
+        let said = home.run(&["parts", "seed"]).unwrap();
+        assert!(
+            said.contains("1 record of the catalogue says otherwise")
+                && said.contains("  1N4733A\n")
+                && !said.contains("TL072"),
+            "{said}"
+        );
+        // A part the seed has not, and figures with no part.
+        home.run(&["parts", "add", "MY-R", "--kind", "resistor"])
+            .unwrap();
+        assert!(
+            home.run(&["parts", "seed", "--take", "MY-R"])
+                .unwrap_err()
+                .contains("MY-R is not a part of the seed")
+        );
+    });
+    // Taking needs the backend.
+    assert!(
+        home.run(&["parts", "seed", "--take", "1N4733A"])
+            .unwrap_err()
+            .contains("the backend is not running")
     );
 }
 

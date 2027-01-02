@@ -15,6 +15,10 @@ use crate::circuit::{Unit, closest_kind, kind_named, parse_quantity};
 /// The seed, as it is in the repository.
 const SEED: &str = include_str!("../parts/seed.json");
 
+/// What the seed of an earlier build stated where this one states
+/// otherwise.
+const SEED_WAS: &str = include_str!("../parts/seed-was.json");
+
 /// The longest an id, and a parameter's name, may be.
 pub const LONGEST_NAME: usize = 64;
 /// The longest a line of text in a record may be.
@@ -1452,6 +1456,192 @@ pub fn seed_gain(have: &[Part]) -> Vec<Gain> {
         .collect()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeedWas {
+    format: u32,
+    #[allow(dead_code)]
+    about: String,
+    was: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+}
+
+/// The fields of a record, besides its parameters, that the seed's may
+/// differ in and that can be taken from it.
+pub const SEED_FIELDS: [&str; 4] = ["manufacturer", "model", "datasheet", "notes"];
+
+/// One thing a catalogue's record says otherwise than the seed's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Differing {
+    /// A parameter's name, or one of [`SEED_FIELDS`].
+    pub name: String,
+    /// What the catalogue's record says; nothing where it says none.
+    pub have: String,
+    /// What the seed says.
+    pub seed: String,
+    /// Whether the catalogue's is what the seed of an earlier build
+    /// said: then it was the seed's and nobody set it. Where it is
+    /// not, somebody did, or it came from elsewhere.
+    pub was_the_seeds: bool,
+}
+
+impl Differing {
+    /// In words.
+    pub fn said(&self) -> String {
+        let whose = if self.was_the_seeds {
+            "what the seed said before: nobody set it here"
+        } else if self.have.is_empty() {
+            "none here"
+        } else {
+            "not what the seed ever said: set here, or from elsewhere"
+        };
+        if self.name == "notes" {
+            return format!("notes: the seed's are other ({whose})");
+        }
+        if self.have.is_empty() {
+            return format!("{}: none here, {} in the seed", self.name, self.seed);
+        }
+        format!(
+            "{}: {} here, {} in the seed ({whose})",
+            self.name, self.have, self.seed
+        )
+    }
+}
+
+/// Where a catalogue's record says otherwise than the seed's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Differs {
+    pub id: String,
+    pub figures: Vec<Differing>,
+}
+
+/// A field of a record by its name, of [`SEED_FIELDS`].
+fn field<'a>(part: &'a Part, name: &str) -> &'a str {
+    match name {
+        "manufacturer" => &part.manufacturer,
+        "model" => &part.model,
+        "datasheet" => &part.datasheet,
+        _ => &part.notes,
+    }
+}
+
+/// Where the records of `have` say otherwise than the seed of this
+/// build, part by part: a parameter both state with another value (as
+/// numbers where both are, so that `3M` and `3000k` are the same), and
+/// the maker, the model, the datasheet and the notes. Each with whether
+/// the catalogue's value is what an earlier seed said. What the seed
+/// has and the catalogue lacks altogether is [`seed_gain`]'s, not
+/// this. Nothing is changed by asking.
+pub fn seed_differs(have: &[Part]) -> Vec<Differs> {
+    let was: SeedWas = serde_json::from_str(SEED_WAS).expect("the seed's earlier values read");
+    assert_eq!(
+        was.format, 1,
+        "the seed's earlier values are in a format this build reads"
+    );
+    seed()
+        .into_iter()
+        .filter_map(|part| {
+            let had = have.iter().find(|had| key(&had.id) == key(&part.id))?;
+            let earlier = was.was.get(&part.id);
+            let same = |name: &str, one: &str, other: &str| match (
+                number(&part.kind, name, one),
+                number(&part.kind, name, other),
+            ) {
+                (Some(one), Some(other)) => one == other,
+                _ => one.trim() == other.trim(),
+            };
+            let was_the_seeds = |name: &str, value: &str| {
+                earlier
+                    .and_then(|earlier| earlier.get(name))
+                    .is_some_and(|values| values.iter().any(|one| same(name, one, value)))
+            };
+            let mut figures: Vec<Differing> = part
+                .params
+                .iter()
+                .filter_map(|(name, seed)| {
+                    let have = had.params.get(name)?;
+                    (!same(name, have, seed)).then(|| Differing {
+                        name: name.clone(),
+                        have: have.clone(),
+                        seed: seed.clone(),
+                        was_the_seeds: was_the_seeds(name, have),
+                    })
+                })
+                .collect();
+            for name in SEED_FIELDS {
+                let (have, seed) = (field(had, name), field(&part, name));
+                if !seed.is_empty() && have.trim() != seed.trim() {
+                    figures.push(Differing {
+                        name: name.to_owned(),
+                        have: have.to_owned(),
+                        seed: seed.to_owned(),
+                        was_the_seeds: !have.is_empty() && was_the_seeds(name, have),
+                    });
+                }
+            }
+            (!figures.is_empty()).then(|| Differs {
+                id: had.id.clone(),
+                figures,
+            })
+        })
+        .collect()
+}
+
+/// A record with the seed's value in place of its own for each of the
+/// named things that differ, and what was changed. With no name, all
+/// that differ. A name that does not differ is a mistake, and so is a
+/// part the seed has not or that differs in nothing.
+pub fn seed_taken(had: &Part, names: &[String]) -> Result<(Part, Vec<Differing>), Vec<String>> {
+    let Some(differs) = seed_differs(core::slice::from_ref(had)).into_iter().next() else {
+        return Err(vec![
+            if seed().iter().any(|part| key(&part.id) == key(&had.id)) {
+                format!(
+                    "{} says nothing otherwise than the seed: there is nothing to take",
+                    had.id
+                )
+            } else {
+                format!("{} is not a part of the seed", had.id)
+            },
+        ]);
+    };
+    let problems: Vec<String> = names
+        .iter()
+        .filter(|name| !differs.figures.iter().any(|one| &one.name == *name))
+        .map(|name| {
+            format!(
+                "{} does not differ from the seed in `{name}`; it differs in: {}",
+                had.id,
+                differs
+                    .figures
+                    .iter()
+                    .map(|one| one.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+        .collect();
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    let mut part = had.clone();
+    let mut taken = Vec::new();
+    for one in differs.figures {
+        if !names.is_empty() && !names.contains(&one.name) {
+            continue;
+        }
+        match one.name.as_str() {
+            "manufacturer" => part.manufacturer.clone_from(&one.seed),
+            "model" => part.model.clone_from(&one.seed),
+            "datasheet" => part.datasheet.clone_from(&one.seed),
+            "notes" => part.notes.clone_from(&one.seed),
+            name => {
+                part.params.insert(name.to_owned(), one.seed.clone());
+            }
+        }
+        taken.push(one);
+    }
+    Ok((part, taken))
+}
+
 /// The parts that come with the app, by id: resistor and capacitor
 /// series, common small-signal transistors, JFETs, op-amps, diodes,
 /// tubes and potentiometers. Each says it is from the seed. A part that
@@ -1898,5 +2088,92 @@ mod tests {
              at 100 µA and 5 V; at 1 mA the sheet states at least 350.\n  source: the seed that \
              comes with dreamer-audio\n  added: 2026-12-25\n"
         );
+    }
+
+    /// A catalogue made from an earlier seed is told where it says
+    /// otherwise than this one, with whether each value was the
+    /// seed's or somebody's; nothing is taken but what is named.
+    #[test]
+    fn where_a_catalogue_differs_from_the_seed_is_said_and_taken_by_name() {
+        let seed = seed();
+        assert_eq!(seed_differs(&seed), []);
+        let mut have = seed.clone();
+        let tl072 = have.iter_mut().find(|part| part.id == "TL072").unwrap();
+        // As the seed had it before its figures were its maker's
+        // sheet's, but for a slew rate somebody set, and the same
+        // supply written another way.
+        tl072.params.insert("gbw".to_owned(), "3000k".to_owned());
+        tl072.params.insert("slew".to_owned(), "16".to_owned());
+        tl072
+            .params
+            .insert("supply_max".to_owned(), "42.0".to_owned());
+        tl072.params.remove("aol");
+        tl072.datasheet.clear();
+        "A dual op-amp.".clone_into(&mut tl072.notes);
+        let differs = seed_differs(&have);
+        assert_eq!(differs.len(), 1);
+        let said: Vec<String> = differs[0].figures.iter().map(Differing::said).collect();
+        assert_eq!(
+            said,
+            [
+                "gbw: 3000k here, 5.25M in the seed (what the seed said before: nobody set it \
+                 here)",
+                "slew: 16 here, 20 in the seed (not what the seed ever said: set here, or from \
+                 elsewhere)",
+                "datasheet: none here, https://www.ti.com/lit/ds/symlink/tl072.pdf in the seed",
+                "notes: the seed's are other (not what the seed ever said: set here, or from \
+                 elsewhere)",
+            ]
+        );
+        // What it lacks is the other list's.
+        assert!(seed_gain(&have).iter().any(|gain| gain.id == "TL072"
+            && gain.params.keys().map(String::as_str).collect::<Vec<_>>() == ["aol"]));
+        // One by name: nothing else moves.
+        let had = have.iter().find(|part| part.id == "TL072").unwrap().clone();
+        let (part, taken) = seed_taken(&had, &["gbw".to_owned()]).unwrap();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(part.params["gbw"], "5.25M");
+        assert_eq!(
+            (part.params["slew"].as_str(), part.datasheet.as_str()),
+            ("16", "")
+        );
+        assert!(!part.params.contains_key("aol"));
+        // All of them.
+        let (part, taken) = seed_taken(&had, &[]).unwrap();
+        assert_eq!(taken.len(), 4);
+        assert_eq!(seed_differs(&[part]), []);
+        // What does not differ, and what is not the seed's.
+        assert_eq!(
+            seed_taken(&had, &["supply_max".to_owned()]).unwrap_err(),
+            [
+                "TL072 does not differ from the seed in `supply_max`; it differs in: gbw, slew, \
+              datasheet, notes"
+            ]
+        );
+        let whole = seed.iter().find(|part| part.id == "TL072").unwrap();
+        assert_eq!(
+            seed_taken(whole, &[]).unwrap_err(),
+            ["TL072 says nothing otherwise than the seed: there is nothing to take"]
+        );
+        let mut mine = whole.clone();
+        "MY-PART".clone_into(&mut mine.id);
+        assert_eq!(
+            seed_taken(&mine, &[]).unwrap_err(),
+            ["MY-PART is not a part of the seed"]
+        );
+        // Every earlier value named is of a part and a thing the seed
+        // still has, and is not what it says now.
+        let was: SeedWas = serde_json::from_str(SEED_WAS).unwrap();
+        for (id, things) in &was.was {
+            let part = seed.iter().find(|part| &part.id == id).unwrap();
+            for (name, values) in things {
+                let now = if SEED_FIELDS.contains(&name.as_str()) {
+                    field(part, name)
+                } else {
+                    part.params[name].as_str()
+                };
+                assert!(!values.iter().any(|value| value == now), "{id} {name}");
+            }
+        }
     }
 }

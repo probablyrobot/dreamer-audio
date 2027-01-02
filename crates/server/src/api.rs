@@ -3270,7 +3270,38 @@ async fn parts_add(
 }
 
 /// Gives the catalogue what the seed has gained since it was made.
-async fn parts_seed(State(shared): State<Arc<Shared>>) -> Result<Json<Value>, Response> {
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct SeedAsk {
+    /// One part to give the seed's values where its record says
+    /// otherwise.
+    #[serde(default)]
+    take: Option<String>,
+    /// Which of them, by name; all that differ with none.
+    #[serde(default)]
+    figures: Vec<String>,
+}
+
+/// Gives the catalogue what the seed has and it lacks; or, with `take`,
+/// gives one part the seed's values where its own differ.
+async fn parts_seed(
+    State(shared): State<Arc<Shared>>,
+    Json(ask): Json<SeedAsk>,
+) -> Result<Json<Value>, Response> {
+    if let Some(id) = &ask.take {
+        let (part, taken) = {
+            let mut database = shared.database.lock().expect("database lock");
+            crate::parts::take_seed_of(&mut database, id, &ask.figures)
+                .map_err(|error| part_error(&error))?
+        };
+        shared.emit(Event::PartsChanged);
+        return Ok(Json(json!({ "part": part, "taken": taken })));
+    }
+    if !ask.figures.is_empty() {
+        return Err(part_error(&crate::parts::PartError::Refused(vec![
+            "`figures` are those of the one part named by `take`".to_owned(),
+        ])));
+    }
     let gained = {
         let mut database = shared.database.lock().expect("database lock");
         crate::parts::take_seed(&mut database).map_err(|error| part_error(&error))?
