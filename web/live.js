@@ -341,7 +341,7 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
         ? null
         : (ended ??
           (state
-            ? "a stop was asked somewhere else: in another pane, by `daudio live stop` or by an agent"
+            ? "a stop was asked somewhere else: in another pane, by the command daudio live stop, or by an agent"
             : "the backend holds no live play of this project any more: it was started again since, and what plays live is not kept from one run of it to the next"));
     }
     stoppedHere = false;
