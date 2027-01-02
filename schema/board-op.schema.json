@@ -205,7 +205,7 @@
       "properties": { "op": { "const": "place_all" } }
     },
     {
-      "description": "The enclosure the board is for, which gives it its outline; without a name, none.",
+      "description": "The enclosure the board is for, which gives it its outline; without a name, none. `project` is the project's own box, of any shape: the board takes as its outline the largest room under that box's top that is inside its walls and clear of what is on its panels, and the box is told where the board sits.",
       "type": "object",
       "required": ["op"],
       "additionalProperties": false,

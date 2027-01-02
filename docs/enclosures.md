@@ -443,7 +443,8 @@ The pane refuses no place: a thing over an edge, in another's way or under a mar
 | --- | --- |
 | a control, port, tube or LED of the circuit that is through no panel | left |
 | a control, switch, jack or tube socket on a panel for something the circuit has not | left |
-| no box, no material, or where the board sits not said while there is a board | left |
+| no box, no material, or where the board sits not said while there is a board. For the board it says the largest room under the top that nothing on a panel reaches into, where that is, and whether the board fits in it | left |
+| the board fits where it sits: its size and place, and how far it is from the nearest wall | to know |
 | the board laid out for one standard box and the enclosure another | left |
 | a thing too near a panel's edge: what is behind the panel would be in the wall | wrong |
 | two things in each other's way, on one panel or round a corner behind two | wrong |
@@ -479,6 +480,8 @@ The pane refuses no place: a thing over an edge, in another's way or under a mar
 | fed from the mains with no inlet, no fuse holder, or, in metal, no earth stud | left |
 
 A thing's name is written in one place for every drawing (`Enclosure::labels`): the view, the drilling template and a picture all ask there, so a name is never under another thing in one and clear in another. `place_all` puts a pedal's lamp a row's pitch under its controls, clear of their outlines and of their names.
+
+**The board's room.** The room a box leaves a board is the largest rectangle under its top that is inside the walls with 1 mm to spare and 1 mm clear of every thing on a panel that reaches in where the board and its parts would be: between the board's near face, as far under the top as `board` says or 10.7 mm, and the top of its parts, as tall as `board` says or 12 mm. What stands on the outside of a panel, as a transformer bolted on a chassis does, is in nobody's way inside; what is soldered to the board and comes through a panel is the board's own. `daudio board enclosure project` gives the board that room as its outline and says here where it sits ([board-file.md](board-file.md)). `daudio enclosure render` draws the board where it sits, dashed, with its size, on the top as it is seen through it; with `--overlay heat` the heat's own drawing of the board is in its place.
 
 Each thing is taken as a block: as wide as its kind is behind the panel and as deep as it reaches in, from the panel's inside where it is put in from behind. In a standard box the board is 26 mm under the jacks' end where the jacks come through it: a jack reaches 22 mm in from a wall of 2 to 3 mm. The board is a block too: its outline's rectangle, `under` the top's inside (11 mm unless said, where board-mounted potentiometers hang it) and `tall` (12 mm unless said) with its parts. That is coarse, and errs towards saying that things meet.
 

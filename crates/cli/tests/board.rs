@@ -1463,3 +1463,112 @@ fn a_new_board_sizes_a_part_by_the_run_at_rest_and_faults_holds_a_usual_one_to_i
         "{said}"
     );
 }
+
+/// A board takes the room the project's own box leaves it: a chassis
+/// folded from sheet gives it its outline, the box is told where the
+/// board sits, and the enclosure then says that it fits and draws it.
+#[test]
+fn a_board_takes_the_room_of_the_projects_own_chassis() {
+    let home = Home::new();
+    home.board(&["new", "--no-run"]).unwrap();
+    let project = ["--project", "booster"];
+    // No box yet: there is no room to take.
+    let none = home.board(&["enclosure", "project"]).unwrap_err();
+    assert!(
+        none.contains("the project has no box yet, so there is no room to take"),
+        "{none}"
+    );
+    for arguments in [
+        &[
+            "enclosure",
+            "shape",
+            "folded",
+            "200x120x50",
+            "--thickness",
+            "1.5",
+        ][..],
+        // Something deep under the top, a quarter of the way along.
+        &[
+            "enclosure",
+            "place",
+            "S1",
+            "top",
+            "50,60",
+            "--kind",
+            "switch",
+            "--behind",
+            "30",
+        ],
+    ] {
+        let mut all = arguments.to_vec();
+        all.extend(project);
+        home.run(&all).unwrap();
+    }
+    // The switch's body is 1 mm clear of the board's left edge; the
+    // room is from there to 1 mm short of the right wall and from wall
+    // to wall the other way, taken down to the half millimetre.
+    let took = home.board(&["enclosure", "project"]).unwrap();
+    assert!(
+        took.starts_with(
+            "booster:\n  the board's outline has 4 corners and fits in 140 by 115 mm\n  that is \
+             the room the project's box leaves under its top, inside its walls and clear of what \
+             is on its panels, for a board 10.7 mm under the top whose parts stand 12 mm from \
+             it, taken down to the half millimetre; a smaller board is `outline` with its own \
+             size\n  in the box, the board is 57.35 mm from the left and 2.5 mm from the back, \
+             10.7 mm under the top\n"
+        ),
+        "{took}"
+    );
+    // The enclosure says that it fits, and where.
+    let shown = home
+        .run(&["enclosure", "show", "--project", "booster"])
+        .unwrap();
+    assert!(
+        shown.contains(
+            "  the board, 140 mm by 115 mm, fits where it sits, 57.35 mm from the left and \
+             2.5 mm from the back, 10.7 mm under the top with its parts taken to stand 12 mm \
+             from it: it is clear of what is on the panels, and 1 mm from the back wall"
+        ),
+        "{shown}"
+    );
+    // Its drawing has the board under the top.
+    let svg = home.dir.path().join("box.svg");
+    home.run(&[
+        "enclosure",
+        "render",
+        "--svg",
+        svg.to_str().unwrap(),
+        "--project",
+        "booster",
+    ])
+    .unwrap();
+    let drawn = fs::read_to_string(&svg).unwrap();
+    assert!(
+        drawn.contains("the board, 140 by 115 mm, seen through the top</text>"),
+        "{drawn}"
+    );
+    // A board made larger by hand no longer fits, and that is a fault.
+    home.board(&["outline", "190x115"]).unwrap();
+    let (fine, shown, _) = home.ran(&["enclosure", "show", "--project", "booster"]);
+    assert!(!fine);
+    assert!(
+        shown.contains("  the board, 190 mm by 115 mm, fits the box but not where it is put")
+            && !shown.contains("fits where it sits"),
+        "{shown}"
+    );
+    // The same through the tools.
+    let made = home.tools(&[(
+        "board_edit",
+        json!({ "project": "booster", "run": false, "ops": [
+            { "op": "enclosure", "name": "project" },
+        ] }),
+    )]);
+    assert!(
+        made[0]
+            .as_ref()
+            .unwrap()
+            .contains("the board's outline has 4 corners and fits in 140 by 115 mm"),
+        "{:?}",
+        made[0]
+    );
+}
