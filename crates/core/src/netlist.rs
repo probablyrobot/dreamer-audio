@@ -36,6 +36,13 @@ pub(crate) const SECONDARY_LOSS: f64 = 0.05;
 pub(crate) const COUPLING: f64 = 0.9995;
 pub(crate) const HALVES_COUPLING: f64 = 0.9997;
 
+/// Where a core is taken to saturate when its part states only what it
+/// is rated for: at this many times the flux of its rated power at its
+/// lowest rated frequency. It is ours, a guess at the room a maker
+/// leaves over the rating, and is said wherever it is used: a part's
+/// own `saturation_flux`, or a value's `sat=`, is used in its place.
+pub(crate) const KNEE_OVER_RATED: f64 = 1.5;
+
 /// What a name in the netlist stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
@@ -229,8 +236,23 @@ struct Wound {
     primary_ohms: f64,
     secondary_ohms: f64,
     coupling: f64,
+    /// Where its core saturates, in volt-seconds across the whole
+    /// primary, and who says so; none where nobody does.
+    knee: Option<(f64, Knee)>,
     /// What of those the part's record gave, in words.
     from_part: Vec<String>,
+}
+
+/// Who says where a core saturates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Knee {
+    /// The value's `sat=`.
+    Value,
+    /// The part's `saturation_flux`.
+    Part,
+    /// Ours over the flux of the part's rating: its power in watts at
+    /// its frequency in hertz.
+    Rated(f64, f64),
 }
 
 impl Wound {
@@ -287,11 +309,23 @@ impl Wound {
             }
             _ => COUPLING,
         };
+        // The flux of a rating: the crest of the volts its power puts
+        // across the primary's impedance, over the angular frequency.
+        let knee = match (read.knee, record.knee, record.rated) {
+            (Some(own), _, _) => Some((own, Knee::Value)),
+            (None, Some(stated), _) => Some((stated, Knee::Part)),
+            (None, None, Some((watts, hertz))) => Some((
+                KNEE_OVER_RATED * (2.0 * watts * read.primary).sqrt() / (TAU * hertz),
+                Knee::Rated(watts, hertz),
+            )),
+            (None, None, None) => None,
+        };
         Self {
             henries,
             primary_ohms,
             secondary_ohms,
             coupling,
+            knee,
             from_part,
         }
     }
@@ -321,6 +355,37 @@ pub fn records_said(circuit: &Circuit, library: &Library) -> Vec<String> {
         .collect();
     if !wound.is_empty() {
         said.push(format!("run as wound: {}", wound.join("; ")));
+    }
+    for component in &circuit.components {
+        if component.kind != "transformer" {
+            continue;
+        }
+        let Some(read) = component.value.as_deref().and_then(parse_transformer) else {
+            continue;
+        };
+        let part = component.part.as_deref();
+        let Some((flux, who)) = Wound::of(&read, part, library).knee else {
+            continue;
+        };
+        let part = part.unwrap_or_default();
+        let whose = match who {
+            Knee::Value => "as its value states".to_owned(),
+            Knee::Part => format!("as its part {part} states"),
+            Knee::Rated(watts, hertz) => format!(
+                "which is {KNEE_OVER_RATED} times, a figure of ours and not the part's, the flux \
+                 of the {} at {} its part {part} is rated for into {}",
+                crate::results::eng(watts, "W"),
+                crate::results::eng(hertz, "Hz"),
+                crate::results::eng(read.primary, "Ω"),
+            ),
+        };
+        said.push(format!(
+            "{}'s core saturates: it takes twice the current its primary's inductance says at \
+             {} across the whole primary, {whose}. How it bends there is ours, a cube of the \
+             flux; it has no hysteresis, holds no magnetism and loses nothing",
+            component.reference,
+            crate::results::eng(flux, "V·s"),
+        ));
     }
     for port in &circuit.ports {
         let Some(load) = port.load.as_ref().filter(|load| load.kind == "speaker") else {
@@ -1258,6 +1323,11 @@ impl<'a> Writer<'a> {
         ];
         // Each winding: its name, and which side it is of.
         let mut windings: Vec<(String, &str)> = Vec::new();
+        // Each winding's current as a core that saturates reads it: the
+        // two ends of its resistance, and what a volt across it adds to
+        // the flux the whole primary links.
+        let mut read_at: Vec<(String, String, f64)> = Vec::new();
+        let mut unread: Vec<String> = Vec::new();
         for (side, start, end, tap, henries, ohms) in sides {
             // A half has a quarter of the whole's inductance.
             let pieces: Vec<(String, String, String, f64, f64)> = match tap {
@@ -1288,7 +1358,11 @@ impl<'a> Writer<'a> {
                         .push(format!("{coil} {from} {between} {}", num(henries)));
                     self.lines
                         .push(format!("{loss} {between} {to} {}", num(ohms)));
+                    // The turns of a winding against the primary's are
+                    // as the roots of their inductances.
+                    read_at.push((between, to, (wound.henries * henries).sqrt() / ohms));
                 } else {
+                    unread.push(coil.clone());
                     // A winding said to have no resistance is its coil
                     // and nothing in series.
                     self.lines
@@ -1311,6 +1385,44 @@ impl<'a> Writer<'a> {
                 ));
             }
         }
+        let Some((knee, _)) = wound.knee else {
+            return;
+        };
+        if !unread.is_empty() {
+            self.refuse(
+                reference,
+                format!(
+                    "{reference}'s core is said to saturate, and a winding of it is said to \
+                     have no resistance: the flux in the core is read from the current of \
+                     each winding, through its resistance. Give `rp=` and `rs=` over 0, or \
+                     leave them out"
+                ),
+            );
+            return;
+        }
+        // The flux the whole primary links, as a voltage: each
+        // winding's current, by its turns, into one ohm.
+        let flux = self.inner(&format!("{reference}_flux"), origin.clone());
+        for (count, (from, to, gain)) in read_at.iter().enumerate() {
+            let name = self.element(
+                'G',
+                &format!("G_{reference}_flux{}", count + 1),
+                origin.clone(),
+            );
+            self.lines
+                .push(format!("{name} 0 {flux} {from} {to} {}", num(*gain)));
+        }
+        let into = self.element('R', &format!("R_{reference}_flux"), origin.clone());
+        self.lines.push(format!("{into} {flux} 0 1"));
+        // What the core takes beyond what the windings' inductance
+        // says: as much again at the knee, and by the cube of the flux.
+        let name = self.element('B', &format!("B_{reference}_core"), origin);
+        self.lines.push(format!(
+            "{name} {} {} I={}*V({flux})*V({flux})*V({flux})",
+            nodes[0],
+            nodes[1],
+            num(1.0 / (wound.henries * knee * knee))
+        ));
     }
 
     /// Refuses every group of nets that nothing holds at a voltage: a

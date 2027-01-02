@@ -110,7 +110,7 @@ Values come from the netlist, and so from the part chosen for a component where 
 | op-amp | its model part by part where the engine plays every part of it, its input stage's expression as written; one written from a part's own figures has that part's gain-bandwidth, slew rate, swing and input current. `OPAMP_IDEAL`, or a model with parts the engine does not play, is ideal, and said to be | what the model itself leaves out of the part (the ones that come with the app have one pole, no noise, and take nothing from their supplies; each says in the library whether it has a slew limit) |
 | triode, pentode | the expressions of its model's sources as they are written, its capacitances, and the diode its grid conducts through | what the model leaves out of the tube: its heater and its warming up, microphonics, noise, ageing and the spread from one tube to the next, and any grid current but what the model's one diode gives |
 | rectifier tube | its model's diodes, as diodes | its warming up; the sag of a supply is only what its diodes' resistance gives |
-| transformer | its windings as inductors that share a core: the inductances, the resistances and the couplings the netlist gives ngspice (its value's, then its part's record's, then ours), the currents of all the windings from the voltages across all of them | nothing of what ngspice is given; neither has the saturation of its core, the core's losses or the capacitance of its windings |
+| transformer | its windings as inductors that share a core: the inductances, the resistances and the couplings the netlist gives ngspice (its value's, then its part's record's, then ours), the currents of all the windings from the voltages across all of them | nothing of what ngspice is given: the saturation of its core is in both where its value or its part says where it is (below). Neither has the core's hysteresis and losses or the capacitance of its windings |
 | MOSFET | refused, by the part's name: the circuit is not played | |
 
 Series resistance of a capacitor and an inductor is on the list because no part's record states one yet and the netlist has no place for it; when it has (M9-03), ngspice and the live model get it from the same line.
@@ -281,7 +281,30 @@ Four things came of it.
 
 ### A core that saturates
 
-The netlist gives a transformer no saturation, so ngspice has none and neither has the live model: by the rule that the two never differ, saturation has to come into the netlist first. It can be written with what the engine plays already. The known answer is a core whose flux is what a capacitor makes of the primary's volts and whose magnetizing current is a source set by an expression of the flux, a tenth of an ampere a volt-second and 4 kA for its cube, beside coupled windings: ngspice 47 was asked for 50 Hz at 10 V, where the core is hardly bent, and at 40 V, where the output's crest is 3.16 V and not the 3.9 V of the turns, and the engine stepping once a sample is within a hundredth of the crest of each, with an answer for every step. **No circuit file can say that a core saturates yet**: a transformer in `circuit.json` has a ratio and nothing of its core, and what a real output transformer's core does is in no record. That is the next step, with a part's record to say it, and is not done here.
+A transformer's core saturates where its value or its part's record says it does (`sat=`, `saturation_flux`, or a rating; `docs/parts.md`), and then the netlist says so with what the engine plays already, so that ngspice and the live model have the same core (`transformer` in `crates/core/src/netlist.rs`):
+
+```
+G_T1_flux1 0 t1_flux t1_p 0 2e-1
+G_T1_flux2 0 t1_flux t1_s 0 1.6e0
+R_T1_flux t1_flux 0 1
+B_T1_core drive 0 I=2e-1*V(t1_flux)*V(t1_flux)*V(t1_flux)
+```
+
+That is `5k:8 20H rp=100 rs=0.5 sat=0.5`. Each `G` reads a winding's current across its resistance and weighs it by its turns against the primary's, into one ohm, so the volts of `t1_flux` are the flux the whole primary links. The windings stay the coupled inductors they were, and carry what their inductance says. The source beside the primary takes the rest: as much again at the knee, and by the cube of the flux, so a tenth of that at under half the knee and eight times it at twice.
+
+- **The flux is read from the windings' currents**, not made by adding up the primary's volts, so the flux of a direct current is in it: a single-ended stage's standing current uses up the core before any signal does. 10 V through 1k into a 20 H primary of 100 Ω gives 9.09 mA with no saturation and 9.512 mA with a knee at 0.1 V·s, which is the current that satisfies winding, core and resistor together (`a_direct_current_s_flux_is_in_the_core`).
+- **It needs a resistance in every winding**, since that is where the current is read. A value that says `rp=0` or `rs=0` and `sat=` is refused with that reason.
+- **Held to ngspice:** a 5k:8 transformer of 20 H behind 1k, with a knee at 4 mV·s, at 400 Hz. At 1 V the output is the unsaturated one's to a thousandth. At 60 V, some five times the knee's flux, it is 1.784 V against 1.870 V and its third harmonic is 21 dB under the fundamental, where the plain transformer's is under -110 dB. The live model, stepping as advised, is within 0.001 dB of ngspice's fundamental and 0.004 dB of its harmonics at each level (`a_core_that_saturates_is_the_same_in_ngspice_and_live`).
+
+What it is not:
+
+- **The shape of the bend is ours.** A cube of the flux is the simplest curve that is odd and bends; a real core's is sharper or softer by its iron and its gap, and no record says which. Only where the knee is comes from the part.
+- **No hysteresis, no remanence, no loss in the core.** The core remembers nothing and warms by nothing.
+- **What the core takes does not pass through the winding's resistance**: the source is beside the winding and its resistance together, so the drop across that resistance is short by the core's share when it saturates.
+- **One core figure for all the windings**, by their turns: leakage is as before and is not bent.
+- **An inductor's core does not saturate**: only a transformer's value and record can say so.
+
+A written-out core of the older kind, whose flux is what a capacitor makes of the primary's volts, is still played as it is written (`a_core_that_saturates_is_played_as_it_is_written` in `crates/live/tests/known.rs`); it misses a direct current's flux, which is why the circuit file's is not written that way.
 
 ### A stand-in for a circuit that cannot play
 

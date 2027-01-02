@@ -320,7 +320,7 @@ pub const CATALOGUE_ONLY: [&str; 3] = ["heatsink", "material", SPEAKER];
 pub const SPEAKER: &str = "speaker";
 
 /// Further ones: `mu` is here and not above only to keep tubes together.
-const MORE: [Param; 18] = [
+const MORE: [Param; 21] = [
     param(
         "primary_inductance",
         Measure::Of(Unit::Henry),
@@ -341,6 +341,25 @@ const MORE: [Param; 18] = [
         Measure::Of(Unit::Henry),
         "a transformer's leakage inductance: what its primary measures with its secondary \
          shorted. Simulated, as the coupling between the sides",
+    ),
+    param(
+        "saturation_flux",
+        Measure::Number,
+        "where a transformer's core saturates: the flux its whole primary links, in \
+         volt-seconds, at which the core takes twice the current the primary's inductance \
+         says. Measured, or from its maker's curve. Simulated",
+    ),
+    param(
+        "rated_power",
+        Measure::Of(Unit::Watt),
+        "the power a transformer's maker rates it to pass at its lowest rated frequency \
+         (`rated_frequency`). With that frequency, says where its core is taken to saturate \
+         when no `saturation_flux` is stated. Simulated",
+    ),
+    param(
+        "rated_frequency",
+        Measure::Of(Unit::Hertz),
+        "the lowest frequency a transformer's maker rates it to pass its `rated_power` at",
     ),
     param(
         "re",
@@ -451,6 +470,11 @@ pub struct Wound {
     pub secondary_ohms: Option<f64>,
     /// Its `leakage_inductance`, in henries, seen from the primary.
     pub leakage: Option<f64>,
+    /// Its `saturation_flux`, in volt-seconds across the whole primary.
+    pub knee: Option<f64>,
+    /// Its `rated_power` in watts at its `rated_frequency` in hertz,
+    /// where it states both.
+    pub rated: Option<(f64, f64)>,
 }
 
 /// What a part's record states of a loudspeaker, as its sheet's
@@ -780,6 +804,8 @@ impl Part {
             primary_ohms: stated("primary_dcr"),
             secondary_ohms: stated("secondary_dcr"),
             leakage: stated("leakage_inductance"),
+            knee: stated("saturation_flux"),
+            rated: stated("rated_power").zip(stated("rated_frequency")),
         };
         (wound != Wound::default()).then_some(wound)
     }

@@ -419,7 +419,8 @@ impl Check<'_> {
                             "\"{text}\" is not a transformer's value; write its primary and \
                              secondary impedance, such as 3.4k:8, and after them what is known of it, \
                              each once: its primary inductance, its windings' resistances, its \
-                             couplings (over 0, at most 1): 3.4k:8 40H rp=90 rs=0.4 k=0.9995 kh=0.9997"
+                             couplings (over 0, at most 1): 3.4k:8 40H rp=90 rs=0.4 k=0.9995 kh=0.9997; and where its core saturates, in \
+                             volt-seconds across the whole primary: sat=0.8"
                         ),
                     );
                 }
