@@ -131,6 +131,62 @@ struct Twin {
     own: f64,
 }
 
+/// What the solver's equations for each group of devices are made of,
+/// which follows from which of a group's devices are awake and from
+/// nothing else: so it is kept from one step of the solver to the next,
+/// and made again only when a device wakes or goes to sleep, or the
+/// controls have moved.
+///
+/// Every group's part of a list lies in one row with the others', a
+/// group after a group, with room for all its voltages or devices: the
+/// groups are solved one after another at every step, and what they
+/// read then is side by side.
+#[derive(Debug, Clone, Default)]
+struct Lists {
+    groups: Vec<Group>,
+    /// By device: which were awake when the rest was made, and those
+    /// that were, where each one's voltages begin and how many they
+    /// are.
+    woke: Vec<bool>,
+    woken: Vec<(usize, usize)>,
+    /// By voltage: those in the equations, and those not.
+    awake: Vec<usize>,
+    asleep: Vec<usize>,
+    /// The voltages that are solved for, and where each is among those
+    /// awake.
+    kept: Vec<usize>,
+    kept_at: Vec<usize>,
+    /// The ones that follow another that is awake: where each is among
+    /// those awake, which voltage it is, and where the one it follows
+    /// is among those awake.
+    follows: Vec<(usize, usize, usize)>,
+}
+
+/// Where a group's part of each list begins, among the voltages and
+/// among the devices; how many of each it holds now; and whether they
+/// are made of the devices that were last awake.
+#[derive(Debug, Clone, Copy, Default)]
+struct Group {
+    volts: usize,
+    devices: usize,
+    made: bool,
+    awake: usize,
+    asleep: usize,
+    woken: usize,
+    kept: usize,
+    follows: usize,
+}
+
+/// A group's lists, as they are now.
+struct Listed<'a> {
+    awake: &'a [usize],
+    asleep: &'a [usize],
+    woken: &'a [(usize, usize)],
+    kept: &'a [usize],
+    kept_at: &'a [usize],
+    follows: &'a [(usize, usize, usize)],
+}
+
 const ALONE: Twin = Twin {
     of: NONE,
     times: 0.0,
@@ -181,6 +237,7 @@ pub struct Runtime {
     /// Where each device's voltages begin, and which of a group's they
     /// are.
     first: Vec<usize>,
+    spans: Vec<(usize, usize)>,
     members: Vec<Vec<usize>>,
     /// For each voltage, where its device's begin and how many they
     /// are.
@@ -190,21 +247,18 @@ pub struct Runtime {
     before: Vec<f64>,
     /// The most each current moves any voltage, as the controls stand.
     reach: Vec<f64>,
-    /// The voltages of a group that are in the solver's equations this
-    /// step, and those that are not.
-    awake: Vec<usize>,
-    asleep: Vec<usize>,
-    /// The devices that are in them: where each one's voltages begin,
-    /// and how many they are.
-    woken: Vec<(usize, usize)>,
+    /// What each group's equations are made of, as its devices were
+    /// last awake: taken out while a step of the solver is made of
+    /// them, and put back.
+    lists: Option<Box<Lists>>,
     moved: Vec<f64>,
     /// Which voltages follow another's as the controls stand; where
-    /// each voltage that is awake is among those, and which of those
-    /// are solved for; and room for the fewer equations.
+    /// each voltage that is awake is among those; and room for the
+    /// fewer equations.
     twins: Vec<Twin>,
     each: bool,
+    afresh: bool,
     column: Vec<usize>,
-    kept: Vec<usize>,
     fewer: Vec<f64>,
     right: Vec<f64>,
     across: Vec<f64>,
@@ -267,6 +321,29 @@ impl Runtime {
                     .collect()
             })
             .collect();
+        let lists = {
+            let (mut volts, mut devices) = (0, 0);
+            let mut groups = Vec::with_capacity(model.blocks.len());
+            for (block, members) in model.blocks.iter().zip(&members) {
+                groups.push(Group {
+                    volts,
+                    devices,
+                    ..Group::default()
+                });
+                volts += members.len();
+                devices += block.len();
+            }
+            Lists {
+                groups,
+                woke: vec![false; devices],
+                woken: vec![(0, 0); devices],
+                awake: vec![0; volts],
+                asleep: vec![0; volts],
+                kept: vec![0; volts],
+                kept_at: vec![0; volts],
+                follows: vec![(0, 0, 0); volts],
+            }
+        };
         let owner = model
             .devices
             .iter()
@@ -291,19 +368,22 @@ impl Runtime {
             square: vec![0.0; variables * variables],
             side: vec![0.0; variables * columns],
             refused: 0,
+            spans: first
+                .iter()
+                .zip(&model.devices)
+                .map(|(first, device)| (*first, device.size()))
+                .collect(),
             first,
             members,
             owner,
             before: vec![0.0; ports],
             reach: vec![0.0; ports],
-            awake: Vec::with_capacity(ports),
-            asleep: Vec::with_capacity(ports),
-            woken: Vec::with_capacity(ports),
+            lists: Some(Box::new(lists)),
             moved: vec![0.0; ports],
             twins: vec![ALONE; ports],
             each: false,
+            afresh: false,
             column: vec![NONE; ports],
-            kept: Vec::with_capacity(ports),
             fewer: vec![0.0; ports * ports],
             right: vec![0.0; ports],
             across: vec![0.0; ports],
@@ -406,6 +486,22 @@ impl Runtime {
     pub fn solve_each(&mut self) {
         self.each = true;
         self.twins.fill(ALONE);
+        self.unlist();
+    }
+
+    /// Makes what the equations are made of again at every step of the
+    /// solver from here on, and keeps none of it: what keeping it is
+    /// checked against, and the same samples.
+    pub fn list_each(&mut self) {
+        self.afresh = true;
+    }
+
+    /// What the groups' equations are made of is made again at their
+    /// next step: which voltage follows which is another matter now.
+    fn unlist(&mut self) {
+        for group in self.lists.iter_mut().flat_map(|lists| &mut lists.groups) {
+            group.made = false;
+        }
     }
 
     /// What the solver has done since this was last asked.
@@ -672,6 +768,7 @@ impl Runtime {
     /// now: of devices of one voltage, in one group. The first of such
     /// a set is the one the others follow.
     fn twin(&mut self) {
+        self.unlist();
         let (n, columns) = (self.model.states, self.columns);
         let step = &self.step;
         let moves = |i: usize, j: usize| step[(n + 1 + i) * columns + n + 2 + j];
@@ -790,9 +887,16 @@ impl Runtime {
         // back: nothing is allocated for that.
         let members = core::mem::take(&mut self.members[block]);
         let devices = core::mem::take(&mut self.model.blocks[block]);
-        let taken = self
-            .solve_of(&members, &devices, 0.0)
-            .or_else(|| self.solve_in_parts(&members, &devices));
+        let taken = match self.lists.take() {
+            Some(mut lists) => {
+                let taken = self
+                    .solve_of(&members, &devices, &mut lists, block, 0.0)
+                    .or_else(|| self.solve_in_parts(&members, &devices, &mut lists, block));
+                self.lists = Some(lists);
+                taken
+            }
+            None => None,
+        };
         self.members[block] = members;
         self.model.blocks[block] = devices;
         taken
@@ -815,10 +919,16 @@ impl Runtime {
     /// that has no answer is halved, down to one in [`PARTS`]; only the
     /// answer at the whole way is kept as a step's answer is. `None`
     /// where that is not reached, and the group keeps its last.
-    fn solve_in_parts(&mut self, members: &[usize], devices: &[usize]) -> Option<u32> {
+    fn solve_in_parts(
+        &mut self,
+        members: &[usize],
+        devices: &[usize],
+        lists: &mut Lists,
+        block: usize,
+    ) -> Option<u32> {
         let (n, columns, p) = (self.model.states, self.columns, self.ports);
         let mut spent = CAP;
-        if let Some(taken) = self.solve_of(members, devices, 0.0) {
+        if let Some(taken) = self.solve_of(members, devices, lists, block, 0.0) {
             return Some(spent + taken);
         }
         spent += CAP;
@@ -848,7 +958,7 @@ impl Runtime {
                 self.volts[*i] = self.part[*i];
                 self.before[*i] = self.part[*i];
             }
-            if let Some(taken) = self.solve_of(members, devices, 1.0 - to) {
+            if let Some(taken) = self.solve_of(members, devices, lists, block, 1.0 - to) {
                 spent += taken;
                 if to >= 1.0 {
                     return Some(spent);
@@ -874,7 +984,14 @@ impl Runtime {
     /// its last answer is wrong by taken off them
     /// ([`Self::solve_in_parts`]), which is no step's answer and is
     /// kept as none.
-    fn solve_of(&mut self, members: &[usize], devices: &[usize], back: f64) -> Option<u32> {
+    fn solve_of(
+        &mut self,
+        members: &[usize],
+        devices: &[usize],
+        lists: &mut Lists,
+        block: usize,
+        back: f64,
+    ) -> Option<u32> {
         let (n, columns, p) = (self.model.states, self.columns, self.ports);
         // What moves a voltage: a row of the step, each current's share.
         let moves = |step: &[f64], i: usize| -> core::ops::Range<usize> {
@@ -892,7 +1009,7 @@ impl Runtime {
             self.before[*i] = self.volts[*i];
         }
         for device in devices {
-            let (o, width) = (self.first[*device], self.model.devices[*device].size());
+            let (o, width) = self.spans[*device];
             self.model.devices[*device]
                 .guess(&self.volts[o..o + width], &mut self.tried[o..o + width]);
             self.volts[o..o + width].copy_from_slice(&self.tried[o..o + width]);
@@ -918,74 +1035,9 @@ impl Runtime {
                 return None;
             }
             if !found {
-                // The devices whose currents follow their voltages
-                // enough to matter are solved together; the voltages of
-                // the others follow from those.
-                self.awake.clear();
-                self.asleep.clear();
-                self.woken.clear();
-                for device in devices {
-                    let (o, width) = (self.first[*device], self.model.devices[*device].size());
-                    let wakes = if width == 1 {
-                        self.slopes[o * WIDEST].abs() * self.reach[o] > ASLEEP
-                    } else if width == 2 {
-                        let (top, low) = (self.reach[o], self.reach[o + 1]);
-                        let slopes = &self.slopes[o * WIDEST..o * WIDEST + 4];
-                        slopes[0].abs() * top > ASLEEP
-                            || slopes[1].abs() * top > ASLEEP
-                            || slopes[2].abs() * low > ASLEEP
-                            || slopes[3].abs() * low > ASLEEP
-                    } else {
-                        let slopes = &self.slopes[o * WIDEST..o * WIDEST + width * width];
-                        (0..width).any(|r| {
-                            (0..width)
-                                .any(|c| slopes[r * width + c].abs() * self.reach[o + r] > ASLEEP)
-                        })
-                    };
-                    if wakes {
-                        for (c, port) in (o..o + width).enumerate() {
-                            self.column[port] = self.awake.len() + c;
-                        }
-                        self.awake.extend(o..o + width);
-                        self.woken.push((o, width));
-                    } else {
-                        self.column[o..o + width].fill(NONE);
-                        self.asleep.extend(o..o + width);
-                    }
-                }
-                // The voltages that are awake and follow no other that
-                // is: those are solved for.
-                self.kept.clear();
-                for i in &self.awake {
-                    let of = self.twins[*i].of;
-                    if of == NONE || self.column[of] == NONE {
-                        self.kept.push(*i);
-                    }
-                }
-                // 1 - K S, S being each device's own slopes: a column,
-                // or two side by side.
-                let size = self.awake.len();
-                // Solved for fewer where some follow others; and for
-                // each where that has no answer, as where none does.
-                if self.kept.len() == size || !self.solve_fewer() {
-                    for (row, i) in self.awake.iter().enumerate() {
-                        let by = &self.step[moves(&self.step, *i)];
-                        let line = &mut self.jacobian[row * size..(row + 1) * size];
-                        fill(line, by, &self.woken, &self.slopes);
-                        line[row] += 1.0;
-                        self.moved[row] = self.wrong[*i];
-                    }
-                    if !solve_one(&mut self.jacobian, &mut self.moved, size) {
-                        self.keep_last(members);
-                        return None;
-                    }
-                }
-                for i in &self.asleep {
-                    let by = &self.step[moves(&self.step, *i)];
-                    self.wrong[*i] += carried(by, &self.woken, &self.slopes, &self.moved);
-                }
-                for (row, i) in self.awake.iter().enumerate() {
-                    self.wrong[*i] = self.moved[row];
+                if !self.newton(devices, lists, block) {
+                    self.keep_last(members);
+                    return None;
                 }
                 let mut longest = 0.0_f64;
                 for i in members {
@@ -995,7 +1047,7 @@ impl Runtime {
                 taken += 1;
                 if longest > SHORT {
                     for device in devices {
-                        let (o, width) = (self.first[*device], self.model.devices[*device].size());
+                        let (o, width) = self.spans[*device];
                         self.model.devices[*device]
                             .limit(&self.volts[o..o + width], &mut self.tried[o..o + width]);
                         self.volts[o..o + width].copy_from_slice(&self.tried[o..o + width]);
@@ -1005,7 +1057,7 @@ impl Runtime {
                 // The last step, and the currents and the charges
                 // along their slopes.
                 for device in devices {
-                    let (o, width) = (self.first[*device], self.model.devices[*device].size());
+                    let (o, width) = self.spans[*device];
                     for r in 0..width {
                         let (mut more, mut held) = (0.0, 0.0);
                         for c in 0..width {
@@ -1035,6 +1087,87 @@ impl Runtime {
         }
     }
 
+    /// A step of Newton's method for a group, from what each of its
+    /// voltages is wrong by (`wrong`), which it leaves as each one's
+    /// step. False where the equations have no answer.
+    fn newton(&mut self, devices: &[usize], lists: &mut Lists, block: usize) -> bool {
+        let (n, columns, p) = (self.model.states, self.columns, self.ports);
+        let moves = |step: &[f64], i: usize| -> core::ops::Range<usize> {
+            let from = (n + 1 + i) * columns + n + 2;
+            debug_assert!(from + p <= step.len());
+            from..from + p
+        };
+        // The devices whose currents follow their voltages enough to
+        // matter are solved together; the voltages of the others
+        // follow from those.
+        let Group {
+            volts: v,
+            devices: d,
+            made,
+            ..
+        } = lists.groups[block];
+        let mut same = made && !self.afresh;
+        for (device, woke) in devices.iter().zip(&mut lists.woke[d..d + devices.len()]) {
+            let (o, width) = self.spans[*device];
+            let wakes = if width == 1 {
+                self.slopes[o * WIDEST].abs() * self.reach[o] > ASLEEP
+            } else if width == 2 {
+                let (top, low) = (self.reach[o], self.reach[o + 1]);
+                let slopes = &self.slopes[o * WIDEST..o * WIDEST + 4];
+                slopes[0].abs() * top > ASLEEP
+                    || slopes[1].abs() * top > ASLEEP
+                    || slopes[2].abs() * low > ASLEEP
+                    || slopes[3].abs() * low > ASLEEP
+            } else {
+                let slopes = &self.slopes[o * WIDEST..o * WIDEST + width * width];
+                (0..width).any(|r| {
+                    (0..width).any(|c| slopes[r * width + c].abs() * self.reach[o + r] > ASLEEP)
+                })
+            };
+            same &= wakes == *woke;
+            *woke = wakes;
+        }
+        // The same devices awake as when the lists were made: the
+        // lists are the same, and are not made again.
+        if !same {
+            self.list(devices, lists, block);
+        }
+        let group = lists.groups[block];
+        let lists = Listed {
+            awake: &lists.awake[v..v + group.awake],
+            asleep: &lists.asleep[v..v + group.asleep],
+            woken: &lists.woken[d..d + group.woken],
+            kept: &lists.kept[v..v + group.kept],
+            kept_at: &lists.kept_at[v..v + group.kept],
+            follows: &lists.follows[v..v + group.follows],
+        };
+        // 1 - K S, S being each device's own slopes: a column, or two
+        // side by side.
+        let size = lists.awake.len();
+        // Solved for fewer where some follow others; and for each
+        // where that has no answer, as where none does.
+        if lists.kept.len() == size || !self.solve_fewer(&lists) {
+            for (row, i) in lists.awake.iter().enumerate() {
+                let by = &self.step[moves(&self.step, *i)];
+                let line = &mut self.jacobian[row * size..(row + 1) * size];
+                fill(line, by, lists.woken, &self.slopes);
+                line[row] += 1.0;
+                self.moved[row] = self.wrong[*i];
+            }
+            if !solve_one(&mut self.jacobian, &mut self.moved, size) {
+                return false;
+            }
+        }
+        for i in lists.asleep {
+            let by = &self.step[moves(&self.step, *i)];
+            self.wrong[*i] += carried(by, lists.woken, &self.slopes, &self.moved);
+        }
+        for (row, i) in lists.awake.iter().enumerate() {
+            self.wrong[*i] = self.moved[row];
+        }
+        true
+    }
+
     /// The step of the voltages that are awake, into `moved`, where
     /// some of them follow others: with d the step of one that follows,
     /// b that of the one it follows, w what each is wrong by, s each
@@ -1049,40 +1182,38 @@ impl Runtime {
     /// and the equations are solved for the rest alone, that put in for
     /// d. It is the same equations with fewer unknowns, and not others.
     /// False where they have no answer.
-    fn solve_fewer(&mut self) -> bool {
+    fn solve_fewer(&mut self, lists: &Listed) -> bool {
         let (n, columns, p) = (self.model.states, self.columns, self.ports);
-        let (size, few) = (self.awake.len(), self.kept.len());
+        let (size, few) = (lists.awake.len(), lists.kept.len());
         // For each that follows: what it is with the other at rest, in
         // `moved`, and how many times the other's step in `across`.
-        for (at, i) in self.awake.iter().enumerate() {
-            let twin = self.twins[*i];
-            if twin.of == NONE || self.column[twin.of] == NONE {
-                continue;
-            }
-            let under = 1.0 - twin.own * self.slopes[*i * WIDEST];
+        for &(at, i, _) in lists.follows {
+            let twin = self.twins[i];
+            let under = 1.0 - twin.own * self.slopes[i * WIDEST];
             if under.abs() < 1e-9 || !under.is_finite() {
                 return false;
             }
-            self.moved[at] = (self.wrong[*i] - twin.times * self.wrong[twin.of]) / under;
+            self.moved[at] = (self.wrong[i] - twin.times * self.wrong[twin.of]) / under;
             self.across[at] = (twin.times + twin.other * self.slopes[twin.of * WIDEST]) / under;
         }
-        let line = &mut self.jacobian[..size];
-        for (row, i) in self.kept.iter().enumerate() {
+        let (line, moved, across) = (
+            &mut self.jacobian[..size],
+            &self.moved[..size],
+            &self.across[..size],
+        );
+        for (row, (i, own)) in lists.kept.iter().zip(lists.kept_at).enumerate() {
             let from = (n + 1 + i) * columns + n + 2;
             let by = &self.step[from..from + p];
-            fill(line, by, &self.woken, &self.slopes);
-            line[self.column[*i]] += 1.0;
+            fill(line, by, lists.woken, &self.slopes);
+            line[*own] += 1.0;
             let mut right = self.wrong[*i];
-            for (at, j) in self.awake.iter().enumerate() {
-                let of = self.twins[*j].of;
-                if of != NONE && self.column[of] != NONE {
-                    right -= line[at] * self.moved[at];
-                    line[self.column[of]] += line[at] * self.across[at];
-                }
+            for &(at, _, of) in lists.follows {
+                right -= line[at] * moved[at];
+                line[of] += line[at] * across[at];
             }
             let into = &mut self.fewer[row * few..(row + 1) * few];
-            for (to, j) in into.iter_mut().zip(&self.kept) {
-                *to = line[self.column[*j]];
+            for (to, at) in into.iter_mut().zip(lists.kept_at) {
+                *to = line[*at];
             }
             self.right[row] = right;
         }
@@ -1091,20 +1222,72 @@ impl Runtime {
         }
         // Each one's step where it stands among those awake: those
         // solved for first, which the ones that follow are worked out
-        // from.
-        for row in 0..few {
-            let to = self.column[self.kept[row]];
-            self.jacobian[to] = self.right[row];
+        // from. None that is followed follows another, so none of the
+        // first is written over by the second.
+        for (at, right) in lists.kept_at.iter().zip(&self.right) {
+            self.jacobian[*at] = *right;
         }
-        for (at, i) in self.awake.iter().enumerate() {
-            let of = self.twins[*i].of;
-            self.moved[at] = if of != NONE && self.column[of] != NONE {
-                self.moved[at] + self.across[at] * self.jacobian[self.column[of]]
-            } else {
-                self.jacobian[at]
-            };
+        for &(at, _, of) in lists.follows {
+            self.jacobian[at] = self.moved[at] + self.across[at] * self.jacobian[of];
         }
+        self.moved[..size].copy_from_slice(&self.jacobian[..size]);
         true
+    }
+
+    /// Makes a group's lists of the devices that are awake now
+    /// (`woke`): the voltages in the equations and out of them, where
+    /// each stands among those in, which are solved for, and which
+    /// follow another that is in.
+    fn list(&mut self, devices: &[usize], lists: &mut Lists, block: usize) {
+        let Group {
+            volts: v,
+            devices: d,
+            ..
+        } = lists.groups[block];
+        let (mut awake, mut asleep, mut woken) = (0, 0, 0);
+        for (device, wakes) in devices.iter().zip(&lists.woke[d..d + devices.len()]) {
+            let (o, width) = self.spans[*device];
+            if *wakes {
+                for (c, port) in (o..o + width).enumerate() {
+                    self.column[port] = awake + c;
+                    lists.awake[v + awake + c] = port;
+                }
+                awake += width;
+                lists.woken[d + woken] = (o, width);
+                woken += 1;
+            } else {
+                self.column[o..o + width].fill(NONE);
+                for port in o..o + width {
+                    lists.asleep[v + asleep] = port;
+                    asleep += 1;
+                }
+            }
+        }
+        // The voltages that are awake and follow no other that is:
+        // those are solved for.
+        let (mut kept, mut follows) = (0, 0);
+        for at in 0..awake {
+            let i = lists.awake[v + at];
+            let of = self.twins[i].of;
+            if of == NONE || self.column[of] == NONE {
+                lists.kept[v + kept] = i;
+                lists.kept_at[v + kept] = at;
+                kept += 1;
+            } else {
+                lists.follows[v + follows] = (at, i, self.column[of]);
+                follows += 1;
+            }
+        }
+        lists.groups[block] = Group {
+            volts: v,
+            devices: d,
+            made: true,
+            awake,
+            asleep,
+            woken,
+            kept,
+            follows,
+        };
     }
 
     /// A group the solver has no answer for keeps its last.
