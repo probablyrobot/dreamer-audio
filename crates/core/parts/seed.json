@@ -754,7 +754,7 @@
     "rin": "300k"
    },
    "model": "OPAMP_LOWNOISE",
-   "notes": "Low noise, bipolar inputs, drives 600 ohms. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. Its figures are those of its maker's sheet, read on 2027-01-02. The sheet's revision of December 2025 changed them: the bandwidth from 10 MHz to 12 MHz, the slew rate from 9 V/µs to 5 V/µs, the supply from ±22 V to ±18 V. The gain is the typical 100 V/mV into 2 kΩ, over a least of 25; the input current is typical, 800 nA at most; the input resistance is typical, 30 kΩ at least. That revision states no output swing and no output resistance.",
+   "notes": "Low noise, bipolar inputs, drives 600 ohms. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. Its figures are those of its maker's sheet, read on 2027-01-02. The sheet's revision of December 2025 changed them: the bandwidth from 10 MHz to 12 MHz, the slew rate from 9 V/µs to 5 V/µs, the supply from ±22 V to ±18 V. The sheet disagrees with itself: its tables state 12 MHz and 5 V/µs, and its text (section 6.3 and its application example) still says 10 MHz and 9 V/µs; the tables' are the ones taken. The gain is the typical 100 V/mV into 2 kΩ, over a least of 25; the input current is typical, 800 nA at most; the input resistance is typical, 30 kΩ at least. That revision states no output swing and no output resistance.",
    "alternates": [
     "TL072",
     "OPA2134"
