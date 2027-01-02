@@ -316,6 +316,10 @@ pub struct Analysis {
     pub levels: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "none")]
     pub reltol: Option<f64>,
+    /// The temperature the circuit is at, in degrees Celsius; 27 if
+    /// not said, which is where every model's figures are given.
+    #[serde(default, skip_serializing_if = "none")]
+    pub temperature: Option<f64>,
     /// How long a run may take before it is stopped; a minute if not said.
     #[serde(default, skip_serializing_if = "none")]
     pub limit: Option<Amount>,
@@ -339,6 +343,28 @@ pub fn amount(name: &str, written: Option<&Amount>, unit: Unit, usual: f64) -> R
             )
         }),
     }
+}
+
+/// The temperatures an analysis may be run at, in degrees Celsius: what
+/// parts are rated for, and a little past.
+pub const COLDEST: f64 = -55.0;
+pub const HOTTEST: f64 = 150.0;
+
+/// Where every model's figures are given, and where a run is unless its
+/// analysis says another temperature, in degrees Celsius.
+pub const ROOM: f64 = 27.0;
+
+/// What a run at another temperature is and is not, for its notes.
+pub fn temperature_said(degrees: f64) -> String {
+    format!(
+        "run at {degrees} °C, not the {ROOM} °C every model's figures are given at: each diode, \
+         transistor, JFET and MOSFET is at that temperature by its own model's figures (a junction's \
+         drop, a leakage, a gain where the model says how it moves), inside an op-amp's model \
+         too. Resistors, capacitors, inductors, transformers and potentiometers are what they \
+         are at {ROOM} °C, since no part's record says how they move, and a tube's model does \
+         not change with it. Every part is taken to be at the one temperature: what a part \
+         warms itself by is not in it. Live play is always at {ROOM} °C"
+    )
 }
 
 impl Analysis {
@@ -365,6 +391,7 @@ impl Analysis {
             output_full_scale: None,
             levels: None,
             reltol: None,
+            temperature: None,
             limit: None,
             controls: BTreeMap::new(),
             sweep: None,
@@ -580,6 +607,14 @@ impl Analysis {
             .is_some_and(|reltol| !(1e-9..=1e-2).contains(&reltol))
         {
             found.push("`reltol` must be from 1e-9 to 0.01".to_owned());
+        }
+        if self
+            .temperature
+            .is_some_and(|degrees| !(COLDEST..=HOTTEST).contains(&degrees))
+        {
+            found.push(format!(
+                "`temperature` must be from {COLDEST} to {HOTTEST} degrees Celsius"
+            ));
         }
         if let Some(sweep) = &self.sweep {
             if sweep.values.as_ref().is_some_and(Vec::is_empty) {

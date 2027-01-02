@@ -197,6 +197,11 @@ pub fn tools() -> Value {
                         "An analysis to run as it is given here." },
                     "rows": { "type": "integer", "minimum": 2, "maximum": 2000, "description":
                         "How many rows of each table to give, evenly spread [default: 12]." },
+                    "temperature": { "type": "number", "minimum": -55, "maximum": 150,
+                        "description":
+                        "Run it at this temperature, in degrees Celsius, in place of the \
+                         analysis's own (27 if it says none). Run it once cold and once hot to \
+                         see what the circuit does over a range." },
                 },
                 "additionalProperties": false,
             },
@@ -3476,7 +3481,13 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     }
                 };
                 let rows = arguments["rows"].as_u64().map_or(12, |rows| rows as usize);
-                let report = sim::analysed(projects, project.as_ref(), which).await?;
+                let report = sim::analysed_at(
+                    projects,
+                    project.as_ref(),
+                    which,
+                    arguments["temperature"].as_f64(),
+                )
+                .await?;
                 sim::report_text(&report, Some(rows.clamp(2, 2000)))
             }
             "sim_cancel" => {

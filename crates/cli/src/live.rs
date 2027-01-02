@@ -633,6 +633,12 @@ pub(crate) fn said(answer: &Value) -> String {
             ));
         }
     }
+    if answer["made"]["taken"].is_array() {
+        text.push_str(
+            "  every device is at 27 °C here: what a run at another temperature found \
+             (`daudio sim run NAME --temp DEGREES`) is not what is heard\n",
+        );
+    }
     if let Some(left) = answer["made"]["left_out"].as_array() {
         for one in left {
             text.push_str(&format!(
