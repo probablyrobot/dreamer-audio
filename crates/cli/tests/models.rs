@@ -573,15 +573,20 @@ fn a_models_figures_are_held_against_the_records_of_its_parts() {
         said.starts_with("OPAMP_JFET beside the record of TL072:\n"),
         "{said}"
     );
+    // The model is a class's, a JFET-input op-amp's, and the part's
+    // record states its maker's sheet: where they differ it is said.
     assert!(
-        said.contains(": agrees with the record's 3.00 MHz\n"),
+        said.contains(": agrees with the record's 1.50 V\n"),
         "{said}"
     );
     assert!(
-        said.contains(": agrees with the record's 13.0 V/µs\n"),
+        said.contains(": DIFFERS from the record's 5.25 MHz\n"),
         "{said}"
     );
-    assert!(!said.contains("DIFFERS"), "{said}");
+    assert!(
+        said.contains(": DIFFERS from the record's 20.0 V/µs\n"),
+        "{said}"
+    );
     let json = home
         .run(&[
             "models",
@@ -596,8 +601,8 @@ fn a_models_figures_are_held_against_the_records_of_its_parts() {
     assert_eq!(json["for"], "opamp");
     assert_eq!(json["beside"][0]["part"], "TL072");
     assert_eq!(json["beside"][0]["figures"][2]["name"], "gbw");
-    assert_eq!(json["beside"][0]["figures"][2]["verdict"], "agrees");
-    assert_eq!(json["beside"][0]["figures"][0]["verdict"], "not_stated");
+    assert_eq!(json["beside"][0]["figures"][2]["verdict"], "differs");
+    assert_eq!(json["beside"][0]["figures"][0]["verdict"], "agrees");
     // A part of another kind is said to be one.
     let said = home
         .run(&["models", "verify", "QN_SMALL", "--part", "TL072"])

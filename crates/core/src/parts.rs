@@ -1548,7 +1548,7 @@ mod tests {
         assert!(
             found(Query {
                 kind: Some("triode".to_owned()),
-                conditions: conditions(&["voltage>=1"]),
+                conditions: conditions(&["current>=1"]),
                 ..Query::default()
             })
             .is_empty()
@@ -1734,8 +1734,9 @@ mod tests {
         let get = |id: &str| parts.iter().find(|part| part.id == id).unwrap();
         assert_eq!(
             get("TL072").line(),
-            "TL072 (opamp): Texas Instruments TL072CP; channels 2, gbw 3M, package DIP-8, slew \
-             13, supply_max 36; model OPAMP_JFET"
+            "TL072 (opamp): Texas Instruments TL072CP; aol 106, channels 2, gbw 5.25M, ib 65p, \
+             package DIP-8, rin 1000G, rout 125, slew 20, supply_max 42, swing 1.5; model \
+             OPAMP_JFET"
         );
         assert_eq!(
             get("C-PP-630V").line(),
@@ -1744,10 +1745,13 @@ mod tests {
         );
         assert_eq!(
             get("2N5088").text(),
-            "2N5088 (npn)\n  manufacturer: onsemi\n  number: 2N5088\n  current: 50m\n  \
-             gain_max: 900\n  gain_min: 300\n  package: TO-92\n  pinout: EBC\n  power: 625m\n  \
-             voltage: 30\n  model: QN_SMALL\n  alternates: 2N5089, BC549C\n  source: the seed \
-             that comes with dreamer-audio\n  added: 2026-12-25\n"
+            "2N5088 (npn)\n  manufacturer: onsemi\n  number: 2N5088\n  current: 100m\n  gain_max: \
+             900\n  gain_min: 300\n  package: TO-92\n  pinout: EBC\n  power: 625m\n  rth_ja: \
+             200\n  rth_jc: 83.3\n  tj_max: 150\n  voltage: 30\n  model: QN_SMALL\n  datasheet: \
+             https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf\n  alternates: 2N5089, BC549C\n  \
+             notes: Its figures are those of its maker's sheet, read on 2027-01-02. The gain is \
+             at 100 µA and 5 V; at 1 mA the sheet states at least 350.\n  source: the seed that \
+             comes with dreamer-audio\n  added: 2026-12-25\n"
         );
     }
 }

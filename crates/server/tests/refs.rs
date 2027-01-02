@@ -35,7 +35,16 @@ fn bench(directory: &TempDir) -> (Repository, Database, PathBuf, Circuit) {
     ]);
     let (Initialized::Created(repository) | Initialized::AlreadyThere(repository)) =
         Repository::init(&directory.path().join("projects"), &git).unwrap();
-    let database = Database::open(&repository.database()).unwrap();
+    let mut database = Database::open(&repository.database()).unwrap();
+    // The parts these tests record a sheet for name none yet: the
+    // seed's name their makers', and a catalogue's owner may have none.
+    for id in ["2N5088", "TL071", "TL072"] {
+        let none = daudio_core::parts::Change {
+            datasheet: Some(String::new()),
+            ..daudio_core::parts::Change::default()
+        };
+        parts::edit(&mut database, id, &none).unwrap();
+    }
     let project = repository.projects_dir().join("booster");
     fs::create_dir_all(&project).unwrap();
     let text = fs::read_to_string(

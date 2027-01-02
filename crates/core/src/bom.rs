@@ -2432,7 +2432,8 @@ mod tests {
         assert_eq!(
             rows[7],
             "1,Q1,npn,,2N5088,2N5088 (onsemi),yes,\"2.00 mW at Q1, rated 625 mW (over 100 times); \
-             5.00 V at Q1, rated 30.0 V (6 times)\",,,0.35,EUR,0.35,a shop's page,2027-01-02,"
+             5.00 V at Q1, rated 30.0 V (6 times)\",,,0.35,EUR,0.35,a shop's page,2027-01-02,\
+             https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf"
         );
         assert_eq!(
             rows[9],

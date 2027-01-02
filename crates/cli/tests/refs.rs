@@ -328,16 +328,39 @@ fn a_parts_reference_is_found_from_the_part_and_from_the_project() {
             added.contains(&format!("\n  sha256: {FIXTURE_HASH}\n")),
             "{added}"
         );
-        assert!(
-            added
-                .ends_with("  kept: in the database\nnote: 2N5088's datasheet is now this address"),
-            "{added}"
-        );
-        // The part links to it.
+        // The part names its maker's sheet already, and keeps that.
+        assert!(added.ends_with("  kept: in the database"), "{added}");
         assert!(
             home.run(&["parts", "show", "2N5088"])
                 .unwrap()
-                .contains(&format!("\n  datasheet: {address}\n"))
+                .contains("\n  datasheet: https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf\n")
+        );
+        // A part that names none links to the one recorded for it.
+        let other = "https://www.example.com/datasheets/mpf102.pdf";
+        let added = home
+            .run(&[
+                "ref",
+                "add",
+                other,
+                "--what",
+                "datasheet",
+                "--title",
+                "MPF102 JFET",
+                "--part",
+                "mpf102",
+                "--file",
+                &fixture(),
+            ])
+            .unwrap();
+        assert!(
+            added
+                .ends_with("  kept: in the database\nnote: MPF102's datasheet is now this address"),
+            "{added}"
+        );
+        assert!(
+            home.run(&["parts", "show", "MPF102"])
+                .unwrap()
+                .contains(&format!("\n  datasheet: {other}\n"))
         );
         // From the part, and from the project whose Q1 is one.
         let line = format!(

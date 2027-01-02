@@ -243,15 +243,22 @@ fn the_catalogue_is_searched_and_shown_without_a_backend() {
     let shown = home.run(&["parts", "show", "tl072"]).unwrap();
     assert_eq!(
         shown,
-        "TL072 (opamp)\n  manufacturer: Texas Instruments\n  number: TL072CP\n  channels: 2\n  \
-         gbw: 3M\n  package: DIP-8\n  slew: 13\n  supply_max: 36\n  model: OPAMP_JFET\n  \
-         alternates: NE5532, NJM4558, OPA2134\n  notes: JFET inputs. A dual in the usual \
-         pinout: outputs on 1 and 7, V- on 4, V+ on 8.\n  source: the seed that comes with \
-         dreamer-audio\n  added: 2026-12-25"
+        "TL072 (opamp)\n  manufacturer: Texas Instruments\n  number: TL072CP\n  aol: 106\n  \
+         channels: 2\n  gbw: 5.25M\n  ib: 65p\n  package: DIP-8\n  rin: 1000G\n  rout: 125\n  \
+         slew: 20\n  supply_max: 42\n  swing: 1.5\n  model: OPAMP_JFET\n  datasheet: \
+         https://www.ti.com/lit/ds/symlink/tl072.pdf\n  alternates: NE5532, NJM4558, OPA2134\n  \
+         notes: JFET inputs. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. \
+         Its figures are those of its maker's sheet, read on 2027-01-02. They are the TL07xC's \
+         in a package that is neither NS nor PS, which the sheet gives 3 MHz and 36 V. The \
+         slew rate is the typical one, over a least of 8; the gain is the typical 200 V/mV, \
+         over a least of 25; the input current is typical, 200 pA at most; the swing is the \
+         typical ±13.5 V of ±15 V into 10 kΩ, and ±12 V at worst; the input resistance is the \
+         sheet's 1 TΩ; the output's resistance is at 1 MHz.\n  source: the seed that comes \
+         with dreamer-audio\n  added: 2026-12-25"
     );
     let json: Value =
         serde_json::from_str(&home.run(&["parts", "show", "TL072", "--json"]).unwrap()).unwrap();
-    assert_eq!(json["params"]["supply_max"], "36");
+    assert_eq!(json["params"]["supply_max"], "42");
     assert_eq!(json["alternates"], json!(["NE5532", "NJM4558", "OPA2134"]));
     assert_eq!(
         home.run(&["parts", "show", "TL07"]).unwrap_err(),

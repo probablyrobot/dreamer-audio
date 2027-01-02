@@ -190,7 +190,24 @@ The seed is copied once, when the database gets the parts tables. After that the
 
 A later version's seed has more: the heatsinks, the materials, thermal figures for the power devices. A catalogue made before them lacks them, and the heat and the enclosure then say `unknown` for what its records do not state. `daudio parts seed` says what the seed of this build has that the catalogue has not: the records of ids it lacks, and for a record it has, the parameters it lacks. It changes nothing. `daudio parts seed --add` gives them to the catalogue, through the backend: a record that is absent is added whole, a parameter that is absent is added to its record, and no value that is there is changed, so a rating somebody corrected stays corrected. A part that was removed on purpose is one the catalogue lacks, so it is listed, and comes back with `--add`: read the list first. `daudio doctor` says when there is something to take.
 
-The seed's figures are as before: The ratings in the seed are the usual ones for the number, from memory of the datasheets and not fetched from them; a record that matters should be checked against the maker's sheet and its `source` and `datasheet` set (`daudio parts edit`).
+**Where the seed's figures come from.** A part that is one maker's number states that maker's datasheet's figures, read on the sheet on the day its note says, and names the sheet in `datasheet`. Where the sheet gives a least and a most the record keeps both (a transistor's gain, a JFET's current and cut-off); where the record holds one figure and the sheet gives a least and a typical one, the record holds the typical and its note says the least, and under what conditions. A figure the sheet does not state is not in the record, and the note says so where one might expect it. Read on 2 January 2027:
+
+| Parts | Sheet |
+| --- | --- |
+| 2N3904, 2N3906, 2N5088, 2N5089, BC547B, BC549C, BC550C, BC557B, BC560C, MJE15032, MJE15033, MJL3281A, MJL1302A, 1N914 | onsemi's |
+| TL071, TL072, NE5532, OPA2134, OP07 | Texas Instruments' |
+| NJM4558 | Nisshinbo Micro Devices' |
+| 1N4148, 1N4001, 1N4004, 1N4007, BAT41, 1N4728A, 1N4733A, 1N4739A, 1N4742A | Vishay's |
+| 1N5817, 1N5819 | STMicroelectronics' |
+| 2N5457, 2N5458 | Central Semiconductor's |
+| J201 | InterFET's |
+| 12AX7, 12AT7, 12AU7, EL34, 6L6GC, EL84 | JJ Electronic's |
+
+Not read, and as they were typed (from memory of the sheets): the MPF102 and the GZ34, whose makers' sheets were not got, and each says so in its note. A class of part (`manufacturer: any`: the resistors, capacitors, potentiometers, LEDs, the 1N34A, the heatsinks and the materials) has no one sheet: its figures are the usual ones for the class, and the one bought should be checked.
+
+A sheet is its maker's to change, and some have: the NE5532's of December 2025 states 12 MHz and 5 V/µs where it stated 10 MHz and 9 V/µs, and the TL07x's gives two sets of figures by package. The record is what the sheet said on its day. A catalogue made before these figures keeps its own: `daudio parts seed --add` adds what a record lacks and changes no value that is there, so a record there may hold an older figure beside a newer one it was given. No command lists yet where a catalogue's value differs from the seed's.
+
+**The models are not the sheets'.** A seed part is simulated with a model of its class (`OPAMP_JFET` for the TL072), and where that differs from what the part's record states `daudio models verify MODEL --part ID` says so: the TL072's record states 5.25 MHz and 20 V/µs, its class's model measures 2.93 MHz and 12.7 V/µs. `daudio parts live ID --stated` writes an op-amp a model from its own record (`docs/live.md`).
 
 ## Searching
 
