@@ -103,7 +103,28 @@ pub const ZENER: f64 = 0.1;
 pub struct Point {
     pub plate: f64,
     pub grid: f64,
+    /// Where the record states the grid's voltage from and to and no
+    /// one figure: the two, of which `grid` is the middle.
+    pub grid_range: Option<(f64, f64)>,
     pub screen: Option<f64>,
+}
+
+impl Point {
+    /// The grid's voltage as a measurement says it: the figure, and
+    /// where it is the middle of a range, whose range and that the
+    /// middle is the one point taken.
+    pub fn grid_said(&self) -> String {
+        let volts = crate::results::eng(self.grid, "V");
+        match self.grid_range {
+            Some((from, to)) => format!(
+                "{volts} on its grid (the middle, which is our choice, of the {} to {} its \
+                 record states)",
+                crate::results::eng(from, "V"),
+                crate::results::eng(to, "V")
+            ),
+            None => format!("{volts} on its grid"),
+        }
+    }
 }
 
 /// The point a tube's record states, or what it lacks to state one.
@@ -117,15 +138,29 @@ pub fn point(part: &Part) -> Result<Point, String> {
         }
         value
     };
+    // The grid's own figure goes first; a record with none and a range
+    // has its middle.
+    let grid_range = match (
+        part.number("point_grid"),
+        part.number("point_grid_min"),
+        part.number("point_grid_max"),
+    ) {
+        (None, Some(from), Some(to)) => Some((from.min(to), from.max(to))),
+        _ => None,
+    };
     let (plate, grid, screen) = (
         read("point_plate", true),
-        read("point_grid", true),
+        match grid_range {
+            Some((from, to)) => Some((from + to) / 2.0),
+            None => read("point_grid", true),
+        },
         read("point_screen", pentode),
     );
     match (plate, grid) {
         (Some(plate), Some(grid)) if lacking.is_empty() && plate > 0.0 => Ok(Point {
             plate,
             grid,
+            grid_range,
             screen: screen.filter(|_| pentode),
         }),
         (Some(plate), _) if plate <= 0.0 => Err(format!(
@@ -478,5 +513,56 @@ mod tests {
         let held = &compared(&figure, &tight)[0];
         assert_eq!(held.verdict, Verdict::Differs);
         assert_eq!(held.stated, "5.10 V (within 2 %)");
+    }
+
+    /// A record that states the grid's voltage from and to, and no one
+    /// figure, has its point at the middle of the two, and the point
+    /// says whose the range is and whose the middle; a figure of its
+    /// own goes before a range.
+    #[test]
+    fn a_grid_stated_as_a_range_is_taken_at_its_middle_and_said() {
+        let tube = |params: &[(&str, &str)]| Part {
+            id: "EL34".to_owned(),
+            kind: "pentode".to_owned(),
+            params: params
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..Part::default()
+        };
+        let ranged = point(&tube(&[
+            ("point_plate", "250"),
+            ("point_screen", "265"),
+            ("point_grid_min", "-13.5"),
+            ("point_grid_max", "-10"),
+        ]))
+        .unwrap();
+        assert_eq!(ranged.grid, -11.75);
+        assert_eq!(ranged.grid_range, Some((-13.5, -10.0)));
+        assert_eq!(
+            ranged.grid_said(),
+            "-11.8 V on its grid (the middle, which is our choice, of the -13.5 V to -10.0 V \
+             its record states)"
+        );
+        let stated = point(&tube(&[
+            ("point_plate", "250"),
+            ("point_screen", "265"),
+            ("point_grid", "-12"),
+            ("point_grid_min", "-13.5"),
+            ("point_grid_max", "-10"),
+        ]))
+        .unwrap();
+        assert_eq!((stated.grid, stated.grid_range), (-12.0, None));
+        assert_eq!(stated.grid_said(), "-12.0 V on its grid");
+        // One end alone is no range.
+        assert!(
+            point(&tube(&[
+                ("point_plate", "250"),
+                ("point_screen", "265"),
+                ("point_grid_min", "-13.5"),
+            ]))
+            .unwrap_err()
+            .contains("`point_grid` is missing")
+        );
     }
 }

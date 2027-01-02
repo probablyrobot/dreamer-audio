@@ -216,7 +216,7 @@ What is measured, each in a circuit of ours (`crates/server/src/modelfigures.rs`
 
 A figure **agrees**, **DIFFERS**, or the record states none. A range is agreed with inside it. A single figure of a record is a typical one, and a model agrees with it from a third less to a half more; the zener's tenth and this band are ours.
 
-**A tube is measured at its own sheet's point and at no other.** A tube's sheet states its figures at an operating point, and a record keeps it: `point_plate`, `point_grid`, and `point_screen` for a pentode, with what the sheet states there. A record without a point is held against nothing, and the answer says which of them to give; nothing is measured at a point of ours in its place.
+**A tube is measured at its own sheet's point and at no other.** A tube's sheet states its figures at an operating point, and a record keeps it: `point_plate`, `point_grid`, and `point_screen` for a pentode, with what the sheet states there. A record without a point is held against nothing, and the answer says which of them to give; nothing is measured at a point of ours in its place. Where the sheet states the grid's voltage from and to and no one figure, the record keeps both (`point_grid_min`, `point_grid_max`), the model is measured at the middle of the two, and every figure's line says so: the range is the sheet's, the middle is the one point taken.
 
 ```
 TRIODE_GRID_CLASS beside the record of TRI-TEST:

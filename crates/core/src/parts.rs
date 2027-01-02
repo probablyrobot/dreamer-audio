@@ -354,7 +354,7 @@ pub const CATALOGUE_ONLY: [&str; 3] = ["heatsink", "material", SPEAKER];
 pub const SPEAKER: &str = "speaker";
 
 /// Further ones: `mu` is here and not above only to keep tubes together.
-const MORE: [Param; 28] = [
+const MORE: [Param; 30] = [
     param(
         "primary_inductance",
         Measure::Of(Unit::Henry),
@@ -454,6 +454,18 @@ const MORE: [Param; 28] = [
         "point_grid",
         Measure::Of(Unit::Volt),
         "the control grid's voltage at that operating point, against the cathode: `-2`",
+    ),
+    param(
+        "point_grid_min",
+        Measure::Of(Unit::Volt),
+        "where a sheet states that grid voltage from and to and no one figure, the end \
+         furthest from the cathode: `-13.5`. With `point_grid_max`, and no `point_grid`, a \
+         model is measured at the middle of the two",
+    ),
+    param(
+        "point_grid_max",
+        Measure::Of(Unit::Volt),
+        "the end of that range nearest the cathode: `-10`",
     ),
     param(
         "point_screen",

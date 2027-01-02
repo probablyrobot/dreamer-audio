@@ -616,7 +616,22 @@ fn a_models_figures_are_held_against_the_records_of_its_parts() {
         "{said}"
     );
     // A tube is measured at the point its own record states, and a
-    // record with none says what to give.
+    // record with none says what to give. The seed's states its
+    // sheet's, which is taken away here, and all the figures with it
+    // but the amplification factor.
+    home.with_backend(|| {
+        let mut edit = vec!["parts", "edit", "12AX7"];
+        for name in [
+            "point_plate",
+            "point_grid",
+            "plate_current",
+            "gm",
+            "plate_resistance",
+        ] {
+            edit.extend(["--unset", name]);
+        }
+        home.run(&edit).unwrap();
+    });
     let said = home.run(&["models", "verify", "TRIODE_12AX7"]).unwrap();
     assert!(
         said.starts_with(

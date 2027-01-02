@@ -495,15 +495,15 @@ async fn tube(
     let plate = |n: usize| given(&format!("PA{n}"));
     let at = match point.screen {
         Some(screen) => format!(
-            "at {} on its plate, {} on its screen and {} on its grid",
+            "at {} on its plate, {} on its screen and {}",
             eng(point.plate, "V"),
             eng(screen, "V"),
-            eng(point.grid, "V")
+            point.grid_said()
         ),
         None => format!(
-            "at {} on its plate and {} on its grid",
+            "at {} on its plate and {}",
             eng(point.plate, "V"),
-            eng(point.grid, "V")
+            point.grid_said()
         ),
     };
     let mut figures = Vec::new();
