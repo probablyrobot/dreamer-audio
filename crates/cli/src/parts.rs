@@ -141,6 +141,19 @@ pub enum PartsCommand {
     /// Take a part out of the catalogue. Its record goes to the projects
     /// repository's trash. Needs the backend.
     Remove { id: String },
+    /// Say which figures a run of the project's circuit models that
+    /// nobody has stated, part by part: a capacitor's ESR and leakage,
+    /// an inductor's winding, a potentiometer's track, a transformer's
+    /// windings, a loudspeaker's figures, the range of a transistor's
+    /// gain and of a JFET's saturation current and cut-off. Each with
+    /// what is run in its place and whose that is: nothing, a figure
+    /// of ours, or the class's of its model. So they can be read from
+    /// the parts' sheets and stated.
+    Missing {
+        /// The project [default: the selected one]
+        #[arg(long)]
+        project: Option<daudio_core::ProjectPath>,
+    },
     /// Say what the seed of this build has that the catalogue has not:
     /// records added to the seed since the catalogue was made, and
     /// parameters its records lack. With `--add`, give them to it: no
@@ -236,6 +249,16 @@ pub(crate) fn all(projects: &Path) -> Result<Vec<Part>, Failure> {
         .into());
     };
     Ok(parts::all_of(&repository)?)
+}
+
+/// What a run of a project's circuit models and nobody states.
+pub(crate) async fn missing(
+    projects: &Path,
+    chosen: Option<&daudio_core::ProjectPath>,
+) -> Result<(daudio_core::ProjectPath, daudio_core::missing::Missing), Failure> {
+    let (store, project, circuit) = crate::circuit::on_disk(projects, chosen).await?;
+    let catalogue = parts::all_of(store.repository())?;
+    Ok((project, daudio_core::missing::missing(&circuit, &catalogue)))
 }
 
 pub(crate) fn searched(projects: &Path, query: &Query) -> Result<Vec<Part>, Failure> {
@@ -645,6 +668,14 @@ pub async fn run(
                 println!("{:#}", json!({ "part": part, "changed": changed }));
             } else {
                 print!("{}", edited_text(&part, changed));
+            }
+        }
+        PartsCommand::Missing { project } => {
+            let (project, found) = missing(&projects, project.as_ref()).await?;
+            if as_json {
+                println!("{:#}", json!({ "project": project, "missing": found }));
+            } else {
+                print!("{}", found.text(&project.to_string()));
             }
         }
         PartsCommand::Seed { add } => {

@@ -16,6 +16,7 @@ pub mod layout;
 pub mod live;
 pub mod mark;
 pub mod measure;
+pub mod missing;
 pub mod modelfigures;
 pub mod modelfind;
 pub mod models;
