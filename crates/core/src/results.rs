@@ -65,6 +65,11 @@ pub struct OperatingPoint {
     pub nets: BTreeMap<String, f64>,
     /// Component to what it does.
     pub components: BTreeMap<String, Reading>,
+    /// Net to the least and the most it was at under signal, where a
+    /// run under signal was laid over this one: a plate swings far from
+    /// where it rests. A net that is not here was not watched.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub swing: BTreeMap<String, [f64; 2]>,
 }
 
 /// Something at rest that is likely a mistake.
@@ -248,6 +253,7 @@ mod tests {
                     )
                 })
                 .collect(),
+            ..OperatingPoint::default()
         }
     }
 

@@ -1769,6 +1769,7 @@ mod tests {
                     )
                 })
                 .collect(),
+            ..OperatingPoint::default()
         }
     }
 

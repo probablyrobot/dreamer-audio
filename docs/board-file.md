@@ -28,7 +28,8 @@ Lengths are whole micrometres: 2.54 mm is `2540`. X grows to the right and Y dow
   "enclosure": "125B",
   "keepouts": [{"name": "heatsink", "area": [20000, 2000, 38000, 9000], "why": "the heatsink"}],
   "off": [{"ref": "T1", "where": "the chassis", "to": {"T1.s1": "out"}}, {"net": "heater"}],
-  "rules": {"set": "jlcpcb", "also": ["separation"], "widths": [{"class": "supply", "width": 800}]},
+  "rules": {"set": "jlcpcb", "also": ["separation"], "widths": [{"class": "supply", "width": 800}],
+            "volts": [{"net": "heater", "volts": "6.3", "ac": true}]},
   "footprints": [],
   "parts": [
     {"ref": "C1", "footprint": "BOX-5", "at": [12000, 9000]},
@@ -152,6 +153,8 @@ A change is a `BoardOp` (`crates/core/src/board/op.rs`, `schema/board-op.schema.
 | `zone` | `daudio board zone gnd back`, `zone gnd back 0,0 30,0 30,20` | Pours a layer with a net's copper, over the board or inside corners. |
 | `unzone` | `daudio board unzone gnd [back]` | Takes a pour away. |
 | `width` | `daudio board width 9V 0.8`, `width class:supply 0.8` | The width a net's tracks, or a class's, are to have from now on. |
+| `volts` | `daudio board volts heater 6.3 --ac`, `volts ht 450`, `volts ht` | What a net is at, where the circuit does not say it, so that copper is spaced for it. With `--ac` (`ac`) it is the root mean square of an alternating voltage about the ground's, and the net is taken by its peak either way. With no voltage, nothing is said of the net again. |
+| `spacing` | `daudio board spacing "the name you know it by" 50=0.6 150=1.6 300=3.2`, `spacing none` | A table of the spacing a voltage asks, held beside the tool's own: up to so many volts, so many millimetres (micrometres in the operation's `rows`). `none` (neither `name` nor `rows`) takes it away. |
 | `rules` | `daudio board rules jlcpcb --also separation` | The rule set, and the optional rules asked for. |
 | `route_all` | `daudio board route-all` | Routes everything that is not connected. |
 | `strips` | `daudio board strips 24x12 [--run down]`, `strips none` | Makes the board a stripboard of so many holes, or a printed board again. |
@@ -206,7 +209,7 @@ Words (`daudio board text 30,4 "REV A"`) are printed on the side said, their mid
 
 A track gets its net's width: what `width` says for the net, else for its class, else the rule set's usual (0.3 mm for a signal, 0.6 mm for a supply or the ground). A via gets the rule set's usual hole and copper (0.4 and 0.8 mm).
 
-Where the circuit's run at rest is known, the router is held to what the check holds a board to, so that it lays nothing its own check then faults. A track that `route` or `route_all` lays is as wide as its net's current at rest asks where that is more than the net's width, by the check's own formula, and the answer says so (`out is 2.933 mm wide for the 5.22 A it carries at rest`). Two nets more than 30 V apart at rest are kept as far apart as the check's `creepage` asks, where that is more than the rule set's clearance, and the answer says the most it kept (`nets far apart in voltage at rest are kept apart by what that asks: up to 2.5 mm for 450 V`). `daudio board route`, `route-all` and the tool `board_edit` run the circuit at rest first, as `faults` does; `--no-run` (`run: false`) leaves it unrun. The backend's `/api/board/edit` runs nothing and takes the last run at rest if the circuit is still the one that was run. With no run, the widths and the clearance are the rule set's alone, the answer says that the circuit was not run and why, and `faults` holds the copper to the run when there is one.
+Where the circuit's run at rest is known, the router is held to what the check holds a board to, so that it lays nothing its own check then faults. A track that `route` or `route_all` lays is as wide as its net's current at rest asks where that is more than the net's width, by the check's own formula, and the answer says so (`out is 2.933 mm wide for the 5.22 A it carries at rest`). Two nets more than 30 V apart at rest are kept as far apart as the check's `creepage` asks, where that is more than the rule set's clearance, and the answer says the most it kept (`nets far apart in voltage at rest are kept apart by what that asks: up to 2.5 mm for 450 V`). `daudio board route`, `route-all` and the tool `board_edit` run the circuit at rest first, as `faults` does; `--no-run` (`run: false`) leaves it unrun. Where the project keeps a signal for its heat they run the circuit under that too, and a net is kept by as far as it swings; a net is kept by what the board says of it (`volts`) with or without a run, and from the edge and from a screw in one of the board's holes by its voltage from the ground (see "Spacing for voltage"). The backend's `/api/board/edit` runs nothing and takes the last run at rest if the circuit is still the one that was run. With no run, the widths and the clearance are the rule set's alone, the answer says that the circuit was not run and why, and `faults` holds the copper to the run when there is one.
 
 `route` between two pads (`R1.1`, `port in`, `pad gnd`, as what is left names them) looks for a way and lays it; `route` along points lays exactly what is said, on the layer said, and is not checked for what it touches: the check says that afterwards.
 
@@ -223,7 +226,7 @@ It is good enough for a pedal or a small amplifier, and no rival to a tool made 
 | `unrouted` | A net with connections not made, and where the first is. |
 | `short` | Copper of two nets touching. |
 | `clearance` | Copper of two nets nearer than the rule set's clearance. Pads of one part are not held against each other: a footprint is what it is. |
-| `creepage` | Two nets whose voltages at rest are more than 30 V apart, nearer than that voltage asks: 0.6 mm to 150 V, 1.25 mm to 300 V, 2.5 mm to 500 V and 0.005 mm more for each volt above, after IPC-2221's table for bare conductors on the outside of a board. |
+| `creepage` | Copper nearer than its voltage asks. Two nets more than 30 V apart, nearer each other than that voltage asks: 0.6 mm to 150 V, 1.25 mm to 300 V, 2.5 mm to 500 V and 0.005 mm more for each volt above, after IPC-2221's table for bare conductors on the outside of a board. And a net that far from the ground, nearer the board's edge or a screw in one of the board's holes than its voltage from the ground asks by the same figures. See "Spacing for voltage" below. |
 | `width` | A track thinner than the rule set allows, than its net is to have, or than its current at rest asks (IPC-2221's formula for an outer layer of 35 µm copper and a rise of 10 °C: 0.3 mm for 1 A). |
 | `hole`, `ring` | A hole smaller than the rule set's, or less copper about one than it asks: a footprint's pads once for the footprint, each via, each hole. |
 | `edge` | Copper nearer the outline than the rule set's edge distance, over it, or too near a hole: nearer than the rule set's clearance, or than what the hole keeps clear where that is more. |
@@ -236,7 +239,7 @@ It is good enough for a pedal or a small amplifier, and no rival to a tool made 
 
 Copper is measured as it is drawn, shape against shape: a round pad, a square one, an oval, a track with its round ends, a via.
 
-The current and the voltages are the run's at rest (`op`), as the bill of materials uses it. A net's current is the most any one part on it carries, and for a supply or the ground half of what all its parts carry together. That is the circuit at rest: what an output stage carries at full power is far more, so give those nets their width yourself (`width`). With `--no-run`, or where the circuit cannot be run, widths are held only to the rules and nothing is said of voltage, and the answer says that. The spacing for a voltage is a rule of thumb for making a board, not a statement that a mains or high-voltage design is safe. The formula for current and the table of spacings are IPC-2221's as they are commonly published, written here without the standard to hand: the formula is held to the figure every table gives for 1 A, and the spacings should be held against the standard before they are relied on.
+The current and the voltages are the run's at rest (`op`), as the bill of materials uses it. A net's current is the most any one part on it carries, and for a supply or the ground half of what all its parts carry together. That is the circuit at rest: what an output stage carries at full power is far more, so give those nets their width yourself (`width`). With `--no-run`, or where the circuit cannot be run, widths are held only to the rules and spacing only to what the board itself says of a net's voltage, and the answer says that. The spacing for a voltage is a rule of thumb for making a board, not a statement that a mains or high-voltage design is safe. The formula for current and the table of spacings are IPC-2221's as they are commonly published, written here without the standard to hand: the formula is held to the figure every table gives for 1 A, and the spacings should be held against the standard before they are relied on.
 
 `daudio board rules` lists the rule sets:
 
@@ -248,6 +251,34 @@ The current and the voltages are the run's at rest (`op`), as the bill of materi
 | `pcbway` | 0.10 | 0.10 | 0.15 | 0.15 | 0.25 | pcbway.com/capabilities.html, standard boards (the edge distance from its advanced table), read 2026-12-26. |
 
 All in millimetres. A maker changes its figures: hold a board against the maker's page before it is ordered. A new set changes `rule_sets` in `crates/core/src/board/rules.rs`, the `enum` in `schema/board.schema.json` and this table, with the page and the day it was read.
+
+### Spacing for voltage
+
+What a net is taken to be at is the widest of what is known of it, so that no figure makes another's less:
+
+| The figure | From |
+| --- | --- |
+| at rest | The run at rest (`op`). The ground, and every net of its class, is at nothing. |
+| under signal | The least and the most the net was at over the runs of the `dissipation` analysis that [heat](heat.md) keeps a signal for: a plate swings far above where it rests. `daudio board faults`, `route`, `route-all`, `new` and the tool `board_edit` run it where the project keeps that signal; with none kept, nets are taken where they rest and the check's note says that nothing gave a swing. |
+| as the board says | `daudio board volts NET VOLTS [--ac]`, for what the circuit does not model: a winding's alternating voltage, a supply drawn as a steady one. An alternating voltage is said by its root mean square and taken by its peak, √2 times that, either way from the ground's. It is held with no run at all. |
+
+Two nets are as far apart as the farthest each goes, as if both were reached at once: the most of one less the least of the other. For two nets that move together that is more than they are ever apart; nothing here knows that they do. A net is as far from the ground as the farther of its least and its most.
+
+What is held:
+
+- **Net from net**, as before: copper of two nets nearer than the voltage between them asks.
+- **The edge**: copper of a net nearer the board's outline than its voltage from the ground asks, where that is more than the rule set's edge distance. The edge is taken to be at the ground's: a board stands on, slides into or lies against a chassis.
+- **A screw**: copper nearer one of the board's own holes, with what the hole keeps clear, than its voltage from the ground asks. A screw there, its head and the standoff under it are taken to fill the hole and what it keeps clear, at the ground's. A part's own mounting holes are not taken so.
+
+A track or a via is held to the edge and to a screw where it is bare: where it lies on a pad of its own net it is copper that is there already, and the pad is held itself. The router keeps all three, by the same figures, so that it lays nothing the check then faults; a pad that is itself too near the edge or a screw is the placing's, and is said.
+
+Each fault says which figure it went by: `with 140 V between them at rest`, `with up to 272 V between them (plate from 12.0 V to 270 V under signal; in up to 2.00 V either way under signal)`, `(heater up to 460 V either way as the board says of it)`.
+
+**Whose figures they are.** The distances are the tool's own, after IPC-2221's table for bare conductors on the outside of a board as it is commonly published. They are no safety standard's: not a creepage or a clearance of IEC 60065, IEC 62368-1 or UL, which depend on the material, the pollution degree, the kind of insulation and the mains, none of which is known here. Where any voltage on the board asks anything, `faults` says so in a note, with which voltages it took.
+
+A table you give is held beside them: `daudio board spacing "the name you know it by" 50=0.6 150=1.6 300=3.2` says that up to 50 V it asks 0.6 mm, up to 150 V 1.6 mm, up to 300 V 3.2 mm. The rows are held as you give them, for every voltage they cover, and the name is yours: nothing here knows the standard or checks the rows against it. The file keeps both under `rules`: `"volts": [{"net": "heater", "volts": "6.3", "ac": true}]` and `"spacing": {"name": "...", "rows": [[150, 1600], [300, 3200]]}`, a row being up to so many volts, so many micrometres. A distance is never less for it: where the table asks more than the tool's own figure the fault names the table and gives ours beside it (`which asks 1.6 mm by the works standard, table 3 (ours asks 0.6 mm)`); where it asks less, or the voltage is above its last row, the tool's figure stays and the fault says so (`1.25 mm by our own figure (the works standard, table 3 stops at 200 V)`).
+
+Not held: a pour. It is taken as whole, and is cut back from other nets' copper by the rule set's clearance and not by the voltage between them, so keep a pour of the ground away from a high-voltage net by hand or do not pour such a board. Nor a slot: nothing here mills one to lengthen a way across the board's face.
 
 ## Stripboard
 

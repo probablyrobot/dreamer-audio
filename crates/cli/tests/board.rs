@@ -577,6 +577,87 @@ fn a_hole_and_words_are_put_on_the_board_and_given_to_a_maker() {
     assert!(walled.contains("X3.500Y26.500"), "{walled}");
 }
 
+/// A net's voltage is said where the circuit does not say it, a table
+/// of spacing is given by its name, and the check says whose figures
+/// it went by.
+#[test]
+fn a_nets_voltage_and_a_table_of_spacing_are_said_and_the_check_says_whose_figures() {
+    let home = Home::new();
+    home.board(&["new", "--size", "50x30", "--no-run"]).unwrap();
+    let said = home.board(&["volts", "c", "325", "--ac"]).unwrap();
+    assert!(
+        said.contains(
+            "  c is taken to be at 325 V alternating, 460 V at its peak either way: copper is \
+             spaced for that\n"
+        ),
+        "{said}"
+    );
+    let tabled = home
+        .board(&["spacing", "the works table", "50=0.6", "400=3"])
+        .unwrap();
+    assert!(
+        tabled.contains(
+            "  spacing for voltage is held to the table given as the works table too, as it \
+             was given and where it asks more than the tool's own figures: 0.6 mm to 50 V, 3 mm \
+             to 400 V\n"
+        ),
+        "{tabled}"
+    );
+    let (_, faults, _) = home.ran(&["board", "--project", "booster", "faults", "--no-run"]);
+    assert!(
+        faults.contains(
+            "note: the circuit was not run at rest (it was asked not to be): widths are not \
+             held to their currents, nor spacing to the voltage between nets but for the nets \
+             the board says the voltage of\n"
+        ),
+        "{faults}"
+    );
+    assert!(
+        faults.contains(
+            "note: spacing for voltage is by the tool's own figures, after IPC-2221's table \
+             for bare conductors on the outside of a board: they are no safety standard's, and \
+             the table given as the works table is held beside them as it was given. A net is \
+             taken by what the board says of c. The board's edge and a screw in one of its \
+             holes are taken to be at the ground's"
+        ),
+        "{faults}"
+    );
+    // By the tool, and taken away again.
+    let made = home.tools(&[(
+        "board_edit",
+        json!({ "project": "booster", "run": false, "ops": [
+            { "op": "volts", "net": "c" },
+            { "op": "spacing" },
+        ] }),
+    )]);
+    let edited = made[0].as_deref().unwrap();
+    assert!(
+        edited.contains("  the board says nothing of what c is at again\n")
+            && edited.contains("  the table given as the works table is held no more"),
+        "{edited}"
+    );
+    let (_, faults, _) = home.ran(&["board", "--project", "booster", "faults", "--no-run"]);
+    assert!(!faults.contains("spacing for voltage"), "{faults}");
+    for (arguments, why) in [
+        (
+            &["spacing", "a table", "150:1.6"][..],
+            "`150:1.6` is not a row",
+        ),
+        (
+            &["spacing", "a table"],
+            "a table of spacing has from 1 to 40 rows",
+        ),
+        (
+            &["volts", "nowhere", "5"],
+            "the circuit has no net `nowhere`",
+        ),
+        (&["spacing", "none"], "the board has no table of spacing"),
+    ] {
+        let refused = home.board(arguments).unwrap_err();
+        assert!(refused.contains(why), "{arguments:?}: {refused}");
+    }
+}
+
 #[test]
 fn a_new_board_and_its_tools_work_on_a_project_named_to_them() {
     let home = Home::new();

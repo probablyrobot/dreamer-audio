@@ -290,6 +290,28 @@ pub enum BoardCommand {
         #[arg(value_name = "MM")]
         width: Option<String>,
     },
+    /// What a net is at, where the circuit does not say it, so that
+    /// copper is spaced for it: `volts ht 450`, `volts heater 6.3 --ac`
+    /// (the root mean square of an alternating voltage, taken by its
+    /// peak). With no voltage, nothing is said of the net again.
+    Volts {
+        net: String,
+        #[arg(value_name = "VOLTS", allow_hyphen_values = true)]
+        volts: Option<String>,
+        /// It alternates about the ground's: VOLTS is its root mean square
+        #[arg(long)]
+        ac: bool,
+    },
+    /// A table of the spacing a voltage asks, held beside the tool's own
+    /// figures where it asks more: `spacing "the name you know it by"
+    /// 50=0.6 150=1.6 300=3.2` is up to so many volts, so many
+    /// millimetres. The rows are held as you give them; nothing here
+    /// knows the standard. `spacing none` takes the table away.
+    Spacing {
+        name: String,
+        #[arg(value_name = "VOLTS=MM")]
+        rows: Vec<String>,
+    },
     /// The rules the board is held to. With nothing, the rule sets there
     /// are. `rules jlcpcb` holds it to a maker's; `--also star_ground
     /// --also separation` asks for the optional rules, `--also none`
@@ -599,27 +621,33 @@ pub(crate) async fn faults(
                 .into(),
         );
     };
-    let point = if run {
-        match sim::analysed(projects, Some(&project), Which::Named("op".to_owned())).await {
-            Ok(report) => report
-                .at_rest()
-                .ok_or_else(|| "the analysis `op` did not give the circuit at rest".to_owned()),
-            Err(error) => Err(error.to_string()),
-        }
-    } else {
-        Err("it was asked not to be".to_owned())
+    let mut point = at_rest(projects, &project, run).await;
+    let unswung = match &mut point {
+        Ok(rest) => swung(projects, &project, &store.directory(&project), rest).await,
+        Err(_) => None,
     };
     let found = board.faults(&circuit, &catalogue, point.as_ref().ok());
+    // Whose figures the spacing for voltage is by, and which voltages
+    // were taken, where any of it is.
+    let spaced = board.spacing_note(&circuit, point.as_ref().ok());
+    let said_of_some = !board.rules.volts.is_empty();
     let mut notes: Vec<String> = point
         .err()
         .map(|why| {
             format!(
                 "the circuit was not run at rest ({why}): widths are not held to their \
-                 currents, nor spacing to the voltage between nets"
+                 currents, nor spacing to the voltage between nets{}",
+                if said_of_some {
+                    " but for the nets the board says the voltage of"
+                } else {
+                    ""
+                }
             )
         })
         .into_iter()
         .collect();
+    notes.extend(unswung.as_deref().map(without_a_swing));
+    notes.extend(spaced);
     // A footprint that is held to no maker's sheet breaks no rule, and
     // is said.
     notes.extend(board.unverified());
@@ -852,6 +880,37 @@ async fn at_rest(
     }
 }
 
+/// Lays over a run at rest how far each net goes from it under the
+/// signal the project keeps for its heat, where it keeps one: copper is
+/// spaced for that. Why not, where that run could not be made; with no
+/// signal kept there is nothing to run, and the check says so itself.
+async fn swung(
+    projects: &Path,
+    project: &ProjectPath,
+    directory: &Path,
+    rest: &mut daudio_core::results::OperatingPoint,
+) -> Option<String> {
+    let analysis = match daudio_server::heat::kept(directory) {
+        Ok(kept) => daudio_server::heat::analysis(&kept)?,
+        Err(error) => return Some(error.to_string()),
+    };
+    match sim::analysed(projects, Some(project), Which::Settings(Box::new(analysis))).await {
+        Ok(report) => {
+            rest.swing = daudio_server::heat::swings(&report);
+            None
+        }
+        Err(error) => Some(error.to_string()),
+    }
+}
+
+/// What is said where the run under signal could not be made.
+fn without_a_swing(why: &str) -> String {
+    format!(
+        "the circuit was not run under the signal kept for its heat ({why}): spacing is held \
+         to where each net rests and to what the board says, not to how far a net swings"
+    )
+}
+
 /// Starts the project's board. The circuit is run at rest first, unless
 /// asked not to be, so that a part with no rating on record is sized by
 /// what it must stand.
@@ -867,10 +926,17 @@ pub(crate) async fn start(
     if boards::read(&directory)?.is_some() {
         return Err(boards::BoardError::Exists.into());
     }
-    let rest = at_rest(projects, &project, run).await;
+    let mut rest = at_rest(projects, &project, run).await;
+    let unswung = match &mut rest {
+        Ok(rest) => swung(projects, &project, &directory, rest).await,
+        Err(_) => None,
+    };
     let mut made = boards::start_at(&directory, &catalogue, size, rest.as_ref().ok())?;
     if let Err(why) = &rest {
         made.changes.push(boards::without_a_run(why));
+    }
+    if let Some(why) = &unswung {
+        made.changes.push(without_a_swing(why));
     }
     Ok((project, made))
 }
@@ -891,8 +957,15 @@ pub(crate) async fn edit(
         let made = boards::edit(&directory, &catalogue, ops)?;
         return Ok((project, made));
     }
-    let rest = at_rest(projects, &project, run).await;
+    let mut rest = at_rest(projects, &project, run).await;
+    let unswung = match &mut rest {
+        Ok(rest) => swung(projects, &project, &directory, rest).await,
+        Err(_) => None,
+    };
     let mut made = boards::edit_at(&directory, &catalogue, ops, rest.as_ref().ok())?;
+    if let Some(why) = &unswung {
+        made.changes.push(without_a_swing(why));
+    }
     if let Err(why) = &rest {
         made.changes.push(boards::without_a_run(why));
     }
@@ -1306,6 +1379,36 @@ pub async fn run(
                     class: None,
                     width,
                 },
+            }
+        }
+        BoardCommand::Volts { net, volts, ac } => BoardOp::Volts {
+            net,
+            ac: volts.as_ref().map(|_| ac),
+            volts,
+        },
+        BoardCommand::Spacing { name, rows } => {
+            if name == "none" && rows.is_empty() {
+                BoardOp::Spacing {
+                    name: None,
+                    rows: None,
+                }
+            } else {
+                let mut read = Vec::new();
+                for row in &rows {
+                    let found = row.split_once('=').and_then(|(volts, distance)| {
+                        Some([volts.trim().parse::<i32>().ok()?, length(distance).ok()?])
+                    });
+                    read.push(found.ok_or_else(|| {
+                        format!(
+                            "`{row}` is not a row: up to so many volts, so many millimetres, \
+                             as `150=1.6`"
+                        )
+                    })?);
+                }
+                BoardOp::Spacing {
+                    name: Some(name),
+                    rows: Some(read),
+                }
             }
         }
         BoardCommand::Rules { set, also } => {
