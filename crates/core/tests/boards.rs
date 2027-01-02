@@ -849,6 +849,7 @@ fn an_operation_says_what_it_changed_or_why_it_cannot() {
         { "op": "align", "things": ["R1"], "along": "row" }, { "op": "lock", "things": ["R1"] },
         { "op": "unplace", "things": ["R1"] }, { "op": "place_all" },
         { "op": "enclosure", "name": "125B" }, { "op": "keepout", "name": "a" },
+        { "op": "metal", "ref": "R1" },
         { "op": "hole", "at": [0, 0] }, { "op": "text", "at": [0, 0] },
         { "op": "route" }, { "op": "unroute" }, { "op": "via", "net": "a", "at": [0, 0] },
         { "op": "zone", "net": "a", "layer": "back" }, { "op": "unzone", "net": "a" },
@@ -1558,8 +1559,9 @@ fn copper_is_spaced_for_its_voltage_from_nets_the_edge_and_screws() {
         answer
             .contains("nets far apart in voltage are kept apart by what that asks: up to 1.25 mm")
             && answer.contains(
-                "a net far from the ground is kept from the board's edge and from a screw in \
-                 one of its holes by what that asks: up to 1.25 mm for 270 V"
+                "a net far from the ground is kept from the board's edge, from a screw in one \
+                 of its holes and from a part's own metal by what that asks: up to 1.25 mm for \
+                 270 V"
             ),
         "{answer}"
     );
@@ -1854,12 +1856,14 @@ fn the_schema_lists_what_the_code_knows() {
     board.parts[0].side = "back".to_owned();
     board.parts[0].rot = 90;
     board.parts[0].locked = true;
+    board.parts[0].metal = Some("gnd".to_owned());
     board
         .footprints
         .push(daudio_core::board::shipped()[0].clone());
     board.footprints[0].name = "OWN".to_owned();
     board.footprints[0].circles.push([0, 0, 1000]);
     board.footprints[0].holes.push([0, 0, 1000]);
+    board.footprints[0].metal.push([0, 0, 1000, 1000]);
     board.footprints[0].panel = Some([0, 0, 7200]);
     board.enclosure = Some("125B".to_owned());
     board.strips = Some(
@@ -1877,7 +1881,8 @@ fn the_schema_lists_what_the_code_knows() {
     .unwrap();
     board.keepouts.push(
         serde_json::from_value(json!({
-            "name": "heatsink", "area": [0, 0, 1000, 1000], "why": "the heatsink"
+            "name": "heatsink", "area": [0, 0, 1000, 1000], "why": "the heatsink",
+            "no_pour": true
         }))
         .unwrap(),
     );
@@ -2040,8 +2045,11 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "place_all" },
         { "op": "enclosure", "name": "125B" },
         { "op": "enclosure" },
-        { "op": "keepout", "name": "heatsink", "area": [0, 0, 20000, 10000], "why": "the heatsink" },
+        { "op": "keepout", "name": "heatsink", "area": [0, 0, 20000, 10000], "why": "the heatsink",
+          "no_pour": true },
         { "op": "keepout", "name": "heatsink" },
+        { "op": "metal", "ref": "RV1", "net": "gnd" },
+        { "op": "metal", "ref": "RV1" },
         { "op": "hole", "at": [3000, 3000], "drill": 3200, "plated": true, "clear": 2000 },
         { "op": "hole", "at": [3000, 3000] },
         { "op": "text", "at": [3000, 3000], "text": "IN", "side": "back", "size": 1500, "rot": 90 },

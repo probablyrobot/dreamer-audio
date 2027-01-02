@@ -220,7 +220,21 @@
         "op": { "const": "keepout" },
         "name": { "type": "string" },
         "area": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
-        "why": { "type": "string" }
+        "why": { "type": "string" },
+        "no_pour": { "description": "Whether a pour is held back from it too, as one kept for voltage or for hardware that touches the board is. Left out, it stays as it was, and a new one takes pours.", "type": "boolean" }
+      }
+    },
+    {
+      "description": "The net a part's own metal is on: its body where that is metal, the screws in its mounting holes, its lugs. Without a net, the chassis's, at the ground's, which is what it is taken to be on where nothing says. Copper is spaced from it for the voltage between them.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "metal" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "pad": { "type": "string" },
+        "net": { "type": "string" }
       }
     },
     {

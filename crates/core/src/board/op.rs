@@ -190,6 +190,19 @@ pub enum BoardOp {
         area: Option<[i32; 4]>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// Whether a pour is held back from it too; as it was where
+        /// this is not said, and not for a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        no_pour: Option<bool>,
+    },
+    /// The net a part's own metal is on: its body, the screws in its
+    /// mounting holes, its lugs. With no net, the chassis's, which is
+    /// what it is taken to be on where nothing says.
+    Metal {
+        #[serde(flatten)]
+        what: What,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<String>,
     },
     /// A hole for a screw or a standoff at a place, or another size for
     /// the one there; with no `drill`, takes the one there away.
@@ -335,7 +348,7 @@ pub enum BoardOp {
     StripAll {},
 }
 
-pub const OP_NAMES: [&str; 37] = [
+pub const OP_NAMES: [&str; 38] = [
     "fill",
     "footprint",
     "outline",
@@ -357,6 +370,7 @@ pub const OP_NAMES: [&str; 37] = [
     "place_all",
     "enclosure",
     "keepout",
+    "metal",
     "hole",
     "text",
     "route",
@@ -399,6 +413,7 @@ impl BoardOp {
             Self::PlaceAll {} => "place_all",
             Self::Enclosure { .. } => "enclosure",
             Self::Keepout { .. } => "keepout",
+            Self::Metal { .. } => "metal",
             Self::Hole { .. } => "hole",
             Self::Text { .. } => "text",
             Self::Route { .. } => "route",
@@ -480,6 +495,7 @@ fn new(key: Key<'_>, net: Option<&str>, footprint: &str) -> Placed {
         side: "front".to_owned(),
         rot: 0,
         locked: false,
+        metal: None,
     }
 }
 
@@ -1320,7 +1336,47 @@ impl Board {
                     }
                 }
             },
-            BoardOp::Keepout { name, area, why } => {
+            BoardOp::Metal { what, net } => {
+                let index = self.index_of(what.key()?)?;
+                let name = self.parts[index]
+                    .key()
+                    .map_or_else(String::new, |key| key.to_string());
+                let has = self
+                    .footprint(&self.parts[index].footprint)
+                    .is_some_and(|footprint| {
+                        !footprint.metal.is_empty() || !footprint.holes.is_empty()
+                    });
+                if !has {
+                    return Err(format!(
+                        "{name} has the footprint {}, which has no metal that is not a pad: no \
+                         body of metal and no mounting hole",
+                        self.parts[index].footprint
+                    ));
+                }
+                if let Some(net) = net
+                    && !super::left::nets(circuit).contains(&net.as_str())
+                {
+                    return Err(format!("the circuit has no net `{net}`"));
+                }
+                if &self.parts[index].metal != net {
+                    self.parts[index].metal.clone_from(net);
+                    changes.push(match net {
+                        Some(net) => format!(
+                            "the metal of {name} (its body, its mounting holes' screws, its \
+                             lugs) is on {net}"
+                        ),
+                        None => format!(
+                            "the metal of {name} is taken to be on the chassis, at the ground's"
+                        ),
+                    });
+                }
+            }
+            BoardOp::Keepout {
+                name,
+                area,
+                why,
+                no_pour,
+            } => {
                 if !is_name(name) {
                     return Err(format!("`{name}` is not a name for a keep-out"));
                 }
@@ -1345,6 +1401,9 @@ impl Board {
                                 known
                                     .map_or(String::new(), |known| self.keepouts[known].why.clone())
                             }),
+                            no_pour: no_pour.unwrap_or_else(|| {
+                                known.is_some_and(|known| self.keepouts[known].no_pour)
+                            }),
                         };
                         let mut tried = Self::empty();
                         tried.keepouts.push(wanted.clone());
@@ -1354,7 +1413,12 @@ impl Board {
                         if known.is_none_or(|known| self.keepouts[known] != wanted) {
                             let [l, t, r, b] = wanted.area;
                             changes.push(format!(
-                                "nothing is to be placed in {name}: {} by {} at {}, {}{}",
+                                "nothing is to be placed in {name}{}: {} by {} at {}, {}{}",
+                                if wanted.no_pour {
+                                    ", and no pour comes into it"
+                                } else {
+                                    ""
+                                },
                                 said(r - l).trim_end_matches(" mm"),
                                 said(b - t),
                                 said(l).trim_end_matches(" mm"),

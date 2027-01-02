@@ -1,0 +1,2 @@
+footprints.OWN: where its body is metal is left, top, right, bottom, with room between them
+RV1.metal: `not a net` is not a net's name

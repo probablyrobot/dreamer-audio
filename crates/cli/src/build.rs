@@ -338,7 +338,7 @@ pub(crate) async fn package(
     // The board, as a maker is given it.
     if planned.board.is_some() {
         let (_, wrote, _) =
-            crate::board::export(projects, Some(&project), &to.join("board")).await?;
+            crate::board::export(projects, Some(&project), &to.join("board"), true).await?;
         listed.extend(under("board", wrote, "board.json and circuit.json"));
     } else {
         package

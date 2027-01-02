@@ -1336,3 +1336,266 @@ fn a_name_with_no_clear_room_is_left_out_and_said() {
 fn circuit_named(name: &str) -> Circuit {
     circuit(name)
 }
+
+/// A stage with a supply of hundreds of volts and a control, made up.
+fn with_a_supply() -> Circuit {
+    Circuit::from_json(
+        &json!({
+            "format": 1,
+            "components": [
+                { "ref": "R1", "kind": "resistor", "value": "100k", "pins": { "1": "ht", "2": "plate" } },
+                { "ref": "R2", "kind": "resistor", "value": "100k", "pins": { "1": "plate", "2": "gnd" } },
+                { "ref": "RV1", "kind": "potentiometer", "value": "1M",
+                  "pins": { "1": "in", "2": "wiper", "3": "gnd" } },
+                { "ref": "R3", "kind": "resistor", "value": "1M", "pins": { "1": "wiper", "2": "gnd" } },
+            ],
+            "nets": [{ "name": "gnd", "class": "ground" }, { "name": "ht", "class": "supply" }],
+            "ports": [
+                { "name": "in", "kind": "input", "net": "in", "source": { "kind": "ideal" } },
+                { "name": "out", "kind": "output", "net": "plate",
+                  "load": { "kind": "resistive", "resistance": "1M" } },
+                { "name": "ht", "kind": "supply", "net": "ht", "voltage": "280" },
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_pour_is_held_back_by_voltage_and_a_parts_own_metal_is_what_it_is_on() {
+    use daudio_core::results::OperatingPoint;
+    let circuit = with_a_supply();
+    let change = |board: &Board, given: serde_json::Value| {
+        board.changed_by(
+            &serde_json::from_value::<Vec<BoardOp>>(given).unwrap(),
+            &circuit,
+            &[],
+        )
+    };
+    let (board, _) = Board::started(&circuit, &[]).unwrap();
+    let (board, said) = change(
+        &board,
+        json!([
+            { "op": "outline", "points": [[0, 0], [80000, 0], [80000, 50000], [0, 50000]] },
+            { "op": "footprint", "ref": "RV1", "footprint": "POT-16-30" },
+            { "op": "place", "ref": "R1", "at": [20000, 15000] },
+            { "op": "place", "ref": "R2", "at": [20000, 35000] },
+            { "op": "place", "ref": "R3", "at": [20000, 44000] },
+            { "op": "place", "ref": "RV1", "at": [60000, 35000] },
+            { "op": "hole", "at": [40000, 25000], "drill": 3200, "clear": 1500 },
+            { "op": "keepout", "name": "hv", "area": [30000, 2000, 50000, 8000], "why": "the supply's wire",
+              "no_pour": true },
+            { "op": "zone", "net": "gnd", "layer": "front" },
+            { "op": "zone", "net": "ht", "layer": "back" },
+        ]),
+    )
+    .unwrap();
+    assert!(
+        said.contains(
+            &"nothing is to be placed in hv, and no pour comes into it: 20 by 6 mm at 30, 2 mm \
+              (the supply's wire)"
+                .to_owned()
+        ),
+        "{said:?}"
+    );
+    let rest = OperatingPoint {
+        nets: [
+            ("ht", 280.0),
+            ("plate", 150.0),
+            ("gnd", 0.0),
+            ("in", 0.0),
+            ("wiper", 0.0),
+        ]
+        .into_iter()
+        .map(|(net, volts)| (net.to_owned(), volts))
+        .collect(),
+        ..OperatingPoint::default()
+    };
+    // 280 V asks 1.25 mm; the rules ask 0.25 mm between nets and 0.5 mm
+    // to the edge.
+    assert_eq!(board.spacing_asked(280.0).distance, 1250);
+    let rules = board.rules.set();
+    assert_eq!((rules.clearance, rules.edge), (250, 500));
+    let layer = |board: &Board, rest: Option<&OperatingPoint>, ending: &str| {
+        let files = board.fabrication_at(&circuit, &[], rest).unwrap();
+        Image::read(file(&files, ending))
+    };
+    let at = |board: &Board, image: &Image, p: [f64; 2]| image.copper_at(in_file(board, p));
+    // The ground's pour on the front, and the supply's on the back.
+    let (front, back) = (
+        layer(&board, Some(&rest), "-F_Cu.gbr"),
+        layer(&board, Some(&rest), "-B_Cu.gbr"),
+    );
+    let (front_unrun, back_unrun) = (
+        layer(&board, None, "-F_Cu.gbr"),
+        layer(&board, None, "-B_Cu.gbr"),
+    );
+    // 0.75 mm from the supply's pad of R1: nearer than its 280 V ask of
+    // the ground, farther than the rules' clearance.
+    let by_the_pad = [14_020.0 - 750.0, 15_000.0];
+    assert!(!at(&board, &front, by_the_pad));
+    assert!(at(&board, &front_unrun, by_the_pad));
+    // The supply's pour: 0.9 mm from the edge, 0.6 mm from what the
+    // screw takes, 0.75 mm from the ground's pad of R2, and 0.9 mm from
+    // the hole of RV1's bush, which is the chassis's.
+    for near in [
+        [900.0, 25_000.0],
+        [40_000.0 + 1_600.0 + 1_500.0 + 600.0, 25_000.0],
+        [25_080.0 + 900.0 + 750.0, 35_000.0],
+        [60_000.0, 24_100.0 - 3_750.0 - 900.0],
+    ] {
+        assert!(!at(&board, &back, near), "{near:?}");
+        assert!(at(&board, &back_unrun, near), "{near:?}");
+    }
+    // Far from everything both are poured.
+    assert!(at(&board, &front, [45_000.0, 40_000.0]));
+    assert!(at(&board, &back, [45_000.0, 40_000.0]));
+    // No pour comes into the keep-out that says so, whatever is known;
+    // one that does not say so is poured over.
+    let in_it = [40_000.0, 5_000.0];
+    for image in [&front, &back, &front_unrun, &back_unrun] {
+        assert!(!at(&board, image, in_it), "{}", image.function);
+    }
+    let (over, _) = change(
+        &board,
+        json!([{ "op": "keepout", "name": "hv", "area": [30000, 2000, 50000, 8000], "no_pour": false }]),
+    )
+    .unwrap();
+    assert!(at(&over, &layer(&over, Some(&rest), "-F_Cu.gbr"), in_it));
+    // What was held back is said, and what could not be.
+    assert_eq!(
+        board.fabrication_said_at(&circuit, &[], Some(&rest)),
+        [
+            "the pour of gnd on the front is held back for its voltage, by what the check asks \
+             of a track: up to 1.25 mm from other nets' copper (280 V from ht)",
+            "the pour of gnd on the front is kept out of hv",
+            "the pour of ht on the back is held back for its voltage, by what the check asks of \
+             a track: up to 1.25 mm from other nets' copper (280 V from gnd), 1.25 mm from the \
+             board's edge, 1.25 mm from what a screw in one of the board's holes takes, up to \
+             1.25 mm from the parts' own metal (that of RV1)",
+            "the pour of ht on the back is kept out of hv",
+        ]
+    );
+    assert_eq!(
+        board.fabrication_said_at(&circuit, &[], None),
+        [
+            "the pour of gnd on the front is kept out of hv",
+            "the pour of ht on the back is held back from other copper by the rules' 0.25 mm \
+             alone: nothing is known of its voltage, since the circuit was not run at rest; \
+             `daudio board volts` says a net's",
+        ]
+    );
+    // In KiCad a zone has one clearance: the most its voltage asks.
+    let clearances = |text: &str| -> Vec<i64> {
+        sexp(text)
+            .all("zone")
+            .map(|zone| zone.one("connect_pads").one("clearance").um(1))
+            .collect()
+    };
+    assert_eq!(
+        clearances(&board.kicad_at(&circuit, &[], Some(&rest)).unwrap()),
+        [1250, 1250]
+    );
+    assert_eq!(clearances(&board.kicad(&circuit, &[]).unwrap()), [250, 250]);
+
+    // A part's own metal. RV1 is behind the board with its bush through
+    // it: its body is metal and so is the bush in its hole. Nothing says
+    // what they are on, so they are the chassis's, and the supply's
+    // tracks are held from them as from a screw.
+    let faults = |board: &Board| -> Vec<String> {
+        board
+            .faults(&circuit, &[], Some(&rest))
+            .into_iter()
+            .filter(|fault| fault.rule == "creepage")
+            .map(|fault| fault.text)
+            .collect()
+    };
+    let (tracked, _) = change(
+        &board,
+        json!([
+            { "op": "route", "net": "ht", "layer": "front",
+              "points": [[14920, 15000], [14920, 20000], [50800, 20000]] },
+            { "op": "route", "net": "ht", "layer": "back",
+              "points": [[14920, 15000], [14920, 12000], [60000, 12000], [60000, 19500]] },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        faults(&tracked),
+        [
+            "a track of ht is 0.55 mm from a mounting hole of RV1 (ht at 280 V at rest; the \
+             metal of RV1 is taken to be on the chassis, at the ground's), which asks 1.25 mm \
+             to it, at 60, 12 mm",
+            "a track of ht is 0.4 mm from the metal body of RV1 (ht at 280 V at rest; the metal \
+             of RV1 is taken to be on the chassis, at the ground's), which asks 1.25 mm to it, \
+             at 14.92, 20 mm",
+        ]
+    );
+    // The ground's pour lies under the body while that is the chassis's.
+    let under = [56_000.0, 18_000.0];
+    let beside = [51_500.0 - 700.0, 17_000.0];
+    assert!(at(&board, &front, under) && at(&board, &front, beside));
+    // Said to be on the supply, the tracks are at its own voltage and
+    // the ground's pour is held back from it instead, under it and
+    // about it; the supply's pour is no longer held from the bush.
+    let (on_ht, said) = change(
+        &tracked,
+        json!([{ "op": "metal", "ref": "RV1", "net": "ht" }]),
+    )
+    .unwrap();
+    assert_eq!(
+        said,
+        ["the metal of RV1 (its body, its mounting holes' screws, its lugs) is on ht"]
+    );
+    assert_eq!(faults(&on_ht), Vec::<String>::new());
+    let front = layer(&on_ht, Some(&rest), "-F_Cu.gbr");
+    assert!(!at(&on_ht, &front, under) && !at(&on_ht, &front, beside));
+    assert!(
+        on_ht
+            .fabrication_said_at(&circuit, &[], Some(&rest))
+            .contains(
+                &"the pour of gnd on the front is held back for its voltage, by what the check \
+                  asks of a track: up to 1.25 mm from other nets' copper (280 V from ht), up to \
+                  1.25 mm from the parts' own metal (that of RV1)"
+                    .to_owned()
+            )
+    );
+    // Back to the chassis's; and a part with no metal has none to say.
+    let (back_again, said) = change(&on_ht, json!([{ "op": "metal", "ref": "RV1" }])).unwrap();
+    assert_eq!(
+        said,
+        ["the metal of RV1 is taken to be on the chassis, at the ground's"]
+    );
+    assert_eq!(faults(&back_again).len(), 2);
+    assert_eq!(
+        change(&board, json!([{ "op": "metal", "ref": "R1", "net": "ht" }]))
+            .unwrap_err()
+            .message,
+        "R1 has the footprint AXIAL-10.16, which has no metal that is not a pad: no body of \
+         metal and no mounting hole"
+    );
+    assert_eq!(
+        change(
+            &board,
+            json!([{ "op": "metal", "ref": "RV1", "net": "nowhere" }])
+        )
+        .unwrap_err()
+        .message,
+        "the circuit has no net `nowhere`"
+    );
+    // The router lays the supply's track clear of the bush and the body.
+    let (routed, _) = board
+        .changed_by_at(
+            &serde_json::from_value::<Vec<BoardOp>>(json!([
+                { "op": "unzone", "net": "gnd" }, { "op": "unzone", "net": "ht" },
+                { "op": "route_all" },
+            ]))
+            .unwrap(),
+            &circuit,
+            &[],
+            Some(&rest),
+        )
+        .unwrap();
+    assert_eq!(faults(&routed), Vec::<String>::new());
+}

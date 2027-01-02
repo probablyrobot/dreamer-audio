@@ -407,6 +407,25 @@ pub struct Copper {
 
 type P = [f64; 2];
 
+/// Metal of a part that is on no net of its own: the screw in one of
+/// its mounting holes, its body where that is metal, a lug that no pin
+/// is on. It is on the chassis, at the ground's, unless the board says
+/// which net the part's metal is on.
+#[derive(Debug, Clone)]
+pub struct Hardware {
+    /// The part it is of, as it is named: `RV1`.
+    pub owner: String,
+    /// `a mounting hole`, `the metal body`, `a lug`.
+    pub what: &'static str,
+    /// Where it is, as a piece of copper is: its layers are the ones it
+    /// bears on.
+    pub shape: Copper,
+    /// How far it stands off the board: a body on its pins.
+    pub stands: i32,
+    /// The net it is on, where the board says.
+    pub net: Option<String>,
+}
+
 fn f(point: Point) -> P {
     [f64::from(point[0]), f64::from(point[1])]
 }
@@ -827,6 +846,123 @@ impl Board {
             },
             taken.join(", ")
         ))
+    }
+
+    /// The metal of the parts that is no pad of a net: their mounting
+    /// holes, their bodies where those are metal, and the pads of such
+    /// a part that no pin is on. `copper` is the board's, as
+    /// [`Board::copper`] gives it.
+    pub fn hardware(
+        &self,
+        circuit: &Circuit,
+        catalogue: &[Part],
+        copper: &[Copper],
+    ) -> Vec<Hardware> {
+        let layers = self.layer_names();
+        let all = (1u8 << layers.len()) - 1;
+        let mut found = Vec::new();
+        let owners: Vec<String> = self
+            .pads(circuit, catalogue)
+            .into_iter()
+            .map(|pad| pad.of)
+            .collect();
+        for placed in &self.parts {
+            let (Some(footprint), Some(at), Some(key)) =
+                (self.footprint(&placed.footprint), placed.at, placed.key())
+            else {
+                continue;
+            };
+            let owner = key.to_string();
+            let piece = |name: &str, core: Vec<P>, r: f64, layers: u8, at: Point| Copper {
+                kind: Kind::Pad,
+                net: placed.metal.clone(),
+                of: usize::MAX,
+                layers,
+                core,
+                r,
+                name: name.to_owned(),
+                at,
+            };
+            for hole in &footprint.holes {
+                if let Some(at) = placed.point([hole[0], hole[1]]) {
+                    found.push(Hardware {
+                        owner: owner.clone(),
+                        what: "a mounting hole",
+                        shape: piece(
+                            "a mounting hole",
+                            vec![f(at)],
+                            f64::from(hole[2]) / 2.0,
+                            all,
+                            at,
+                        ),
+                        stands: 0,
+                        net: placed.metal.clone(),
+                    });
+                }
+            }
+            let side = if placed.side == "back" {
+                1u8 << (layers.len() - 1)
+            } else {
+                1
+            };
+            for [l, t, r, b] in &footprint.metal {
+                let corners: Vec<P> = [[*l, *t], [*r, *t], [*r, *b], [*l, *b]]
+                    .into_iter()
+                    .filter_map(|corner| placed.point(corner))
+                    .map(f)
+                    .collect();
+                if corners.len() == 4 {
+                    found.push(Hardware {
+                        owner: owner.clone(),
+                        what: "the metal body",
+                        shape: piece("the metal body", corners, 0.0, side, at),
+                        stands: footprint.clear,
+                        net: placed.metal.clone(),
+                    });
+                }
+            }
+            // A pad of such a part that no pin is on is a lug of its
+            // body.
+            if !footprint.metal.is_empty() {
+                for (index, pad) in copper.iter().enumerate() {
+                    if pad.kind == Kind::Pad
+                        && pad.net.is_none()
+                        && owners.get(index) == Some(&owner)
+                    {
+                        found.push(Hardware {
+                            owner: owner.clone(),
+                            what: "a lug",
+                            shape: Copper {
+                                net: placed.metal.clone(),
+                                ..pad.clone()
+                            },
+                            stands: 0,
+                            net: placed.metal.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// What a part's metal is taken to be at: the ground's where the
+    /// board says no net, the net's where it says one and anything is
+    /// known of that net.
+    pub fn hardware_span(
+        &self,
+        circuit: &Circuit,
+        rest: Option<&OperatingPoint>,
+        hardware: &Hardware,
+    ) -> Option<Span> {
+        match &hardware.net {
+            None => Some(Span {
+                least: 0.0,
+                most: 0.0,
+                by: Figure::Ground,
+            }),
+            Some(net) => self.span_of(circuit, rest, net),
+        }
     }
 
     /// Every piece of copper on the board, as it lies.
@@ -1493,6 +1629,76 @@ impl Board {
                             } else {
                                 format!(" ({})", keepout.why)
                             }
+                        ),
+                    ));
+                }
+            }
+        }
+
+        // Copper near a part's own metal that is no pad of a net: the
+        // screw in a mounting hole, a metal body, a lug. It is at the
+        // chassis's, or on the net the board says, and what is far from
+        // that is kept from it by what the voltage between them asks.
+        {
+            let owners: Vec<String> = self
+                .pads(circuit, catalogue)
+                .into_iter()
+                .map(|pad| pad.of)
+                .collect();
+            let mut told = BTreeSet::new();
+            for hardware in self.hardware(circuit, catalogue, &copper) {
+                let Some(its) = self.hardware_span(circuit, point, &hardware) else {
+                    continue;
+                };
+                for (index, piece) in copper.iter().enumerate() {
+                    if piece.layers & hardware.shape.layers == 0
+                        || piece.net.is_none()
+                        || piece.net == hardware.net
+                        || (piece.kind == Kind::Pad && owners.get(index) == Some(&hardware.owner))
+                    {
+                        continue;
+                    }
+                    let Some(span) = span(&piece.net) else {
+                        continue;
+                    };
+                    let asked = self.spacing_asked(span.between(&its));
+                    if asked.distance <= 0 || hardware.stands >= asked.distance {
+                        continue;
+                    }
+                    let whole = piece.gap(&hardware.shape);
+                    if whole >= f64::from(asked.distance) {
+                        continue;
+                    }
+                    let gap = if piece.kind == Kind::Pad {
+                        Some(whole)
+                    } else {
+                        bare_gap(piece, &copper, |p| hardware.shape.away(p))
+                    };
+                    let Some(gap) = gap.filter(|gap| *gap < f64::from(asked.distance)) else {
+                        continue;
+                    };
+                    if !told.insert((hardware.owner.clone(), hardware.what, piece.net.clone())) {
+                        continue;
+                    }
+                    let net = piece.net.as_deref().unwrap_or_default();
+                    faults.push(Fault::new(
+                        "creepage",
+                        net.to_owned(),
+                        Some(piece.at),
+                        format!(
+                            "{} is {} from {} of {} ({}; the metal of {} is {}), which asks {} \
+                             to it",
+                            piece.name,
+                            said(gap.max(0.0).floor() as i32),
+                            hardware.what,
+                            hardware.owner,
+                            span.said(net),
+                            hardware.owner,
+                            match &hardware.net {
+                                Some(on) => format!("on {}", its.said(on)),
+                                None => "taken to be on the chassis, at the ground's".to_owned(),
+                            },
+                            asked.said
                         ),
                     ));
                 }

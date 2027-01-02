@@ -144,7 +144,8 @@ A change is a `BoardOp` (`crates/core/src/board/op.rs`, `schema/board-op.schema.
 | `unplace` | `daudio board unplace R1` | Takes a place away. |
 | `place_all` | `daudio board place-all` | Places everything that is not locked. |
 | `enclosure` | `daudio board enclosure 125B`, `enclosure none`, `enclosure project` | The box the board is for, which gives it its outline. `project` is the project's own box, of any shape: the board takes the room it leaves. |
-| `keepout` | `daudio board keepout heatsink 20,2 38,9 --why "the heatsink"` | An area kept free; with no corners, takes it away. |
+| `keepout` | `daudio board keepout heatsink 20,2 38,9 --why "the heatsink" [--no-pour]` | An area kept free; with no corners, takes it away. With `--no-pour` no pour comes into it either. |
+| `metal` | `daudio board metal RV1 gnd`, `metal RV1` | The net a part's own metal is on: its body, the screws in its mounting holes, its lugs. With no net, the chassis's. |
 | `hole` | `daudio board hole 3.5,3.5 3.2 [--plated] [--clear 2]`, `hole 3.5,3.5` | A hole for a screw or a standoff, by its place and its diameter; said again, another size, plating or clearing for the one there. With no diameter, takes the hole there away. Refused on a stripboard. |
 | `text` | `daudio board text 30,4 "REV A" [--side back] [--size 1.5] [--rot 90]`, `text 30,4` | Words printed on a side; said again, other words for the ones there. With no words, takes the ones there away. |
 | `route` | `daudio board route R1.1 Q1.b`, `route --net in --layer front 2,3 10,3 10,8` | Copper between two pads by a way that is looked for, or a track along the points said. |
@@ -199,7 +200,7 @@ Nothing is put over a locked thing or in a keep-out, half a millimetre is left b
 
 A keep-out is a named rectangle nothing is to be placed in, with what it is for: under a heatsink, about a tube, where a transformer stands. Place all leaves it free, and a thing put there by hand is said in what is left. A control is the exception: it goes where the face is drilled, and if that is in a keep-out, what is left says so.
 
-No track and no via goes into one either. The router lays none with any of its copper in a keep-out, and the check faults one laid there by hand (`keepout`). A pad of a part that stands in a keep-out stays its net's, so a connection to it has no way and is left unrouted, and said. A pour may lie under a keep-out: what it is kept free for is often a thing that stands over copper.
+No track and no via goes into one either. The router lays none with any of its copper in a keep-out, and the check faults one laid there by hand (`keepout`). A pad of a part that stands in a keep-out stays its net's, so a connection to it has no way and is left unrouted, and said. A keep-out that is kept for voltage, or for hardware that touches the board, says that no pour comes into it either: `daudio board keepout wire 2,2 12,8 --why "the supply's wire" --no-pour` (`"no_pour": true`), and `--pour` lets one in again. Any other is for placing and for tracks only: a pour may lie under a keep-out: what it is kept free for is often a thing that stands over copper.
 
 ### Holes and words
 
@@ -233,7 +234,7 @@ It is good enough for a pedal or a small amplifier, and no rival to a tool made 
 | `unrouted` | A net with connections not made, and where the first is. |
 | `short` | Copper of two nets touching. |
 | `clearance` | Copper of two nets nearer than the rule set's clearance. Pads of one part are not held against each other: a footprint is what it is. |
-| `creepage` | Copper nearer than its voltage asks. Two nets more than 30 V apart, nearer each other than that voltage asks: 0.6 mm to 150 V, 1.25 mm to 300 V, 2.5 mm to 500 V and 0.005 mm more for each volt above, after IPC-2221's table for bare conductors on the outside of a board. And a net that far from the ground, nearer the board's edge or a screw in one of the board's holes than its voltage from the ground asks by the same figures. See "Spacing for voltage" below. |
+| `creepage` | Copper nearer than its voltage asks. Two nets more than 30 V apart, nearer each other than that voltage asks: 0.6 mm to 150 V, 1.25 mm to 300 V, 2.5 mm to 500 V and 0.005 mm more for each volt above, after IPC-2221's table for bare conductors on the outside of a board. And a net that far from the ground, nearer the board's edge or a screw in one of the board's holes than its voltage from the ground asks by the same figures; and copper nearer a part's own metal (a mounting hole's screw, a metal body, a lug) than the voltage between them asks. See "Spacing for voltage" below. |
 | `width` | A track thinner than the rule set allows, than its net is to have, or than its current at rest asks (IPC-2221's formula for an outer layer of 35 µm copper and a rise of 10 °C: 0.3 mm for 1 A). |
 | `hole`, `ring` | A hole smaller than the rule set's, or less copper about one than it asks: a footprint's pads once for the footprint, each via, each hole. |
 | `edge` | Copper nearer the outline than the rule set's edge distance, over it, or too near a hole: nearer than the rule set's clearance, or than what the hole keeps clear where that is more. |
@@ -285,7 +286,18 @@ Each fault says which figure it went by: `with 140 V between them at rest`, `wit
 
 A table you give is held beside them: `daudio board spacing "the name you know it by" 50=0.6 150=1.6 300=3.2` says that up to 50 V it asks 0.6 mm, up to 150 V 1.6 mm, up to 300 V 3.2 mm. The rows are held as you give them, for every voltage they cover, and the name is yours: nothing here knows the standard or checks the rows against it. The file keeps both under `rules`: `"volts": [{"net": "heater", "volts": "6.3", "ac": true}]` and `"spacing": {"name": "...", "rows": [[150, 1600], [300, 3200]]}`, a row being up to so many volts, so many micrometres. A distance is never less for it: where the table asks more than the tool's own figure the fault names the table and gives ours beside it (`which asks 1.6 mm by the works standard, table 3 (ours asks 0.6 mm)`); where it asks less, or the voltage is above its last row, the tool's figure stays and the fault says so (`1.25 mm by our own figure (the works standard, table 3 stops at 200 V)`).
 
-Not held: a pour. It is taken as whole, and is cut back from other nets' copper by the rule set's clearance and not by the voltage between them, so keep a pour of the ground away from a high-voltage net by hand or do not pour such a board. Nor a slot: nothing here mills one to lengthen a way across the board's face.
+**A pour** is held to the same distances where it is made, in the files a maker gets, since a pour has no copper of its own until then. `daudio board export` runs the circuit at rest first where the board has a pour (`--no-run`, or `run: false` through `board_export`, leaves it unrun), and each pour is held back:
+
+- from every other net's copper on its layer by what the voltage between the two nets asks, where that is more than the rule set's clearance;
+- from the board's edge, and from what a screw in one of the board's holes takes, by what its own voltage from the ground asks, where that is more than the rules keep;
+- from a part's own metal, below, by what the voltage between the two asks;
+- out of every keep-out that says no pour comes into it.
+
+The answer says how far each pour was held back and for which voltage (`the pour of gnd on the back is held back for its voltage, by what the check asks of a track: up to 1.25 mm from other nets' copper (280 V from ht)`), and of a pour whose net nothing is known of, that it is held back by the rules' clearance alone. In the KiCad file a zone has one clearance for all: the most its voltage asks of any other net on its layer. The check itself still takes a pour as whole: it does not say that a pour held back this far no longer reaches a pad it was to join, so look at the copper layer after pouring a board with hundreds of volts on it.
+
+**A part's own metal.** A part can have metal that is no pad of a net: the screw or the bush in one of its footprint's mounting holes, its body where the footprint says that is metal (`metal`, the potentiometers'), and a pad of such a part that no pin is on, which is a lug of its body. It is taken to be on the chassis, at the ground's, as a screw in one of the board's holes is. Copper of a net far from that is held from it by what the voltage asks, by the check (`creepage`: `a track of ht is 0.4 mm from the metal body of RV1 (ht at 280 V at rest; the metal of RV1 is taken to be on the chassis, at the ground's), which asks 1.25 mm to it`), by the router, and by a pour. `daudio board metal RV1 gnd` (`{"op": "metal", "ref": "RV1", "net": "gnd"}`) says the net the part's metal is on where that is known, and it is then held to that net's voltage; `daudio board metal RV1` takes it back to the chassis's. A body bears on the copper of its own side only, and one that stands off the board on its pins by as much as the voltage asks is not in the way (`POT-16` stands 1.6 mm). The part's own pads are not held from its own metal: that distance is the part's. A round body is taken as the square about it, which asks more room at its corners and never less. Which bodies are metal is ours: the footprints of the potentiometers say so, and no other does yet (a toggle switch's frame, a can capacitor's sleeve and a tube socket's saddle are not held).
+
+Not held: a slot: nothing here mills one to lengthen a way across the board's face.
 
 ## Stripboard
 

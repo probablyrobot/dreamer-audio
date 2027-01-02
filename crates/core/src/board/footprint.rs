@@ -78,6 +78,11 @@ pub struct Footprint {
     /// Holes with no copper, for mounting: each `x, y, diameter`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holes: Vec<[i32; 3]>,
+    /// Where metal of its body is over the board on its own side, that
+    /// is no pad: each left, top, right, bottom. A round body is taken
+    /// as the square about it. It stands `clear` off the board.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metal: Vec<[i32; 4]>,
     /// Where it comes through a panel, for a control or a lamp that is
     /// mounted on the board: `x, y` of its shaft or lens and the diameter
     /// of the hole it needs.
@@ -191,6 +196,14 @@ impl Footprint {
         {
             problems.push("one of its holes is not a hole".to_owned());
         }
+        if self.metal.iter().any(|[l, t, r, b]| {
+            l >= r || t >= b || ![l, t, r, b].into_iter().all(|value| near(*value))
+        }) {
+            problems.push(
+                "where its body is metal is left, top, right, bottom, with room between them"
+                    .to_owned(),
+            );
+        }
         if self
             .panel
             .is_some_and(|panel| panel[2] <= 0 || !panel.iter().all(|&value| near(value)))
@@ -276,6 +289,7 @@ impl Make {
                 lines: Vec::new(),
                 circles: Vec::new(),
                 holes: Vec::new(),
+                metal: Vec::new(),
                 panel: None,
                 clear: 0,
                 source: String::new(),
@@ -324,6 +338,17 @@ impl Make {
     /// Where its shaft or lens comes through a panel, and the hole for it.
     fn panel(mut self, x: f64, y: f64, hole: f64) -> Self {
         self.footprint.panel = Some([mm(x), mm(y), mm(hole)]);
+        self
+    }
+
+    /// Metal of its body over the board: a rectangle about a middle.
+    fn metal(mut self, x: f64, y: f64, width: f64, height: f64) -> Self {
+        self.footprint.metal.push([
+            mm(x - width / 2.0),
+            mm(y - height / 2.0),
+            mm(x + width / 2.0),
+            mm(y + height / 2.0),
+        ]);
         self
     }
 
@@ -865,6 +890,7 @@ fn made() -> Vec<Footprint> {
         all.push(
             row(name, about, 3, 5.0, 2.4, 1.2)
                 .circle(0.0, -away, 8.5)
+                .metal(0.0, -away, 17.0, 17.0)
                 .line(-6.2, -away + 5.8, -6.2, 0.0)
                 .line(6.2, -away + 5.8, 6.2, 0.0)
                 .panel(0.0, -away, 7.5)
@@ -891,6 +917,7 @@ fn made() -> Vec<Footprint> {
             .pad("2", 0.0, 0.0, 2.4, 1.2)
             .pad("3", across, -back, 2.4, 1.2)
             .circle(0.0, -away, 12.0)
+            .metal(0.0, -away, 24.0, 24.0)
             .line(-across, -back, -across, -away + 10.4)
             .line(across, -back, across, -away + 10.4)
             .panel(0.0, -away, 8.5)
@@ -911,6 +938,7 @@ fn made() -> Vec<Footprint> {
         .pad("2", 0.0, 0.0, 2.4, 1.2)
         .pad("3", -5.0, 0.0, 2.4, 1.2)
         .circle(0.0, -10.9, 8.5)
+        .metal(0.0, -10.9, 17.0, 17.0)
         .line(-6.2, -5.1, -6.2, 0.0)
         .line(6.2, -5.1, 6.2, 0.0)
         .hole(0.0, -10.9, 7.5)
@@ -931,6 +959,7 @@ fn made() -> Vec<Footprint> {
         .pad("M", -4.8, -7.5, 2.8, 1.8)
         .pad("M", 4.8, -7.5, 2.8, 1.8)
         .body(0.0, -6.675, 9.5, 11.35)
+        .metal(0.0, -6.675, 9.5, 11.35)
         .panel(0.0, -7.5, 7.2)
         .done(),
     );
