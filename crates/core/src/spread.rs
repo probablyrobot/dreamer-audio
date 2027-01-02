@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::circuit::{Circuit, parse_pot, parse_quantity};
+use crate::circuit::{Circuit, parse_pot, parse_pot_made, parse_quantity};
 use crate::models::{Library, Model, ModelKind};
 use crate::netlist::num;
 use crate::parts::{Part, key, value_unit};
@@ -32,7 +32,9 @@ pub const RULE: &str = "each value is drawn evenly within its part's tolerance, 
     and a JFET whose part states its ranges has one share drawn for both, its saturation \
     current and its cut-off voltage going up together as they do from one part to the next, \
     with BETA what those two make; the model's other figures stay. BF is the gain a model \
-    tends to, and what it has at a given current is a little under it";
+    tends to, and what it has at a given current is a little under it. A potentiometer whose \
+    part states from and to how much of its track is under the wiper at half its rotation has \
+    that share drawn evenly between them, each potentiometer its own";
 
 /// A component whose value is drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,6 +68,17 @@ pub struct Device {
     pub cut_off: Option<(f64, f64)>,
 }
 
+/// A potentiometer whose taper is drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tapered {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub part: String,
+    /// The share of its track between pin 1 and the wiper at half its
+    /// rotation, from 0 to 1: the least and the most its part states.
+    pub mid: (f64, f64),
+}
+
 /// What a spread of a circuit draws, and what it leaves.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Plan {
@@ -78,12 +91,15 @@ pub struct Plan {
     /// The ones that keep their model as it is, each with why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub undrawn: Vec<String>,
+    /// The potentiometers whose taper's mid-point is drawn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tapers: Vec<Tapered>,
 }
 
 impl Plan {
     /// Whether a draw changes nothing.
     pub fn is_empty(&self) -> bool {
-        self.varied.is_empty() && self.devices.is_empty()
+        self.varied.is_empty() && self.devices.is_empty() && self.tapers.is_empty()
     }
 }
 
@@ -192,6 +208,21 @@ pub fn plan(circuit: &Circuit, catalogue: &[Part], library: &Library) -> Plan {
             ));
             continue;
         };
+        // A track's mid-point, where the part states its range and the
+        // value does not state the one this potentiometer has.
+        if let Some(mid) = part.track().and_then(|track| track.mid_range)
+            && component
+                .value
+                .as_deref()
+                .and_then(parse_pot_made)
+                .is_some_and(|pot| pot.mid.is_none())
+        {
+            plan.tapers.push(Tapered {
+                reference: reference.clone(),
+                part: part.id.clone(),
+                mid,
+            });
+        }
         match part.number("tolerance") {
             Some(tolerance) if tolerance > 0.0 && tolerance < 100.0 => plan.varied.push(Varied {
                 reference: reference.clone(),
@@ -404,11 +435,14 @@ pub fn drawn(
             continue;
         };
         let new = if matches!(component.kind.as_str(), "potentiometer" | "trimmer") {
+            // Its resistance alone: its taper and whatever else the
+            // value says stay as they are written.
             parse_pot(text).map(|(ohms, _)| {
-                let taper = text.split_whitespace().nth(1);
-                match taper {
-                    Some(taper) => format!("{} {taper}", written(ohms * factor)),
-                    None => written(ohms * factor),
+                let rest: Vec<&str> = text.split_whitespace().skip(1).collect();
+                if rest.is_empty() {
+                    written(ohms * factor)
+                } else {
+                    format!("{} {}", written(ohms * factor), rest.join(" "))
                 }
             })
         } else {
@@ -419,6 +453,23 @@ pub fn drawn(
         if let Some(new) = new {
             component.value = Some(new);
             factors.push((varied.reference.clone(), factor));
+        }
+    }
+    for tapered in &plan.tapers {
+        let along = f64::midpoint(
+            share(seed, draw, &format!("{} taper", tapered.reference)),
+            1.0,
+        );
+        let mid = tapered.mid.0 + (tapered.mid.1 - tapered.mid.0) * along;
+        let Some(component) = circuit
+            .components
+            .iter_mut()
+            .find(|component| component.reference == tapered.reference)
+        else {
+            continue;
+        };
+        if let Some(text) = component.value.as_deref() {
+            component.value = Some(format!("{text} mid={}%", written(mid * 100.0)));
         }
     }
     (circuit, factors, cards)
@@ -686,5 +737,67 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// A potentiometer whose part states the range of its taper's
+    /// mid-point has it drawn, written into the value beside whatever
+    /// the value says; one whose value states its own keeps it.
+    #[test]
+    fn a_tapers_mid_point_is_drawn_within_what_its_part_states() {
+        let circuit = Circuit::from_json(
+            r#"{"format": 1, "name": "Tapers", "components": [
+              {"ref": "RV1", "kind": "potentiometer", "value": "100k log end=20", "part": "PA", "pins": {"1": "a", "2": "w", "3": "gnd"}},
+              {"ref": "RV2", "kind": "potentiometer", "value": "100k log mid=12%", "part": "PA", "pins": {"1": "a", "2": "v", "3": "gnd"}},
+              {"ref": "RV3", "kind": "potentiometer", "value": "10k", "part": "PB", "pins": {"1": "a", "2": "u", "3": "gnd"}}
+            ], "nets": [{"name": "gnd", "class": "ground"}], "ports": []}"#,
+        )
+        .unwrap();
+        let with = |id: &str, params: &[(&str, &str)]| Part {
+            id: id.to_owned(),
+            kind: "potentiometer".to_owned(),
+            params: params
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..Part::default()
+        };
+        let catalogue = vec![
+            with(
+                "PA",
+                &[
+                    ("tolerance", "20%"),
+                    ("taper_mid_min", "10%"),
+                    ("taper_mid_max", "25%"),
+                ],
+            ),
+            with("PB", &[("taper_mid_min", "40%"), ("taper_mid_max", "60%")]),
+        ];
+        let plan = plan(&circuit, &catalogue, Library::generic());
+        let tapers: Vec<(&str, (f64, f64))> = plan
+            .tapers
+            .iter()
+            .map(|one| (one.reference.as_str(), one.mid))
+            .collect();
+        assert_eq!(tapers, [("RV1", (0.1, 0.25)), ("RV3", (0.4, 0.6))]);
+        assert_eq!(plan.varied.len(), 2);
+        let (mut least, mut most) = (f64::MAX, f64::MIN);
+        for draw in 0..MOST {
+            let (one, ..) = drawn(&circuit, &plan, &[], 5, draw);
+            assert_eq!(one, drawn(&circuit, &plan, &[], 5, draw).0);
+            let value =
+                |n: usize| parse_pot_made(one.components[n].value.as_deref().unwrap()).unwrap();
+            let first = value(0);
+            // Its resistance within 20 %, its end as written, its
+            // mid-point within the range.
+            assert!((first.ohms / 100e3 - 1.0).abs() <= 0.2 && first.end == Some(20.0));
+            let mid = first.mid.unwrap();
+            assert!((0.1..=0.25).contains(&mid), "{mid}");
+            least = least.min(mid);
+            most = most.max(mid);
+            assert_eq!(value(1).mid, Some(0.12));
+            let third = value(2);
+            assert!(third.ohms == 10e3 && (0.4..=0.6).contains(&third.mid.unwrap()));
+        }
+        assert!(least < 0.12 && most > 0.23, "{least} to {most}");
     }
 }

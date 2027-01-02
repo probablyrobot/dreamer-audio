@@ -316,7 +316,29 @@ pub const PARAMS: [Param; 46] = [
 pub const CATALOGUE_ONLY: [&str; 2] = ["heatsink", "material"];
 
 /// Further ones: `mu` is here and not above only to keep tubes together.
-const MORE: [Param; 5] = [
+const MORE: [Param; 9] = [
+    param(
+        "taper_mid",
+        Measure::Percent,
+        "the share of a potentiometer's track between pin 1 and the wiper at half its rotation, \
+         as its sheet states it: some 15% for an audio taper, 50% for a linear one",
+    ),
+    param(
+        "taper_mid_min",
+        Measure::Percent,
+        "the least that share may be, by its sheet",
+    ),
+    param(
+        "taper_mid_max",
+        Measure::Percent,
+        "the greatest that share may be, by its sheet",
+    ),
+    param(
+        "end_resistance",
+        Measure::Of(Unit::Ohm),
+        "what is left between a potentiometer's wiper and an end of its track when it is \
+         turned all the way there (its residual resistance)",
+    ),
     param("mu", Measure::Number, "a triode's amplification factor"),
     param(
         "esr",
@@ -353,6 +375,19 @@ pub struct Passive {
     /// A capacitor's `insulation`, or its rated `voltage` over its
     /// `leakage`, in ohms.
     pub across: Option<f64>,
+}
+
+/// What a part's record states of how a potentiometer is made.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Track {
+    /// The share of the track between pin 1 and the wiper at half its
+    /// rotation, from 0 to 1: the record's `taper_mid`, or the middle
+    /// of the range it states.
+    pub mid: Option<f64>,
+    /// The least and the most that share may be.
+    pub mid_range: Option<(f64, f64)>,
+    /// Its `end_resistance`, in ohms.
+    pub end: Option<f64>,
 }
 
 impl Passive {
@@ -618,6 +653,32 @@ impl Part {
     /// A parameter as a number, if it has one that reads as one.
     pub fn number(&self, name: &str) -> Option<f64> {
         number(&self.kind, name, self.params.get(name)?)
+    }
+
+    /// What the record states of how a potentiometer is made; nothing
+    /// for another kind, or for a record that states none of it.
+    pub fn track(&self) -> Option<Track> {
+        if !matches!(self.kind.as_str(), "potentiometer" | "trimmer") {
+            return None;
+        }
+        let share = |name: &str| {
+            self.number(name)
+                .filter(|percent| (1.0..=99.0).contains(percent))
+                .map(|percent| percent / 100.0)
+        };
+        let mid_range = match (share("taper_mid_min"), share("taper_mid_max")) {
+            (Some(least), Some(most)) if least <= most => Some((least, most)),
+            _ => None,
+        };
+        let track = Track {
+            mid: share("taper_mid")
+                .or_else(|| mid_range.map(|(least, most)| f64::midpoint(least, most))),
+            mid_range,
+            end: self
+                .number("end_resistance")
+                .filter(|ohms| (0.0..=1e4).contains(ohms)),
+        };
+        (track != Track::default()).then_some(track)
     }
 
     /// What the record states of a capacitor or an inductor that a

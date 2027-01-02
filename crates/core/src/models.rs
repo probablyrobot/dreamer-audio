@@ -174,6 +174,8 @@ pub struct Library {
     /// circuit and this library, and writes it for a component whose
     /// part is one of these.
     passives: BTreeMap<String, crate::parts::Passive>,
+    /// What they state of how a potentiometer is made, the same way.
+    tracks: BTreeMap<String, crate::parts::Track>,
 }
 
 /// The words of a line: letters, digits and `_`, in capitals.
@@ -559,6 +561,7 @@ impl Library {
         Ok(Self {
             models,
             passives: BTreeMap::new(),
+            tracks: BTreeMap::new(),
         })
     }
 
@@ -570,13 +573,23 @@ impl Library {
             .iter()
             .filter_map(|part| Some((crate::parts::key(&part.id), part.passive()?)))
             .collect();
+        self.tracks = parts
+            .iter()
+            .filter_map(|part| Some((crate::parts::key(&part.id), part.track()?)))
+            .collect();
         self
+    }
+
+    /// What the part of this id states of how a potentiometer is made.
+    pub fn track(&self, part: &str) -> Option<&crate::parts::Track> {
+        self.tracks.get(&crate::parts::key(part))
     }
 
     /// This library with what another has of parts.
     #[must_use]
     pub fn with_parts_of(mut self, other: &Self) -> Self {
         self.passives.clone_from(&other.passives);
+        self.tracks.clone_from(&other.tracks);
         self
     }
 

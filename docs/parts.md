@@ -61,6 +61,9 @@ A value is text, written as on a schematic: `400`, `625m`, `10M`, `1%`. These na
 | `conducts` | text | whether a material conducts electricity, and so screens what is inside it: `yes` or `no` |
 | `cost_per_kg`, `cost_currency` | text | what a kilogram of a material costs, as money is written (`4.20`), and its currency (`EUR`) |
 | `mu` | number | a triode's amplification factor |
+| `taper_mid` | percent | the share of a potentiometer's track between pin 1 and the wiper at half its rotation, as its sheet states it. Simulated (`docs/circuit-file.md`) |
+| `taper_mid_min`, `taper_mid_max` | percent | the least and the greatest that share may be, by its sheet. A spread draws it between them, and their middle is simulated where `taper_mid` is not stated |
+| `end_resistance` | ohms | what is left between a potentiometer's wiper and an end of its track when it is turned all the way there. Simulated |
 | `esr` | ohms | a capacitor's equivalent series resistance, as its sheet states it. Simulated, in series with the capacitor (below) |
 | `leakage` | amperes | the current a capacitor leaks at its rated `voltage`. Simulated, as the resistance the two make, across the capacitor |
 | `insulation` | ohms | a capacitor's insulation resistance. Simulated, across the capacitor, and taken before `leakage` where a record has both |
@@ -85,6 +88,7 @@ R_C5_leak vcc 0 5e6
 ```
 
 - `esr` and `dcr` are a resistor in series, on a node of its own inside the part. `leakage` with `voltage`, or `insulation`, is a resistor across the whole.
+- A potentiometer's `taper_mid`, `taper_mid_min`, `taper_mid_max` and `end_resistance` are simulated the same way: `docs/circuit-file.md` says how. Its `taper` (A, B, C) is a word for whoever buys it and changes nothing that is run; the taper that is run is the one in the component's value.
 - **Only what a record states.** Nothing is assumed from a capacitor's dielectric, its size or its kind: a part that states no `esr` is simulated with none, and no part that comes with the app states any of the four, since a figure here has to come from a sheet somebody read. A component with no part chosen is its value.
 - A run says which components it did this for, with the figures and the parts they came from. What the resistance dissipates is counted as the part's, in `op` and in the heat (`docs/heat.md`): a filter capacitor's ripple current warms it through its ESR.
 - **A resistance is one number here.** An electrolytic's ESR falls with frequency and with warmth, by a factor of several between 100 Hz and 100 kHz and between a cold room and a warm box; a sheet states it at one or two frequencies and at 20 degrees. Say the figure for the frequency that matters to the circuit (100 or 120 Hz for a supply's filter, the higher one for decoupling), and the record's `notes` are the place to say which it is. Leakage is stated as a limit after minutes at the rated voltage, and a real part leaks less and settles for hours: the resistor it makes is a worst case and is the same at every voltage, which a real leak is not.

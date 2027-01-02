@@ -1139,9 +1139,27 @@ async fn controls(
 }
 
 fn controls_of(shared: &Shared, project: &ProjectPath, circuit: &Circuit) -> Value {
+    // With what the catalogue's parts state of their tracks, as a run
+    // of the circuit has them. Only a potentiometer that names a part
+    // asks the catalogue, and it is read before the trial is held: a
+    // knob's answer waits for nothing else while it holds that. Parts
+    // that cannot be read leave the knobs as their values say.
+    let named = circuit.components.iter().any(|component| {
+        component.part.is_some() && matches!(component.kind.as_str(), "potentiometer" | "trimmer")
+    });
+    let library = if named {
+        let database = shared.database.lock().expect("database lock");
+        crate::parts::all(&database).map_or_else(
+            |_| daudio_core::models::Library::default(),
+            |parts| daudio_core::models::Library::default().with_parts(&parts),
+        )
+    } else {
+        daudio_core::models::Library::default()
+    };
     let trial = shared.trial.lock().expect("trial lock");
     let none = daudio_core::trial::Positions::new();
-    let knobs = daudio_core::trial::knobs(circuit, trial.get(project).unwrap_or(&none));
+    let knobs =
+        daudio_core::trial::knobs_with(circuit, trial.get(project).unwrap_or(&none), &library);
     json!({
         "project": project,
         "tried": knobs.iter().any(|knob| knob.tried),

@@ -24,7 +24,9 @@ pub use op::{CircuitOp, Field, OP_NAMES, OpError};
 pub use sheet::{ARRANGEMENTS, Arrangement, Drawn, Placed, Places, Put};
 pub(crate) use validate::is_name;
 pub use validate::{FARTHEST, Problem};
-pub use value::{Taper, Unit, parse_pot, parse_quantity, parse_ratio, parse_transformer};
+pub use value::{
+    Pot, Taper, Unit, parse_pot, parse_pot_made, parse_quantity, parse_ratio, parse_transformer,
+};
 
 /// The format this build reads and writes.
 pub const FORMAT: u32 = 1;

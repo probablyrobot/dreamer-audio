@@ -7,9 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use daudio_core::circuit::{Circuit, ControlKind, Setting, Taper, kind_named, parse_pot};
+use daudio_core::circuit::{Circuit, ControlKind, Setting, Taper, kind_named};
 use daudio_core::models::Library;
-use daudio_core::netlist::{self, LOG_BASE, Options, Origin, POT_END, SWITCH_OFF, SWITCH_ON};
+use daudio_core::netlist::{self, Options, Origin, SWITCH_OFF, SWITCH_ON};
 use daudio_core::parts::{Part, key};
 use daudio_live::{Compiled, Cut, Deck, Hints, Knob, Split, Wanted};
 use serde::Serialize;
@@ -779,11 +779,18 @@ fn control_of(
     component: &daudio_core::circuit::Component,
     kind: &daudio_core::circuit::Kind,
     elements: &[&str],
+    library: &Library,
 ) -> Option<(Knob, Turned)> {
     let reference = component.reference.as_str();
     match kind.name {
         "potentiometer" | "trimmer" => {
-            let (ohms, taper) = parse_pot(component.value.as_deref().unwrap_or_default())?;
+            // The law the netlist wrote the track by.
+            let track = netlist::track(
+                component.value.as_deref().unwrap_or_default(),
+                component.part.as_deref(),
+                library,
+            )?;
+            let (ohms, taper) = (track.ohms, track.taper);
             let end = |suffix: &str| {
                 elements
                     .iter()
@@ -803,8 +810,8 @@ fn control_of(
                         Taper::Logarithmic => daudio_live::Taper::Logarithmic,
                         Taper::ReverseLogarithmic => daudio_live::Taper::ReverseLogarithmic,
                     },
-                    end: POT_END,
-                    base: LOG_BASE,
+                    end: track.end,
+                    base: track.base,
                     at,
                 },
                 Turned {
@@ -895,7 +902,7 @@ pub fn stand(
         .filter_map(|component| {
             let kind = kind_named(&component.kind)?;
             let elements = elements_of(&made, &component.reference);
-            control_of(circuit, component, kind, &elements).map(|(_, turned)| turned)
+            control_of(circuit, component, kind, &elements, library).map(|(_, turned)| turned)
         })
         .collect();
     // The same circuit with every control at the same place: a knob
@@ -1039,7 +1046,8 @@ fn compiled_anew(
                 });
             }
             "potentiometer" | "trimmer" => {
-                let Some((knob, turned)) = control_of(circuit, component, kind, &elements) else {
+                let Some((knob, turned)) = control_of(circuit, component, kind, &elements, library)
+                else {
                     continue;
                 };
                 knobs.push(knob);
@@ -1055,7 +1063,8 @@ fn compiled_anew(
                 });
             }
             "switch_spst" | "switch_spdt" => {
-                let Some((knob, turned)) = control_of(circuit, component, kind, &elements) else {
+                let Some((knob, turned)) = control_of(circuit, component, kind, &elements, library)
+                else {
                     continue;
                 };
                 knobs.push(knob);

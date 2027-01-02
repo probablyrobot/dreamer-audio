@@ -74,7 +74,7 @@ The operations are `origin` (`daudio circuit origin SOURCE [--transcribed]`) and
 | Kind | Pins | Value |
 | --- | --- | --- |
 | `resistor` | `1` `2` | resistance, 1 mΩ to 100 GΩ |
-| `potentiometer`, `trimmer` | `1` `2` `3`; `2` is the wiper | resistance and taper: `500k log`, `10k` (linear), `1M revlog` |
+| `potentiometer`, `trimmer` | `1` `2` `3`; `2` is the wiper | resistance and taper: `500k log`, `10k` (linear), `1M revlog`; and, where it is known, how the part is made: `100k log mid=15% end=20` (below) |
 | `capacitor` | `1` `2` | capacitance, 0.1 pF to 10 F |
 | `capacitor_polarized` | `+` `-` | capacitance |
 | `inductor` | `1` `2` | inductance, 1 nH to 10 kH |
@@ -90,6 +90,13 @@ The operations are `origin` (`daudio circuit origin SOURCE [--transcribed]`) and
 | `switch_spdt` | `c` `1` `2` | |
 | `voltage_source` | `+` `-` | voltage, -10 kV to 10 kV |
 | `current_source` | `+` `-` | current, -100 A to 100 A |
+
+A potentiometer's taper is a word, and the word is a curve of ours: `log` has a tenth of the track between pin 1 and the wiper at half its rotation, `revlog` nine tenths, `lin` half, and 1 Ω is left between the wiper and an end when it is turned all the way there (`LOG_BASE`, `POT_END` in `crates/core/src/netlist.rs`). A real part is not that. An audio taper has some 15 % at half a turn, anywhere from 10 % to 25 % by its sheet, and some tens of ohms left at its ends, which is why a volume control turned down is not silent. Two figures say how a part is made:
+
+- `mid=15%`: the share of the track between pin 1 and the wiper at half its rotation, from 1 % to 99 %. The curve is then the one that has the ends at the ends and that share in the middle. For a `revlog` it is the large share (`mid=85%`).
+- `end=20`: what is left between the wiper and an end of the track at that end, in ohms, up to 10 kΩ.
+
+Each is taken from the value where the value says it, then from the record of the part chosen for the component (`taper_mid`, or the middle of `taper_mid_min` and `taper_mid_max`; `end_resistance`: `docs/parts.md`), and is ours where neither says. ngspice, live play and the knobs in the panes all follow the same track, and a run names the potentiometers it ran as made. Between its ends and its middle the track is taken to follow an exponential curve. A real one is two or three straight pieces and is only near it: the ends and the middle are right.
 
 A transformer's value that states only its impedances is given the rest: a primary inductance that puts its low corner at 16.9 Hz into the primary's impedance, windings whose resistance is 2.65 % of the primary's impedance and 5 % of the secondary's, a coupling of 0.9995 between the sides and of 0.9997 between the halves of one. Those are ours and they are one transformer's, an output transformer for a pair of valves into a loudspeaker: for any other (a line or interstage transformer, a small one, a toroid) write what its sheet or a measurement says, since a winding's resistance and the leakage are what such a transformer sounds like. `rp=0` or `rs=0` is a winding with no resistance, and `k` and `kh` are over 0 and at most 1.
 

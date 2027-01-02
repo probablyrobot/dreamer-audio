@@ -734,3 +734,109 @@ fn a_capacitors_stated_esr_is_in_the_netlist_of_a_circuit_that_names_its_part() 
         "{after}"
     );
 }
+
+/// A potentiometer is as the part chosen for it says it is made: in the
+/// netlist, on the knob's line, and drawn in a spread.
+#[test]
+fn a_potentiometer_is_run_turned_and_drawn_as_its_part_says_it_is_made() {
+    let home = Home::with("booster");
+    let project = ["--project", "booster"];
+    let controls = |home: &Home| {
+        home.run(&[&["circuit", "controls"][..], &project[..]].concat())
+            .unwrap()
+    };
+    home.with_backend(|| {
+        let before = controls(&home);
+        assert!(
+            before.contains("RV1 Volume: 0.70 · ") && before.contains(", log\n"),
+            "{before}"
+        );
+        home.run(&[
+            "parts",
+            "add",
+            "POT-TEST-A",
+            "--kind",
+            "potentiometer",
+            "--param",
+            "taper_mid_min=10%",
+            "--param",
+            "taper_mid_max=20%",
+            "--param",
+            "end_resistance=20",
+        ])
+        .unwrap();
+        home.run(
+            &[
+                &["circuit", "set", "RV1", "part", "POT-TEST-A"][..],
+                &project[..],
+            ]
+            .concat(),
+        )
+        .unwrap();
+        // The middle of the range, on the knob's line.
+        let after = controls(&home);
+        assert!(after.contains(", log, 15 % at half\n"), "{after}");
+        assert_ne!(before, after);
+        let spread = home
+            .run(
+                &[
+                    &["live", "spread", "--draws", "2", "--level", "10mV"][..],
+                    &project[..],
+                ]
+                .concat(),
+            )
+            .unwrap();
+        assert!(
+            spread.contains(", and of 1 potentiometer's taper (seed 1)"),
+            "{spread}"
+        );
+        assert!(
+            spread.contains(
+                "\ndrawn: RV1's taper, from 10 % to 20 % of its track under the wiper at half a \
+                 turn, as its part POT-TEST-A states\n"
+            ),
+            "{spread}"
+        );
+        // A value that is none is a problem of the circuit, as any
+        // value is, and the problem says what may be written.
+        let wrong = home
+            .run(
+                &[
+                    &["circuit", "set", "RV1", "value", "100k log mid=150%"][..],
+                    &project[..],
+                ]
+                .concat(),
+            )
+            .unwrap();
+        assert!(
+            wrong.contains("problem: RV1.value:") && wrong.contains("mid=15% (from 1% to 99%)"),
+            "{wrong}"
+        );
+        home.run(
+            &[
+                &["circuit", "set", "RV1", "value", "100k log mid=22% end=47"][..],
+                &project[..],
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert!(controls(&home).contains(", log, 22 % at half\n"));
+    });
+    // 0.7 of a turn on a track with 22 % at half, and 47 Ω at each end.
+    let netlist = home
+        .run(&[&["sim", "netlist"][..], &project[..]].concat())
+        .unwrap();
+    let ohms: Vec<f64> = netlist
+        .lines()
+        .filter(|line| line.starts_with("RV1_"))
+        .map(|line| line.rsplit(' ').next().unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(ohms.len(), 2, "{netlist}");
+    assert!((ohms[0] + ohms[1] - 100e3 - 94.0).abs() < 1e-3, "{ohms:?}");
+    let base = (0.78_f64 / 0.22).powi(2);
+    let along = (base.powf(0.7) - 1.0) / (base - 1.0);
+    assert!(
+        (ohms[0] - (along * 100e3 + 47.0)).abs() < 1e-3,
+        "{ohms:?} {along}"
+    );
+}

@@ -12,9 +12,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::circuit::{
-    Circuit, CircuitOp, ControlKind, Setting, Taper, kind_named, parse_pot, split_reference,
+    Circuit, CircuitOp, ControlKind, Setting, Taper, kind_named, split_reference,
 };
-use crate::netlist::travel;
+use crate::models::Library;
+use crate::netlist::track;
 use crate::results::eng;
 
 /// Trial positions, by the control's device: `RV1`, `SW1`.
@@ -67,6 +68,17 @@ pub struct Knob {
     pub ohms: Option<[f64; 2]>,
     /// The same in words, with the position: `0.70 · 21.4 kΩ | 78.6 kΩ, log`.
     pub said: String,
+}
+
+/// The part chosen for a control's device, if one is.
+fn part_of<'a>(circuit: &'a Circuit, device: &str) -> Option<&'a str> {
+    circuit
+        .components
+        .iter()
+        .filter(|component| {
+            split_reference(&component.reference).is_some_and(|(of, _)| of == device)
+        })
+        .find_map(|component| component.part.as_deref())
 }
 
 fn kind_of(circuit: &Circuit, device: &str) -> Option<(&'static str, ControlKind, String)> {
@@ -183,8 +195,16 @@ pub fn changed(circuit: &Circuit, trial: &Positions, op: &TrialOp) -> Result<Pos
 }
 
 /// Every control of the circuit, in the circuit's order, with where it
-/// stands now.
+/// stands now. A potentiometer is as its value says it is made, and no
+/// part's record is asked: [`knobs_with`] asks.
 pub fn knobs(circuit: &Circuit, trial: &Positions) -> Vec<Knob> {
+    knobs_with(circuit, trial, &Library::default())
+}
+
+/// The same, with what the catalogue's parts state of how a
+/// potentiometer is made (`library`), as a netlist of the circuit has
+/// it.
+pub fn knobs_with(circuit: &Circuit, trial: &Positions, library: &Library) -> Vec<Knob> {
     let trial = held(circuit, trial);
     circuit
         .controls
@@ -219,17 +239,25 @@ pub fn knobs(circuit: &Circuit, trial: &Positions) -> Vec<Knob> {
                 }
                 (ControlKind::Rotation, Setting::Rotation(turn)) => {
                     knob.said = format!("{turn:.2}");
-                    if let Some((ohms, taper)) = parse_pot(&value) {
-                        let along = travel(turn.clamp(0.0, 1.0), taper);
-                        let word = match taper {
+                    let part = part_of(circuit, &control.reference);
+                    if let Some(track) = track(&value, part, library) {
+                        let ohms = track.ohms;
+                        let along = track.along(turn.clamp(0.0, 1.0));
+                        let word = match track.named {
                             Taper::Linear => "lin",
                             Taper::Logarithmic => "log",
                             Taper::ReverseLogarithmic => "revlog",
                         };
                         knob.taper = Some(word.to_owned());
                         knob.ohms = Some([along * ohms, (1.0 - along) * ohms]);
+                        // A track whose mid-point is stated says it:
+                        // the word alone would be another curve.
+                        let made = match track.mid {
+                            Some((mid, _)) => format!("{word}, {:.0} % at half", mid * 100.0),
+                            None => word.to_owned(),
+                        };
                         knob.said = format!(
-                            "{turn:.2} · {} | {}, {word}",
+                            "{turn:.2} · {} | {}, {made}",
                             eng(along * ohms, "Ω"),
                             eng((1.0 - along) * ohms, "Ω")
                         );
@@ -276,6 +304,7 @@ pub fn text(knobs: &[Knob]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::circuit::parse_pot;
 
     fn overdrive() -> Circuit {
         Circuit::from_json(include_str!("../../../fixtures/circuits/overdrive.json")).unwrap()
