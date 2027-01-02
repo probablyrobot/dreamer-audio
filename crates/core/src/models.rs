@@ -166,9 +166,14 @@ impl Model {
 
 /// Models by name. SPICE does not tell capitals from small letters, and
 /// neither does this.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Library {
     models: BTreeMap<String, Model>,
+    /// What the catalogue's parts state of a capacitor or an inductor
+    /// besides its value, by the part's key: a netlist is made from a
+    /// circuit and this library, and writes it for a component whose
+    /// part is one of these.
+    passives: BTreeMap<String, crate::parts::Passive>,
 }
 
 /// The words of a line: letters, digits and `_`, in capitals.
@@ -551,7 +556,33 @@ impl Library {
                 .collect();
             model.needs = std::mem::take(&mut needs).into_iter().collect();
         }
-        Ok(Self { models })
+        Ok(Self {
+            models,
+            passives: BTreeMap::new(),
+        })
+    }
+
+    /// This library with what these parts state of their capacitors and
+    /// inductors, in place of what it had.
+    #[must_use]
+    pub fn with_parts(mut self, parts: &[crate::parts::Part]) -> Self {
+        self.passives = parts
+            .iter()
+            .filter_map(|part| Some((crate::parts::key(&part.id), part.passive()?)))
+            .collect();
+        self
+    }
+
+    /// This library with what another has of parts.
+    #[must_use]
+    pub fn with_parts_of(mut self, other: &Self) -> Self {
+        self.passives.clone_from(&other.passives);
+        self
+    }
+
+    /// What the part of this id states of a capacitor or an inductor.
+    pub fn passive(&self, part: &str) -> Option<&crate::parts::Passive> {
+        self.passives.get(&crate::parts::key(part))
     }
 
     /// The models that come with the app.

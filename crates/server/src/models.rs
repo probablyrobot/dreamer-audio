@@ -66,7 +66,10 @@ pub fn library(database: &Database) -> Result<(Library, Vec<String>), String> {
         ));
     }
     library = library.with(own)?;
-    Ok((library, notes))
+    // What the catalogue's parts state of their capacitors and
+    // inductors goes with the models: a netlist is made from both.
+    let parts = crate::parts::all(database).map_err(|error| error.to_string())?;
+    Ok((library.with_parts(&parts), notes))
 }
 
 /// The same for a database nobody has open to write: it is only read, and

@@ -100,8 +100,8 @@ Values come from the netlist, and so from the part chosen for a component where 
 | Kind | In the live model | Left out, and said |
 | --- | --- | --- |
 | resistor | its resistance | temperature, noise, the tolerance of the part that is fitted |
-| capacitor | its capacitance | series resistance, dielectric nonlinearity and absorption, leakage, temperature, microphonics |
-| inductor | its inductance | winding resistance, saturation of its core, the capacitance between its turns |
+| capacitor | its capacitance, and the series resistance and the leakage its part's record states (`esr`; `leakage` or `insulation`: `docs/parts.md`), each as one resistance | a series resistance or a leakage no record states, how either changes with frequency, voltage and warmth, series inductance, dielectric nonlinearity and absorption, temperature, microphonics |
+| inductor | its inductance, and its winding's resistance where its part's record states it (`dcr`) | a winding resistance no record states, saturation of its core, the capacitance between its turns |
 | potentiometer | its track's resistance and its taper, by the same law the netlist uses, its ends at 1 Ω | the tolerance of its track and of its taper, its noise when turned |
 | switch | 10 mΩ closed, 1 GΩ open, as in the netlist | the bounce of its contacts, the part's own contact resistance |
 | diode, LED, zener | its model's junction, series resistance, charge and breakdown | its warming and anything else of temperature (it is at 27 degrees), noise, and what its card says besides, named with the part |

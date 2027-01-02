@@ -1007,6 +1007,17 @@ impl Bench<'_> {
                         continue;
                     }
                     match element.as_bytes().first() {
+                        // The resistance a part states of its capacitor
+                        // or inductor dissipates as the part; what the
+                        // part carries is not that resistance's alone.
+                        Some(b'r')
+                            if matches!(
+                                component.kind.as_str(),
+                                "capacitor" | "capacitor_polarized" | "inductor"
+                            ) =>
+                        {
+                            add(asked(element, "p"), None);
+                        }
                         Some(b'r') => add(asked(element, "p"), asked(element, "i")),
                         Some(b'd') => {
                             let through = asked(element, "id");
@@ -2784,6 +2795,9 @@ pub async fn run_on(
         seconds: 0.0,
     };
     report.notes.extend(loaded);
+    report
+        .notes
+        .extend(daudio_core::netlist::passives_said(&circuit, library));
     let mut take = |part: Part, at: Option<&str>| {
         report.cached &= part.cached;
         report.seconds += part.seconds;
