@@ -55,6 +55,7 @@ fn placed(placed: &Placed) -> String {
         side(&placed.side),
         rotation(placed.rot),
         placed.locked.then(|| ("locked", "true".to_owned())),
+        named("metal", &placed.metal),
     ])
 }
 
@@ -90,6 +91,7 @@ fn keepout(keepout: &Keepout) -> String {
         Some(("name", quoted(&keepout.name))),
         Some(("area", format!("[{l}, {t}, {r}, {b}]"))),
         (!keepout.why.is_empty()).then(|| ("why", quoted(&keepout.why))),
+        keepout.no_pour.then(|| ("no_pour", "true".to_owned())),
     ])
 }
 

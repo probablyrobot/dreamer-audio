@@ -28,6 +28,8 @@ They are made in `crates/core/src/board/footprint.rs`, for the parts an audio bu
 
 A control or a lamp that is mounted on the board and comes through a panel says where: `panel` is the x and y of its shaft or lens from the footprint's middle, and the diameter of the hole it needs (the potentiometers, `TOGGLE-3`, the LEDs). Placing everything puts those on the back of the board with that point at a hole of the enclosure's face ([board-file.md](board-file.md)). One whose bush comes through a hole of its own in the board first (`POT-16-30`) is behind the board, on its front, and is drawn as it is seen from there.
 
+`metal` says where a part's body is metal over the board on its own side and is no pad: each left, top, right, bottom from the footprint's middle, a round body as the square about it. The potentiometers have it (`POT-16`, `POT-16-40`, `POT-16-30`, `POT-24`, `POT-9`), from the bodies their sheets or drawings give; that the whole body is taken as metal is ours. Copper far from it in voltage is held from it, with the screws in the footprint's `holes` ([board-file.md](board-file.md), "Spacing for voltage").
+
 `clear` is how far a part's body stands off the board on its pins. What is on the other side of the board may have its leads under a body that stands 1.5 mm clear or more (the 1.5 mm a cut lead is taken to stand out is ours); only `POT-16` does, by 1.6 mm. Its own pads are in the way of the other side's as anyone's are.
 
 ### The 16 mm potentiometer, by its terminal

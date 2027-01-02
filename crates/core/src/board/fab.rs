@@ -17,11 +17,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use super::rules::Copper;
-use super::{Board, Key, Placed, Point, devices};
+use super::rules::{Copper, Hardware};
+use super::{Board, Key, Placed, Point, Zone, devices, said};
 use crate::bom::csv_field as cell;
 use crate::circuit::Circuit;
 use crate::parts::Part;
+use crate::results::{OperatingPoint, eng};
 
 /// How far the solder mask stands back from a pad's copper.
 pub const MASK_BACK: i32 = 50;
@@ -380,11 +381,85 @@ impl Board {
         circuit: &Circuit,
         catalogue: &[Part],
     ) -> Result<Vec<FabFile>, String> {
+        self.fabrication_at(circuit, catalogue, None)
+    }
+
+    /// How far a pour is held back from the board's edge and from a
+    /// screw in one of its holes, over what those keep themselves: what
+    /// its net's voltage from the ground asks. Nothing where no voltage
+    /// of the net is known.
+    fn pour_from_ground(
+        &self,
+        circuit: &Circuit,
+        rest: Option<&OperatingPoint>,
+        zone: &Zone,
+    ) -> i32 {
+        self.span_of(circuit, rest, &zone.net)
+            .map_or(0, |span| self.spacing_asked(span.from_ground()).distance)
+    }
+
+    /// How far a pour is held back from a piece of another net's copper:
+    /// the rule set's clearance, and what the voltage between the two
+    /// nets asks where that is known and more. With it, the voltage
+    /// that asked more.
+    fn pour_from_net(
+        &self,
+        circuit: &Circuit,
+        rest: Option<&OperatingPoint>,
+        zone: &Zone,
+        other: Option<&str>,
+    ) -> (i32, Option<f64>) {
+        let clearance = self.rules.set().clearance;
+        let between = self
+            .span_of(circuit, rest, &zone.net)
+            .zip(other.and_then(|other| self.span_of(circuit, rest, other)))
+            .map(|(own, other)| own.between(&other))
+            .filter(|between| between.is_finite());
+        match between.map(|between| (self.spacing_asked(between).distance, between)) {
+            Some((asked, between)) if asked > clearance => (asked, Some(between)),
+            _ => (clearance, None),
+        }
+    }
+
+    /// How far a pour is held back from a part's own metal that is no
+    /// pad of a net, over what the rules keep from it anyway: what the
+    /// voltage between the pour's net and the metal asks. Nothing where
+    /// the metal is on the pour's net, where it stands clear of the
+    /// board by as much, or where a voltage is not known.
+    fn pour_from_hardware(
+        &self,
+        circuit: &Circuit,
+        rest: Option<&OperatingPoint>,
+        zone: &Zone,
+        hardware: &Hardware,
+    ) -> Option<(i32, f64)> {
+        if hardware.net.as_deref() == Some(zone.net.as_str()) {
+            return None;
+        }
+        let own = self.span_of(circuit, rest, &zone.net)?;
+        let its = self.hardware_span(circuit, rest, hardware)?;
+        let between = own.between(&its);
+        let asked = self.spacing_asked(between).distance;
+        (between.is_finite() && asked > 0 && hardware.stands < asked).then_some((asked, between))
+    }
+
+    /// The files a maker takes, where the circuit's run at rest is
+    /// known: a pour is then held back from other nets' copper, from the
+    /// edge, from screws and from the parts' own metal by what the
+    /// voltage between them asks, as the check holds tracks to, where
+    /// that is more than the rules' own distances.
+    pub fn fabrication_at(
+        &self,
+        circuit: &Circuit,
+        catalogue: &[Part],
+        rest: Option<&OperatingPoint>,
+    ) -> Result<Vec<FabFile>, String> {
         if let Some(why) = self.unmakeable() {
             return Err(why);
         }
         let frame = self.frame();
         let copper = self.copper(circuit, catalogue);
+        let hardware = self.hardware(circuit, catalogue, &copper);
         let layers = self.layer_names();
         let rules = self.rules.set();
         let holes = self.drilled(circuit, catalogue);
@@ -407,12 +482,14 @@ impl Board {
                 gerber.region(&corners);
                 gerber.polarity(false);
                 // Back from the edge, from holes with no copper, and
-                // from every other net's copper.
+                // from every other net's copper: by the rules, and by
+                // what the voltage asks where that is known and more.
+                let from_ground = self.pour_from_ground(circuit, rest, zone);
                 for at in 0..outline.len() {
                     gerber.stroke(
                         outline[at],
                         outline[(at + 1) % outline.len()],
-                        2.0 * f64::from(rules.edge),
+                        2.0 * f64::from(rules.edge.max(from_ground)),
                     );
                 }
                 // A hole of the board's own keeps what it says clear,
@@ -420,8 +497,13 @@ impl Board {
                 // cut back from.
                 let own = |at: Point| self.holes.iter().find(|hole| hole.at == at);
                 for hole in &holes {
+                    // A screw fills the hole and what it keeps clear.
                     let back = match own(hole.at) {
-                        Some(own) => own.keeps(rules.edge),
+                        Some(own) => own.keeps(rules.edge).max(if from_ground > 0 {
+                            own.clear + from_ground
+                        } else {
+                            0
+                        }),
                         None if !hole.plated => rules.edge,
                         None => continue,
                     };
@@ -432,8 +514,23 @@ impl Board {
                 }
                 for piece in &copper {
                     if piece.layers & bit != 0 && piece.net.as_deref() != Some(zone.net.as_str()) {
-                        gerber.piece(piece, f64::from(rules.clearance));
+                        let (back, _) =
+                            self.pour_from_net(circuit, rest, zone, piece.net.as_deref());
+                        gerber.piece(piece, f64::from(back));
                     }
+                }
+                // A part's own metal that is no pad of a net.
+                for metal in &hardware {
+                    if metal.shape.layers & bit != 0
+                        && let Some((back, _)) = self.pour_from_hardware(circuit, rest, zone, metal)
+                    {
+                        gerber.piece(&metal.shape, f64::from(back));
+                    }
+                }
+                // And out of what is kept free of pours.
+                for keepout in self.keepouts.iter().filter(|keepout| keepout.no_pour) {
+                    let [l, t, r, b] = keepout.area.map(f64::from);
+                    gerber.region(&[[l, t], [r, t], [r, b], [l, b]]);
                 }
             }
             gerber.polarity(true);
@@ -595,6 +692,122 @@ impl Board {
 
     /// What is to be said with the files: which was not written, and why.
     pub fn fabrication_said(&self, circuit: &Circuit, catalogue: &[Part]) -> Vec<String> {
+        self.fabrication_said_at(circuit, catalogue, None)
+    }
+
+    /// What is to be said with the files made where the run at rest is
+    /// known: also how far each pour was held back for voltage, and
+    /// which pour's voltage is not known.
+    pub fn fabrication_said_at(
+        &self,
+        circuit: &Circuit,
+        catalogue: &[Part],
+        rest: Option<&OperatingPoint>,
+    ) -> Vec<String> {
+        let mut notes = self.fabrication_said_plain(circuit, catalogue);
+        if self.unmakeable().is_some() {
+            return notes;
+        }
+        let copper = self.copper(circuit, catalogue);
+        let hardware = self.hardware(circuit, catalogue, &copper);
+        let layers = self.layer_names();
+        let rules = self.rules.set();
+        for zone in &self.zones {
+            let Some(bit) = layers
+                .iter()
+                .position(|layer| layer == &zone.layer)
+                .map(|index| 1u8 << index)
+            else {
+                continue;
+            };
+            if self.span_of(circuit, rest, &zone.net).is_none() {
+                notes.push(format!(
+                    "the pour of {} on the {} is held back from other copper by the rules' {} \
+                     alone: nothing is known of its voltage{}",
+                    zone.net,
+                    zone.layer,
+                    said(rules.clearance),
+                    if rest.is_none() {
+                        ", since the circuit was not run at rest; `daudio board volts` says a \
+                         net's"
+                    } else {
+                        "; `daudio board volts` says a net's"
+                    }
+                ));
+                continue;
+            }
+            let mut held: Vec<String> = Vec::new();
+            // The most another net asks, with whose it is.
+            let most = copper
+                .iter()
+                .filter(|piece| {
+                    piece.layers & bit != 0 && piece.net.as_deref() != Some(zone.net.as_str())
+                })
+                .filter_map(|piece| {
+                    let (back, between) =
+                        self.pour_from_net(circuit, rest, zone, piece.net.as_deref());
+                    Some((back, between?, piece.net.clone()?))
+                })
+                .max_by(|a, b| a.0.cmp(&b.0).then(b.2.cmp(&a.2)));
+            if let Some((back, between, net)) = most {
+                held.push(format!(
+                    "up to {} from other nets' copper ({} from {net})",
+                    said(back),
+                    eng(between, "V")
+                ));
+            }
+            let from_ground = self.pour_from_ground(circuit, rest, zone);
+            if from_ground > rules.edge {
+                held.push(format!("{} from the board's edge", said(from_ground)));
+            }
+            if from_ground > 0 && !self.holes.is_empty() {
+                held.push(format!(
+                    "{} from what a screw in one of the board's holes takes",
+                    said(from_ground)
+                ));
+            }
+            let metal = hardware
+                .iter()
+                .filter(|metal| metal.shape.layers & bit != 0)
+                .filter_map(|metal| {
+                    self.pour_from_hardware(circuit, rest, zone, metal)
+                        .map(|(back, _)| (back, metal.owner.clone()))
+                })
+                .max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+            if let Some((back, owner)) = metal {
+                held.push(format!(
+                    "up to {} from the parts' own metal (that of {owner})",
+                    said(back)
+                ));
+            }
+            if !held.is_empty() {
+                notes.push(format!(
+                    "the pour of {} on the {} is held back for its voltage, by what the check \
+                     asks of a track: {}",
+                    zone.net,
+                    zone.layer,
+                    held.join(", ")
+                ));
+            }
+            let kept: Vec<&str> = self
+                .keepouts
+                .iter()
+                .filter(|keepout| keepout.no_pour)
+                .map(|keepout| keepout.name.as_str())
+                .collect();
+            if !kept.is_empty() {
+                notes.push(format!(
+                    "the pour of {} on the {} is kept out of {}",
+                    zone.net,
+                    zone.layer,
+                    kept.join(", ")
+                ));
+            }
+        }
+        notes
+    }
+
+    fn fabrication_said_plain(&self, circuit: &Circuit, catalogue: &[Part]) -> Vec<String> {
         let mut said = Vec::new();
         if self.unmakeable().is_some() {
             return said;
@@ -668,6 +881,19 @@ impl Board {
     /// footprint is written where it is and as it is turned, so nothing
     /// in the file depends on how KiCad turns or mirrors one.
     pub fn kicad(&self, circuit: &Circuit, catalogue: &[Part]) -> Result<String, String> {
+        self.kicad_at(circuit, catalogue, None)
+    }
+
+    /// The board as a KiCad board file where the run at rest is known:
+    /// a pour's clearance is then the most its voltage asks to any other
+    /// net's copper on its layer, since a zone there has one clearance
+    /// for all.
+    pub fn kicad_at(
+        &self,
+        circuit: &Circuit,
+        catalogue: &[Part],
+        rest: Option<&OperatingPoint>,
+    ) -> Result<String, String> {
         if let Some(why) = self.unmakeable() {
             return Err(why);
         }
@@ -997,6 +1223,24 @@ impl Board {
             );
         }
         let rules = self.rules.set();
+        let copper = self.copper(circuit, catalogue);
+        let layers = self.layer_names();
+        let zone_clearance = |zone: &Zone| -> i32 {
+            let bit = layers
+                .iter()
+                .position(|layer| layer == &zone.layer)
+                .map_or(0, |index| 1u8 << index);
+            copper
+                .iter()
+                .filter(|piece| {
+                    piece.layers & bit != 0 && piece.net.as_deref() != Some(zone.net.as_str())
+                })
+                .map(|piece| {
+                    self.pour_from_net(circuit, rest, zone, piece.net.as_deref())
+                        .0
+                })
+                .fold(rules.clearance, i32::max)
+        };
         for zone in &self.zones {
             let Some(net) = number.get(zone.net.as_str()) else {
                 continue;
@@ -1009,7 +1253,7 @@ impl Board {
                 quoted(&zone.net),
                 copper_name(&zone.layer),
                 stamp(),
-                k(rules.clearance),
+                k(zone_clearance(zone)),
                 k(rules.track)
             );
             for point in &zone.outline {

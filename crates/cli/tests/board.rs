@@ -1572,3 +1572,78 @@ fn a_board_takes_the_room_of_the_projects_own_chassis() {
         made[0]
     );
 }
+
+/// A keep-out that holds pours back, the net a part's metal is on, and
+/// a pour held back for voltage, all by commands: the export says what
+/// it held back and by which figures.
+#[test]
+fn a_pour_is_held_back_for_voltage_in_the_files_a_maker_gets() {
+    let home = Home::new();
+    home.board(&["new", "--size", "60x40", "--no-run"]).unwrap();
+    let kept = home
+        .board(&[
+            "keepout",
+            "wire",
+            "2,2",
+            "12,8",
+            "--why",
+            "the supply's wire",
+            "--no-pour",
+        ])
+        .unwrap();
+    assert!(
+        kept.contains(
+            "  nothing is to be placed in wire, and no pour comes into it: 10 by 6 mm at 2, \
+             2 mm (the supply's wire)\n"
+        ),
+        "{kept}"
+    );
+    let metal = home.board(&["metal", "RV1", "vcc"]).unwrap();
+    assert!(
+        metal.contains(
+            "  the metal of RV1 (its body, its mounting holes' screws, its lugs) is on vcc\n"
+        ),
+        "{metal}"
+    );
+    let chassis = home.board(&["metal", "RV1"]).unwrap();
+    assert!(
+        chassis.contains("  the metal of RV1 is taken to be on the chassis, at the ground's\n"),
+        "{chassis}"
+    );
+    let refused = home.board(&["metal", "R1", "vcc"]).unwrap_err();
+    assert!(
+        refused.contains("which has no metal that is not a pad"),
+        "{refused}"
+    );
+    // The supply said to be at 300 V: the ground's pour is held back
+    // from it by what that asks, with no run of the circuit.
+    home.board(&["place-all", "--no-run"]).unwrap();
+    home.board(&["volts", "vcc", "300"]).unwrap();
+    home.board(&["zone", "gnd", "back"]).unwrap();
+    let out = home.dir.path().join("made");
+    let wrote = home
+        .board(&["export", out.to_str().unwrap(), "--no-run"])
+        .unwrap();
+    for line in [
+        "  the pour of gnd on the back is held back for its voltage, by what the check asks of \
+         a track: up to 1.25 mm from other nets' copper (300 V from vcc)\n",
+        "  the pour of gnd on the back is kept out of wire\n",
+        "  the circuit was not run at rest (it was asked not to be), so a pour is held back by \
+         voltage only where the board says a net's\n",
+    ] {
+        assert!(wrote.contains(line), "no `{line}` in:\n{wrote}");
+    }
+    // The same through the tool, which runs nothing when told not to.
+    let made = home.tools(&[(
+        "board_export",
+        json!({ "project": "booster", "directory": out, "run": false }),
+    )]);
+    assert!(
+        made[0]
+            .as_ref()
+            .unwrap()
+            .contains("up to 1.25 mm from other nets' copper (300 V from vcc)"),
+        "{:?}",
+        made[0]
+    );
+}

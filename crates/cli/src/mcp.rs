@@ -1053,6 +1053,10 @@ fn board_tools(project: &Value) -> Value {
                     "project": project,
                     "directory": { "type": "string", "description":
                         "Where the files go, by its whole path; it is made if it is not there." },
+                    "run": { "type": "boolean", "description":
+                        "Where the board has a pour the circuit is run at rest first, so that \
+                         the pour is held back by the voltage between it and other copper, the \
+                         edge, screws and the parts' own metal; false leaves it unrun." },
                 },
                 "required": ["directory"],
                 "additionalProperties": false,
@@ -3617,8 +3621,9 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 if directory.is_empty() {
                     return Err("`directory` is where the files go; give its whole path".into());
                 }
+                let run = arguments["run"].as_bool().unwrap_or(true);
                 let (project, wrote, said) =
-                    board::export(projects, project.as_ref(), Path::new(directory)).await?;
+                    board::export(projects, project.as_ref(), Path::new(directory), run).await?;
                 board::exported_text(&project, &wrote, &said)
             }
             "board_strips" => {
