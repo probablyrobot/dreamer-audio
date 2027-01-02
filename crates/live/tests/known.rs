@@ -572,6 +572,71 @@ fn diodes_back_to_back_are_solved_for_once_and_come_to_the_same() {
     assert_eq!(fewer.iterations, each.iterations);
 }
 
+/// What the solver's equations are made of (which voltages are in
+/// them, which are solved for, which follow another) is kept from one
+/// step to the next, and made again only when a device wakes or goes to
+/// sleep or a control has moved. Kept, it is what it would be made
+/// again at every step: the samples are the same to the last bit, with
+/// diodes that sleep, wake and conduct hard, some following others,
+/// and a knob turned on the way.
+#[test]
+fn the_solvers_lists_kept_are_what_they_are_made_again_at_every_step() {
+    // The two clippers of the test above, with a potentiometer between
+    // them.
+    let text = "V_in in 0 DC 0 AC 1\nR1 in a 2.2e3\nD1 a 0 DA\nD2 0 a DB\nC1 a b 100n\n\
+                RV1_lo 0 w 5e4\nRV1_hi w b 5e4\n\
+                R3 w c 4.7e3\nD3 c 0 DB\nD4 0 c DB\nD5 0 c DA\nC2 c 0 1n\nR4 c out 1e4\nD6 a c DC\nD7 out 0 DC\n\
+                R5 out 0 1e5\n\
+                .model DA D(IS=2.5n N=1.75 RS=0.6 CJO=4p)\n.model DB D(IS=200n N=1.3 RS=7 CJO=20p)\n\
+                .model DC D(IS=10f N=1 RS=2)\n";
+    let model = compile(
+        &deck(text, &[]),
+        &Wanted {
+            over: 4,
+            ..wanted(vec![pot("RV1", 1e5, Taper::Linear, 0.5)])
+        },
+    )
+    .unwrap();
+    assert_eq!(model.ports(), 7);
+    let sine: Vec<f64> = (0..19_200)
+        .map(|n| {
+            let t = f64::from(n) / RATE;
+            4.0 * (TAU * 5.0 * t).sin().abs() * (TAU * 440.0 * t).sin()
+        })
+        .collect();
+    let mut kept = Runtime::new(model.clone());
+    let mut again = Runtime::new(model);
+    again.list_each();
+    assert!(kept.following() > 0);
+    let (mut out_kept, mut out_again) = (vec![0.0; sine.len()], vec![0.0; sine.len()]);
+    let parts = sine
+        .chunks(4800)
+        .zip(out_kept.chunks_mut(4800))
+        .zip(out_again.chunks_mut(4800));
+    for (((from, out_kept), out_again), position) in parts.zip([0.5, 1.0, 0.05, 0.7]) {
+        kept.set(0, position);
+        again.set(0, position);
+        kept.process(from, out_kept);
+        again.process(from, out_again);
+    }
+    let largest = out_again.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+    assert!(largest > 0.1, "{largest}");
+    let differ = out_kept
+        .iter()
+        .zip(&out_again)
+        .filter(|(a, b)| a.to_bits() != b.to_bits())
+        .count();
+    assert_eq!(differ, 0, "of {}", sine.len());
+    let (kept, again) = (kept.solved(), again.solved());
+    assert_eq!(kept, again);
+    // The solver was asked: there were steps its first guess did not
+    // answer, which is where the lists are used.
+    assert!(
+        kept.iterations > kept.steps / 2 && kept.held == 0,
+        "{kept:?}"
+    );
+}
+
 #[test]
 fn a_diodes_resistance_and_capacitance_are_the_circuits() {
     let text = "V_in in 0 DC 0 AC 1\nR1 in out 1e4\nD1 out 0 DA\n\
