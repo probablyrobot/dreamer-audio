@@ -1049,6 +1049,59 @@ pub struct Sheet<'a> {
     pub title: Option<&'a TitleBlock>,
 }
 
+/// The board where it sits under the top, seen through it: its outline
+/// and its size, to lay over the enclosure's drawing. None where the
+/// box does not say where its board sits, where the board has no
+/// outline, or where the top is not in view.
+pub fn board_under(
+    enclosure: &Enclosure,
+    board: Option<&crate::board::Board>,
+    seen: Seen,
+) -> Option<Item> {
+    let shape = enclosure.shape.as_ref()?;
+    let place = enclosure.board?;
+    let [left, top, right, bottom] = board?.extent()?;
+    let seen = Seen {
+        solid: seen.solid,
+        turn: seen.turn.rem_euclid(360),
+    };
+    let faces = faces(shape, seen);
+    let face = faces.iter().find(|face| face.name == "top")?;
+    let (wide, long) = (mm(right - left), mm(bottom - top));
+    let corner = [mm(place.at[0]), mm(place.at[1])];
+    let corners: Vec<[f64; 2]> = [[0.0, 0.0], [wide, 0.0], [wide, long], [0.0, long]]
+        .iter()
+        .map(|[x, y]| face.place.at([corner[0] + x, corner[1] + y]))
+        .collect();
+    let mut bounds = [corners[0][0], corners[0][1], corners[0][0], corners[0][1]];
+    for [x, y] in &corners {
+        bounds = join(bounds, [*x, *y, *x, *y]);
+    }
+    let points: Vec<String> = corners
+        .iter()
+        .map(|[x, y]| format!("{},{}", n(*x), n(*y)))
+        .collect();
+    let size = 2.4;
+    let words = format!(
+        "the board, {} by {}, seen through the top",
+        said(right - left).trim_end_matches(" mm"),
+        said(bottom - top)
+    );
+    Some(Item {
+        key: "board".to_owned(),
+        svg: format!(
+            "<g class=\"heat box\" data-key=\"board\"><title>{words}: where it sits under \
+             it</title><polygon class=\"inside\" points=\"{}\"/>\
+             <text class=\"head\" x=\"{}\" y=\"{}\" style=\"font-size:{}px\">{words}</text></g>",
+            points.join(" "),
+            n(corners[0][0] + size * 0.4),
+            n(corners[0][1] + size * 1.2),
+            n(size * 0.8),
+        ),
+        bounds,
+    })
+}
+
 /// The picture of an enclosure: the pane's pieces, text for text, with
 /// the colours written out, and `over` laid over them and shown. Its
 /// size is in millimetres.

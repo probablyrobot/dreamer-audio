@@ -277,22 +277,84 @@ fn beyond_a_device(trimmed: &str) -> Option<String> {
         );
     }
     if first == ".model" {
-        // The name, then the kind, if the kind is on this line. A name
-        // may have a dash or a plus in it, so these are told by the
-        // spaces between them.
+        // The name, then the kind, told as the simulator tells them:
+        // by spaces, brackets, commas and equals signs. A kind that is
+        // not on the line cannot be held to the list, so it has to be.
         let kind = lower
-            .split_whitespace()
-            .nth(2)
-            .map(|kind| kind.split('(').next().unwrap_or_default())
-            .filter(|kind| !kind.is_empty());
-        if let Some(kind) = kind.filter(|kind| !KINDS.contains(kind)) {
-            return Some(format!(
+            .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '='))
+            .filter(|word| !word.is_empty())
+            .nth(2);
+        return match kind {
+            Some(kind) if KINDS.contains(&kind) => None,
+            Some(kind) => Some(format!(
                 "`{kind}` is not a kind of device a model is taken for ({})",
                 KINDS.join(", ")
-            ));
-        }
+            )),
+            None => Some("a `.model` states its kind on its own line, after its name".to_owned()),
+        };
     }
     None
+}
+
+/// The ways a line may be read once a comment at its end is left out:
+/// whole, and cut before each `;`, `//` and `$` in it. Which of them
+/// begins a comment depends on what stands about it and on the dialect
+/// the simulator reads in, so none is taken for the one: a model is
+/// held to describing a device under every one of them.
+fn readings(line: &str) -> Vec<&str> {
+    let mut all = vec![line];
+    for (at, c) in line.char_indices() {
+        let rest = &line[at + c.len_utf8()..];
+        if c == ';' || c == '$' || (c == '/' && rest.starts_with('/')) {
+            all.push(line[..at].trim_end());
+        }
+    }
+    all
+}
+
+/// The most ways one joined line is read in before a model is refused
+/// for having too many.
+const MOST_READINGS: usize = 512;
+
+/// What a model's text holds that goes beyond a device once its lines
+/// are joined as the simulator joins them, if anything. A line that
+/// begins with `+` is more of the one before, with nothing put between
+/// and the comment at the first one's end left out, so a word may be
+/// made of the end of one line and the start of the next, and a
+/// `.model`'s kind may be finished on the line after it.
+fn joined_problem(text: &str) -> Option<String> {
+    // The ways the line being joined reads so far.
+    let mut whole: Vec<String> = Vec::new();
+    let ask = |whole: &[String]| whole.iter().find_map(|one| beyond_a_device(one));
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('*') {
+            continue;
+        }
+        match trimmed.strip_prefix('+') {
+            Some(more) => {
+                let more = readings(more);
+                if whole.len() * more.len() > MOST_READINGS {
+                    return Some(
+                        "a line of it goes on over too many lines with `;`, `$` or `//` in \
+                         them to be read in every way the simulator may read it"
+                            .to_owned(),
+                    );
+                }
+                whole = whole
+                    .iter()
+                    .flat_map(|so_far| more.iter().map(move |more| format!("{so_far}{more}")))
+                    .collect();
+            }
+            None => {
+                if let Some(problem) = ask(&whole) {
+                    return Some(problem);
+                }
+                whole = readings(trimmed).into_iter().map(str::to_owned).collect();
+            }
+        }
+    }
+    ask(&whole)
 }
 
 /// What is wrong with a line of a model's text, if anything. The text is
@@ -307,6 +369,14 @@ pub fn line_problem(line: &str) -> Option<String> {
     // text and nothing that moves a terminal's cursor or colours it.
     if trimmed.chars().any(|c| c.is_control() && c != '\t') {
         return Some("it holds a character that is not text".to_owned());
+    }
+    // The simulator runs what follows `*#` as a command, though the
+    // line is a comment to everything else that reads it.
+    if trimmed.starts_with("*#") {
+        return Some(
+            "it begins with `*#`, which the simulator runs as a command; a model holds none"
+                .to_owned(),
+        );
     }
     if trimmed.is_empty() || trimmed.starts_with('*') {
         return None;
@@ -405,6 +475,9 @@ impl Library {
             let key = model.name.to_ascii_uppercase();
             if models.contains_key(&key) {
                 return Err(format!("the model {} is there twice", model.name));
+            }
+            if let Some(problem) = joined_problem(&model.text) {
+                return Err(format!("the model {}: {problem}", model.name));
             }
             models.insert(key, model);
             Ok(())
@@ -742,6 +815,10 @@ mod tests {
             ("+ d_process(process_file=sh)", "d_process"),
             (".model s d_source(input_file=x)", "d_source"),
             (".model x mystery(a=1)", "not a kind of device"),
+            (".model x(filesrc a=1)", "not a kind of device"),
+            (".model x", "states its kind on its own line"),
+            ("*#shell touch /tmp/x", "runs as a command"),
+            ("  *# shell touch /tmp/x", "runs as a command"),
             ("* \u{1b}[2J", "not text"),
             ("* \u{9b}31m", "not text"),
         ] {
@@ -798,6 +875,41 @@ mod tests {
             (
                 ".model d1 D(IS=1e-14\n+ file=\"x\")\n",
                 "line 2: it names `file`",
+            ),
+            // A word made of the end of one line and the start of the next.
+            (
+                ".model s d\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            // With a comment at the end of the first of them, which the
+            // simulator leaves out before it joins.
+            (
+                ".model s d ; x\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            (
+                ".model s d $ x\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            (
+                ".model s d // x\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            (
+                ".model s d $x\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            (
+                ".model s d(is=1$ fi\n+le=x)\n",
+                "the model s: it names `file`",
+            ),
+            (
+                ".model s d(is=1 fi;\n+le=x)\n",
+                "the model s: it names `file`",
+            ),
+            (
+                ".model s d(is=1 fi\n+le=x)\n",
+                "the model s: it names `file`",
             ),
             (
                 ".model d1 D(IS=1e-14\n+ note=\"x\")\n",

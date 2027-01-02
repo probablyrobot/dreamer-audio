@@ -13,7 +13,9 @@ use core::f64::consts::PI;
 
 /// How many taps a side each doubling's filter has that are not
 /// nothing, the nearest the sound first. The first is the least it
-/// has: it has as many more as its rate asks ([`taps_at`]).
+/// has: it has as many more as its rate asks ([`taps_at`]). A doubling
+/// beyond the third is as long as the third, the sound being a still
+/// smaller share of its rate.
 const TAPS: [usize; 3] = [16, 6, 4];
 /// What the window is asked to keep out, in decibels.
 const KEPT_OUT: f64 = 90.0;
@@ -236,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_sound_goes_through_as_it_is_and_late_by_a_whole_number_of_samples() {
-        for (doublings, late) in [(1, 31), (2, 37), (3, 39)] {
+        for (doublings, late) in [(1, 31), (2, 37), (3, 39), (4, 40)] {
             let mut halves: Vec<Half> = (0..doublings)
                 .map(|level| Half::new(level, 48_000.0))
                 .collect();
@@ -296,7 +298,7 @@ mod tests {
             44_100.0, 48_000.0, 50_000.0, 64_000.0, 88_200.0, 96_000.0, 192_000.0, 352_800.0,
             768_000.0,
         ] {
-            for doublings in 1..=3 {
+            for doublings in 1..=4 {
                 let mut halves: Vec<Half> =
                     (0..doublings).map(|level| Half::new(level, rate)).collect();
                 // What it takes is a whole number of samples.

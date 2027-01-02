@@ -393,6 +393,7 @@ fn a_build_is_low_voltage_only_where_a_run_at_rest_says_so() {
     let at = |volts: f64| OperatingPoint {
         nets: [("vcc".to_owned(), 9.0), ("o1".to_owned(), volts)].into(),
         components: BTreeMap::new(),
+        ..OperatingPoint::default()
     };
     assert!(said(Some(&at(-320.0))).contains("voltages that can kill"));
     let low = said(Some(&at(4.5)));
@@ -424,6 +425,7 @@ fn the_test_sheet_is_the_run_at_rest_each_figure_with_what_it_may_be() {
             ("bias".to_owned(), 0.6),
         ]),
         components: BTreeMap::new(),
+        ..OperatingPoint::default()
     };
     let supplies = [("9V".to_owned(), 9.0, -0.0042)];
     let plan = plan_with(&made, &Choices::default(), Some(&point), &supplies);

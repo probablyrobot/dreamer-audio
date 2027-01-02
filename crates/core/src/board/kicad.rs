@@ -232,6 +232,7 @@ pub fn from_kicad(text: &str) -> Result<Footprint, String> {
         lines,
         circles,
         holes,
+        metal: Vec::new(),
         source: String::new(),
         panel: None,
         clear: 0,

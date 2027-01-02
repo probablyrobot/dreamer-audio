@@ -1598,6 +1598,14 @@ async fn a_resistor_under_a_sine_dissipates_half_its_peak_power_at_each_level() 
         0.001,
     );
     assert_eq!(column(&report, "dissipation", "most")[1], 0.0);
+    // Every net is watched over all of each run: the input goes as far
+    // as the sine's peak at the largest level, both ways. It is what
+    // copper on a board is spaced for.
+    let swing = daudio_server::heat::swings(&report);
+    let found = swing.get("in").copied().unwrap();
+    near("the least the input is at", found[0], -volts, 0.001);
+    near("the most the input is at", found[1], volts, 0.001);
+    assert_eq!(report.table("swing").unwrap().rows, ["in"]);
     assert!(
         report
             .summary

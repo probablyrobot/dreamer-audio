@@ -180,6 +180,39 @@ impl Board {
                 );
             }
         }
+        let mut said_of = BTreeSet::new();
+        for known in &self.rules.volts {
+            if known.net.is_empty() {
+                report("rules.volts".to_owned(), "a voltage is a net's".to_owned());
+            }
+            match known.figure() {
+                None => report(
+                    "rules.volts".to_owned(),
+                    format!(
+                        "`{}` is not a voltage from -10 kV to 10 kV for {}",
+                        known.volts, known.net
+                    ),
+                ),
+                Some(figure) if known.ac && figure <= 0.0 => report(
+                    "rules.volts".to_owned(),
+                    format!(
+                        "the alternating voltage of {} is its root mean square, more than \
+                         nothing",
+                        known.net
+                    ),
+                ),
+                Some(_) => {}
+            }
+            if !said_of.insert(&known.net) {
+                report(
+                    "rules.volts".to_owned(),
+                    format!("there are two voltages for {}", known.net),
+                );
+            }
+        }
+        if let Some(why) = self.rules.spacing.as_ref().and_then(super::Spacing::wrong) {
+            report("rules.spacing".to_owned(), why);
+        }
         let mut kept = BTreeSet::new();
         for keepout in &self.keepouts {
             let at = format!("keepouts.{}", keepout.name);
@@ -276,6 +309,14 @@ impl Board {
                     "its nets are the circuit's; only a pad for a wire says a `net`".to_owned(),
                 ),
                 _ => {}
+            }
+            if let Some(net) = &placed.metal
+                && !is_name(net)
+            {
+                report(
+                    format!("{at}.metal"),
+                    format!("`{net}` is not a net's name"),
+                );
             }
             if !seen.insert(at.clone()) {
                 report(at.clone(), "it is on the board twice".to_owned());

@@ -1,0 +1,4 @@
+rules.volts: `plenty` is not a voltage from -10 kV to 10 kV for ht
+rules.volts: the alternating voltage of heater is its root mean square, more than nothing
+rules.volts: there are two voltages for heater
+rules.spacing: the rows of a table of spacing are by rising voltage, and no row asks less than the one before it

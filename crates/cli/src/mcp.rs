@@ -600,7 +600,7 @@ fn over_of(arguments: &Value) -> Result<Option<usize>, String> {
             .as_u64()
             .and_then(|over| usize::try_from(over).ok())
             .map(Some)
-            .ok_or_else(|| "`over` is 1, 2, 4 or 8".to_owned()),
+            .ok_or_else(|| "`over` is 1, 2, 4, 8 or 16".to_owned()),
     }
 }
 
@@ -1053,6 +1053,10 @@ fn board_tools(project: &Value) -> Value {
                     "project": project,
                     "directory": { "type": "string", "description":
                         "Where the files go, by its whole path; it is made if it is not there." },
+                    "run": { "type": "boolean", "description":
+                        "Where the board has a pour the circuit is run at rest first, so that \
+                         the pour is held back by the voltage between it and other copper, the \
+                         edge, screws and the parts' own metal; false leaves it unrun." },
                 },
                 "required": ["directory"],
                 "additionalProperties": false,
@@ -1486,7 +1490,7 @@ fn sound_tools(project: &Value) -> Value {
                     "native": { "type": "boolean", "description":
                         "Play it through this computer's sound output by a process of the \
                          backend's, and not in the analysis pane." },
-                    "over": { "type": "integer", "enum": [1, 2, 4, 8], "description":
+                    "over": { "type": "integer", "enum": [1, 2, 4, 8, 16], "description":
                         "How many times a sample the model steps; what is advised for the \
                          circuit if not given." },
                     "input": { "type": "object", "description":
@@ -1603,7 +1607,7 @@ fn sound_tools(project: &Value) -> Value {
                     "project": project,
                     "rate": { "type": "number", "description":
                         "Samples a second: any rate from 44100 to 768000; 48000 if not given." },
-                    "over": { "type": "integer", "enum": [1, 2, 4, 8], "description":
+                    "over": { "type": "integer", "enum": [1, 2, 4, 8, 16], "description":
                         "How many times a sample the model steps; what is advised for the \
                          circuit if not given." },
                     "levels": { "type": "string", "description":
@@ -1661,7 +1665,7 @@ fn sound_tools(project: &Value) -> Value {
                     "values_only": { "type": "boolean", "description":
                         "Draw the values alone; transistors and JFETs keep their models." },
                     "rate": { "type": "number" },
-                    "over": { "type": "integer", "enum": [1, 2, 4, 8] },
+                    "over": { "type": "integer", "enum": [1, 2, 4, 8, 16] },
                 },
                 "additionalProperties": false,
             },
@@ -3620,8 +3624,9 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                 if directory.is_empty() {
                     return Err("`directory` is where the files go; give its whole path".into());
                 }
+                let run = arguments["run"].as_bool().unwrap_or(true);
                 let (project, wrote, said) =
-                    board::export(projects, project.as_ref(), Path::new(directory)).await?;
+                    board::export(projects, project.as_ref(), Path::new(directory), run).await?;
                 board::exported_text(&project, &wrote, &said)
             }
             "board_strips" => {

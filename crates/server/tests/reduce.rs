@@ -844,7 +844,7 @@ async fn a_spread_of_the_overdrive_gives_a_range_for_its_gain_and_its_clipping()
                 over: Some(3),
                 ..spread::Asked::default()
             },
-            "1, 2, 4 or 8 times",
+            "1, 2, 4, 8 or 16 times",
         ),
     ] {
         let refused = ask(asked, chosen.clone()).await.unwrap_err().join("\n");

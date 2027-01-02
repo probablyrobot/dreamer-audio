@@ -39,8 +39,8 @@ pub use enclosure::{Enclosure, controls_across, enclosure_named, enclosures, lam
 pub use fab::{Drilled, EDGE_LINE, FabFile, MASK_BACK, PRINT_LINE, PRINT_TALL};
 pub use footprint::{
     By, Footprint, Held, OVER_LEAD, PAD_SHAPES, Pad, PinPads, Section, Seen, USUAL_CAN_VOLTS,
-    USUAL_FILM_VOLTS, USUAL_WATTS, Wanted, chosen, mm, name_problem, of_package, on_wires, pads_of,
-    said, sheet_of, shipped, shipped_named, unverified, usual,
+    USUAL_FILM_VOLTS, USUAL_WATTS, Wanted, body_of, can_across, chosen, mm, name_problem,
+    of_package, on_wires, pads_of, said, sheet_of, shipped, shipped_named, unverified, usual,
 };
 pub use kicad::from_kicad;
 pub use left::{Airwire, Device, Left, OffWire, PadAt, devices};
@@ -48,8 +48,9 @@ pub use op::{BoardOp, OP_NAMES, OpError, What};
 pub use print::{PRINT_CLEAR, Print, Printed};
 pub use room::Room;
 pub use rules::{
-    Copper, Fault, Kind, OPTIONAL_RULES, RuleSet, Rules, SEPARATION, WidthOf, faults_text,
-    rule_set_named, rule_sets, spacing_for_voltage, width_for_current,
+    Asked, Copper, Fault, Figure, Kind, OPTIONAL_RULES, RuleSet, Rules, SEPARATION, Spacing, Span,
+    VoltsOf, WidthOf, faults_text, rule_set_named, rule_sets, spacing_for_voltage,
+    width_for_current,
 };
 pub use strips::{Hole as StripHole, PITCH, Strips, hole_said};
 pub use summary::left_text;
@@ -139,6 +140,12 @@ pub struct Keepout {
     /// What it is kept free for.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// Whether a pour is held back from it too. A keep-out is for
+    /// placing and for tracks, and copper may be poured under what
+    /// stands in it; one that is kept for voltage or for hardware that
+    /// touches the board says this, and no pour comes into it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_pour: bool,
 }
 
 /// Something of the circuit that is not on the board. It is exactly one
@@ -235,6 +242,10 @@ pub struct Placed {
     /// Not to be moved by a step that places everything.
     #[serde(default)]
     pub locked: bool,
+    /// The net the part's own metal is on, where it is not the
+    /// chassis's: its body, the screws in its mounting holes, its lugs.
+    #[serde(default)]
+    pub metal: Option<String>,
 }
 
 fn front() -> String {
@@ -513,6 +524,7 @@ mod tests {
             side: side.to_owned(),
             rot,
             locked: false,
+            metal: None,
         }
     }
 

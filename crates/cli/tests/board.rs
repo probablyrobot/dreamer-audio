@@ -577,6 +577,87 @@ fn a_hole_and_words_are_put_on_the_board_and_given_to_a_maker() {
     assert!(walled.contains("X3.500Y26.500"), "{walled}");
 }
 
+/// A net's voltage is said where the circuit does not say it, a table
+/// of spacing is given by its name, and the check says whose figures
+/// it went by.
+#[test]
+fn a_nets_voltage_and_a_table_of_spacing_are_said_and_the_check_says_whose_figures() {
+    let home = Home::new();
+    home.board(&["new", "--size", "50x30", "--no-run"]).unwrap();
+    let said = home.board(&["volts", "c", "325", "--ac"]).unwrap();
+    assert!(
+        said.contains(
+            "  c is taken to be at 325 V alternating, 460 V at its peak either way: copper is \
+             spaced for that\n"
+        ),
+        "{said}"
+    );
+    let tabled = home
+        .board(&["spacing", "the works table", "50=0.6", "400=3"])
+        .unwrap();
+    assert!(
+        tabled.contains(
+            "  spacing for voltage is held to the table given as the works table too, as it \
+             was given and where it asks more than the tool's own figures: 0.6 mm to 50 V, 3 mm \
+             to 400 V\n"
+        ),
+        "{tabled}"
+    );
+    let (_, faults, _) = home.ran(&["board", "--project", "booster", "faults", "--no-run"]);
+    assert!(
+        faults.contains(
+            "note: the circuit was not run at rest (it was asked not to be): widths are not \
+             held to their currents, nor spacing to the voltage between nets but for the nets \
+             the board says the voltage of\n"
+        ),
+        "{faults}"
+    );
+    assert!(
+        faults.contains(
+            "note: spacing for voltage is by the tool's own figures, after IPC-2221's table \
+             for bare conductors on the outside of a board: they are no safety standard's, and \
+             the table given as the works table is held beside them as it was given. A net is \
+             taken by what the board says of c. The board's edge and a screw in one of its \
+             holes are taken to be at the ground's"
+        ),
+        "{faults}"
+    );
+    // By the tool, and taken away again.
+    let made = home.tools(&[(
+        "board_edit",
+        json!({ "project": "booster", "run": false, "ops": [
+            { "op": "volts", "net": "c" },
+            { "op": "spacing" },
+        ] }),
+    )]);
+    let edited = made[0].as_deref().unwrap();
+    assert!(
+        edited.contains("  the board says nothing of what c is at again\n")
+            && edited.contains("  the table given as the works table is held no more"),
+        "{edited}"
+    );
+    let (_, faults, _) = home.ran(&["board", "--project", "booster", "faults", "--no-run"]);
+    assert!(!faults.contains("spacing for voltage"), "{faults}");
+    for (arguments, why) in [
+        (
+            &["spacing", "a table", "150:1.6"][..],
+            "`150:1.6` is not a row",
+        ),
+        (
+            &["spacing", "a table"],
+            "a table of spacing has from 1 to 40 rows",
+        ),
+        (
+            &["volts", "nowhere", "5"],
+            "the circuit has no net `nowhere`",
+        ),
+        (&["spacing", "none"], "the board has no table of spacing"),
+    ] {
+        let refused = home.board(arguments).unwrap_err();
+        assert!(refused.contains(why), "{arguments:?}: {refused}");
+    }
+}
+
 #[test]
 fn a_new_board_and_its_tools_work_on_a_project_named_to_them() {
     let home = Home::new();
@@ -1380,5 +1461,189 @@ fn a_new_board_sizes_a_part_by_the_run_at_rest_and_faults_holds_a_usual_one_to_i
             "R2 has the footprint AXIAL-10.16, the usual for 250 mW, and the run at rest asks "
         ),
         "{said}"
+    );
+}
+
+/// A board takes the room the project's own box leaves it: a chassis
+/// folded from sheet gives it its outline, the box is told where the
+/// board sits, and the enclosure then says that it fits and draws it.
+#[test]
+fn a_board_takes_the_room_of_the_projects_own_chassis() {
+    let home = Home::new();
+    home.board(&["new", "--no-run"]).unwrap();
+    let project = ["--project", "booster"];
+    // No box yet: there is no room to take.
+    let none = home.board(&["enclosure", "project"]).unwrap_err();
+    assert!(
+        none.contains("the project has no box yet, so there is no room to take"),
+        "{none}"
+    );
+    for arguments in [
+        &[
+            "enclosure",
+            "shape",
+            "folded",
+            "200x120x50",
+            "--thickness",
+            "1.5",
+        ][..],
+        // Something deep under the top, a quarter of the way along.
+        &[
+            "enclosure",
+            "place",
+            "S1",
+            "top",
+            "50,60",
+            "--kind",
+            "switch",
+            "--behind",
+            "30",
+        ],
+    ] {
+        let mut all = arguments.to_vec();
+        all.extend(project);
+        home.run(&all).unwrap();
+    }
+    // The switch's body is 1 mm clear of the board's left edge; the
+    // room is from there to 1 mm short of the right wall and from wall
+    // to wall the other way, taken down to the half millimetre.
+    let took = home.board(&["enclosure", "project"]).unwrap();
+    assert!(
+        took.starts_with(
+            "booster:\n  the board's outline has 4 corners and fits in 140 by 115 mm\n  that is \
+             the room the project's box leaves under its top, inside its walls and clear of what \
+             is on its panels, for a board 10.7 mm under the top whose parts stand 12 mm from \
+             it, taken down to the half millimetre; a smaller board is `outline` with its own \
+             size\n  in the box, the board is 57.35 mm from the left and 2.5 mm from the back, \
+             10.7 mm under the top\n"
+        ),
+        "{took}"
+    );
+    // The enclosure says that it fits, and where.
+    let shown = home
+        .run(&["enclosure", "show", "--project", "booster"])
+        .unwrap();
+    assert!(
+        shown.contains(
+            "  the board, 140 mm by 115 mm, fits where it sits, 57.35 mm from the left and \
+             2.5 mm from the back, 10.7 mm under the top with its parts taken to stand 12 mm \
+             from it: it is clear of what is on the panels, and 1 mm from the back wall"
+        ),
+        "{shown}"
+    );
+    // Its drawing has the board under the top.
+    let svg = home.dir.path().join("box.svg");
+    home.run(&[
+        "enclosure",
+        "render",
+        "--svg",
+        svg.to_str().unwrap(),
+        "--project",
+        "booster",
+    ])
+    .unwrap();
+    let drawn = fs::read_to_string(&svg).unwrap();
+    assert!(
+        drawn.contains("the board, 140 by 115 mm, seen through the top</text>"),
+        "{drawn}"
+    );
+    // A board made larger by hand no longer fits, and that is a fault.
+    home.board(&["outline", "190x115"]).unwrap();
+    let (fine, shown, _) = home.ran(&["enclosure", "show", "--project", "booster"]);
+    assert!(!fine);
+    assert!(
+        shown.contains("  the board, 190 mm by 115 mm, fits the box but not where it is put")
+            && !shown.contains("fits where it sits"),
+        "{shown}"
+    );
+    // The same through the tools.
+    let made = home.tools(&[(
+        "board_edit",
+        json!({ "project": "booster", "run": false, "ops": [
+            { "op": "enclosure", "name": "project" },
+        ] }),
+    )]);
+    assert!(
+        made[0]
+            .as_ref()
+            .unwrap()
+            .contains("the board's outline has 4 corners and fits in 140 by 115 mm"),
+        "{:?}",
+        made[0]
+    );
+}
+
+/// A keep-out that holds pours back, the net a part's metal is on, and
+/// a pour held back for voltage, all by commands: the export says what
+/// it held back and by which figures.
+#[test]
+fn a_pour_is_held_back_for_voltage_in_the_files_a_maker_gets() {
+    let home = Home::new();
+    home.board(&["new", "--size", "60x40", "--no-run"]).unwrap();
+    let kept = home
+        .board(&[
+            "keepout",
+            "wire",
+            "2,2",
+            "12,8",
+            "--why",
+            "the supply's wire",
+            "--no-pour",
+        ])
+        .unwrap();
+    assert!(
+        kept.contains(
+            "  nothing is to be placed in wire, and no pour comes into it: 10 by 6 mm at 2, \
+             2 mm (the supply's wire)\n"
+        ),
+        "{kept}"
+    );
+    let metal = home.board(&["metal", "RV1", "vcc"]).unwrap();
+    assert!(
+        metal.contains(
+            "  the metal of RV1 (its body, its mounting holes' screws, its lugs) is on vcc\n"
+        ),
+        "{metal}"
+    );
+    let chassis = home.board(&["metal", "RV1"]).unwrap();
+    assert!(
+        chassis.contains("  the metal of RV1 is taken to be on the chassis, at the ground's\n"),
+        "{chassis}"
+    );
+    let refused = home.board(&["metal", "R1", "vcc"]).unwrap_err();
+    assert!(
+        refused.contains("which has no metal that is not a pad"),
+        "{refused}"
+    );
+    // The supply said to be at 300 V: the ground's pour is held back
+    // from it by what that asks, with no run of the circuit.
+    home.board(&["place-all", "--no-run"]).unwrap();
+    home.board(&["volts", "vcc", "300"]).unwrap();
+    home.board(&["zone", "gnd", "back"]).unwrap();
+    let out = home.dir.path().join("made");
+    let wrote = home
+        .board(&["export", out.to_str().unwrap(), "--no-run"])
+        .unwrap();
+    for line in [
+        "  the pour of gnd on the back is held back for its voltage, by what the check asks of \
+         a track: up to 1.25 mm from other nets' copper (300 V from vcc)\n",
+        "  the pour of gnd on the back is kept out of wire\n",
+        "  the circuit was not run at rest (it was asked not to be), so a pour is held back by \
+         voltage only where the board says a net's\n",
+    ] {
+        assert!(wrote.contains(line), "no `{line}` in:\n{wrote}");
+    }
+    // The same through the tool, which runs nothing when told not to.
+    let made = home.tools(&[(
+        "board_export",
+        json!({ "project": "booster", "directory": out, "run": false }),
+    )]);
+    assert!(
+        made[0]
+            .as_ref()
+            .unwrap()
+            .contains("up to 1.25 mm from other nets' copper (300 V from vcc)"),
+        "{:?}",
+        made[0]
     );
 }

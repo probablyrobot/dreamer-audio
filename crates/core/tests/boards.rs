@@ -171,7 +171,7 @@ fn the_boards_have_the_footprints_their_parts_and_ratings_ask_for() {
     assert_eq!(footprint("tube-amp.json", "T1"), "WIRE-5");
     assert_eq!(footprint("tube-amp.json", "L1"), "WIRE-2");
     // On 470 V the filter capacitors are large cans.
-    assert_eq!(footprint("tube-amp.json", "C1"), "RADIAL-16");
+    assert_eq!(footprint("tube-amp.json", "C1"), "RADIAL-30");
     assert_eq!(footprint("power-amp.json", "C1"), "RADIAL-35");
 
     // The pins of the overdrive's op-amp are on the pads a dual has
@@ -199,6 +199,225 @@ fn the_boards_have_the_footprints_their_parts_and_ratings_ask_for() {
         .unwrap();
     assert_eq!(supply.net.as_deref(), Some("vcc"));
     assert_eq!(supply.name(), "U1 pad 8");
+}
+
+/// A part whose record states its body gets a footprint that takes
+/// that body, whatever its rating would have given it; a capacitor that
+/// lies down gets one that lies down; and a can is as far across as a
+/// maker's table of sizes has it for what it holds at its voltage.
+#[test]
+fn a_part_is_given_the_footprint_its_own_body_asks_for() {
+    use daudio_core::board::{By, Seen, Wanted, body_of, can_across, chosen, unverified};
+    // What a package's words state.
+    assert_eq!(body_of("axial 12 x 5 mm"), Some([12.0, 5.0]));
+    assert_eq!(body_of("Axial 14x28mm"), Some([14.0, 28.0]));
+    assert_eq!(body_of("radial 16 × 31.5"), Some([16.0, 31.5]));
+    assert_eq!(body_of("radial 5 mm"), None);
+    assert_eq!(body_of("axial"), None);
+    assert_eq!(body_of("16 mm, solder lugs or PCB"), None);
+
+    let made = |kind: &str, value: &str, params: Value| -> Option<(&'static str, By)> {
+        let part: Part = serde_json::from_value(json!({
+            "id": "MADE-UP", "manufacturer": "any", "number": "made up", "kind": kind,
+            "params": params,
+        }))
+        .unwrap();
+        chosen(&Wanted {
+            kind,
+            value: Some(value),
+            part: Some(&part),
+            sections: 1,
+            pins: 2,
+            supply: 9.0,
+            seen: Seen::default(),
+        })
+    };
+    let by_record = |kind: &str, value: &str, params: Value| -> &'static str {
+        let (footprint, by) = made(kind, value, params).unwrap();
+        assert_eq!(by, By::Record, "{footprint}");
+        footprint
+    };
+    // A resistor of one watt with no body on record has room for the
+    // larger of those sold; one whose record states its body has the
+    // footprint that body fits, smaller or larger.
+    assert_eq!(
+        by_record(
+            "resistor",
+            "100k",
+            json!({ "power": "1", "package": "axial" })
+        ),
+        "AXIAL-20.32"
+    );
+    assert_eq!(
+        by_record(
+            "resistor",
+            "100k",
+            json!({ "power": "1", "package": "axial 11.5 x 4.5 mm" })
+        ),
+        "AXIAL-15.24"
+    );
+    assert_eq!(
+        by_record(
+            "resistor",
+            "100k",
+            json!({ "power": "1", "package": "axial 12 x 5 mm" })
+        ),
+        "AXIAL-20.32"
+    );
+    assert_eq!(
+        by_record(
+            "resistor",
+            "100k",
+            json!({ "power": "1", "package": "axial 6 x 2.3 mm" })
+        ),
+        "AXIAL-10.16"
+    );
+    // A film capacitor that lies down: by its body, written either way
+    // about; and with no body stated, by what it holds and its voltage.
+    for package in ["axial 26 x 10 mm", "axial 10 x 25"] {
+        assert_eq!(
+            by_record(
+                "capacitor",
+                "100n",
+                json!({ "voltage": "630", "package": package })
+            ),
+            "AXIAL-FILM-26x10"
+        );
+    }
+    assert_eq!(
+        by_record(
+            "capacitor",
+            "22n",
+            json!({ "voltage": "500", "package": "axial" })
+        ),
+        "AXIAL-FILM-19x8"
+    );
+    // An electrolytic one that lies down, and one that stands.
+    assert_eq!(
+        by_record(
+            "capacitor_polarized",
+            "47u",
+            json!({ "voltage": "350", "package": "axial 14 x 28 mm" })
+        ),
+        "AXIAL-POLAR-28x14"
+    );
+    assert_eq!(
+        by_record(
+            "capacitor_polarized",
+            "47u",
+            json!({ "voltage": "350", "package": "axial" })
+        ),
+        "AXIAL-POLAR-36x16"
+    );
+    assert_eq!(
+        by_record(
+            "capacitor_polarized",
+            "47u",
+            json!({ "voltage": "450", "package": "radial 16 x 31.5" })
+        ),
+        "RADIAL-16"
+    );
+    // A body larger than any of the family gets the largest.
+    assert_eq!(
+        by_record(
+            "capacitor",
+            "1u",
+            json!({ "voltage": "630", "package": "axial 60 x 30 mm" })
+        ),
+        "AXIAL-FILM-40x17"
+    );
+    // A potentiometer of 24 mm with pins for a board, and one that has
+    // only lugs to solder wires to, which is three pads for its wires.
+    assert_eq!(
+        by_record(
+            "potentiometer",
+            "1M log",
+            json!({ "package": "24 mm, PCB pins" })
+        ),
+        "POT-24"
+    );
+    assert_eq!(
+        by_record(
+            "potentiometer",
+            "1M log",
+            json!({ "package": "24 mm, solder lugs" })
+        ),
+        "WIRE-3"
+    );
+    assert_eq!(
+        by_record(
+            "potentiometer",
+            "1M log",
+            json!({ "package": "16 mm, solder lugs or PCB" })
+        ),
+        "POT-16"
+    );
+
+    // A can, as Nichicon's sheet for its UVR series has it.
+    for (micro, volts, across) in [
+        (47.0, 450.0, 18.0),
+        (47.0, 350.0, 16.0),
+        (22.0, 450.0, 16.0),
+        (10.0, 450.0, 12.5),
+        (1.0, 450.0, 8.0),
+        (1000.0, 16.0, 10.0),
+        (100.0, 50.0, 8.0),
+        (470.0, 63.0, 12.5),
+        // The least rated voltage that is enough: 300 V is the row for 315.
+        (47.0, 300.0, 16.0),
+        // Under what the table lists, smaller cans of ours, up to 100 V.
+        (10.0, 16.0, 5.0),
+        (47.0, 16.0, 6.3),
+        (220.0, 16.0, 8.0),
+        (0.47, 450.0, 8.0),
+        // Over what it lists, cans that snap in, ours.
+        (100.0, 450.0, 22.0),
+        (220.0, 450.0, 30.0),
+        (10000.0, 50.0, 30.0),
+        // Over 450 V: the row for 450 V, for more microfarads.
+        (47.0, 600.0, 22.0),
+    ] {
+        assert_eq!(
+            can_across(micro * 1e-6, volts),
+            across,
+            "{micro} uF at {volts} V"
+        );
+    }
+
+    // The new footprints are whole, and each says that no sheet holds it.
+    for name in [
+        "AXIAL-FILM-13x6",
+        "AXIAL-FILM-19x8",
+        "AXIAL-FILM-26x10",
+        "AXIAL-FILM-32x13",
+        "AXIAL-FILM-40x17",
+        "AXIAL-POLAR-20x10",
+        "AXIAL-POLAR-28x14",
+        "AXIAL-POLAR-36x16",
+        "AXIAL-POLAR-40x21",
+        "AXIAL-POLAR-50x26",
+        "POT-24",
+    ] {
+        let footprint = daudio_core::board::shipped_named(name).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(footprint.problems(), Vec::<String>::new(), "{name}");
+        assert!(unverified(name).is_some(), "{name}");
+        assert!(daudio_core::board::sheet_of(name).is_none(), "{name}");
+    }
+    // The leads of one that lies down are past its body at both ends.
+    let lying = daudio_core::board::shipped_named("AXIAL-POLAR-28x14").unwrap();
+    assert_eq!(
+        lying.pads.iter().map(|pad| pad.at).collect::<Vec<_>>(),
+        [[-16510, 0], [16510, 0]]
+    );
+    // The 24 mm potentiometer's three pins are 18.8 mm from its shaft.
+    let pot = daudio_core::board::shipped_named("POT-24").unwrap();
+    let shaft = pot.panel.unwrap();
+    assert_eq!(shaft[2], 8500);
+    for pad in &pot.pads {
+        let away = f64::from(pad.at[0] - shaft[0]).hypot(f64::from(pad.at[1] - shaft[1]));
+        assert!((away - 18800.0).abs() < 2.0, "{}: {away}", pad.name);
+        assert_eq!(pad.drill, 1200);
+    }
 }
 
 #[test]
@@ -630,10 +849,12 @@ fn an_operation_says_what_it_changed_or_why_it_cannot() {
         { "op": "align", "things": ["R1"], "along": "row" }, { "op": "lock", "things": ["R1"] },
         { "op": "unplace", "things": ["R1"] }, { "op": "place_all" },
         { "op": "enclosure", "name": "125B" }, { "op": "keepout", "name": "a" },
+        { "op": "metal", "ref": "R1" },
         { "op": "hole", "at": [0, 0] }, { "op": "text", "at": [0, 0] },
         { "op": "route" }, { "op": "unroute" }, { "op": "via", "net": "a", "at": [0, 0] },
         { "op": "zone", "net": "a", "layer": "back" }, { "op": "unzone", "net": "a" },
-        { "op": "width" }, { "op": "rules" }, { "op": "route_all" },
+        { "op": "width" }, { "op": "volts", "net": "in" }, { "op": "spacing" },
+        { "op": "rules" }, { "op": "route_all" },
         { "op": "strips" }, { "op": "cut", "at": [1, 1] },
         { "op": "link", "from": [1, 1], "to": [1, 2] }, { "op": "strip_all" },
     ]))
@@ -1088,6 +1309,497 @@ fn holes_and_areas_kept_free_are_kept_by_placing_routing_and_the_check() {
     assert!(gone.texts.is_empty());
 }
 
+/// A circuit with a high supply, a plate that swings far about where
+/// it rests, and a winding's alternating voltage the circuit does not
+/// model: made up for the spacing a voltage asks.
+fn with_a_plate() -> Circuit {
+    Circuit::from_json(
+        &json!({
+            "format": 1,
+            "components": [
+                { "ref": "R1", "kind": "resistor", "value": "100k", "pins": { "1": "ht", "2": "plate" } },
+                { "ref": "R2", "kind": "resistor", "value": "100k", "pins": { "1": "plate", "2": "gnd" } },
+                { "ref": "R3", "kind": "resistor", "value": "100", "pins": { "1": "heater", "2": "gnd" } },
+                { "ref": "R4", "kind": "resistor", "value": "1M", "pins": { "1": "in", "2": "gnd" } },
+            ],
+            "nets": [{ "name": "gnd", "class": "ground" }, { "name": "ht", "class": "supply" }],
+            "ports": [
+                { "name": "in", "kind": "input", "net": "in", "source": { "kind": "ideal" } },
+                { "name": "out", "kind": "output", "net": "plate",
+                  "load": { "kind": "resistive", "resistance": "1M" } },
+                { "name": "ht", "kind": "supply", "net": "ht", "voltage": "280" },
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+/// Copper is spaced for the voltage on it: from other nets, from the
+/// board's edge and from a screw in one of its holes. A net is taken
+/// where it rests, as far as it swings where a run says, and by what
+/// the board says of it where the circuit cannot; each fault names the
+/// figure it went by, and a table the user gives is held beside the
+/// tool's own, never in place of a larger figure.
+#[test]
+fn copper_is_spaced_for_its_voltage_from_nets_the_edge_and_screws() {
+    use daudio_core::results::OperatingPoint;
+    let circuit = with_a_plate();
+    let change = |board: &Board, given: Value| board.changed_by(&ops(given), &circuit, &[]);
+    let (board, _) = Board::started(&circuit, &[]).unwrap();
+    let (placed, _) = change(
+        &board,
+        json!([
+            { "op": "outline", "points": [[0, 0], [80000, 0], [80000, 50000], [0, 50000]] },
+            { "op": "place", "ref": "R1", "at": [20000, 25000] },
+            { "op": "place", "ref": "R2", "at": [40000, 25000] },
+            { "op": "place", "ref": "R3", "at": [60000, 25000] },
+            { "op": "place", "ref": "R4", "at": [70000, 40000] },
+            { "op": "hole", "at": [40000, 10000], "drill": 3200, "clear": 1500 },
+        ]),
+    )
+    .unwrap();
+    let mut rest = OperatingPoint::default();
+    for (net, volts) in [
+        ("ht", 280.0),
+        ("plate", 140.0),
+        ("in", 0.0),
+        ("heater", 0.0),
+    ] {
+        rest.nets.insert(net.to_owned(), volts);
+    }
+    let creepage = |board: &Board, rest: Option<&OperatingPoint>| -> Vec<String> {
+        board
+            .faults(&circuit, &[], rest)
+            .into_iter()
+            .filter(|fault| fault.rule == "creepage")
+            .map(|fault| fault.text)
+            .collect()
+    };
+    // Tracks laid by hand: the plate's 1 mm from a track of the input,
+    // 2 mm from the edge, and 0.8 mm from what the hole keeps clear.
+    let by_hand = json!([
+        { "op": "route", "net": "plate", "layer": "front", "width": 400,
+          "points": [[25080, 25000], [34920, 25000]] },
+        { "op": "route", "net": "in", "layer": "front", "width": 400,
+          "points": [[27500, 26400], [32500, 26400]] },
+        { "op": "route", "net": "plate", "layer": "back", "width": 400,
+          "points": [[30000, 25000], [30000, 47800]] },
+        { "op": "route", "net": "plate", "layer": "back", "width": 400,
+          "points": [[34920, 25000], [35900, 10000]] },
+    ]);
+    let (laid, _) = change(&placed, by_hand).unwrap();
+    // At rest the plate is 140 V from the ground and from the input:
+    // 0.6 mm is asked, and all of it is kept.
+    assert_eq!(creepage(&laid, Some(&rest)), Vec::<String>::new());
+
+    // Under signal it swings to 270 V: 1.25 mm is asked, and each fault
+    // says that it went by the swing.
+    let mut swung = rest.clone();
+    swung.swing.insert("plate".to_owned(), [12.0, 270.0]);
+    swung.swing.insert("in".to_owned(), [-2.0, 2.0]);
+    assert_eq!(
+        creepage(&laid, Some(&swung)),
+        [
+            "a track of plate is 1 mm from a track of in with up to 272 V between them (plate \
+             from 12.0 V to 270 V under signal; in up to 2.00 V either way under signal), \
+             which asks 1.25 mm, at 27.5, 26.4 mm",
+            "a track of plate is 0.8 mm from what a hole keeps clear (plate from 12.0 V to \
+             270 V under signal), which asks 1.25 mm to a screw, at 40, 10 mm",
+        ]
+    );
+    // What a run under signal found never makes a net less than where
+    // it rests.
+    let mut less = rest.clone();
+    less.swing.insert("plate".to_owned(), [100.0, 120.0]);
+    let plate = laid.span_of(&circuit, Some(&less), "plate").unwrap();
+    assert_eq!((plate.least, plate.most), (100.0, 140.0));
+
+    // A net the circuit cannot say the voltage of is said by the board:
+    // an alternating one by its root mean square, taken by its peak.
+    let (said_of, changes) = change(
+        &laid,
+        json!([
+            { "op": "volts", "net": "heater", "volts": "325", "ac": true },
+            { "op": "route", "net": "heater", "layer": "front", "width": 400,
+              "points": [[54920, 25000], [54920, 48000]] },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes[0],
+        "heater is taken to be at 325 V alternating, 460 V at its peak either way: copper is \
+         spaced for that"
+    );
+    assert!(
+        said_of
+            .to_json()
+            .contains("\"volts\":[{\"net\":\"heater\",\"volts\":\"325\",\"ac\":true}]"),
+        "{}",
+        said_of.to_json()
+    );
+    assert_eq!(Board::from_json(&said_of.to_json()).unwrap(), said_of);
+    // With no run at all it is still held: to the ground's, at the
+    // edge, by the peak.
+    assert_eq!(
+        creepage(&said_of, None),
+        [
+            "a track of heater is 1.8 mm from the board's edge (heater up to 460 V either way as \
+          the board says of it), which asks 2.5 mm to the edge, at 54.92, 25 mm"
+        ]
+    );
+
+    // The tool's figures are its own, and the check's note says so and
+    // which voltages it took.
+    let note = said_of.spacing_note(&circuit, Some(&swung)).unwrap();
+    assert!(
+        note.starts_with(
+            "spacing for voltage is by the tool's own figures, after IPC-2221's table for \
+             bare conductors on the outside of a board: they are no safety standard's; \
+             `daudio board spacing` holds a standard's table beside them. A net is taken by \
+             where it rests, as far as it goes under the signal kept for the heat, which \
+             took 2 of them farther than where they rest, what the board says of heater."
+        ),
+        "{note}"
+    );
+    assert!(
+        laid.spacing_note(&circuit, Some(&rest))
+            .unwrap()
+            .contains("nothing of how far it swings under signal, which no run gave")
+    );
+    // Nothing is said where no voltage asks anything.
+    let low = Board::started(&divider(), &[]).unwrap().0;
+    assert_eq!(low.spacing_note(&divider(), None), None);
+
+    // A table the user gives is held beside the tool's own: where it
+    // asks more it is named, and where it asks less or stops, the
+    // tool's figure stays and the fault says so.
+    let (tabled, changes) = change(
+        &laid,
+        json!([{ "op": "spacing", "name": "the works standard, table 3",
+                 "rows": [[50, 200], [150, 1300], [200, 1700]] }]),
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        [
+            "spacing for voltage is held to the table given as the works standard, table 3 too, \
+          as it was given and where it asks more than the tool's own figures: 0.2 mm to 50 V, \
+          1.3 mm to 150 V, 1.7 mm to 200 V"
+        ]
+    );
+    assert_eq!(Board::from_json(&tabled.to_json()).unwrap(), tabled);
+    assert_eq!(
+        creepage(&tabled, Some(&rest)),
+        [
+            "a track of plate is 1 mm from a track of in with 140 V between them at rest, \
+             which asks 1.3 mm by the works standard, table 3 (ours asks 0.6 mm), at 27.5, \
+             26.4 mm",
+            "a track of plate is 0.8 mm from what a hole keeps clear (plate at 140 V at rest), \
+             which asks 1.3 mm by the works standard, table 3 (ours asks 0.6 mm) to a screw, \
+             at 40, 10 mm",
+        ]
+    );
+    let stopped = creepage(&tabled, Some(&swung));
+    assert!(
+        stopped[0].ends_with(
+            "which asks 1.25 mm by our own figure (the works standard, table 3 stops at 200 V), \
+             at 27.5, 26.4 mm"
+        ),
+        "{stopped:?}"
+    );
+    let (lower, _) = change(
+        &laid,
+        json!([{ "op": "spacing", "name": "a lax table", "rows": [[300, 300]] }]),
+    )
+    .unwrap();
+    assert!(
+        creepage(&lower, Some(&swung))[0]
+            .contains("which asks 1.25 mm by our own figure (a lax table asks 0.3 mm)"),
+    );
+    let (none, changes) = change(&tabled, json!([{ "op": "spacing" }])).unwrap();
+    assert_eq!(none, laid);
+    assert_eq!(
+        changes,
+        [
+            "the table given as the works standard, table 3 is held no more: spacing for \
+          voltage is by the tool's own figures"
+        ]
+    );
+
+    // The router keeps what the check holds: from the other net, from
+    // the edge and from the screw, by the same figures.
+    // The screw is in the straight way from one end of the plate to the
+    // other.
+    let (routed, answer) = board
+        .changed_by_at(
+            &ops(json!([
+                { "op": "outline", "points": [[0, 0], [80000, 0], [80000, 50000], [0, 50000]] },
+                { "op": "place", "ref": "R1", "at": [20000, 25000] },
+                { "op": "place", "ref": "R2", "at": [44000, 25000] },
+                { "op": "place", "ref": "R3", "at": [64000, 25000] },
+                { "op": "place", "ref": "R4", "at": [64000, 40000] },
+                { "op": "hole", "at": [32000, 25000], "drill": 3200, "clear": 1500 },
+                { "op": "route_all" },
+            ])),
+            &circuit,
+            &[],
+            Some(&swung),
+        )
+        .unwrap();
+    assert!(routed.tracks.iter().any(|track| track.net == "plate"));
+    assert!(
+        kinds(&routed.left(&circuit, &[]), "unrouted")
+            .iter()
+            .all(|left| !left.contains("plate")),
+    );
+    assert_eq!(creepage(&routed, Some(&swung)), Vec::<String>::new());
+    let answer = answer.join("\n");
+    assert!(
+        answer
+            .contains("nets far apart in voltage are kept apart by what that asks: up to 1.25 mm")
+            && answer.contains(
+                "a net far from the ground is kept from the board's edge, from a screw in one \
+                 of its holes and from a part's own metal by what that asks: up to 1.25 mm for \
+                 270 V"
+            ),
+        "{answer}"
+    );
+    // Laid with no run to go by, the same board goes straight past the
+    // screw, and the check says so once there is one.
+    let (blind, _) = board
+        .changed_by(
+            &ops(json!([
+                { "op": "outline", "points": [[0, 0], [80000, 0], [80000, 50000], [0, 50000]] },
+                { "op": "place", "ref": "R1", "at": [20000, 25000] },
+                { "op": "place", "ref": "R2", "at": [44000, 25000] },
+                { "op": "place", "ref": "R3", "at": [64000, 25000] },
+                { "op": "place", "ref": "R4", "at": [64000, 40000] },
+                { "op": "hole", "at": [32000, 25000], "drill": 3200, "clear": 1500 },
+                { "op": "route_all" },
+            ])),
+            &circuit,
+            &[],
+        )
+        .unwrap();
+    assert!(
+        creepage(&blind, Some(&swung))
+            .iter()
+            .any(|fault| fault.contains("to a screw")),
+        "{:?}",
+        creepage(&blind, Some(&swung))
+    );
+
+    // What cannot be said.
+    for (op, why) in [
+        (
+            json!({ "op": "volts", "net": "nowhere", "volts": "5" }),
+            "volts (1): the circuit has no net `nowhere`",
+        ),
+        (
+            json!({ "op": "volts", "net": "gnd", "volts": "5" }),
+            "volts (1): gnd is the ground, which everything else is measured from",
+        ),
+        (
+            json!({ "op": "volts", "net": "ht", "volts": "a lot" }),
+            "volts (1): `a lot` is not a voltage from -10 kV to 10 kV, written as on a \
+             schematic: `450`, `6.3`, `-46V`",
+        ),
+        (
+            json!({ "op": "volts", "net": "ht", "volts": "-6.3", "ac": true }),
+            "volts (1): an alternating voltage is said by its root mean square, which is more \
+             than nothing",
+        ),
+        (
+            json!({ "op": "volts", "net": "ht" }),
+            "volts (1): the board says nothing of what ht is at",
+        ),
+        (
+            json!({ "op": "spacing", "name": "a table" }),
+            "spacing (1): a table of spacing has a `name` and `rows`; with neither, the one \
+             there is is taken away",
+        ),
+        (
+            json!({ "op": "spacing", "name": "a table", "rows": [[300, 3200], [150, 1600]] }),
+            "spacing (1): the rows of a table of spacing are by rising voltage, and no row \
+             asks less than the one before it",
+        ),
+        (
+            json!({ "op": "spacing" }),
+            "spacing (1): the board has no table of spacing",
+        ),
+    ] {
+        assert_eq!(change(&laid, json!([op])).unwrap_err().to_string(), why);
+    }
+}
+
+/// Two stages with a supply and a ground between them, made up for the
+/// optional rules.
+fn in_two_stages() -> Circuit {
+    Circuit::from_json(
+        &json!({
+            "format": 1,
+            "stages": [{ "id": "first", "name": "First" }, { "id": "second", "name": "Second" }],
+            "components": [
+                { "ref": "R1", "kind": "resistor", "value": "1k", "stage": "first",
+                  "pins": { "1": "vcc", "2": "x1" } },
+                { "ref": "R2", "kind": "resistor", "value": "1k", "stage": "second",
+                  "pins": { "1": "vcc", "2": "x2" } },
+                { "ref": "R3", "kind": "resistor", "value": "10k", "stage": "first",
+                  "pins": { "1": "x1", "2": "gnd" } },
+                { "ref": "R4", "kind": "resistor", "value": "10k", "stage": "second",
+                  "pins": { "1": "x2", "2": "gnd" } },
+                { "ref": "R5", "kind": "resistor", "value": "1M", "stage": "first",
+                  "pins": { "1": "in", "2": "gnd" } },
+                { "ref": "R6", "kind": "resistor", "value": "1M", "stage": "second",
+                  "pins": { "1": "out", "2": "gnd" } },
+            ],
+            "nets": [{ "name": "gnd", "class": "ground" }, { "name": "vcc", "class": "supply" }],
+            "ports": [
+                { "name": "in", "kind": "input", "net": "in", "source": { "kind": "ideal" } },
+                { "name": "out", "kind": "output", "net": "out",
+                  "load": { "kind": "resistive", "resistance": "1M" } },
+                { "name": "vcc", "kind": "supply", "net": "vcc", "voltage": "9" },
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+/// Route all lays what the optional rules the board asks for allow: a
+/// supply's track keeps its distance from a signal's, and under a star
+/// the ground of each stage is joined in itself and the way back to the
+/// star is left for the hand, and said to be.
+#[test]
+fn route_all_keeps_the_optional_rules_the_board_asks_for() {
+    let circuit = in_two_stages();
+    let change = |board: &Board, given: Value| board.changed_by(&ops(given), &circuit, &[]);
+    let (board, _) = Board::started(&circuit, &[]).unwrap();
+    // The supply's two pads one above the other, and a signal's tracks
+    // on both sides of the straight way between them, front and back.
+    let mut laid = vec![
+        json!({ "op": "outline", "points": [[0, 0], [80000, 0], [80000, 50000], [0, 50000]] }),
+        json!({ "op": "place", "ref": "R1", "at": [20000, 15000] }),
+        json!({ "op": "place", "ref": "R2", "at": [20000, 35000] }),
+        json!({ "op": "place", "ref": "R3", "at": [40000, 15000] }),
+        json!({ "op": "place", "ref": "R4", "at": [40000, 35000] }),
+        json!({ "op": "place", "ref": "R5", "at": [60000, 15000] }),
+        json!({ "op": "place", "ref": "R6", "at": [60000, 35000] }),
+        json!({ "op": "pad", "name": "gnd", "net": "gnd" }),
+        json!({ "op": "place", "pad": "gnd", "at": [72000, 25000] }),
+    ];
+    for layer in ["front", "back"] {
+        for x in [13500, 16300] {
+            laid.push(
+                json!({ "op": "route", "net": "in", "layer": layer, "width": 300,
+                              "points": [[x, 19000], [x, 31000]] }),
+            );
+        }
+    }
+    let (placed, _) = change(&board, Value::Array(laid)).unwrap();
+    let of = |board: &Board, rule: &str| -> Vec<String> {
+        board
+            .faults(&circuit, &[], None)
+            .into_iter()
+            .filter(|fault| fault.rule == rule)
+            .map(|fault| fault.text)
+            .collect()
+    };
+    let asked = json!({ "op": "rules", "also": ["star_ground", "separation"] });
+
+    // Routed before the rules are asked for, the board breaks both: the
+    // supply goes straight down between the signal's tracks, and the
+    // ground is one tree.
+    let (blind, _) = change(&placed, json!([{ "op": "route_all" }, asked])).unwrap();
+    assert!(
+        of(&blind, "separation")
+            .iter()
+            .any(|fault| fault.contains("a supply and a signal are to keep 1 mm apart")),
+        "{:?}",
+        of(&blind, "separation")
+    );
+    assert!(
+        of(&blind, "star_ground").iter().any(|fault| fault
+            .starts_with("the stages first and second share one way back to pad gnd on gnd")),
+        "{:?}",
+        of(&blind, "star_ground")
+    );
+
+    // Asked for first, route all keeps both.
+    let (kept, answer) = change(&placed, json!([asked, { "op": "route_all" }])).unwrap();
+    assert_eq!(of(&kept, "separation"), Vec::<String>::new());
+    assert_eq!(of(&kept, "star_ground"), Vec::<String>::new());
+    // The supply is joined, by a way about the signal's tracks.
+    let unrouted = kinds(&kept.left(&circuit, &[]), "unrouted");
+    assert!(
+        unrouted.iter().all(|left| !left.contains("vcc")),
+        "{unrouted:?}"
+    );
+    // Each stage's ground is joined in itself: what is left is the two
+    // ways back to the star, and no more.
+    assert_eq!(
+        kept.airwires(&circuit, &[])
+            .iter()
+            .filter(|wire| wire.net == "gnd")
+            .count(),
+        2
+    );
+    assert!(kept.tracks.iter().any(|track| track.net == "gnd"));
+    assert_eq!(
+        answer[2..],
+        [
+            "a supply's track and a signal's are kept 1 mm apart, as `separation` asks",
+            "gnd is left for the hand where `star_ground` asks each stage its own way back: \
+             the ground of each of first, second is joined in itself where a way was found, and \
+             to nothing of another's, and 2 connections of gnd are not made. Lay a track from \
+             each stage to pad gnd along points (`route` with `points`), each ending on the pad \
+             apart from the others: two that touch there are one way to the check",
+        ],
+        "{answer:?}"
+    );
+
+    // Each stage's own way back, by hand, ending apart on the pad: the
+    // star is whole and nothing is left.
+    let (whole, _) = change(
+        &kept,
+        json!([
+            { "op": "route", "net": "gnd", "layer": "front", "width": 600,
+              "points": [[65080, 15000], [72000, 15000], [72000, 24400]] },
+            { "op": "route", "net": "gnd", "layer": "front", "width": 600,
+              "points": [[65080, 35000], [72000, 35000], [72000, 25600]] },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(of(&whole, "star_ground"), Vec::<String>::new());
+    assert_eq!(of(&whole, "unrouted"), Vec::<String>::new());
+
+    // With no stage named more than once, any way of joining the ground
+    // is a star to the check, and route all joins it all.
+    let plain = divider();
+    let (low, _) = Board::started(&plain, &[]).unwrap();
+    let (low, answer) = low
+        .changed_by(
+            &ops(json!([
+                { "op": "outline", "points": [[0, 0], [60000, 0], [60000, 30000], [0, 30000]] },
+                { "op": "pad", "name": "gnd", "net": "gnd" },
+                { "op": "rules", "also": ["star_ground"] },
+                { "op": "place_all" },
+                { "op": "route_all" },
+            ])),
+            &plain,
+            &[],
+        )
+        .unwrap();
+    assert!(
+        low.airwires(&plain, &[])
+            .iter()
+            .all(|wire| wire.net != "gnd"),
+        "{answer:?}"
+    );
+    assert!(!answer.join("\n").contains("left for the hand"));
+}
+
 #[test]
 fn every_broken_file_gives_its_message() {
     let directory = fixtures().join("boards/broken");
@@ -1144,12 +1856,14 @@ fn the_schema_lists_what_the_code_knows() {
     board.parts[0].side = "back".to_owned();
     board.parts[0].rot = 90;
     board.parts[0].locked = true;
+    board.parts[0].metal = Some("gnd".to_owned());
     board
         .footprints
         .push(daudio_core::board::shipped()[0].clone());
     board.footprints[0].name = "OWN".to_owned();
     board.footprints[0].circles.push([0, 0, 1000]);
     board.footprints[0].holes.push([0, 0, 1000]);
+    board.footprints[0].metal.push([0, 0, 1000, 1000]);
     board.footprints[0].panel = Some([0, 0, 7200]);
     board.enclosure = Some("125B".to_owned());
     board.strips = Some(
@@ -1160,12 +1874,15 @@ fn the_schema_lists_what_the_code_knows() {
     );
     board.rules = serde_json::from_value(json!({
         "set": "jlcpcb", "also": ["separation"],
-        "widths": [{ "net": "in", "width": 400 }, { "class": "supply", "width": 800 }]
+        "widths": [{ "net": "in", "width": 400 }, { "class": "supply", "width": 800 }],
+        "volts": [{ "net": "in", "volts": "6.3", "ac": true }],
+        "spacing": { "name": "a table", "rows": [[150, 1600], [300, 3200]] }
     }))
     .unwrap();
     board.keepouts.push(
         serde_json::from_value(json!({
-            "name": "heatsink", "area": [0, 0, 1000, 1000], "why": "the heatsink"
+            "name": "heatsink", "area": [0, 0, 1000, 1000], "why": "the heatsink",
+            "no_pour": true
         }))
         .unwrap(),
     );
@@ -1328,8 +2045,11 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "place_all" },
         { "op": "enclosure", "name": "125B" },
         { "op": "enclosure" },
-        { "op": "keepout", "name": "heatsink", "area": [0, 0, 20000, 10000], "why": "the heatsink" },
+        { "op": "keepout", "name": "heatsink", "area": [0, 0, 20000, 10000], "why": "the heatsink",
+          "no_pour": true },
         { "op": "keepout", "name": "heatsink" },
+        { "op": "metal", "ref": "RV1", "net": "gnd" },
+        { "op": "metal", "ref": "RV1" },
         { "op": "hole", "at": [3000, 3000], "drill": 3200, "plated": true, "clear": 2000 },
         { "op": "hole", "at": [3000, 3000] },
         { "op": "text", "at": [3000, 3000], "text": "IN", "side": "back", "size": 1500, "rot": 90 },
@@ -1348,6 +2068,10 @@ fn the_schema_of_operations_names_every_operation() {
         { "op": "width", "net": "in", "width": 400 },
         { "op": "width", "class": "supply", "width": 800 },
         { "op": "width", "class": "supply" },
+        { "op": "volts", "net": "in", "volts": "6.3", "ac": true },
+        { "op": "volts", "net": "in" },
+        { "op": "spacing", "name": "a table", "rows": [[150, 1600], [300, 3200]] },
+        { "op": "spacing" },
         { "op": "rules", "set": "jlcpcb" },
         { "op": "rules", "also": ["star_ground", "separation"] },
         { "op": "route_all" },

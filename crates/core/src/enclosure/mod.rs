@@ -1078,6 +1078,25 @@ pub struct BoardPlace {
     pub tall: i32,
 }
 
+/// The room a box leaves a board under its top: the largest rectangle
+/// inside the walls that nothing on a panel reaches into, seen from
+/// above as the top is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct BoardRoom {
+    /// Its corner, from the top's left and back edges.
+    pub at: [i32; 2],
+    /// How wide and how long it is.
+    pub size: [i32; 2],
+    /// How far under the top's inside a board's near face is taken to
+    /// be, and how tall its parts: the box's own where it says, ours
+    /// where it does not.
+    pub under: i32,
+    pub tall: i32,
+}
+
+/// The least a room is across to be one for a board.
+const LEAST_ROOM: i32 = 10_000;
+
 /// How far under the face a board hangs, and how tall the parts on it
 /// are taken to be, until `board` says. The first is a maker's figure
 /// for one part: the shoulders of a 16 mm potentiometer's long pins are
@@ -3527,6 +3546,120 @@ impl Enclosure {
         })
     }
 
+    /// Whether a part is soldered to the board and comes through a panel
+    /// from there: such a thing is the board's own, and not in its way.
+    fn is_on_board(board: Option<&Board>, what: &str) -> bool {
+        board.is_some_and(|board| {
+            board.parts.iter().any(|placed| {
+                matches!(placed.key(), Some(Key::Part(name)) if name == what)
+                    && board
+                        .footprint(&placed.footprint)
+                        .is_some_and(|footprint| footprint.panel.is_some())
+            })
+        })
+    }
+
+    /// Where a board may be inside the walls at the depth its near face
+    /// is, with the clearance: left, right, back, front. A cast box is
+    /// narrower at its floor than at its rim.
+    fn inside_at(&self, depth: i32) -> Option<[i32; 4]> {
+        let shape = self.shape.as_ref()?;
+        let [x, y, _] = shape.size()?;
+        Some(match shape.record() {
+            Some(record) => {
+                let [long_in, wide_in] = record.inside_at(depth - record.floor);
+                [
+                    (x - wide_in) / 2 + CLEARANCE,
+                    (x + wide_in) / 2 - CLEARANCE,
+                    (y - long_in) / 2 + CLEARANCE,
+                    (y + long_in) / 2 - CLEARANCE,
+                ]
+            }
+            None => {
+                let inside = shape.thickness() + CLEARANCE;
+                [inside, x - inside, inside, y - inside]
+            }
+        })
+    }
+
+    /// The room the box leaves a board: the largest rectangle inside the
+    /// walls, with the clearance, that nothing on a panel reaches into
+    /// where the board and its parts would be. What is soldered to
+    /// `board` and comes through a panel is not in its way. The board is
+    /// taken to hang as far under the top and to stand as tall as the
+    /// box says its board does, and as ours are where it says neither.
+    /// None for a box of no size, or one with no room of a centimetre.
+    pub fn board_room(&self, board: Option<&Board>) -> Option<BoardRoom> {
+        let shape = self.shape.as_ref()?;
+        let face = shape
+            .record()
+            .map_or(shape.thickness(), |record| record.floor);
+        let (under, tall) = self
+            .board
+            .map_or((BOARD_UNDER, BOARD_TALL), |place| (place.under, place.tall));
+        let deep = [face + under, face + under + BOARD_THICK + tall];
+        let [left, right, back, front] = self.inside_at(deep[0])?;
+        // What is in the way, each with the clearance about it.
+        let mut blocks: Vec<[i32; 4]> = self
+            .items
+            .iter()
+            .filter(|item| item.behind() > 0 && !Self::is_on_board(board, &item.what))
+            .filter_map(|item| self.solid(item))
+            .filter(|solid| solid[2][0] < deep[1] && deep[0] < solid[2][1])
+            .map(|solid| {
+                [
+                    solid[0][0] - CLEARANCE,
+                    solid[0][1] + CLEARANCE,
+                    solid[1][0] - CLEARANCE,
+                    solid[1][1] + CLEARANCE,
+                ]
+            })
+            .filter(|block| {
+                block[0] < right && left < block[1] && block[2] < front && back < block[3]
+            })
+            .collect();
+        blocks.sort_unstable();
+        // A largest rectangle has each side on a wall or on a block.
+        let mut across = vec![left, right];
+        for block in &blocks {
+            across.extend([block[0], block[1]]);
+        }
+        across.retain(|x| (left..=right).contains(x));
+        across.sort_unstable();
+        across.dedup();
+        let mut best: Option<([i32; 4], i64)> = None;
+        for (index, &from) in across.iter().enumerate() {
+            for &to in &across[index + 1..] {
+                if to - from < LEAST_ROOM {
+                    continue;
+                }
+                // The blocks that stand in this strip, from the back.
+                let mut spans: Vec<[i32; 2]> = blocks
+                    .iter()
+                    .filter(|block| block[0] < to && from < block[1])
+                    .map(|block| [block[2], block[3]])
+                    .collect();
+                spans.sort_unstable();
+                let mut free = back;
+                for [starts, ends] in spans.into_iter().chain([[front, front]]) {
+                    let until = starts.min(front);
+                    let area = i64::from(to - from) * i64::from(until - free);
+                    if until - free >= LEAST_ROOM && best.is_none_or(|(_, most)| area > most) {
+                        best = Some(([from, to, free, until], area));
+                    }
+                    free = free.max(ends);
+                }
+            }
+        }
+        let ([from, to, free, until], _) = best?;
+        Some(BoardRoom {
+            at: [from, free],
+            size: [to - from, until - free],
+            under,
+            tall,
+        })
+    }
+
     /// What is left to do and what is wrong, with what the box comes to.
     pub fn check(&self, circuit: &Circuit, board: Option<&Board>, catalogue: &[Part]) -> Check {
         let mains = self.is_mains(circuit);
@@ -3868,6 +4001,7 @@ impl Enclosure {
                         ));
                     }
                 }
+                let faults_before = check.faults.len();
                 let solid: Solid = [
                     [place.at[0], place.at[0] + wide],
                     [place.at[1], place.at[1] + long],
@@ -3999,10 +4133,66 @@ impl Enclosure {
                         ));
                     }
                 }
+                // Said when it fits, too: with how near a wall it comes.
+                if check.faults.len() == faults_before {
+                    let spare = [
+                        ("left", solid[0][0] - room[0]),
+                        ("right", room[1] - solid[0][1]),
+                        ("back", solid[1][0] - room[2]),
+                        ("front", room[3] - solid[1][1]),
+                    ];
+                    let (nearest, least) = spare
+                        .iter()
+                        .min_by_key(|(_, spare)| *spare)
+                        .expect("four walls");
+                    check.notes.push(format!(
+                        "the board, {} by {}, fits where it sits, {} from the left and {} from \
+                         the back, {} under the top with its parts taken to stand {} from it: \
+                         it is clear of what is on the panels, and {} from the {nearest} \
+                         wall, the nearest, of which {} is to be kept",
+                        said(wide),
+                        said(long),
+                        said(place.at[0]),
+                        said(place.at[1]),
+                        said(place.under),
+                        said(place.tall),
+                        said(*least + CLEARANCE),
+                        said(CLEARANCE)
+                    ));
+                }
             }
-            (Some(_), None) => check.left.push(
-                "where the board sits in the box is not said, so its fit is not checked".to_owned(),
-            ),
+            (Some([left, top, right, bottom]), None) => {
+                let (wide, long) = (right - left, bottom - top);
+                check.left.push(match self.board_room(board) {
+                    Some(room) => format!(
+                        "where the board sits in the box is not said, so its fit is not \
+                         checked. The largest room under the top that nothing on a panel \
+                         reaches into is {} by {}, {} from the left and {} from the back (for a \
+                         board {} under the top whose parts stand {} from it, which are ours); \
+                         the board, {} by {}, {}",
+                        said(room.size[0]),
+                        said(room.size[1]),
+                        said(room.at[0]),
+                        said(room.at[1]),
+                        said(room.under),
+                        said(room.tall),
+                        said(wide),
+                        said(long),
+                        if wide <= room.size[0] && long <= room.size[1] {
+                            format!(
+                                "fits in it: `board` with `at` {}, {} puts it there",
+                                said(room.at[0]).trim_end_matches(" mm"),
+                                said(room.at[1]).trim_end_matches(" mm")
+                            )
+                        } else {
+                            "is larger than it".to_owned()
+                        }
+                    ),
+                    None => "where the board sits in the box is not said, so its fit is not \
+                             checked; nothing on a panel leaves a board room under the top"
+                        .to_owned(),
+                });
+            }
             _ => {}
         }
         if let (Some(board), Shape::Box { name }) = (board, shape)

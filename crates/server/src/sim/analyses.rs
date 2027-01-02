@@ -1182,6 +1182,7 @@ impl Bench<'_> {
                     )
                 })
                 .collect(),
+            swing: BTreeMap::new(),
         };
         part.warnings = daudio_core::results::warnings(circuit, &point);
         let unjudged = daudio_core::results::not_judged(circuit);
@@ -1990,6 +1991,9 @@ impl Bench<'_> {
             part.note(usual_said);
         }
         let mut columns: Vec<Vec<f64>> = Vec::new();
+        // The least and the most each net is at over all of every run,
+        // from where it rests: what copper on it is spaced for.
+        let mut swing: BTreeMap<String, [f64; 2]> = BTreeMap::new();
         for share in &levels {
             let stimulus = format!("DC 0 SIN(0 {:e} {frequency:e})", amplitude * share);
             let made = self.netlist(
@@ -2019,6 +2023,7 @@ impl Bench<'_> {
                     save.push(format!("i({source})"));
                 }
             }
+            save.extend(map.nodes.keys().map(|node| format!("v({node})")));
             save.sort();
             save.dedup();
             let step = 1.0 / rate;
@@ -2047,6 +2052,19 @@ impl Bench<'_> {
                     .or_else(|| series(&format!("i({name})")))
                     .or_else(|| series(&format!("v({name})")))
             };
+            for (node, net) in &map.nodes {
+                let Some(volts) = series(&format!("v({node})")) else {
+                    continue;
+                };
+                let (least, most) = volts.iter().filter(|volts| volts.is_finite()).fold(
+                    (f64::INFINITY, f64::NEG_INFINITY),
+                    |(least, most), volts| (least.min(*volts), most.max(*volts)),
+                );
+                if least <= most {
+                    let known = swing.entry(net.clone()).or_insert([least, most]);
+                    *known = [known[0].min(least), known[1].max(most)];
+                }
+            }
             // The mean over the whole cycles at the end, of the power
             // as it is at each moment.
             let mean = |watts: &[f64]| {
@@ -2177,6 +2195,16 @@ impl Bench<'_> {
             rows,
             columns: table,
         });
+        if !swing.is_empty() {
+            part.tables.push(Table {
+                name: "swing".to_owned(),
+                rows: swing.keys().cloned().collect(),
+                columns: vec![
+                    Column::new("least", "V", swing.values().map(|found| found[0]).collect()),
+                    Column::new("most", "V", swing.values().map(|found| found[1]).collect()),
+                ],
+            });
+        }
         Ok(part)
     }
 

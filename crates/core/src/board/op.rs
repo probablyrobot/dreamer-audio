@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use super::footprint::{By, USUAL_CAN_VOLTS, USUAL_FILM_VOLTS};
 use super::left::{devices, nets};
 use super::{
-    Board, Footprint, Keepout, Key, OPTIONAL_RULES, Off, OffKey, Placed, Point, SIDES, Track, Via,
-    WidthOf, Zone, enclosure_named, name_problem, rule_set_named, said, shipped_named,
+    Board, Footprint, Keepout, Key, OPTIONAL_RULES, Off, OffKey, Placed, Point, SIDES, Spacing,
+    Track, Via, VoltsOf, WidthOf, Zone, enclosure_named, name_problem, rule_set_named, said,
+    shipped_named,
 };
 use crate::bom::{POWER_MARGIN, VOLTAGE_MARGIN};
 use crate::circuit::{Circuit, is_name};
@@ -174,7 +175,9 @@ pub enum BoardOp {
     /// Places everything that is not locked.
     PlaceAll {},
     /// The enclosure the board is for, which gives it its outline; or
-    /// none.
+    /// none. `project` is the project's own box: where the project is
+    /// kept it is answered with an `outline` of the room that box
+    /// leaves, since a board alone knows nothing of it.
     Enclosure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -187,6 +190,19 @@ pub enum BoardOp {
         area: Option<[i32; 4]>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// Whether a pour is held back from it too; as it was where
+        /// this is not said, and not for a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        no_pour: Option<bool>,
+    },
+    /// The net a part's own metal is on: its body, the screws in its
+    /// mounting holes, its lugs. With no net, the chassis's, which is
+    /// what it is taken to be on where nothing says.
+    Metal {
+        #[serde(flatten)]
+        what: What,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<String>,
     },
     /// A hole for a screw or a standoff at a place, or another size for
     /// the one there; with no `drill`, takes the one there away.
@@ -272,6 +288,26 @@ pub enum BoardOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         width: Option<i32>,
     },
+    /// What a net is at, where the circuit does not say it: copper is
+    /// spaced for it. With `ac` it is the root mean square of an
+    /// alternating voltage, and the net is taken by its peak. With no
+    /// `volts`, nothing is said of the net again.
+    Volts {
+        net: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        volts: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ac: Option<bool>,
+    },
+    /// A table of the spacing a voltage asks, held beside the tool's
+    /// own: `rows` are up to so many volts, so many micrometres. With
+    /// neither a name nor rows, the table is taken away.
+    Spacing {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<Vec<[i32; 2]>>,
+    },
     /// The rule set the board is held to, and the optional rules it asks
     /// for.
     Rules {
@@ -312,7 +348,7 @@ pub enum BoardOp {
     StripAll {},
 }
 
-pub const OP_NAMES: [&str; 35] = [
+pub const OP_NAMES: [&str; 38] = [
     "fill",
     "footprint",
     "outline",
@@ -334,6 +370,7 @@ pub const OP_NAMES: [&str; 35] = [
     "place_all",
     "enclosure",
     "keepout",
+    "metal",
     "hole",
     "text",
     "route",
@@ -342,6 +379,8 @@ pub const OP_NAMES: [&str; 35] = [
     "zone",
     "unzone",
     "width",
+    "volts",
+    "spacing",
     "rules",
     "route_all",
     "strips",
@@ -374,6 +413,7 @@ impl BoardOp {
             Self::PlaceAll {} => "place_all",
             Self::Enclosure { .. } => "enclosure",
             Self::Keepout { .. } => "keepout",
+            Self::Metal { .. } => "metal",
             Self::Hole { .. } => "hole",
             Self::Text { .. } => "text",
             Self::Route { .. } => "route",
@@ -382,6 +422,8 @@ impl BoardOp {
             Self::Zone { .. } => "zone",
             Self::Unzone { .. } => "unzone",
             Self::Width { .. } => "width",
+            Self::Volts { .. } => "volts",
+            Self::Spacing { .. } => "spacing",
             Self::Rules { .. } => "rules",
             Self::RouteAll {} => "route_all",
             Self::Strips { .. } => "strips",
@@ -453,6 +495,7 @@ fn new(key: Key<'_>, net: Option<&str>, footprint: &str) -> Placed {
         side: "front".to_owned(),
         rot: 0,
         locked: false,
+        metal: None,
     }
 }
 
@@ -927,6 +970,16 @@ impl Board {
                 );
                 let nets = nets(circuit);
                 let all = devices(circuit);
+                for known in std::mem::take(&mut self.rules.volts) {
+                    if nets.contains(known.net.as_str()) {
+                        self.rules.volts.push(known);
+                    } else {
+                        changes.push(format!(
+                            "what {} is at is forgotten: the circuit has no such net",
+                            known.net
+                        ));
+                    }
+                }
                 let before = self.off.len();
                 self.off.retain(|off| match off.key() {
                     Some(OffKey::Part(name)) => all.iter().any(|device| device.reference == name),
@@ -1251,6 +1304,14 @@ impl Board {
                                 .to_owned(),
                         );
                     }
+                    if name.eq_ignore_ascii_case("project") {
+                        return Err(
+                            "the project's own box is not known here: its room is taken \
+                             where the project is kept, by `daudio board enclosure project` \
+                             or the tool `board_edit`"
+                                .to_owned(),
+                        );
+                    }
                     let known = enclosure_named(name).ok_or_else(|| {
                         format!(
                             "there is no enclosure `{name}`: `daudio board enclosures` lists them"
@@ -1275,7 +1336,47 @@ impl Board {
                     }
                 }
             },
-            BoardOp::Keepout { name, area, why } => {
+            BoardOp::Metal { what, net } => {
+                let index = self.index_of(what.key()?)?;
+                let name = self.parts[index]
+                    .key()
+                    .map_or_else(String::new, |key| key.to_string());
+                let has = self
+                    .footprint(&self.parts[index].footprint)
+                    .is_some_and(|footprint| {
+                        !footprint.metal.is_empty() || !footprint.holes.is_empty()
+                    });
+                if !has {
+                    return Err(format!(
+                        "{name} has the footprint {}, which has no metal that is not a pad: no \
+                         body of metal and no mounting hole",
+                        self.parts[index].footprint
+                    ));
+                }
+                if let Some(net) = net
+                    && !super::left::nets(circuit).contains(&net.as_str())
+                {
+                    return Err(format!("the circuit has no net `{net}`"));
+                }
+                if &self.parts[index].metal != net {
+                    self.parts[index].metal.clone_from(net);
+                    changes.push(match net {
+                        Some(net) => format!(
+                            "the metal of {name} (its body, its mounting holes' screws, its \
+                             lugs) is on {net}"
+                        ),
+                        None => format!(
+                            "the metal of {name} is taken to be on the chassis, at the ground's"
+                        ),
+                    });
+                }
+            }
+            BoardOp::Keepout {
+                name,
+                area,
+                why,
+                no_pour,
+            } => {
                 if !is_name(name) {
                     return Err(format!("`{name}` is not a name for a keep-out"));
                 }
@@ -1300,6 +1401,9 @@ impl Board {
                                 known
                                     .map_or(String::new(), |known| self.keepouts[known].why.clone())
                             }),
+                            no_pour: no_pour.unwrap_or_else(|| {
+                                known.is_some_and(|known| self.keepouts[known].no_pour)
+                            }),
                         };
                         let mut tried = Self::empty();
                         tried.keepouts.push(wanted.clone());
@@ -1309,7 +1413,12 @@ impl Board {
                         if known.is_none_or(|known| self.keepouts[known] != wanted) {
                             let [l, t, r, b] = wanted.area;
                             changes.push(format!(
-                                "nothing is to be placed in {name}: {} by {} at {}, {}{}",
+                                "nothing is to be placed in {name}{}: {} by {} at {}, {}{}",
+                                if wanted.no_pour {
+                                    ", and no pour comes into it"
+                                } else {
+                                    ""
+                                },
                                 said(r - l).trim_end_matches(" mm"),
                                 said(b - t),
                                 said(l).trim_end_matches(" mm"),
@@ -1711,6 +1820,103 @@ impl Board {
                     }
                 }
             }
+            BoardOp::Volts { net, volts, ac } => {
+                if !nets(circuit).contains(net.as_str()) {
+                    return Err(format!("the circuit has no net `{net}`"));
+                }
+                let known = self.rules.volts.iter().position(|known| &known.net == net);
+                match (volts, known) {
+                    (None, None) => {
+                        return Err(format!("the board says nothing of what {net} is at"));
+                    }
+                    (None, Some(known)) => {
+                        self.rules.volts.remove(known);
+                        changes.push(format!("the board says nothing of what {net} is at again"));
+                    }
+                    (Some(volts), known) => {
+                        let wanted = VoltsOf {
+                            net: net.clone(),
+                            volts: volts.trim().to_owned(),
+                            ac: ac.unwrap_or(false),
+                        };
+                        let Some(figure) = wanted.figure() else {
+                            return Err(format!(
+                                "`{volts}` is not a voltage from -10 kV to 10 kV, written as \
+                                 on a schematic: `450`, `6.3`, `-46V`"
+                            ));
+                        };
+                        if wanted.ac && figure <= 0.0 {
+                            return Err("an alternating voltage is said by its root mean square, \
+                                 which is more than nothing"
+                                .to_owned());
+                        }
+                        if circuit
+                            .nets
+                            .iter()
+                            .any(|known| &known.name == net && known.class == "ground")
+                        {
+                            return Err(format!(
+                                "{net} is the ground, which everything else is measured from"
+                            ));
+                        }
+                        changes.push(if wanted.ac {
+                            format!(
+                                "{net} is taken to be at {} alternating, {} at its peak either \
+                                 way: copper is spaced for that",
+                                eng(figure, "V"),
+                                eng(figure * std::f64::consts::SQRT_2, "V")
+                            )
+                        } else {
+                            format!(
+                                "{net} is taken to be at {}: copper is spaced for that",
+                                eng(figure, "V")
+                            )
+                        });
+                        match known {
+                            Some(known) => self.rules.volts[known] = wanted,
+                            None => self.rules.volts.push(wanted),
+                        }
+                    }
+                }
+            }
+            BoardOp::Spacing { name, rows } => match (name, rows) {
+                (None, None) => match self.rules.spacing.take() {
+                    Some(table) => changes.push(format!(
+                        "the table given as {} is held no more: spacing for voltage is by the \
+                         tool's own figures",
+                        table.name
+                    )),
+                    None => return Err("the board has no table of spacing".to_owned()),
+                },
+                (Some(name), Some(rows)) => {
+                    let table = Spacing {
+                        name: name.trim().to_owned(),
+                        rows: rows.clone(),
+                    };
+                    if let Some(why) = table.wrong() {
+                        return Err(why);
+                    }
+                    changes.push(format!(
+                        "spacing for voltage is held to the table given as {} too, as it was \
+                         given and where it asks more than the tool's own figures: {}",
+                        table.name,
+                        table
+                            .rows
+                            .iter()
+                            .map(|row| format!("{} to {} V", said(row[1]), row[0]))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                    self.rules.spacing = Some(table);
+                }
+                _ => {
+                    return Err(
+                        "a table of spacing has a `name` and `rows`; with neither, the one \
+                         there is is taken away"
+                            .to_owned(),
+                    );
+                }
+            },
             BoardOp::Rules { set, also } => {
                 if set.is_none() && also.is_none() {
                     return Err("say the rule `set`, or the rules asked for `also`".to_owned());

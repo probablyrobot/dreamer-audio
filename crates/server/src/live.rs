@@ -2143,6 +2143,53 @@ pub struct Bent {
     pub meets: bool,
     /// Why it does not meet, in a few words; nothing where it does.
     pub why: String,
+    /// Where it is over the limit: the same sine through the model at
+    /// each stepping that is offered beyond the one it was held at,
+    /// against the same answers of ngspice. Nothing where it is within
+    /// the limit, or was held at the most there is.
+    pub more: Vec<More>,
+}
+
+/// A sine that was over the limit, through the model stepping more
+/// often.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct More {
+    /// How many times a sample it stepped.
+    pub over: usize,
+    /// How far the fundamental is from ngspice's, and the harmonic that
+    /// is judged and furthest, in decibels.
+    pub fundamental: f64,
+    pub harmonics: f64,
+    /// Whether both are within [`BENT_LIMIT`].
+    pub within: bool,
+}
+
+impl Bent {
+    /// Where no stepping that is offered brings it within the limit:
+    /// the stepping at which it is nearest, and how far its fundamental
+    /// and its harmonics are there. Nothing where it is within the
+    /// limit at the stepping it was held at or at one beyond, and
+    /// nothing where a stepping beyond was not played: what was not
+    /// tried is not said to be outside.
+    #[must_use]
+    pub fn outside(&self, held_at: usize) -> Option<More> {
+        let all = daudio_live::OVER
+            .iter()
+            .filter(|over| **over > held_at)
+            .all(|over| self.more.iter().any(|more| more.over == *over));
+        if self.why != "over the limit" || !all || self.more.iter().any(|more| more.within) {
+            return None;
+        }
+        let far = |one: &More| larger(one.fundamental, one.harmonics);
+        std::iter::once(More {
+            over: held_at,
+            fundamental: self.fundamental,
+            harmonics: self.harmonics,
+            within: false,
+        })
+        .chain(self.more.iter().cloned())
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
 }
 
 /// Holds what a live model does to a sine to what ngspice does to it:
@@ -2226,9 +2273,12 @@ pub async fn bent_with<'a>(
     let seconds = (60.0 / tone).max(0.06);
     let orders = harmonics(tone);
     let mut found = Vec::new();
+    // The model at each stepping that is offered beyond this one, made
+    // when a sine is first over the limit: a circuit that meets it is
+    // not compiled again for nothing.
+    let mut oftener: Option<Vec<(usize, daudio_live::Compiled)>> = None;
     for (level, index, reference, position) in places {
         let mut turned = circuit.clone();
-        let mut runtime = daudio_live::Runtime::new(out.model.clone());
         if index != usize::MAX {
             let control = &out.controls[index];
             let setting = if control.positions == ["rotation"] {
@@ -2245,9 +2295,28 @@ pub async fn bent_with<'a>(
                 Some(one) => one.setting = setting,
                 None => continue,
             }
-            runtime.set(index, position);
-            runtime.settle();
         }
+        // The sine through a model with the control so, and what its
+        // filters hold it back by taken off.
+        let through = |model: &daudio_live::Compiled| -> Vec<f64> {
+            let mut runtime = daudio_live::Runtime::new(model.clone());
+            if index != usize::MAX {
+                runtime.set(index, position);
+                runtime.settle();
+            }
+            let delay = runtime.delay();
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                clippy::cast_precision_loss
+            )]
+            let input: Vec<f64> = (0..(seconds * rate) as usize + delay)
+                .map(|n| level * (std::f64::consts::TAU * tone * n as f64 / rate).sin())
+                .collect();
+            let mut ours = vec![0.0; input.len()];
+            runtime.process(&input, &mut ours);
+            ours.split_off(delay)
+        };
         // ngspice's answer at a tolerance, brought down to the rate.
         let ngspice = |reltol: f64, turned: Circuit| {
             let output = out.output.clone();
@@ -2282,20 +2351,8 @@ pub async fn bent_with<'a>(
             ngspice(ASKED_AGAIN_AT, turned)
         );
         let (theirs, again) = (theirs?, again?);
-        // The same sine through the live model, and what its filters
-        // hold it back by taken off.
-        let delay = runtime.delay();
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            clippy::cast_precision_loss
-        )]
-        let input: Vec<f64> = (0..(seconds * rate) as usize + delay)
-            .map(|n| level * (std::f64::consts::TAU * tone * n as f64 / rate).sin())
-            .collect();
-        let mut ours = vec![0.0; input.len()];
-        runtime.process(&input, &mut ours);
-        let ours = &ours[delay..];
+        let played = through(&out.model);
+        let ours = &played[..];
         let count = ours.len().min(theirs.len()).min(again.len());
         let window = daudio_dsp::tone::whole_cycles(rate, tone, count / 3);
         if window == 0 {
@@ -2329,14 +2386,18 @@ pub async fn bent_with<'a>(
             .zip(&apart)
             .map(|(above, apart)| *above && *apart <= AGREES)
             .collect();
-        let harmonics = of_ours
-            .harmonics
-            .iter()
-            .zip(&of_theirs.harmonics)
-            .zip(&judged)
-            .filter(|(_, judged)| **judged)
-            .map(|((ours, theirs), _)| decibels(*ours, *theirs).abs())
-            .fold(0.0_f64, larger);
+        // How far the harmonics that are judged are from ngspice's.
+        let furthest = |of_ours: &daudio_dsp::tone::Harmonics| {
+            of_ours
+                .harmonics
+                .iter()
+                .zip(&of_theirs.harmonics)
+                .zip(&judged)
+                .filter(|(_, judged)| **judged)
+                .map(|((ours, theirs), _)| decibels(*ours, *theirs).abs())
+                .fold(0.0_f64, larger)
+        };
+        let harmonics = furthest(&of_ours);
         #[allow(clippy::cast_precision_loss)]
         let mean = theirs.iter().sum::<f64>() / window as f64;
         let (mut differ, mut whole) = (0.0, 0.0);
@@ -2349,10 +2410,51 @@ pub async fn bent_with<'a>(
             .zip(&judged)
             .filter(|(above, judged)| **above && !**judged)
             .count();
-        let within = fundamental.is_finite()
-            && harmonics.is_finite()
-            && fundamental <= BENT_LIMIT
-            && harmonics <= BENT_LIMIT;
+        let inside = |fundamental: f64, harmonics: f64| {
+            fundamental.is_finite()
+                && harmonics.is_finite()
+                && fundamental <= BENT_LIMIT
+                && harmonics <= BENT_LIMIT
+        };
+        let within = inside(fundamental, harmonics);
+        // Over the limit, it is played at each stepping beyond this
+        // one against the same answers of ngspice, so that what is said
+        // of it is of every stepping there is and not of this one.
+        let mut more = Vec::new();
+        if !within {
+            if oftener.is_none() {
+                let mut models = Vec::new();
+                // A stepping the circuit is not compiled at, as with
+                // cuts found for another, is not played, and nothing
+                // is then said of every stepping ([`Bent::outside`]).
+                for over in daudio_live::OVER {
+                    if over > out.model.over
+                        && let Ok(more) = compile_cut(circuit, playing, rate, Some(over), cuts)
+                    {
+                        models.push((over, more.model));
+                    }
+                }
+                oftener = Some(models);
+            }
+            for (over, model) in oftener.iter().flatten() {
+                let played = through(model);
+                let at = played.len().min(count);
+                let of_ours = daudio_dsp::tone::harmonics(
+                    &played[at.saturating_sub(window)..at],
+                    rate,
+                    tone,
+                    orders,
+                );
+                let fundamental = decibels(of_ours.fundamental, of_theirs.fundamental).abs();
+                let harmonics = furthest(&of_ours);
+                more.push(More {
+                    over: *over,
+                    fundamental,
+                    harmonics,
+                    within: inside(fundamental, harmonics),
+                });
+            }
+        }
         let settled = own <= AGREES && unsettled == 0;
         let why = if !within {
             "over the limit".to_owned()
@@ -2394,6 +2496,7 @@ pub async fn bent_with<'a>(
             wave: 10.0 * (differ / whole).log10(),
             meets: within && settled,
             why,
+            more,
         });
     }
     Ok(found)
@@ -2746,21 +2849,100 @@ pub fn times(over: usize) -> String {
     }
 }
 
+/// How a setting of a sine is named: its level, and the control that
+/// was turned for it.
+fn setting_said(one: &Bent) -> String {
+    if one.control.is_empty() {
+        format!("{} V", one.level)
+    } else {
+        format!("{} V and {} at {}", one.level, one.control, one.position)
+    }
+}
+
+/// The sines that no stepping that is offered brings within the limit,
+/// in a line: which, and how far the nearest is. Nothing where there
+/// is none. It is what the pane says beside what plays.
+#[must_use]
+pub fn bent_outside(bent: &[Bent], over: usize) -> Option<String> {
+    let outside: Vec<String> = bent
+        .iter()
+        .filter_map(|one| {
+            one.outside(over).map(|nearest| {
+                format!(
+                    "{} ({:.2} dB at best, stepping {})",
+                    setting_said(one),
+                    larger(nearest.fundamental, nearest.harmonics),
+                    times(nearest.over)
+                )
+            })
+        })
+        .collect();
+    (!outside.is_empty()).then(|| {
+        format!(
+            "Outside the limit of {BENT_LIMIT} dB at every stepping there is, with {}: Render with \
+             ngspice is the exact one.",
+            outside.join(", ")
+        )
+    })
+}
+
+/// What is said of sines that are over the limit at the stepping they
+/// were held at: what stepping more often brings within it, and what
+/// no stepping does.
+fn bent_beyond(bent: &[Bent], stepping: usize) -> String {
+    let over: Vec<&Bent> = bent
+        .iter()
+        .filter(|one| one.why == "over the limit")
+        .collect();
+    let mut said = String::new();
+    // What stepping more often does for them, at each stepping beyond.
+    for more in daudio_live::OVER {
+        let within = over
+            .iter()
+            .filter(|one| {
+                one.more
+                    .iter()
+                    .any(|other| other.over == more && other.within)
+            })
+            .count();
+        if more > stepping && within > 0 {
+            said.push_str(&format!(
+                " Stepping {} a sample (`--over {more}`), {} within it{}.",
+                times(more),
+                match (within == over.len(), within) {
+                    (true, 1) => "it is".to_owned(),
+                    (true, 2) => "both are".to_owned(),
+                    (true, _) => format!("all {within} are"),
+                    (false, 1) => format!("1 of those {} is", over.len()),
+                    (false, _) => format!("{within} of those {} are", over.len()),
+                },
+                if within == over.len() {
+                    ": hold it again there"
+                } else {
+                    ""
+                }
+            ));
+        }
+    }
+    if let Some(outside) = bent_outside(bent, stepping) {
+        said.push_str(&format!(
+            " {outside} Live play is not to be taken for the circuit there, however often it \
+             steps: a `render` of it, which is what the pane's Render with ngspice plays, is \
+             ngspice's own answer."
+        ));
+    }
+    said
+}
+
 /// What the model does to a sine against ngspice, in a sentence or
 /// two: `tone` is the sine's frequency.
-pub fn bent_said(bent: &[Bent], tone: f64, over: usize, rate: f64) -> String {
+pub fn bent_said(bent: &[Bent], tone: f64, over: usize) -> String {
     let stepping = over;
     let worst = |of: fn(&Bent) -> f64| bent.iter().map(of).fold(0.0, larger);
     let over: Vec<String> = bent
         .iter()
         .filter(|one| !one.meets)
-        .map(|one| {
-            if one.control.is_empty() {
-                format!("{} V", one.level)
-            } else {
-                format!("{} V and {} at {}", one.level, one.control, one.position)
-            }
-        })
+        .map(setting_said)
         .collect();
     // The levels it was held at, as the circuit stands.
     let levels = bent
@@ -2827,29 +3009,8 @@ pub fn bent_said(bent: &[Bent], tone: f64, over: usize, rate: f64) -> String {
             },
             over.join(", ")
         ));
-        // What is left to try is said, and where nothing is, that.
-        let more: Vec<String> = daudio_live::OVER
-            .iter()
-            .filter(|more| **more > stepping)
-            .map(|more| format!("`--over {more}`"))
-            .collect();
-        if beyond && !more.is_empty() {
-            said.push_str(&format!(
-                " What a part that bends a signal makes above half the rate folds back less \
-                 the more often the model steps: hold it again stepping more often ({}) before \
-                 taking the difference for the model's.",
-                more.join(", ")
-            ));
-        } else if beyond {
-            said.push_str(&format!(
-                " It steps {} a sample, the most there is, so the limit is not met at {rate} samples a \
-                 second with these sines, and no stepping that is offered meets it there. What \
-                 a part that bends a signal makes above half the rate folds back less the more \
-                 often the model steps, and it steps more often only at a higher rate \
-                 (`--rate`): hold it again there, and until one meets it take the figures \
-                 above for how far the model is.",
-                times(stepping)
-            ));
+        if beyond {
+            said.push_str(&bent_beyond(bent, stepping));
         }
     }
     said

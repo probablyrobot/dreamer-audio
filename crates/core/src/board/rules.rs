@@ -19,7 +19,7 @@ use super::enclosure::controls_across_before;
 use super::footprint::By;
 use super::left::devices;
 use super::{Board, Key, Point, said};
-use crate::circuit::Circuit;
+use crate::circuit::{Circuit, Unit, parse_quantity};
 use crate::parts::Part;
 use crate::results::{OperatingPoint, eng};
 
@@ -153,6 +153,170 @@ pub struct Rules {
     pub also: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub widths: Vec<WidthOf>,
+    /// What a net is at, where the circuit does not say it: a winding's
+    /// alternating voltage, a supply that is not modelled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volts: Vec<VoltsOf>,
+    /// A table of spacing for voltage that is held beside the tool's
+    /// own: a standard's, as the user gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<Spacing>,
+}
+
+/// What a net is at, as the board says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoltsOf {
+    pub net: String,
+    /// As a schematic writes it: `450`, `6.3`, `-46V`.
+    pub volts: String,
+    /// Whether that is the root mean square of an alternating voltage
+    /// about the ground's: the net is then taken by its peak, either
+    /// way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ac: bool,
+}
+
+impl VoltsOf {
+    /// The figure in volts, if it is one.
+    pub fn figure(&self) -> Option<f64> {
+        parse_quantity(&self.volts, Unit::Volt).filter(|volts| volts.abs() <= 1e4)
+    }
+
+    /// The least and the most the net is taken to be at.
+    fn span(&self) -> Option<[f64; 2]> {
+        let volts = self.figure()?;
+        Some(if self.ac {
+            let peak = volts.abs() * std::f64::consts::SQRT_2;
+            [-peak, peak]
+        } else {
+            [volts, volts]
+        })
+    }
+}
+
+/// A table of the spacing a voltage asks, with the name its giver gave
+/// it. Nothing here knows the standard: the rows are held as given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spacing {
+    pub name: String,
+    /// Up to so many volts, so many micrometres; by rising voltage.
+    pub rows: Vec<[i32; 2]>,
+}
+
+impl Spacing {
+    /// What is wrong with the table, if anything is.
+    pub fn wrong(&self) -> Option<String> {
+        if self.name.trim().is_empty() || self.name.chars().count() > 80 {
+            return Some("a table of spacing has a name of up to 80 letters".to_owned());
+        }
+        if self.rows.is_empty() || self.rows.len() > 40 {
+            return Some("a table of spacing has from 1 to 40 rows".to_owned());
+        }
+        if self
+            .rows
+            .iter()
+            .any(|row| !(1..=10_000).contains(&row[0]) || !(1..=100_000).contains(&row[1]))
+        {
+            return Some(
+                "a row of a table of spacing is up to so many volts, from 1 to 10000, and so \
+                 many micrometres, from 1 to 100000"
+                    .to_owned(),
+            );
+        }
+        if self
+            .rows
+            .windows(2)
+            .any(|pair| pair[0][0] >= pair[1][0] || pair[0][1] > pair[1][1])
+        {
+            return Some(
+                "the rows of a table of spacing are by rising voltage, and no row asks less \
+                 than the one before it"
+                    .to_owned(),
+            );
+        }
+        None
+    }
+
+    /// What the table asks for a voltage; nothing above its last row.
+    pub fn asks(&self, volts: f64) -> Option<i32> {
+        self.rows
+            .iter()
+            .find(|row| volts <= f64::from(row[0]))
+            .map(|row| row[1])
+    }
+}
+
+/// Where what a net is taken to be at is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Figure {
+    /// It is the ground, or of its class.
+    Ground,
+    /// The run at rest.
+    Rest,
+    /// The run under signal, which took it farther than it rests.
+    Swing,
+    /// The board says it.
+    Said,
+}
+
+/// The least and the most a net is taken to be at, and the figure that
+/// took it farthest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Span {
+    pub least: f64,
+    pub most: f64,
+    pub by: Figure,
+}
+
+impl Span {
+    /// The most it is from the ground, either way.
+    pub fn from_ground(&self) -> f64 {
+        self.least.abs().max(self.most.abs())
+    }
+
+    /// The most two nets can be apart, if the farthest each goes is
+    /// reached together.
+    pub fn between(&self, other: &Self) -> f64 {
+        (self.most - other.least).max(other.most - self.least)
+    }
+
+    /// Takes in another figure; it is this span's if it goes farther.
+    fn with(mut self, [least, most]: [f64; 2], by: Figure) -> Self {
+        if least < self.least || most > self.most {
+            self.by = by;
+        }
+        self.least = self.least.min(least);
+        self.most = self.most.max(most);
+        self
+    }
+
+    /// As a message says it of a net: which figure, and what it is.
+    pub fn said(&self, net: &str) -> String {
+        let volts = if self.least == self.most {
+            format!("at {}", eng(self.most, "V"))
+        } else if self.least == -self.most {
+            format!("up to {} either way", eng(self.most, "V"))
+        } else {
+            format!("from {} to {}", eng(self.least, "V"), eng(self.most, "V"))
+        };
+        match self.by {
+            Figure::Ground => format!("{net} at the ground's"),
+            Figure::Rest => format!("{net} {volts} at rest"),
+            Figure::Swing => format!("{net} {volts} under signal"),
+            Figure::Said => format!("{net} {volts} as the board says of it"),
+        }
+    }
+}
+
+/// What a voltage asks of the room about copper, and by which figure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub distance: i32,
+    /// The distance as a message says it, with whose figure it is where
+    /// a table was given.
+    pub said: String,
 }
 
 /// The width the tracks of a net, or of every net of a class, are to
@@ -243,6 +407,25 @@ pub struct Copper {
 
 type P = [f64; 2];
 
+/// Metal of a part that is on no net of its own: the screw in one of
+/// its mounting holes, its body where that is metal, a lug that no pin
+/// is on. It is on the chassis, at the ground's, unless the board says
+/// which net the part's metal is on.
+#[derive(Debug, Clone)]
+pub struct Hardware {
+    /// The part it is of, as it is named: `RV1`.
+    pub owner: String,
+    /// `a mounting hole`, `the metal body`, `a lug`.
+    pub what: &'static str,
+    /// Where it is, as a piece of copper is: its layers are the ones it
+    /// bears on.
+    pub shape: Copper,
+    /// How far it stands off the board: a body on its pins.
+    pub stands: i32,
+    /// The net it is on, where the board says.
+    pub net: Option<String>,
+}
+
 fn f(point: Point) -> P {
     [f64::from(point[0]), f64::from(point[1])]
 }
@@ -309,6 +492,41 @@ fn sides(core: &[P]) -> Vec<(P, P)> {
             .map(|i| (many[i], many[(i + 1) % many.len()]))
             .collect(),
     }
+}
+
+/// The least room between a track or a via and something, by how far a
+/// point is from that thing. It is taken where it is bare: not where it lies on a pad of its own net,
+/// which is copper already and is held to the same itself. Nothing for
+/// one that is nowhere bare.
+fn bare_gap(piece: &Copper, copper: &[Copper], from: impl Fn(P) -> f64) -> Option<f64> {
+    /// How far apart a track is looked at.
+    const EVERY: f64 = 100.0;
+    let mut places: Vec<P> = Vec::new();
+    match piece.core.as_slice() {
+        [only] => places.push(*only),
+        core => {
+            for pair in core.windows(2) {
+                let long = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
+                let steps = (long / EVERY).ceil().max(1.0) as usize;
+                for step in 0..=steps {
+                    let t = step as f64 / steps as f64;
+                    places.push([
+                        pair[0][0] + (pair[1][0] - pair[0][0]) * t,
+                        pair[0][1] + (pair[1][1] - pair[0][1]) * t,
+                    ]);
+                }
+            }
+        }
+    }
+    let pads: Vec<&Copper> = copper
+        .iter()
+        .filter(|other| other.kind == Kind::Pad && other.net.is_some() && other.net == piece.net)
+        .collect();
+    places
+        .into_iter()
+        .filter(|place| !pads.iter().any(|pad| pad.away(*place) <= 0.0))
+        .map(|place| from(place) - piece.r)
+        .reduce(f64::min)
 }
 
 impl Copper {
@@ -463,6 +681,288 @@ impl Board {
             return Some(0.0);
         }
         rest.nets.get(net).copied()
+    }
+
+    /// What a net is taken to be at when copper is spaced for its
+    /// voltage: the ground at nothing; else where it rests, as far as
+    /// it swings under signal where the run says, and what the board
+    /// says of it, all together, so that no figure makes another's
+    /// less. Nothing for a net of which none is known.
+    pub fn span_of(
+        &self,
+        circuit: &Circuit,
+        rest: Option<&OperatingPoint>,
+        net: &str,
+    ) -> Option<Span> {
+        if Self::class_of(circuit, net) == "ground" {
+            return Some(Span {
+                least: 0.0,
+                most: 0.0,
+                by: Figure::Ground,
+            });
+        }
+        let mut span: Option<Span> = None;
+        let mut take = |figure: [f64; 2], by: Figure| {
+            if figure[0].is_finite() && figure[1].is_finite() && figure[0] <= figure[1] {
+                span = Some(match span {
+                    Some(known) => known.with(figure, by),
+                    None => Span {
+                        least: figure[0],
+                        most: figure[1],
+                        by,
+                    },
+                });
+            }
+        };
+        if let Some(rest) = rest {
+            if let Some(volts) = rest.nets.get(net) {
+                take([*volts, *volts], Figure::Rest);
+            }
+            if let Some(swing) = rest.swing.get(net) {
+                take(*swing, Figure::Swing);
+            }
+        }
+        if let Some(figure) = self
+            .rules
+            .volts
+            .iter()
+            .find(|known| known.net == net)
+            .and_then(VoltsOf::span)
+        {
+            take(figure, Figure::Said);
+        }
+        span
+    }
+
+    /// The room a voltage asks about copper: the tool's own figure
+    /// above 30 V, and the row of the table the board was given where
+    /// it has one, the more of the two.
+    pub fn spacing_asked(&self, volts: f64) -> Asked {
+        let own = if volts > 30.0 {
+            spacing_for_voltage(volts)
+        } else {
+            0
+        };
+        let Some(table) = &self.rules.spacing else {
+            return Asked {
+                distance: own,
+                said: said(own),
+            };
+        };
+        match table.asks(volts) {
+            Some(given) if given >= own => Asked {
+                distance: given,
+                said: if own > 0 && own != given {
+                    format!(
+                        "{} by {} (ours asks {})",
+                        said(given),
+                        table.name,
+                        said(own)
+                    )
+                } else {
+                    format!("{} by {}", said(given), table.name)
+                },
+            },
+            Some(given) => Asked {
+                distance: own,
+                said: format!(
+                    "{} by our own figure ({} asks {})",
+                    said(own),
+                    table.name,
+                    said(given)
+                ),
+            },
+            None => Asked {
+                distance: own,
+                said: format!(
+                    "{} by our own figure ({} stops at {} V)",
+                    said(own),
+                    table.name,
+                    table.rows.last().map_or(0, |row| row[0])
+                ),
+            },
+        }
+    }
+
+    /// What is to be known of how copper is spaced for voltage, where
+    /// any of it is: whose figures they are, and which voltages were
+    /// taken. Nothing where no net is far enough from another for it to
+    /// ask anything.
+    pub fn spacing_note(&self, circuit: &Circuit, rest: Option<&OperatingPoint>) -> Option<String> {
+        let spans: Vec<Span> = super::left::nets(circuit)
+            .into_iter()
+            .filter_map(|net| self.span_of(circuit, rest, net))
+            .collect();
+        let far = spans.iter().any(|span| {
+            spans
+                .iter()
+                .any(|other| self.spacing_asked(span.between(other)).distance > 0)
+        });
+        if !far {
+            return None;
+        }
+        let count = |by: Figure| spans.iter().filter(|span| span.by == by).count();
+        let mut taken = Vec::new();
+        if rest.is_some() {
+            taken.push("where it rests".to_owned());
+        }
+        match (
+            rest.is_some_and(|rest| !rest.swing.is_empty()),
+            count(Figure::Swing),
+        ) {
+            (true, swung) => taken.push(format!(
+                "as far as it goes under the signal kept for the heat, which took {swung} of \
+                 them farther than where they rest"
+            )),
+            (false, _) if rest.is_some() => taken.push(
+                "nothing of how far it swings under signal, which no run gave: a signal kept \
+                 for the heat gives it"
+                    .to_owned(),
+            ),
+            _ => {}
+        }
+        if count(Figure::Said) > 0 || !self.rules.volts.is_empty() {
+            taken.push(format!(
+                "what the board says of {}",
+                self.rules
+                    .volts
+                    .iter()
+                    .map(|known| known.net.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        Some(format!(
+            "spacing for voltage is by the tool's own figures, after IPC-2221's table for bare \
+             conductors on the outside of a board: they are no safety standard's{}. A net is \
+             taken by {}. The board's edge and a screw in one of its holes are taken to be at \
+             the ground's",
+            match &self.rules.spacing {
+                Some(table) => format!(
+                    ", and the table given as {} is held beside them as it was given",
+                    table.name
+                ),
+                None => "; `daudio board spacing` holds a standard's table beside them".to_owned(),
+            },
+            taken.join(", ")
+        ))
+    }
+
+    /// The metal of the parts that is no pad of a net: their mounting
+    /// holes, their bodies where those are metal, and the pads of such
+    /// a part that no pin is on. `copper` is the board's, as
+    /// [`Board::copper`] gives it.
+    pub fn hardware(
+        &self,
+        circuit: &Circuit,
+        catalogue: &[Part],
+        copper: &[Copper],
+    ) -> Vec<Hardware> {
+        let layers = self.layer_names();
+        let all = (1u8 << layers.len()) - 1;
+        let mut found = Vec::new();
+        let owners: Vec<String> = self
+            .pads(circuit, catalogue)
+            .into_iter()
+            .map(|pad| pad.of)
+            .collect();
+        for placed in &self.parts {
+            let (Some(footprint), Some(at), Some(key)) =
+                (self.footprint(&placed.footprint), placed.at, placed.key())
+            else {
+                continue;
+            };
+            let owner = key.to_string();
+            let piece = |name: &str, core: Vec<P>, r: f64, layers: u8, at: Point| Copper {
+                kind: Kind::Pad,
+                net: placed.metal.clone(),
+                of: usize::MAX,
+                layers,
+                core,
+                r,
+                name: name.to_owned(),
+                at,
+            };
+            for hole in &footprint.holes {
+                if let Some(at) = placed.point([hole[0], hole[1]]) {
+                    found.push(Hardware {
+                        owner: owner.clone(),
+                        what: "a mounting hole",
+                        shape: piece(
+                            "a mounting hole",
+                            vec![f(at)],
+                            f64::from(hole[2]) / 2.0,
+                            all,
+                            at,
+                        ),
+                        stands: 0,
+                        net: placed.metal.clone(),
+                    });
+                }
+            }
+            let side = if placed.side == "back" {
+                1u8 << (layers.len() - 1)
+            } else {
+                1
+            };
+            for [l, t, r, b] in &footprint.metal {
+                let corners: Vec<P> = [[*l, *t], [*r, *t], [*r, *b], [*l, *b]]
+                    .into_iter()
+                    .filter_map(|corner| placed.point(corner))
+                    .map(f)
+                    .collect();
+                if corners.len() == 4 {
+                    found.push(Hardware {
+                        owner: owner.clone(),
+                        what: "the metal body",
+                        shape: piece("the metal body", corners, 0.0, side, at),
+                        stands: footprint.clear,
+                        net: placed.metal.clone(),
+                    });
+                }
+            }
+            // A pad of such a part that no pin is on is a lug of its
+            // body.
+            if !footprint.metal.is_empty() {
+                for (index, pad) in copper.iter().enumerate() {
+                    if pad.kind == Kind::Pad
+                        && pad.net.is_none()
+                        && owners.get(index) == Some(&owner)
+                    {
+                        found.push(Hardware {
+                            owner: owner.clone(),
+                            what: "a lug",
+                            shape: Copper {
+                                net: placed.metal.clone(),
+                                ..pad.clone()
+                            },
+                            stands: 0,
+                            net: placed.metal.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// What a part's metal is taken to be at: the ground's where the
+    /// board says no net, the net's where it says one and anything is
+    /// known of that net.
+    pub fn hardware_span(
+        &self,
+        circuit: &Circuit,
+        rest: Option<&OperatingPoint>,
+        hardware: &Hardware,
+    ) -> Option<Span> {
+        match &hardware.net {
+            None => Some(Span {
+                least: 0.0,
+                most: 0.0,
+                by: Figure::Ground,
+            }),
+            Some(net) => self.span_of(circuit, rest, net),
+        }
     }
 
     /// Every piece of copper on the board, as it lies.
@@ -661,11 +1161,25 @@ impl Board {
 
         // Copper against copper.
         let copper = self.copper(circuit, catalogue);
-        let volts = |net: &Option<String>| -> Option<f64> {
-            Self::volts_at(circuit, point?, net.as_deref()?)
+        let span = |net: &Option<String>| -> Option<Span> {
+            self.span_of(circuit, point, net.as_deref()?)
         };
         let separate = self.rules.also.iter().any(|rule| rule == "separation");
-        let reach = f64::from(set.clearance.max(SEPARATION).max(2_500));
+        // As far as any two nets of the board are to be apart.
+        let spans: Vec<Span> = super::left::nets(circuit)
+            .into_iter()
+            .filter_map(|net| self.span_of(circuit, point, net))
+            .collect();
+        let farthest = spans
+            .iter()
+            .flat_map(|one| spans.iter().map(|two| one.between(two)))
+            .fold(0.0, f64::max);
+        let reach = f64::from(
+            set.clearance
+                .max(SEPARATION)
+                .max(2_500)
+                .max(self.spacing_asked(farthest).distance),
+        );
         // The least gap of each pair of things, a track taken whole.
         let mut pairs: BTreeMap<(usize, usize), (f64, usize, usize)> = BTreeMap::new();
         let ident = |index: usize| -> usize {
@@ -724,15 +1238,10 @@ impl Board {
                 ));
                 continue;
             }
-            let between = match (volts(&one.net), volts(&two.net)) {
-                (Some(a), Some(b)) => (a - b).abs(),
-                _ => 0.0,
-            };
-            let creep = if between > 30.0 {
-                spacing_for_voltage(between)
-            } else {
-                0
-            };
+            let spans = span(&track.net).zip(span(&other.net));
+            let between = spans.map_or(0.0, |(a, b)| a.between(&b));
+            let asked = self.spacing_asked(between);
+            let creep = asked.distance;
             if gap < f64::from(set.clearance) {
                 faults.push(Fault::new(
                     "clearance",
@@ -752,12 +1261,22 @@ impl Board {
                     about,
                     at,
                     format!(
-                        "{} is {} from {} with {} between them at rest, which asks {}",
+                        "{} is {} from {} with {}, which asks {}",
                         netted(track),
                         said(gap.floor() as i32),
                         netted(other),
-                        eng(between, "V"),
-                        said(creep)
+                        match spans {
+                            // Both where they rest, as it always was
+                            // said; else each net's figure by name.
+                            Some((a, b)) if a.by > Figure::Rest || b.by > Figure::Rest => format!(
+                                "up to {} between them ({}; {})",
+                                eng(between, "V"),
+                                a.said(track.net.as_deref().unwrap_or_default()),
+                                b.said(other.net.as_deref().unwrap_or_default())
+                            ),
+                            _ => format!("{} between them at rest", eng(between, "V")),
+                        },
+                        asked.said
                     ),
                 ));
             } else if separate
@@ -938,6 +1457,44 @@ impl Board {
                     }
                 }
                 let gap = if inside { least - piece.r } else { -1.0 };
+                // What is far from the ground is kept from the edge by
+                // what its voltage asks, where that is more.
+                let hot = span(&piece.net)
+                    .map(|span| (span, self.spacing_asked(span.from_ground())))
+                    .filter(|(_, asked)| asked.distance > set.edge);
+                // A track that ends on a pad of its net is where the
+                // pad is, which is held to this itself: the track is
+                // held where it is bare.
+                let bare = || {
+                    if piece.kind == Kind::Pad {
+                        return Some(gap);
+                    }
+                    bare_gap(piece, &copper, |p| {
+                        edge.iter()
+                            .map(|(a, b)| point_segment(p, *a, *b))
+                            .fold(f64::INFINITY, f64::min)
+                    })
+                };
+                if let Some((span, asked)) = &hot
+                    && gap >= f64::from(set.edge)
+                    && gap < f64::from(asked.distance)
+                    && let Some(gap) = bare().filter(|gap| *gap < f64::from(asked.distance))
+                    && told.insert(ident(index))
+                {
+                    faults.push(Fault::new(
+                        "creepage",
+                        piece.net.clone().unwrap_or_else(|| piece.name.clone()),
+                        Some(piece.at),
+                        format!(
+                            "{} is {} from the board's edge ({}), which asks {} to the edge",
+                            piece.name,
+                            said(gap.floor() as i32),
+                            span.said(piece.net.as_deref().unwrap_or_default()),
+                            asked.said
+                        ),
+                    ));
+                    continue;
+                }
                 if gap < f64::from(set.edge) && told.insert(ident(index)) {
                     faults.push(Fault::new(
                         "edge",
@@ -957,6 +1514,52 @@ impl Board {
                 }
             }
             for hole in &self.holes {
+                // A screw in it, with its head or the standoff under
+                // it, is taken to fill the hole and what it keeps
+                // clear, at the ground's: what is far from the ground
+                // is kept from that by what its voltage asks.
+                let mut told = BTreeSet::new();
+                for piece in &copper {
+                    let gap = piece.away(f(hole.at)) - f64::from(hole.drill) / 2.0;
+                    let Some((span, asked)) = span(&piece.net)
+                        .map(|span| (span, self.spacing_asked(span.from_ground())))
+                        .filter(|(_, asked)| asked.distance > 0)
+                    else {
+                        continue;
+                    };
+                    let taken = f64::from(hole.drill) / 2.0 + f64::from(hole.clear);
+                    let middle = f(hole.at);
+                    if gap >= f64::from(hole.keeps(set.clearance))
+                        && gap - f64::from(hole.clear) < f64::from(asked.distance)
+                        && let Some(from) = if piece.kind == Kind::Pad {
+                            Some(gap - f64::from(hole.clear))
+                        } else {
+                            bare_gap(piece, &copper, |p| {
+                                (p[0] - middle[0]).hypot(p[1] - middle[1]) - taken
+                            })
+                        }
+                        .filter(|from| *from < f64::from(asked.distance))
+                        && told.insert(piece.net.clone())
+                    {
+                        faults.push(Fault::new(
+                            "creepage",
+                            piece.net.clone().unwrap_or_else(|| piece.name.clone()),
+                            Some(hole.at),
+                            format!(
+                                "{} is {} from {} ({}), which asks {} to a screw",
+                                piece.name,
+                                said(from.max(0.0).floor() as i32),
+                                if hole.clear > 0 {
+                                    "what a hole keeps clear"
+                                } else {
+                                    "a hole"
+                                },
+                                span.said(piece.net.as_deref().unwrap_or_default()),
+                                asked.said
+                            ),
+                        ));
+                    }
+                }
                 for piece in &copper {
                     let gap = piece.away(f(hole.at)) - f64::from(hole.drill) / 2.0;
                     let keeps = hole.keeps(set.clearance);
@@ -1026,6 +1629,76 @@ impl Board {
                             } else {
                                 format!(" ({})", keepout.why)
                             }
+                        ),
+                    ));
+                }
+            }
+        }
+
+        // Copper near a part's own metal that is no pad of a net: the
+        // screw in a mounting hole, a metal body, a lug. It is at the
+        // chassis's, or on the net the board says, and what is far from
+        // that is kept from it by what the voltage between them asks.
+        {
+            let owners: Vec<String> = self
+                .pads(circuit, catalogue)
+                .into_iter()
+                .map(|pad| pad.of)
+                .collect();
+            let mut told = BTreeSet::new();
+            for hardware in self.hardware(circuit, catalogue, &copper) {
+                let Some(its) = self.hardware_span(circuit, point, &hardware) else {
+                    continue;
+                };
+                for (index, piece) in copper.iter().enumerate() {
+                    if piece.layers & hardware.shape.layers == 0
+                        || piece.net.is_none()
+                        || piece.net == hardware.net
+                        || (piece.kind == Kind::Pad && owners.get(index) == Some(&hardware.owner))
+                    {
+                        continue;
+                    }
+                    let Some(span) = span(&piece.net) else {
+                        continue;
+                    };
+                    let asked = self.spacing_asked(span.between(&its));
+                    if asked.distance <= 0 || hardware.stands >= asked.distance {
+                        continue;
+                    }
+                    let whole = piece.gap(&hardware.shape);
+                    if whole >= f64::from(asked.distance) {
+                        continue;
+                    }
+                    let gap = if piece.kind == Kind::Pad {
+                        Some(whole)
+                    } else {
+                        bare_gap(piece, &copper, |p| hardware.shape.away(p))
+                    };
+                    let Some(gap) = gap.filter(|gap| *gap < f64::from(asked.distance)) else {
+                        continue;
+                    };
+                    if !told.insert((hardware.owner.clone(), hardware.what, piece.net.clone())) {
+                        continue;
+                    }
+                    let net = piece.net.as_deref().unwrap_or_default();
+                    faults.push(Fault::new(
+                        "creepage",
+                        net.to_owned(),
+                        Some(piece.at),
+                        format!(
+                            "{} is {} from {} of {} ({}; the metal of {} is {}), which asks {} \
+                             to it",
+                            piece.name,
+                            said(gap.max(0.0).floor() as i32),
+                            hardware.what,
+                            hardware.owner,
+                            span.said(net),
+                            hardware.owner,
+                            match &hardware.net {
+                                Some(on) => format!("on {}", its.said(on)),
+                                None => "taken to be on the chassis, at the ground's".to_owned(),
+                            },
+                            asked.said
                         ),
                     ));
                 }

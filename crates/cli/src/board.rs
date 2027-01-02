@@ -232,7 +232,11 @@ pub enum BoardCommand {
     /// stages. A start to work from.
     PlaceAll,
     /// The enclosure the board is for, which gives it its outline:
-    /// `enclosure 125B`. `enclosure none` for no enclosure.
+    /// `enclosure 125B`. `enclosure none` for no enclosure. `enclosure
+    /// project` is the project's own box, of any shape: the board takes
+    /// the largest room under its top that is inside the walls and
+    /// clear of what is on the panels, and the box is told where the
+    /// board then sits.
     Enclosure { name: String },
     /// The enclosures there are templates for.
     Enclosures,
@@ -290,6 +294,28 @@ pub enum BoardCommand {
         #[arg(value_name = "MM")]
         width: Option<String>,
     },
+    /// What a net is at, where the circuit does not say it, so that
+    /// copper is spaced for it: `volts ht 450`, `volts heater 6.3 --ac`
+    /// (the root mean square of an alternating voltage, taken by its
+    /// peak). With no voltage, nothing is said of the net again.
+    Volts {
+        net: String,
+        #[arg(value_name = "VOLTS", allow_hyphen_values = true)]
+        volts: Option<String>,
+        /// It alternates about the ground's: VOLTS is its root mean square
+        #[arg(long)]
+        ac: bool,
+    },
+    /// A table of the spacing a voltage asks, held beside the tool's own
+    /// figures where it asks more: `spacing "the name you know it by"
+    /// 50=0.6 150=1.6 300=3.2` is up to so many volts, so many
+    /// millimetres. The rows are held as you give them; nothing here
+    /// knows the standard. `spacing none` takes the table away.
+    Spacing {
+        name: String,
+        #[arg(value_name = "VOLTS=MM")]
+        rows: Vec<String>,
+    },
     /// The rules the board is held to. With nothing, the rule sets there
     /// are. `rules jlcpcb` holds it to a maker's; `--also star_ground
     /// --also separation` asks for the optional rules, `--also none`
@@ -346,7 +372,20 @@ pub enum BoardCommand {
         /// What it is kept free for.
         #[arg(long)]
         why: Option<String>,
+        /// No pour comes into it either: for one kept for voltage, or
+        /// for hardware that touches the board.
+        #[arg(long, conflicts_with = "pour")]
+        no_pour: bool,
+        /// A pour may lie in it again.
+        #[arg(long)]
+        pour: bool,
     },
+    /// The net a part's own metal is on: its body, the screws in its
+    /// mounting holes, its lugs: `metal RV1 gnd`. With no net, the
+    /// chassis's, at the ground's, which is what it is taken to be on
+    /// where nothing says. Copper is spaced from it for the voltage
+    /// between them.
+    Metal { what: String, net: Option<String> },
     /// A hole for a screw or a standoff, by its place and its diameter
     /// in millimetres: `hole 3.5,3.5 3.2 --clear 2`. It is drilled with
     /// the maker's other holes, nothing is placed over it, and no copper
@@ -389,9 +428,18 @@ pub enum BoardCommand {
     /// the drill files, where each part goes, the bill of materials with
     /// footprints, a KiCad board file, and the enclosure's drilling
     /// template as a PDF at full size. Run `faults` first.
+    ///
+    /// Where the board has a pour, the circuit is run at rest first, as
+    /// `faults` runs it: the pour is held back from other nets' copper,
+    /// from the edge, from screws and from the parts' own metal by what
+    /// the voltage between them asks, and the answer says how far.
     Export {
         #[arg(value_name = "DIRECTORY")]
         directory: PathBuf,
+        /// Do not run the circuit: a pour is then held back by the
+        /// rules' clearance and by the voltages the board says.
+        #[arg(long)]
+        no_run: bool,
     },
     /// Write a picture of the board, as the pane draws it. With no file
     /// it prints the SVG.
@@ -577,8 +625,10 @@ pub(crate) fn rules_text() -> String {
     text.push_str(
         "Optional rules: star_ground (each stage's ground has its own way back to the pad of \
          the ground's wire, and the ground is not poured), separation (a supply's track keeps \
-         1 mm from a signal's). The makers' figures are their pages' on the day said: hold a \
-         board against the maker's page before ordering.\n",
+         1 mm from a signal's). Route all keeps both where they are asked for before it runs; \
+         under a star it leaves each stage's way back to the ground's pad for the hand. The \
+         makers' figures are their pages' on the day said: hold a board against the maker's \
+         page before ordering.\n",
     );
     text
 }
@@ -599,27 +649,33 @@ pub(crate) async fn faults(
                 .into(),
         );
     };
-    let point = if run {
-        match sim::analysed(projects, Some(&project), Which::Named("op".to_owned())).await {
-            Ok(report) => report
-                .at_rest()
-                .ok_or_else(|| "the analysis `op` did not give the circuit at rest".to_owned()),
-            Err(error) => Err(error.to_string()),
-        }
-    } else {
-        Err("it was asked not to be".to_owned())
+    let mut point = at_rest(projects, &project, run).await;
+    let unswung = match &mut point {
+        Ok(rest) => swung(projects, &project, &store.directory(&project), rest).await,
+        Err(_) => None,
     };
     let found = board.faults(&circuit, &catalogue, point.as_ref().ok());
+    // Whose figures the spacing for voltage is by, and which voltages
+    // were taken, where any of it is.
+    let spaced = board.spacing_note(&circuit, point.as_ref().ok());
+    let said_of_some = !board.rules.volts.is_empty();
     let mut notes: Vec<String> = point
         .err()
         .map(|why| {
             format!(
                 "the circuit was not run at rest ({why}): widths are not held to their \
-                 currents, nor spacing to the voltage between nets"
+                 currents, nor spacing to the voltage between nets{}",
+                if said_of_some {
+                    " but for the nets the board says the voltage of"
+                } else {
+                    ""
+                }
             )
         })
         .into_iter()
         .collect();
+    notes.extend(unswung.as_deref().map(without_a_swing));
+    notes.extend(spaced);
     // A footprint that is held to no maker's sheet breaks no rule, and
     // is said.
     notes.extend(board.unverified());
@@ -634,6 +690,7 @@ pub(crate) async fn export(
     projects: &Path,
     chosen: Option<&ProjectPath>,
     directory: &Path,
+    run: bool,
 ) -> Result<(ProjectPath, Vec<(String, String)>, Vec<String>), Failure> {
     let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
     let catalogue = parts::all_of(store.repository())?;
@@ -642,12 +699,32 @@ pub(crate) async fn export(
             "the project has no board yet: `daudio board new` starts one from its circuit".into(),
         );
     };
+    // A pour is held back by voltage, which the run at rest gives: only
+    // a board that has one asks for the run.
+    let mut rest = None;
+    let mut unrun = None;
+    if !board.zones.is_empty() {
+        match at_rest(projects, &project, run).await {
+            Ok(mut point) => {
+                swung(projects, &project, &store.directory(&project), &mut point).await;
+                rest = Some(point);
+            }
+            Err(why) => unrun = Some(why),
+        }
+    }
+    let rest = rest.as_ref();
     let name = project.name().unwrap_or("board").to_owned();
     // What is not written, and why: a file of holes where there are
     // none, a name that found no clear room.
-    let said = board.fabrication_said(&circuit, &catalogue);
+    let mut said = board.fabrication_said_at(&circuit, &catalogue, rest);
+    if let Some(why) = unrun {
+        said.push(format!(
+            "the circuit was not run at rest ({why}), so a pour is held back by voltage only \
+             where the board says a net's"
+        ));
+    }
     let mut files: Vec<(String, String, Vec<u8>)> = Vec::new();
-    for file in board.fabrication(&circuit, &catalogue)? {
+    for file in board.fabrication_at(&circuit, &catalogue, rest)? {
         files.push((
             format!("{name}{}", file.ending),
             file.about,
@@ -663,7 +740,7 @@ pub(crate) async fn export(
     files.push((
         format!("{name}.kicad_pcb"),
         "the board for KiCad, to finish it there".to_owned(),
-        board.kicad(&circuit, &catalogue)?.into_bytes(),
+        board.kicad_at(&circuit, &catalogue, rest)?.into_bytes(),
     ));
     // The template only where there is a box to drill.
     if board.enclosure.is_some() {
@@ -852,6 +929,37 @@ async fn at_rest(
     }
 }
 
+/// Lays over a run at rest how far each net goes from it under the
+/// signal the project keeps for its heat, where it keeps one: copper is
+/// spaced for that. Why not, where that run could not be made; with no
+/// signal kept there is nothing to run, and the check says so itself.
+async fn swung(
+    projects: &Path,
+    project: &ProjectPath,
+    directory: &Path,
+    rest: &mut daudio_core::results::OperatingPoint,
+) -> Option<String> {
+    let analysis = match daudio_server::heat::kept(directory) {
+        Ok(kept) => daudio_server::heat::analysis(&kept)?,
+        Err(error) => return Some(error.to_string()),
+    };
+    match sim::analysed(projects, Some(project), Which::Settings(Box::new(analysis))).await {
+        Ok(report) => {
+            rest.swing = daudio_server::heat::swings(&report);
+            None
+        }
+        Err(error) => Some(error.to_string()),
+    }
+}
+
+/// What is said where the run under signal could not be made.
+fn without_a_swing(why: &str) -> String {
+    format!(
+        "the circuit was not run under the signal kept for its heat ({why}): spacing is held \
+         to where each net rests and to what the board says, not to how far a net swings"
+    )
+}
+
 /// Starts the project's board. The circuit is run at rest first, unless
 /// asked not to be, so that a part with no rating on record is sized by
 /// what it must stand.
@@ -867,10 +975,17 @@ pub(crate) async fn start(
     if boards::read(&directory)?.is_some() {
         return Err(boards::BoardError::Exists.into());
     }
-    let rest = at_rest(projects, &project, run).await;
+    let mut rest = at_rest(projects, &project, run).await;
+    let unswung = match &mut rest {
+        Ok(rest) => swung(projects, &project, &directory, rest).await,
+        Err(_) => None,
+    };
     let mut made = boards::start_at(&directory, &catalogue, size, rest.as_ref().ok())?;
     if let Err(why) = &rest {
         made.changes.push(boards::without_a_run(why));
+    }
+    if let Some(why) = &unswung {
+        made.changes.push(without_a_swing(why));
     }
     Ok((project, made))
 }
@@ -891,8 +1006,15 @@ pub(crate) async fn edit(
         let made = boards::edit(&directory, &catalogue, ops)?;
         return Ok((project, made));
     }
-    let rest = at_rest(projects, &project, run).await;
+    let mut rest = at_rest(projects, &project, run).await;
+    let unswung = match &mut rest {
+        Ok(rest) => swung(projects, &project, &directory, rest).await,
+        Err(_) => None,
+    };
     let mut made = boards::edit_at(&directory, &catalogue, ops, rest.as_ref().ok())?;
+    if let Some(why) = &unswung {
+        made.changes.push(without_a_swing(why));
+    }
     if let Err(why) = &rest {
         made.changes.push(boards::without_a_run(why));
     }
@@ -1308,6 +1430,36 @@ pub async fn run(
                 },
             }
         }
+        BoardCommand::Volts { net, volts, ac } => BoardOp::Volts {
+            net,
+            ac: volts.as_ref().map(|_| ac),
+            volts,
+        },
+        BoardCommand::Spacing { name, rows } => {
+            if name == "none" && rows.is_empty() {
+                BoardOp::Spacing {
+                    name: None,
+                    rows: None,
+                }
+            } else {
+                let mut read = Vec::new();
+                for row in &rows {
+                    let found = row.split_once('=').and_then(|(volts, distance)| {
+                        Some([volts.trim().parse::<i32>().ok()?, length(distance).ok()?])
+                    });
+                    read.push(found.ok_or_else(|| {
+                        format!(
+                            "`{row}` is not a row: up to so many volts, so many millimetres, \
+                             as `150=1.6`"
+                        )
+                    })?);
+                }
+                BoardOp::Spacing {
+                    name: Some(name),
+                    rows: Some(read),
+                }
+            }
+        }
         BoardCommand::Rules { set, also } => {
             if set.is_none() && also.is_empty() {
                 if target.json {
@@ -1330,8 +1482,8 @@ pub async fn run(
             }
         }
         BoardCommand::RouteAll => BoardOp::RouteAll {},
-        BoardCommand::Export { directory } => {
-            let (project, wrote, said) = export(&projects, chosen, &directory).await?;
+        BoardCommand::Export { directory, no_run } => {
+            let (project, wrote, said) = export(&projects, chosen, &directory, !no_run).await?;
             if target.json {
                 let files: Vec<_> = wrote
                     .iter()
@@ -1417,7 +1569,22 @@ pub async fn run(
                 ExitCode::FAILURE
             });
         }
-        BoardCommand::Keepout { name, corners, why } => BoardOp::Keepout {
+        BoardCommand::Metal { what, net } => BoardOp::Metal {
+            what: What::parse(&what),
+            net,
+        },
+        BoardCommand::Keepout {
+            name,
+            corners,
+            why,
+            no_pour,
+            pour,
+        } => BoardOp::Keepout {
+            no_pour: match (no_pour, pour) {
+                (true, _) => Some(true),
+                (_, true) => Some(false),
+                _ => None,
+            },
             name,
             area: match corners.as_slice() {
                 [] => None,

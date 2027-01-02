@@ -288,7 +288,7 @@ pub async fn spread<'a>(
         && !daudio_core::live::OVER.contains(&over)
     {
         return Err(vec![format!(
-            "a model steps 1, 2, 4 or 8 times a sample, not {over}"
+            "a model steps 1, 2, 4, 8 or 16 times a sample, not {over}"
         )]);
     }
     let count = asked.draws.unwrap_or(USUAL);

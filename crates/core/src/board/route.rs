@@ -16,7 +16,8 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use super::rules::{Copper, Kind, spacing_for_voltage};
+use super::left::devices;
+use super::rules::{Copper, Figure, Kind, SEPARATION, Span};
 use super::{Board, Point, Track, Via, said};
 use crate::circuit::Circuit;
 use crate::parts::Part;
@@ -79,27 +80,125 @@ struct Router {
     poured: Vec<(usize, usize)>,
     tracks: Vec<Track>,
     vias: Vec<Via>,
-    /// What each net is at when the circuit is at rest, where a run of
-    /// it was given.
-    volts: BTreeMap<String, f64>,
+    /// What each net is taken to be at, as the check takes it: where
+    /// it rests, as far as it swings, what the board says of it.
+    volts: BTreeMap<String, Span>,
+    /// The board as it was given, for what a voltage asks by its rules.
+    rules: Board,
+    /// The board's own holes: the middle of each, and how far from it a
+    /// screw is taken to reach.
+    screws: Vec<([f64; 2], f64)>,
+    /// The parts' own metal that is no pad of a net.
+    hardware: Vec<super::rules::Hardware>,
     /// For the net being routed: the cells of each side that are nearer
     /// another net's copper than the voltage between the two allows,
-    /// where that asks more than the rule set's clearance.
+    /// where that asks more than the rule set's clearance, and nearer
+    /// the edge or a screw than its own voltage allows.
     barred: Option<[Vec<bool>; 2]>,
     /// The most any net was kept from another for the voltage between
-    /// them, and that voltage.
-    kept: Option<(i32, f64)>,
+    /// them, that voltage, and whether both were taken where they rest.
+    kept: Option<(i32, f64, bool)>,
+    /// The most any net was kept from the edge and from a screw for its
+    /// own voltage, and that voltage.
+    kept_in: Option<(i32, f64)>,
+    /// Whether the board asks that a supply's track and a signal's keep
+    /// apart, and the class of each net that has one said.
+    separate: bool,
+    classes: BTreeMap<String, String>,
+    /// Whether any track was kept from another for that.
+    kept_apart: bool,
+    /// Under `star_ground`, each ground net whose parts are of more
+    /// than one stage, with the name its copper goes by for each stage:
+    /// a stage's ground is joined in itself, and to nothing of another's.
+    stars: BTreeMap<String, Vec<String>>,
+}
+
+/// What parts a net's name from the stage its copper is of, where a
+/// star keeps the stages apart.
+const OF_STAGE: char = '\u{1f}';
+
+/// The net a piece of copper is of, whatever stage it goes by.
+fn real(net: &str) -> &str {
+    net.split(OF_STAGE).next().unwrap_or(net)
+}
+
+/// A ground net that a star keeps in stages: what is joined and what is
+/// left for the hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Starred {
+    pub net: String,
+    pub stages: Vec<String>,
+    /// The pad the ground's wire meets at, if there is one and only one.
+    pub star: Option<String>,
+    /// Pads of the net that are of no stage, by what they belong to.
+    pub loose: Vec<String>,
+}
+
+impl Board {
+    /// Under `star_ground`, the ground nets whose pads are of more than
+    /// one stage: the router joins each stage's in itself and leaves
+    /// the way from each to the star for the hand. With one stage or
+    /// none, any way of joining the ground is a star to the check.
+    pub(crate) fn starred(&self, circuit: &Circuit, pads: &[super::PadAt]) -> Vec<Starred> {
+        if !self.rules.also.iter().any(|rule| rule == "star_ground") {
+            return Vec::new();
+        }
+        let all = devices(circuit);
+        let stage_of = |of: &str| -> Option<&str> {
+            all.iter()
+                .find(|device| device.reference == of)
+                .and_then(|device| device.components[0].stage.as_deref())
+        };
+        let mut found = Vec::new();
+        for net in circuit.nets.iter().filter(|net| net.class == "ground") {
+            let on: Vec<&super::PadAt> = pads
+                .iter()
+                .filter(|pad| pad.net.as_ref() == Some(&net.name))
+                .collect();
+            let stages: BTreeSet<&str> = on.iter().filter_map(|pad| stage_of(&pad.of)).collect();
+            if stages.len() < 2 {
+                continue;
+            }
+            let stars: Vec<String> = self
+                .parts
+                .iter()
+                .filter(|placed| placed.net.as_ref() == Some(&net.name) && placed.at.is_some())
+                .filter_map(|placed| placed.pad.as_deref())
+                .map(|pad| super::Key::Pad(pad).to_string())
+                .collect();
+            let star = match stars.as_slice() {
+                [only] => Some(only.clone()),
+                _ => None,
+            };
+            let mut loose: Vec<String> = on
+                .iter()
+                .filter(|pad| stage_of(&pad.of).is_none() && Some(&pad.of) != star.as_ref())
+                .map(|pad| pad.of.clone())
+                .collect();
+            loose.dedup();
+            found.push(Starred {
+                net: net.name.clone(),
+                stages: stages.into_iter().map(str::to_owned).collect(),
+                star,
+                loose,
+            });
+        }
+        found
+    }
 }
 
 /// A point of the routing grid on a side.
 type Node = (usize, i32, i32);
 
 impl Router {
+    /// `staged` keeps the stages of a starred ground apart: for routing
+    /// everything, not for a way between two pads that were named.
     fn new(
         board: &Board,
         circuit: &Circuit,
         catalogue: &[Part],
         rest: Option<&OperatingPoint>,
+        staged: bool,
     ) -> Option<Self> {
         let [left, top, right, bottom] = board.extent()?;
         let set = board.rules.set();
@@ -110,6 +209,7 @@ impl Router {
             bottom.div_euclid(FINE) - origin[1] + 2,
         ];
         let mut copper = board.copper(circuit, catalogue);
+        let hardware = board.hardware(circuit, catalogue, &copper);
         // Holes with no copper are in every net's way.
         let hole = |at: Point, drill: i32| Copper {
             kind: Kind::Via,
@@ -143,6 +243,64 @@ impl Router {
                         copper.push(hole(at, *drill));
                     }
                 }
+            }
+        }
+        // Under a star, a ground's copper goes by its stage: another
+        // stage's is then another net's to every way that is looked
+        // for, kept clear of and never joined.
+        let mut stars: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        if staged {
+            let all = devices(circuit);
+            for starred in board.starred(circuit, &pads) {
+                let named = |stage: &str| format!("{}{OF_STAGE}{stage}", starred.net);
+                for (index, pad) in pads.iter().enumerate() {
+                    if pad.net.as_ref() != Some(&starred.net) {
+                        continue;
+                    }
+                    let stage = all
+                        .iter()
+                        .find(|device| device.reference == pad.of)
+                        .and_then(|device| device.components[0].stage.as_deref());
+                    // The copper of a pad is where the pad is in the
+                    // list of them.
+                    if let Some(piece) = copper
+                        .get_mut(index)
+                        .filter(|piece| piece.kind == Kind::Pad && piece.at == pad.at)
+                    {
+                        piece.net = Some(match stage {
+                            Some(stage) => named(stage),
+                            // Of no stage: its own, and left alone.
+                            None => format!("{}{OF_STAGE}{OF_STAGE}{}", starred.net, pad.of),
+                        });
+                    }
+                }
+                // A track or a via that is there already is of the
+                // stage of what it touches.
+                loop {
+                    let found = (0..copper.len()).find_map(|loose| {
+                        if copper[loose].net.as_ref() != Some(&starred.net) {
+                            return None;
+                        }
+                        copper
+                            .iter()
+                            .find(|known| {
+                                known.net.as_deref().is_some_and(|net| {
+                                    net != starred.net && real(net) == starred.net
+                                }) && known.layers & copper[loose].layers != 0
+                                    && known.gap(&copper[loose]) <= 0.5
+                            })
+                            .and_then(|known| known.net.clone())
+                            .map(|net| (loose, net))
+                    });
+                    match found {
+                        Some((loose, net)) => copper[loose].net = Some(net),
+                        None => break,
+                    }
+                }
+                stars.insert(
+                    starred.net.clone(),
+                    starred.stages.iter().map(|stage| named(stage)).collect(),
+                );
             }
         }
         let mut ids = BTreeMap::new();
@@ -203,15 +361,37 @@ impl Router {
             tracks: Vec::new(),
             vias: Vec::new(),
             volts: BTreeMap::new(),
+            rules: Board {
+                rules: board.rules.clone(),
+                ..Board::empty()
+            },
+            screws: board
+                .holes
+                .iter()
+                .map(|hole| {
+                    (
+                        [f64::from(hole.at[0]), f64::from(hole.at[1])],
+                        f64::from(hole.drill) / 2.0 + f64::from(hole.clear),
+                    )
+                })
+                .collect(),
+            hardware,
             barred: None,
             kept: None,
+            kept_in: None,
+            separate: board.rules.also.iter().any(|rule| rule == "separation"),
+            classes: circuit
+                .nets
+                .iter()
+                .map(|net| (net.name.clone(), net.class.clone()))
+                .collect(),
+            kept_apart: false,
+            stars,
         };
-        if let Some(rest) = rest {
-            let names: Vec<String> = router.ids.keys().cloned().collect();
-            for net in names {
-                if let Some(volts) = Board::volts_at(circuit, rest, &net) {
-                    router.volts.insert(net, volts);
-                }
+        let names: Vec<String> = router.ids.keys().cloned().collect();
+        for net in names {
+            if let Some(span) = board.span_of(circuit, rest, real(&net)) {
+                router.volts.insert(net, span);
             }
         }
         for claims in &mut router.claims {
@@ -348,19 +528,121 @@ impl Router {
         known == FREE || known == id
     }
 
+    /// The class of a net: a signal unless the circuit says otherwise.
+    fn class(&self, net: &str) -> &str {
+        self.classes.get(real(net)).map_or("signal", String::as_str)
+    }
+
+    /// Under `separation`, bars a supply's track from where it would
+    /// run nearer a signal's track than the rule asks, and a signal's
+    /// from a supply's: as the check holds the two, track to track.
+    /// Whether anything was barred.
+    fn bar_apart(&mut self, net: &str, width: i32, barred: &mut [Vec<bool>; 2]) -> bool {
+        if !self.separate {
+            return false;
+        }
+        let other = match self.class(net) {
+            "supply" => "signal",
+            "signal" => "supply",
+            _ => return false,
+        };
+        let reach = f64::from(SEPARATION) + f64::from(width) / 2.0 + MARGIN;
+        let mut any = false;
+        for piece in &self.copper {
+            if piece.kind != Kind::Track
+                || !piece
+                    .net
+                    .as_deref()
+                    .is_some_and(|known| known != net && self.class(known) == other)
+            {
+                continue;
+            }
+            let bounds = piece.bounds();
+            let first = [
+                (((bounds[0] - reach) / f64::from(FINE)).floor() as i32 - self.origin[0]).max(0),
+                (((bounds[1] - reach) / f64::from(FINE)).floor() as i32 - self.origin[1]).max(0),
+            ];
+            let last = [
+                (((bounds[2] + reach) / f64::from(FINE)).ceil() as i32 - self.origin[0])
+                    .min(self.size[0] - 1),
+                (((bounds[3] + reach) / f64::from(FINE)).ceil() as i32 - self.origin[1])
+                    .min(self.size[1] - 1),
+            ];
+            for j in first[1]..=last[1] {
+                for i in first[0]..=last[0] {
+                    let p = [
+                        f64::from((self.origin[0] + i) * FINE),
+                        f64::from((self.origin[1] + j) * FINE),
+                    ];
+                    if piece.away(p) >= reach {
+                        continue;
+                    }
+                    let cell = (j * self.size[0] + i) as usize;
+                    for (side, cells) in barred.iter_mut().enumerate() {
+                        if piece.layers & self.sides[side] != 0 {
+                            cells[cell] = true;
+                            any = true;
+                        }
+                    }
+                }
+            }
+        }
+        self.kept_apart |= any;
+        any
+    }
+
     /// Bars a net's copper from where the voltage between it and
-    /// another net at rest asks more room than the rule set's
-    /// clearance: the spacing the check holds the two to. A track and a
-    /// via of the net are kept by the wider of the two.
+    /// another net asks more room than the rule set's clearance, and
+    /// from where its own voltage asks more room to the edge or to a
+    /// screw than the rules do: the spacing the check holds it to. A
+    /// track and a via of the net are kept by the wider of the two.
     fn bar(&mut self, net: &str, width: i32) {
         self.barred = None;
+        let cells = (self.size[0] * self.size[1]) as usize;
+        let mut barred = [vec![false; cells], vec![false; cells]];
+        let mut any = self.bar_apart(net, width, &mut barred);
         let Some(own) = self.volts.get(net).copied() else {
+            if any {
+                self.barred = Some(barred);
+            }
             return;
         };
         let half = f64::from(width.max(self.via[1])) / 2.0;
-        let cells = (self.size[0] * self.size[1]) as usize;
-        let mut barred = [vec![false; cells], vec![false; cells]];
-        let mut any = false;
+        // From the edge and from a screw, both taken at the ground's.
+        let alone = self.rules.spacing_asked(own.from_ground()).distance;
+        if alone > 0 {
+            let from_edge = (f64::from(alone) + half + MARGIN) as f32;
+            if f64::from(alone) > self.edge {
+                for (cell, inside) in self.inside.iter().enumerate() {
+                    if *inside < from_edge {
+                        barred[0][cell] = true;
+                        barred[1][cell] = true;
+                        any = true;
+                    }
+                }
+            }
+            for (at, reach) in &self.screws {
+                let reach = reach + f64::from(alone) + half + MARGIN;
+                for j in 0..self.size[1] {
+                    let y = f64::from((self.origin[1] + j) * FINE) - at[1];
+                    if y.abs() > reach {
+                        continue;
+                    }
+                    for i in 0..self.size[0] {
+                        let x = f64::from((self.origin[0] + i) * FINE) - at[0];
+                        if x.hypot(y) < reach {
+                            let cell = (j * self.size[0] + i) as usize;
+                            barred[0][cell] = true;
+                            barred[1][cell] = true;
+                            any = true;
+                        }
+                    }
+                }
+            }
+            if any && self.kept_in.is_none_or(|known| alone > known.0) {
+                self.kept_in = Some((alone, own.from_ground()));
+            }
+        }
         for piece in &self.copper {
             let Some(other) = piece
                 .net
@@ -370,18 +652,22 @@ impl Router {
             else {
                 continue;
             };
-            let between = (own - other).abs();
-            // As the check has it: nothing more is asked up to 30 V.
-            if between.is_nan() || between <= 30.0 {
+            let between = own.between(other);
+            if between.is_nan() {
                 continue;
             }
-            let creep = spacing_for_voltage(between);
+            // As the check has it.
+            let creep = self.rules.spacing_asked(between).distance;
             if f64::from(creep) <= self.clearance {
                 continue;
             }
             any = true;
             if self.kept.is_none_or(|known| creep > known.0) {
-                self.kept = Some((creep, between));
+                self.kept = Some((
+                    creep,
+                    between,
+                    own.by <= Figure::Rest && other.by <= Figure::Rest,
+                ));
             }
             let reach = f64::from(creep) + half + MARGIN;
             let bounds = piece.bounds();
@@ -411,6 +697,66 @@ impl Router {
                         }
                     }
                 }
+            }
+        }
+        // From a part's own metal that is no pad of a net: at the
+        // chassis's, or on the net the board says.
+        for index in 0..self.hardware.len() {
+            let hardware = &self.hardware[index];
+            if hardware.net.as_deref() == Some(net) {
+                continue;
+            }
+            let its = match &hardware.net {
+                None => Span {
+                    least: 0.0,
+                    most: 0.0,
+                    by: Figure::Ground,
+                },
+                Some(on) => match self.volts.get(on.as_str()) {
+                    Some(span) => *span,
+                    None => continue,
+                },
+            };
+            let between = own.between(&its);
+            if between.is_nan() {
+                continue;
+            }
+            let creep = self.rules.spacing_asked(between).distance;
+            if creep <= 0 || hardware.stands >= creep {
+                continue;
+            }
+            let reach = f64::from(creep) + half + MARGIN;
+            let bounds = hardware.shape.bounds();
+            let first = [
+                (((bounds[0] - reach) / f64::from(FINE)).floor() as i32 - self.origin[0]).max(0),
+                (((bounds[1] - reach) / f64::from(FINE)).floor() as i32 - self.origin[1]).max(0),
+            ];
+            let last = [
+                (((bounds[2] + reach) / f64::from(FINE)).ceil() as i32 - self.origin[0])
+                    .min(self.size[0] - 1),
+                (((bounds[3] + reach) / f64::from(FINE)).ceil() as i32 - self.origin[1])
+                    .min(self.size[1] - 1),
+            ];
+            for j in first[1]..=last[1] {
+                for i in first[0]..=last[0] {
+                    let p = [
+                        f64::from((self.origin[0] + i) * FINE),
+                        f64::from((self.origin[1] + j) * FINE),
+                    ];
+                    if hardware.shape.away(p) >= reach {
+                        continue;
+                    }
+                    let cell = (j * self.size[0] + i) as usize;
+                    for (side, cells) in barred.iter_mut().enumerate() {
+                        if hardware.shape.layers & self.sides[side] != 0 {
+                            cells[cell] = true;
+                            any = true;
+                        }
+                    }
+                }
+            }
+            if self.kept_in.is_none_or(|known| creep > known.0) {
+                self.kept_in = Some((creep, between));
             }
         }
         if any {
@@ -786,8 +1132,36 @@ fn ordered(board: &Board, circuit: &Circuit, catalogue: &[Part], order: usize) -
 }
 
 /// One order of nets tried: what it left unrouted, how long its copper
-/// is, the board, and the most it kept nets apart with the voltage.
-type Tried = (usize, i64, Board, Option<(i32, f64)>);
+/// is, the board, and the most it kept nets apart and in from the edge
+/// with the voltage.
+type Tried = (usize, i64, Board, Kept, bool);
+
+/// The most nets were kept apart for the voltage between them (with
+/// whether both were taken where they rest), and the most one was kept
+/// from the edge and from a screw for its own.
+type Kept = (Option<(i32, f64, bool)>, Option<(i32, f64)>);
+
+/// What was kept for voltage, as an answer says it.
+fn kept_said((apart, inside): Kept) -> Vec<String> {
+    let mut said_of = Vec::new();
+    if let Some((creep, between, at_rest)) = apart {
+        said_of.push(format!(
+            "nets far apart in voltage{} are kept apart by what that asks: up to {} for {}",
+            if at_rest { " at rest" } else { "" },
+            said(creep),
+            eng(between, "V")
+        ));
+    }
+    if let Some((creep, volts)) = inside {
+        said_of.push(format!(
+            "a net far from the ground is kept from the board's edge, from a screw in one of \
+             its holes and from a part's own metal by what that asks: up to {} for {}",
+            said(creep),
+            eng(volts, "V")
+        ));
+    }
+    said_of
+}
 
 impl Board {
     /// Routes every connection that is not made, on the front and the
@@ -809,12 +1183,28 @@ impl Board {
         let mut best: Option<Tried> = None;
         for order in 0..3 {
             let mut tried = self.clone();
-            let Some(mut router) = Router::new(&tried, circuit, catalogue, rest) else {
+            let Some(mut router) = Router::new(&tried, circuit, catalogue, rest, true) else {
                 break;
             };
             for net in ordered(&tried, circuit, catalogue, order) {
                 let width = tried.width_at(circuit, &net, rest);
-                router.route(&net, width);
+                match router.stars.get(&net).cloned() {
+                    // Each stage's ground in itself, and no further.
+                    Some(stages) => {
+                        for stage in stages {
+                            router.route(&stage, width);
+                        }
+                    }
+                    None => {
+                        router.route(&net, width);
+                    }
+                }
+            }
+            for track in &mut router.tracks {
+                track.net = real(&track.net).to_owned();
+            }
+            for via in &mut router.vias {
+                via.net = real(&via.net).to_owned();
             }
             let long: i64 = router
                 .tracks
@@ -833,13 +1223,19 @@ impl Board {
                 .as_ref()
                 .is_none_or(|known| (left, long) < (known.0, known.1))
             {
-                best = Some((left, long, tried, router.kept));
+                best = Some((
+                    left,
+                    long,
+                    tried,
+                    (router.kept, router.kept_in),
+                    router.kept_apart,
+                ));
             }
             if left == 0 && order == 0 {
                 break;
             }
         }
-        let Some((left, _, routed, kept)) = best else {
+        let Some((left, _, routed, kept, kept_apart)) = best else {
             return Ok(Vec::new());
         };
         let (tracks, vias) = (
@@ -872,27 +1268,62 @@ impl Board {
                     eng(Self::current_of(circuit, rest, &net), "A")
                 ));
             }
-            if let Some((creep, between)) = kept {
-                changes.push(format!(
-                    "nets far apart in voltage at rest are kept apart by what that asks: up to \
-                     {} for {}",
-                    said(creep),
-                    eng(between, "V")
-                ));
-            }
         }
+        changes.extend(kept_said(kept));
+        if kept_apart {
+            changes.push(format!(
+                "a supply's track and a signal's are kept {} apart, as `separation` asks",
+                said(SEPARATION)
+            ));
+        }
+        // What a star leaves for the hand is said as that, and not as a
+        // way that was not found.
+        let starred = self.starred(circuit, &self.pads(circuit, catalogue));
+        let mut left_of: BTreeMap<String, usize> = BTreeMap::new();
+        for wire in self.airwires(circuit, catalogue) {
+            *left_of.entry(wire.net).or_default() += 1;
+        }
+        for star in &starred {
+            let Some(count) = left_of.remove(&star.net) else {
+                continue;
+            };
+            changes.push(format!(
+                "{net} is left for the hand where `star_ground` asks each stage its own way \
+                 back: the ground of each of {stages} is joined in itself where a way was found, and \
+                 to nothing of another's, and {count} connection{s} of {net} {are} not made. {star}{loose}",
+                net = star.net,
+                stages = star.stages.join(", "),
+                s = if count == 1 { "" } else { "s" },
+                are = if count == 1 { "is" } else { "are" },
+                star = match &star.star {
+                    Some(pad) => format!(
+                        "Lay a track from each stage to {pad} along points (`route` with \
+                         `points`), each ending on the pad apart from the others: two that \
+                         touch there are one way to the check"
+                    ),
+                    None => format!(
+                        "There is not one placed pad for the wire of {} to meet at: put one \
+                         (`pad`) and lay a track from each stage to it",
+                        star.net
+                    ),
+                },
+                loose = if star.loose.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        ". Of no stage, and joined to nothing: {}",
+                        star.loose.join(", ")
+                    )
+                }
+            ));
+        }
+        let left: usize = left_of.values().sum();
         if left > 0 {
-            let mut nets: Vec<String> = self
-                .airwires(circuit, catalogue)
-                .into_iter()
-                .map(|wire| wire.net)
-                .collect();
-            nets.dedup();
             changes.push(format!(
                 "no way was found for {left} connection{}, on {}: move a part, or route {} by \
                  hand",
                 if left == 1 { "" } else { "s" },
-                nets.join(", "),
+                left_of.keys().cloned().collect::<Vec<_>>().join(", "),
                 if left == 1 { "it" } else { "them" }
             ));
         }
@@ -930,7 +1361,8 @@ impl Board {
             ));
         }
         let width = width.unwrap_or_else(|| self.width_at(circuit, &net, rest));
-        let mut router = Router::new(self, circuit, catalogue, rest).expect("it has an edge");
+        let mut router =
+            Router::new(self, circuit, catalogue, rest, false).expect("it has an edge");
         router.bar(&net, width);
         // The pads come first in the copper, in the order of `pads`.
         let pieces = router.pieces_of(&net);
@@ -950,13 +1382,22 @@ impl Board {
                 "no way was found from {from} to {to} that keeps {} from everything else{}: \
                  move a part, or say the points",
                 said(router.clearance as i32),
-                router
-                    .kept
-                    .map_or_else(String::new, |(creep, between)| format!(
-                        ", and up to {} from nets {} from it at rest",
+                [
+                    router.kept.map(|(creep, between, at_rest)| format!(
+                        ", and up to {} from nets {} from it{}",
                         said(creep),
-                        eng(between, "V")
-                    ))
+                        eng(between, "V"),
+                        if at_rest { " at rest" } else { "" }
+                    )),
+                    router.kept_in.map(|(creep, volts)| format!(
+                        ", and {} from the edge and from a screw for the {} on it",
+                        said(creep),
+                        eng(volts, "V")
+                    )),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<String>()
             ));
         }
         let (tracks, vias) = (router.tracks.len(), router.vias.len());
