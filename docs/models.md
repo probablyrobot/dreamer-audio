@@ -168,7 +168,7 @@ A model that comes with the app is a class's: `QN_SMALL` stands for the 2N5088, 
 - **A model that is not a class's is run as it is**: a maker's own that was brought in, one fitted to the part, a spread's card of one draw.
 - **A part that states no range, or no part at all**, runs on the class's model as it is.
 
-Every run says which of these each transistor is, in its notes: "run with their parts' own figures: Q1 with a gain of 520 at 100 µA, the middle by ratio of the 300 to 900 its part 2N5088 states for that current, and the rest of it QN_SMALL's, a model of its class", "run with their class's figures, which are not the part's: Q2 as QN_GP: no part is chosen for it", "run with a model of their own, as it is". The netlist has the cards under `* Models of parts`, named `MODEL_OF_REFERENCE`, and the live engine plays the same ones.
+Every run says which of these each transistor is, in its notes: "run with their parts' own figures: Q1 with a gain of 520 at 100 µA, the middle by ratio of the 300 to 900 its part 2N5088 states for that current, and the rest of it QN_SMALL's, a model of its class", "run with their class's figures, which are not the part's: Q2, Q3 as QN_GP: no part is chosen", "run with a model of their own, as it is". The netlist has the cards under `* Models of parts`, named `MODEL_OF_REFERENCE`, and the live engine plays the same ones.
 
 A part is anywhere in its range; the middle is only the one point a single run takes. A spread draws the rest (`docs/live.md`), by the same card at another gain.
 

@@ -387,6 +387,19 @@ pub fn own_model(component: &Component, library: &Library) -> Option<crate::mode
 /// class's where the record states none or no part is chosen, and a
 /// model of its own as that is. Nothing for a circuit with none.
 pub fn transistors_said(circuit: &Circuit, library: &Library) -> Vec<String> {
+    // Those that share a model and a reason are said together: a power
+    // amplifier has fifty of one class with no part chosen.
+    fn put(into: &mut Vec<(String, Vec<String>)>, what: String, reference: &str) {
+        match into.iter_mut().find(|(one, _)| *one == what) {
+            Some((_, references)) => references.push(reference.to_owned()),
+            None => into.push((what, vec![reference.to_owned()])),
+        }
+    }
+    let together = |of: Vec<(String, Vec<String>)>| -> Vec<String> {
+        of.into_iter()
+            .map(|(what, references)| format!("{} as {what}", references.join(", ")))
+            .collect()
+    };
     let (mut own_, mut class, mut theirs) = (Vec::new(), Vec::new(), Vec::new());
     for component in circuit.components.iter().filter(|c| ranged(c)) {
         let reference = &component.reference;
@@ -401,21 +414,19 @@ pub fn transistors_said(circuit: &Circuit, library: &Library) -> Vec<String> {
             } else {
                 "gain"
             };
-            class.push(match component.part.as_deref() {
-                Some(part) if library.knows(part) => format!(
-                    "{reference} as {}: its part {part} states no range of {what}",
-                    model.name
-                ),
-                Some(part) => format!(
-                    "{reference} as {}: its part {part} is not in the catalogue",
-                    model.name
-                ),
-                None => format!("{reference} as {}: no part is chosen for it", model.name),
-            });
+            let why = match component.part.as_deref() {
+                Some(part) if library.knows(part) => {
+                    format!("the part {part} states no range of {what}")
+                }
+                Some(part) => format!("the part {part} is not in the catalogue"),
+                None => "no part is chosen".to_owned(),
+            };
+            put(&mut class, format!("{}: {why}", model.name), reference);
         } else {
-            theirs.push(format!("{reference} as {}", model.name));
+            put(&mut theirs, model.name.clone(), reference);
         }
     }
+    let (class, theirs) = (together(class), together(theirs));
     let mut said = Vec::new();
     if !own_.is_empty() {
         said.push(format!(
@@ -2200,9 +2211,9 @@ mod tests {
                  current (that one is ours), and the rest of it QN_GP's, a model of its class. \
                  A part is anywhere in its range, and a spread draws it: this is the one point \
                  a single run takes",
-                "run with their class's figures, which are not the part's: Q2 as QN_SMALL: its \
-                 part T2 states no range of gain; Q3 as QN_SMALL: no part is chosen for it; Q4 \
-                 as QN_SMALL: its part ELSEWHERE is not in the catalogue",
+                "run with their class's figures, which are not the part's: Q2 as QN_SMALL: the \
+                 part T2 states no range of gain; Q3 as QN_SMALL: no part is chosen; Q4 as \
+                 QN_SMALL: the part ELSEWHERE is not in the catalogue",
                 "run with a model of their own, as it is: Q5 as MAKERS",
             ]
         );

@@ -32,7 +32,7 @@ The workbench is the `daudio` tools (an MCP server, named in `.mcp.json`) and th
 | put a part beside another | `circuit_edit` with `place` | `daudio circuit place R4 right-of R3` |
 | read the netlist the simulator is given, or why there is none | `sim_netlist` | `daudio sim netlist` |
 | see the analyses there are, and the controls they can hold or sweep | `sim_list` | `daudio sim list` |
-| simulate: run an analysis and read what it found | `sim_run` | `daudio sim run NAME`, or `--settings JSON` |
+| simulate: run an analysis and read what it found; its notes say whose figures each transistor was run with (its part's own range, its class's, or a model of its own) | `sim_run` | `daudio sim run NAME`, or `--settings JSON` |
 | see what the circuit does cold and hot: the same analysis at another temperature, each device moved by its own model's figures (passive parts and tubes are not moved, and live play is always at 27 degrees) | `sim_run` with `temperature` | `daudio sim run NAME --temp 0 --temp 50` |
 | see where each control stands, try one at a position without storing it (every run then uses it, and the user's panes show it), keep what is tried or go back | `circuit_controls` | `daudio circuit controls`, `daudio circuit control RV1 0.9 --try`, `controls --keep`, `controls --back` |
 | keep an analysis to run by name again, or take one out | `sim_set`, `sim_remove` | `daudio sim set JSON`, `daudio sim remove NAME` |
