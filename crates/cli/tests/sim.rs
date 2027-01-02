@@ -398,6 +398,10 @@ fn a_run_answers_with_a_summary_and_numbers() {
          probes: out 0 V, ic 450 µA\n\
          nets: b 620 mV, c 4.50 V, in 0 V, out 0 V, vcc 9.00 V\n\
          dissipation: R2 2.03 mW\n\
+         note: run with their parts' own figures: Q1 with a gain of 520 at 100 µA, the middle by \
+         ratio of the 300 to 900 its part 2N5088 states for that current, and the rest of it \
+         QN_SMALL's, a model of its class. A part is anywhere in its range, and a spread draws \
+         it: this is the one point a single run takes\n\
          note: no dissipation could be worked out for Q1, R1, RV1, SW1\n\
          tables: nets, supplies, components, probes"
     );

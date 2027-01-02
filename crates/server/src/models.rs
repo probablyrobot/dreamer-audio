@@ -73,11 +73,14 @@ pub fn library(database: &Database) -> Result<(Library, Vec<String>), String> {
 }
 
 /// The same for a database nobody has open to write: it is only read, and
-/// one that is not there yet gives the app's own models.
+/// one that is not there yet gives the app's own models, with what the
+/// seed's parts state: the catalogue it will be made with.
 pub fn library_of(repository: &Repository) -> Result<Library, String> {
     let file = repository.database();
     if !file.exists() {
-        return Ok(Library::generic().clone());
+        return Ok(Library::generic()
+            .clone()
+            .with_parts(&daudio_core::parts::seed()));
     }
     let database = Database::open_read_only(&file)
         .map_err(|error| format!("the database cannot be read: {error}"))?;

@@ -180,6 +180,248 @@ impl Default for Options<'_> {
     }
 }
 
+/// A transistor's card of its own: its class's model with the figure
+/// its part's record states in place of the class's.
+struct Own {
+    name: String,
+    text: String,
+    /// What was taken from the record, in words.
+    said: String,
+}
+
+/// What of a bipolar transistor's card says how its gain goes with its
+/// current: the gain it tends to, and the current its base takes
+/// besides, which is what lowers the gain at a small current.
+pub(crate) struct Gain {
+    /// `BF`.
+    pub(crate) forward: f64,
+    /// `IS`, `ISE` and `NE`.
+    saturation: f64,
+    pub(crate) leak: f64,
+    emission: f64,
+    /// `NF`.
+    ideality: f64,
+}
+
+impl Gain {
+    /// Read from a card's text; nothing for one without a `BF`.
+    pub(crate) fn of(text: &str) -> Option<Self> {
+        let mut joined = String::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if !line.starts_with('*') {
+                joined.push(' ');
+                joined.push_str(line.strip_prefix('+').unwrap_or(line));
+            }
+        }
+        let joined = joined
+            .replace(['(', ')'], " ")
+            .replace(" =", "=")
+            .replace("= ", "=");
+        let figure = |name: &str| {
+            joined.split_whitespace().find_map(|word| {
+                let (named, value) = word.split_once('=')?;
+                named
+                    .eq_ignore_ascii_case(name)
+                    .then(|| crate::import::spice::number(value))
+                    .flatten()
+            })
+        };
+        Some(Self {
+            forward: figure("BF").filter(|gain| *gain > 0.0)?,
+            saturation: figure("IS")
+                .filter(|amperes| *amperes > 0.0)
+                .unwrap_or(1e-16),
+            leak: figure("ISE").unwrap_or(0.0).max(0.0),
+            emission: figure("NE").filter(|n| *n > 0.0).unwrap_or(1.5),
+            ideality: figure("NF").filter(|n| *n > 0.0).unwrap_or(1.0),
+        })
+    }
+
+    /// The gain at a collector current, by the two currents the base
+    /// takes: one a share of the collector's, one that grows more
+    /// slowly than it. What a card says of large currents and of the
+    /// collector's voltage is left out: a few parts in a hundred where
+    /// a sheet states a gain.
+    /// The figures of a card whose gain at a collector current is a
+    /// given one: the whole curve moved by as much as it takes, its
+    /// gain at every current, by moving both currents the base takes.
+    pub(crate) fn moved_to(&self, gain: f64, amperes: f64) -> [(&'static str, f64); 2] {
+        let by = gain / self.at(amperes);
+        [("BF", self.forward * by), ("ISE", self.leak / by)]
+    }
+
+    pub(crate) fn at(&self, amperes: f64) -> f64 {
+        let leak = self.leak * (amperes / self.saturation).powf(self.ideality / self.emission);
+        1.0 / (1.0 / self.forward + leak / amperes)
+    }
+}
+
+/// Whether a component is a transistor a record can state a range of.
+fn ranged(component: &Component) -> bool {
+    matches!(component.kind.as_str(), "npn" | "pnp" | "jfet_n" | "jfet_p")
+}
+
+/// Whether a model is one that comes with the app, as it comes: a
+/// class's, which stands for many parts. A maker's own model, one
+/// fitted to a part, or a spread's card of one draw is not, and is run
+/// as it is.
+fn of_a_class(model: &crate::models::Model) -> bool {
+    Library::generic()
+        .get(&model.name)
+        .is_some_and(|ours| ours.text == model.text)
+}
+
+/// The card of its own a transistor is run with, where its model is
+/// its class's and its part's record states a range: a bipolar
+/// transistor's `BF` at the middle of its gain, a JFET's `VTO` and
+/// `BETA` at the middles of its cut-off voltage and saturation current
+/// ([`crate::parts::Ranges::middle`]). `BF` is the gain a model tends
+/// to; what it has at a given current is a little under it.
+fn own(component: &Component, library: &Library) -> Option<Own> {
+    use crate::parts::Ranges;
+    use crate::results::eng;
+    if !ranged(component) {
+        return None;
+    }
+    let part = component.part.as_deref()?;
+    let ranges = library.ranges(part)?;
+    let model = library.get(component.model.as_deref()?)?;
+    if !of_a_class(model) {
+        return None;
+    }
+    let mut figures = Vec::new();
+    let mut said = Vec::new();
+    if let Some(gain) = ranges.gain {
+        let middle = Ranges::middle(gain);
+        let at = ranges.gain_at.unwrap_or(Ranges::GAIN_AT);
+        figures.extend(Gain::of(&model.text)?.moved_to(middle, at));
+        said.push(format!(
+            "a gain of {middle:.0} at {}, the middle by ratio of the {:.0} to {:.0} its part \
+             {part} states{}",
+            eng(at, "A"),
+            gain.0,
+            gain.1,
+            if ranges.gain_at.is_some() {
+                " for that current"
+            } else {
+                ", which does not say at what current (that one is ours)"
+            }
+        ));
+    }
+    if let (Some(idss), Some(cut_off)) = (ranges.idss, ranges.cut_off) {
+        let (amperes, volts) = (Ranges::middle(idss), Ranges::middle(cut_off));
+        // A depletion JFET's VTO is negative for either channel.
+        figures.push(("VTO", -volts));
+        figures.push(("BETA", amperes / (volts * volts)));
+        said.push(format!(
+            "a saturation current of {} and a cut-off voltage of {}, the middles by ratio of \
+             the {} to {} and the {} to {} its part {part} states",
+            eng(amperes, "A"),
+            eng(volts, "V"),
+            eng(idss.0, "A"),
+            eng(idss.1, "A"),
+            eng(cut_off.0, "V"),
+            eng(cut_off.1, "V"),
+        ));
+    }
+    if figures.is_empty() {
+        return None;
+    }
+    let name = format!(
+        "{}_OF_{}",
+        model.name,
+        component
+            .reference
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect::<String>()
+    );
+    let text = crate::spread::card_text(&model.text, &name, &figures)?;
+    Some(Own {
+        name,
+        text,
+        said: format!(
+            "{} with {}, and the rest of it {}'s, a model of its class",
+            component.reference,
+            said.join(" and "),
+            model.name
+        ),
+    })
+}
+
+/// The model a transistor is run with in place of its class's, where
+/// its part's record states a range ([`transistors_said`] says which
+/// these are): the class's under the transistor's own name, with the
+/// record's figure in it. Nothing for a component that is run with the
+/// model it names.
+pub fn own_model(component: &Component, library: &Library) -> Option<crate::models::Model> {
+    let card = own(component, library)?;
+    let of = library.get(component.model.as_deref()?)?;
+    Some(crate::models::Model {
+        name: card.name,
+        text: card.text,
+        ..of.clone()
+    })
+}
+
+/// Whose figures each transistor of a circuit is run with, in
+/// sentences: its part's own where the record states a range, its
+/// class's where the record states none or no part is chosen, and a
+/// model of its own as that is. Nothing for a circuit with none.
+pub fn transistors_said(circuit: &Circuit, library: &Library) -> Vec<String> {
+    let (mut own_, mut class, mut theirs) = (Vec::new(), Vec::new(), Vec::new());
+    for component in circuit.components.iter().filter(|c| ranged(c)) {
+        let reference = &component.reference;
+        let Some(model) = component.model.as_deref().and_then(|m| library.get(m)) else {
+            continue;
+        };
+        if let Some(card) = own(component, library) {
+            own_.push(card.said);
+        } else if of_a_class(model) {
+            let what = if component.kind.starts_with("jfet") {
+                "saturation current and cut-off voltage"
+            } else {
+                "gain"
+            };
+            class.push(match component.part.as_deref() {
+                Some(part) if library.knows(part) => format!(
+                    "{reference} as {}: its part {part} states no range of {what}",
+                    model.name
+                ),
+                Some(part) => format!(
+                    "{reference} as {}: its part {part} is not in the catalogue",
+                    model.name
+                ),
+                None => format!("{reference} as {}: no part is chosen for it", model.name),
+            });
+        } else {
+            theirs.push(format!("{reference} as {}", model.name));
+        }
+    }
+    let mut said = Vec::new();
+    if !own_.is_empty() {
+        said.push(format!(
+            "run with their parts' own figures: {}. A part is anywhere in its range, and a \
+             spread draws it: this is the one point a single run takes",
+            own_.join("; ")
+        ));
+    }
+    if !class.is_empty() {
+        said.push(format!(
+            "run with their class's figures, which are not the part's: {}",
+            class.join("; ")
+        ));
+    }
+    if !theirs.is_empty() {
+        said.push(format!(
+            "run with a model of their own, as it is: {}",
+            theirs.join("; ")
+        ));
+    }
+    said
+}
+
 /// The capacitors and inductors of a circuit that are written with a
 /// resistance their part states, in a sentence; nothing where there is
 /// none.
@@ -703,6 +945,8 @@ struct Writer<'a> {
     map: NameMap,
     lines: Vec<String>,
     models: BTreeSet<String>,
+    /// The cards of their own that transistors are run with, by name.
+    cards: BTreeMap<String, String>,
     problems: Vec<Problem>,
     /// Component to the node that stands in for its first pin, where a
     /// probe reads the current through it.
@@ -1095,7 +1339,14 @@ impl<'a> Writer<'a> {
             let Some(subcircuit) = writer.model(component, types, nodes.len()) else {
                 return;
             };
-            let model = component.model.as_deref().unwrap_or_default();
+            let mut model = component.model.as_deref().unwrap_or_default().to_owned();
+            // A transistor whose part states its range is run with a
+            // card of its own, and not with its class's as it is.
+            if !subcircuit && let Some(card) = own(component, writer.library) {
+                model.clone_from(&card.name);
+                writer.cards.insert(card.name, card.text);
+            }
+            let model = model.as_str();
             let letter = if subcircuit { 'X' } else { letter };
             if subcircuit && writer.options.pin_currents {
                 // The pins in the order of the nodes.
@@ -1435,6 +1686,7 @@ pub fn netlist(
         map: NameMap::default(),
         lines: Vec::new(),
         models: BTreeSet::new(),
+        cards: BTreeMap::new(),
         problems: Vec::new(),
         sensed: BTreeMap::new(),
     };
@@ -1566,6 +1818,12 @@ pub fn netlist(
             text.push_str(&model.text);
         }
     }
+    if !writer.cards.is_empty() {
+        text.push_str("* Models of parts: a class's, with what the part's record states\n");
+        for card in writer.cards.values() {
+            text.push_str(card);
+        }
+    }
     for line in &writer.lines {
         text.push_str(line);
         text.push('\n');
@@ -1690,5 +1948,141 @@ mod tests {
         assert_eq!(names.give("b-"), "bn");
         assert_eq!(names.give("a.b"), "a_b");
         assert_eq!(names.give("a_b"), "a_b_2");
+    }
+
+    /// A transistor whose part states its range is run with a card of
+    /// its own, its class's with the record's figure at the middle of
+    /// the range; one whose part states none, or that has no part, is
+    /// run with its class's as it is, and one with a model of its own
+    /// with that. Each is said.
+    #[test]
+    fn a_transistor_is_run_with_its_parts_own_figure_and_whose_it_is_is_said() {
+        let part = |id: &str, kind: &str, params: &[(&str, &str)]| crate::parts::Part {
+            id: id.to_owned(),
+            kind: kind.to_owned(),
+            params: params
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..crate::parts::Part::default()
+        };
+        let catalogue = [
+            part(
+                "T1",
+                "npn",
+                &[
+                    ("gain_min", "300"),
+                    ("gain_max", "900"),
+                    ("gain_at", "100u"),
+                ],
+            ),
+            part("T2", "npn", &[("gain_min", "70")]),
+            part("T3", "npn", &[("gain_min", "100"), ("gain_max", "300")]),
+            part(
+                "J1",
+                "jfet_n",
+                &[
+                    ("idss_min", "0.2m"),
+                    ("idss_max", "1m"),
+                    ("vgs_off_min", "-1.5"),
+                    ("vgs_off_max", "-0.3"),
+                ],
+            ),
+        ];
+        let own_model = ".model MAKERS NPN(IS=1f BF=123)\n";
+        let library = Library::generic()
+            .with(Library::parse(own_model).unwrap().models().cloned())
+            .unwrap()
+            .with_parts(&catalogue);
+        let transistor = |reference: &str, kind: &str, model: &str, part: Option<&str>| {
+            let pins = if kind == "npn" {
+                r#""c": "vcc", "b": "in", "e": "gnd""#
+            } else {
+                r#""d": "vcc", "g": "in", "s": "gnd""#
+            };
+            let part = part.map_or(String::new(), |part| format!(r#""part": "{part}", "#));
+            format!(
+                r#"{{"ref": "{reference}", "kind": "{kind}", "model": "{model}", {part}"pins": {{{pins}}}}}"#
+            )
+        };
+        let circuit = Circuit::from_json(&format!(
+            r#"{{"format": 1, "name": "whose", "nets": [{{"name": "gnd", "class": "ground"}}],
+                "components": [
+                  {{"ref": "V1", "kind": "voltage_source", "value": "9", "pins": {{"+": "vcc", "-": "gnd"}}}},
+                  {{"ref": "V2", "kind": "voltage_source", "value": "1", "pins": {{"+": "in", "-": "gnd"}}}},
+                  {}, {}, {}, {}, {}, {}, {}]}}"#,
+            transistor("Q1", "npn", "QN_SMALL", Some("T1")),
+            transistor("Q2", "npn", "QN_SMALL", Some("T2")),
+            transistor("Q3", "npn", "QN_SMALL", None),
+            transistor("Q4", "npn", "QN_SMALL", Some("ELSEWHERE")),
+            transistor("Q5", "npn", "MAKERS", Some("T1")),
+            transistor("J1", "jfet_n", "JN_LOW", Some("J1")),
+            transistor("Q6", "npn", "QN_GP", Some("T3")),
+        ))
+        .unwrap();
+        let text = netlist(&circuit, &library, Options::default())
+            .unwrap()
+            .text;
+        // Q1: the middle of 300 to 900 by ratio, 520, at the 100 µA its
+        // record states, where the class's model has 272: its BF and
+        // its ISE are both moved by 520 / 272. Q6: 173 at 1 mA, which
+        // is ours, where its class's has 177. J1: the middles of 0.2 to
+        // 1 mA and 0.3 to 1.5 V, 447 µA at 671 mV.
+        assert!(
+            text.contains(".model QN_SMALL_OF_Q1 NPN(IS=20f NF=1 VAF=100 ")
+                && text.contains(" XTB=1.5 BF=8.61472184e2 ISE=2.61180807e-14)\n")
+                && text.contains(" XTB=1.5 BF=1.95594623e2 ISE=3.06756899e-14)\n")
+                && text.contains("\nQ6 vcc in 0 QN_GP_OF_Q6\n")
+                && text.contains("\nQ1 vcc in 0 QN_SMALL_OF_Q1\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(".model JN_LOW_OF_J1 NJF(LAMBDA=4m ")
+                && text.contains(" VTO=-6.70820393e-1 BETA=9.9380799e-4)\n")
+                && text.contains("\nJ1 vcc in 0 JN_LOW_OF_J1\n"),
+            "{text}"
+        );
+        for as_it_is in [
+            "\nQ2 vcc in 0 QN_SMALL\n",
+            "\nQ3 vcc in 0 QN_SMALL\n",
+            "\nQ4 vcc in 0 QN_SMALL\n",
+            "\nQ5 vcc in 0 MAKERS\n",
+        ] {
+            assert!(text.contains(as_it_is), "{text}");
+        }
+        assert_eq!(text.matches("_OF_").count(), 6, "{text}");
+        assert_eq!(
+            transistors_said(&circuit, &library),
+            [
+                "run with their parts' own figures: Q1 with a gain of 520 at 100 µA, the middle \
+                 by ratio of the 300 to 900 its part T1 states for that current, and the rest \
+                 of it QN_SMALL's, a model of its class; J1 with a saturation current of 447 \
+                 µA and a cut-off voltage of 671 mV, the middles by ratio of the 200 µA to \
+                 1.00 mA and the 300 mV to 1.50 V its part J1 states, and the rest of it \
+                 JN_LOW's, a model of its class; Q6 with a gain of 173 at 1.00 mA, the middle \
+                 by ratio of the 100 to 300 its part T3 states, which does not say at what \
+                 current (that one is ours), and the rest of it QN_GP's, a model of its class. \
+                 A part is anywhere in its range, and a spread draws it: this is the one point \
+                 a single run takes",
+                "run with their class's figures, which are not the part's: Q2 as QN_SMALL: its \
+                 part T2 states no range of gain; Q3 as QN_SMALL: no part is chosen for it; Q4 \
+                 as QN_SMALL: its part ELSEWHERE is not in the catalogue",
+                "run with a model of their own, as it is: Q5 as MAKERS",
+            ]
+        );
+        // With no catalogue nothing is the part's.
+        let bare = netlist(&circuit, Library::generic(), Options::default());
+        assert!(bare.is_err() || !bare.unwrap().text.contains("_OF_"));
+        // A spread's card of one draw is run as it is drawn.
+        let card = crate::spread::Card {
+            name: "QN_SMALL_D0_Q1".to_owned(),
+            of: "QN_SMALL".to_owned(),
+            figures: vec![("BF", 333.0)],
+        };
+        let drawn = crate::spread::with_cards(&library, &[card]).unwrap();
+        let mut one = circuit.clone();
+        one.components[2].model = Some("QN_SMALL_D0_Q1".to_owned());
+        let text = netlist(&one, &drawn, Options::default()).unwrap().text;
+        assert!(text.contains("\nQ1 vcc in 0 QN_SMALL_D0_Q1\n"), "{text}");
     }
 }

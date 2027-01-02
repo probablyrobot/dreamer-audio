@@ -934,7 +934,10 @@ async fn a_spread_draws_a_transistor_within_the_gain_its_part_states() {
         "{}",
         found.said
     );
-    assert!(found.rule.contains("BF drawn evenly within it"));
+    assert!(found.rule.contains(
+        "has its gain drawn evenly within it, at the collector current its record states that \
+         range for"
+    ));
     // The draws differ from one another, and are the same again.
     let gains: Vec<f64> = found.live.iter().map(|one| one.gain).collect();
     let (least, most) = gains

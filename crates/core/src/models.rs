@@ -180,6 +180,12 @@ pub struct Library {
     wound: BTreeMap<String, crate::parts::Wound>,
     /// What they state of a loudspeaker.
     drivers: BTreeMap<String, crate::parts::Driver>,
+    /// What they state of a transistor's gain, or of a JFET's current
+    /// and cut-off voltage.
+    ranges: BTreeMap<String, crate::parts::Ranges>,
+    /// The parts the catalogue has, by key: a part that states no such
+    /// figure is told from one there is no record of.
+    known: BTreeSet<String>,
 }
 
 /// The words of a line: letters, digits and `_`, in capitals.
@@ -641,6 +647,8 @@ impl Library {
             tracks: BTreeMap::new(),
             wound: BTreeMap::new(),
             drivers: BTreeMap::new(),
+            ranges: BTreeMap::new(),
+            known: BTreeSet::new(),
         })
     }
 
@@ -664,7 +672,26 @@ impl Library {
             .iter()
             .filter_map(|part| Some((crate::parts::key(&part.id), part.driver()?)))
             .collect();
+        self.ranges = parts
+            .iter()
+            .filter_map(|part| Some((crate::parts::key(&part.id), part.ranges()?)))
+            .collect();
+        self.known = parts
+            .iter()
+            .map(|part| crate::parts::key(&part.id))
+            .collect();
         self
+    }
+
+    /// Whether the catalogue this library was given has a part of this
+    /// id.
+    pub fn knows(&self, part: &str) -> bool {
+        self.known.contains(&crate::parts::key(part))
+    }
+
+    /// What the part of this id states of a transistor's ranges.
+    pub fn ranges(&self, part: &str) -> Option<&crate::parts::Ranges> {
+        self.ranges.get(&crate::parts::key(part))
     }
 
     /// What the part of this id states of a transformer's windings.
@@ -689,6 +716,8 @@ impl Library {
         self.tracks.clone_from(&other.tracks);
         self.wound.clone_from(&other.wound);
         self.drivers.clone_from(&other.drivers);
+        self.ranges.clone_from(&other.ranges);
+        self.known.clone_from(&other.known);
         self
     }
 

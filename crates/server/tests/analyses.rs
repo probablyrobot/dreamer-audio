@@ -115,12 +115,16 @@ async fn the_operating_point_accounts_for_every_watt() {
             (given - spent).abs() < 0.01 * given,
             "{circuit}: the supplies give {given} W and the parts dissipate {spent} W"
         );
-        // The one thing a run at rest may say of these is which of their
-        // parts it did not judge.
+        // The things a run at rest may say of these are which of their
+        // parts it did not judge, and whose figures their transistors
+        // have.
         let others: Vec<&String> = report
             .notes
             .iter()
-            .filter(|note| !note.contains("are judged, by rules that are ours"))
+            .filter(|note| {
+                !note.contains("are judged, by rules that are ours")
+                    && !note.starts_with("run with their ")
+            })
             .collect();
         assert_eq!(others, Vec::<&String>::new(), "{circuit}");
     }

@@ -60,6 +60,34 @@ pub struct Part {
     pub live: Option<crate::reduced::Reduced>,
 }
 
+/// The ranges a transistor's record states, each from its least to its
+/// most, as sizes: a cut-off voltage of -0.3 V to -1.5 V is 0.3 to 1.5.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Ranges {
+    /// A bipolar transistor's current gain.
+    pub gain: Option<(f64, f64)>,
+    /// The collector current that gain is stated at, in amperes.
+    pub gain_at: Option<f64>,
+    /// A JFET's saturation current, in amperes.
+    pub idss: Option<(f64, f64)>,
+    /// A JFET's cut-off voltage, in volts.
+    pub cut_off: Option<(f64, f64)>,
+}
+
+impl Ranges {
+    /// The point of a range a nominal run takes: its middle by ratio,
+    /// as far above the least as it is under the most in proportion.
+    /// A sheet that states a least and a most and no typical figure
+    /// says no more; gains and currents lie nearer so than evenly.
+    pub fn middle((least, most): (f64, f64)) -> f64 {
+        (least * most).sqrt()
+    }
+
+    /// The collector current a gain is taken to be stated at where the
+    /// record does not say: ours, a small-signal stage's.
+    pub const GAIN_AT: f64 = 1e-3;
+}
+
 /// How a parameter's value is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Measure {
@@ -93,7 +121,7 @@ const fn param(name: &'static str, measure: Measure, what: &'static str) -> Para
 }
 
 /// The parameters with a meaning. A part may have others; they are words.
-pub const PARAMS: [Param; 46] = [
+pub const PARAMS: [Param; 47] = [
     param(
         "voltage",
         Measure::Of(Unit::Volt),
@@ -161,6 +189,12 @@ pub const PARAMS: [Param; 46] = [
         "gain_max",
         Measure::Number,
         "the greatest current gain (hFE) of its class",
+    ),
+    param(
+        "gain_at",
+        Measure::Of(Unit::Ampere),
+        "the collector current its sheet states that gain at. Simulated: a run gives the \
+         transistor the middle of its range there",
     ),
     param(
         "idss_min",
@@ -803,6 +837,42 @@ impl Part {
             qes: within("qes", 0.01, 100.0),
         };
         (driver != Driver::default()).then_some(driver)
+    }
+
+    /// What the record states of a transistor that a run uses in place
+    /// of its class's figure: the range of a bipolar transistor's
+    /// gain, or of a JFET's saturation current and cut-off voltage
+    /// (both, or neither: one without the other makes no device).
+    /// Nothing for another kind, or for a record that states none.
+    pub fn ranges(&self) -> Option<Ranges> {
+        let range = |least: &str, most: &str| {
+            let (a, b) = (self.number(least)?.abs(), self.number(most)?.abs());
+            let (least, most) = (a.min(b), a.max(b));
+            (least > 0.0 && most.is_finite()).then_some((least, most))
+        };
+        let ranges = match self.kind.as_str() {
+            "npn" | "pnp" => Ranges {
+                gain: range("gain_min", "gain_max"),
+                gain_at: self
+                    .number("gain_at")
+                    .map(f64::abs)
+                    .filter(|amperes| amperes.is_finite() && *amperes > 0.0),
+                ..Ranges::default()
+            },
+            "jfet_n" | "jfet_p" => {
+                let (idss, cut_off) = (
+                    range("idss_min", "idss_max")?,
+                    range("vgs_off_min", "vgs_off_max")?,
+                );
+                Ranges {
+                    idss: Some(idss),
+                    cut_off: Some(cut_off),
+                    ..Ranges::default()
+                }
+            }
+            _ => return None,
+        };
+        (ranges.gain.is_some() || ranges.idss.is_some()).then_some(ranges)
     }
 
     /// What the record states of a capacitor or an inductor that a
@@ -1745,8 +1815,8 @@ mod tests {
         );
         assert_eq!(
             get("2N5088").text(),
-            "2N5088 (npn)\n  manufacturer: onsemi\n  number: 2N5088\n  current: 100m\n  gain_max: \
-             900\n  gain_min: 300\n  package: TO-92\n  pinout: EBC\n  power: 625m\n  rth_ja: \
+            "2N5088 (npn)\n  manufacturer: onsemi\n  number: 2N5088\n  current: 100m\n  gain_at: \
+             100u\n  gain_max: 900\n  gain_min: 300\n  package: TO-92\n  pinout: EBC\n  power: 625m\n  rth_ja: \
              200\n  rth_jc: 83.3\n  tj_max: 150\n  voltage: 30\n  model: QN_SMALL\n  datasheet: \
              https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf\n  alternates: 2N5089, BC549C\n  \
              notes: Its figures are those of its maker's sheet, read on 2027-01-02. The gain is \
