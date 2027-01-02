@@ -1600,6 +1600,43 @@ fn a_pour_is_held_back_by_voltage_and_a_parts_own_metal_is_what_it_is_on() {
     assert_eq!(faults(&routed), Vec::<String>::new());
 }
 
+/// Two pours of different nets on one layer, in the files a maker gets.
+/// The later does not lie on the earlier and join the two nets: the
+/// earlier stops short of it. And what is cut away for the later is not
+/// cut out of the earlier across the whole layer: far from the later
+/// pour, the earlier still comes up to the pads of its own net.
+#[test]
+fn two_pours_on_a_layer_are_not_joined_and_one_is_not_cut_for_the_other() {
+    let circuit = with_a_supply();
+    let (board, _) = Board::started(&circuit, &[]).unwrap();
+    let ops: Vec<BoardOp> = serde_json::from_value(json!([
+        { "op": "outline", "points": [[0, 0], [80000, 0], [80000, 50000], [0, 50000]] },
+        { "op": "place", "ref": "R2", "at": [20000, 35000] },
+        { "op": "volts", "net": "ht", "volts": "280" },
+        { "op": "zone", "net": "gnd", "layer": "front" },
+        { "op": "zone", "net": "ht", "layer": "front",
+          "outline": [[50000, 2000], [78000, 2000], [78000, 20000], [50000, 20000]] },
+    ]))
+    .unwrap();
+    let (board, _) = board.changed_by(&ops, &circuit, &[]).unwrap();
+    let files = board.fabrication(&circuit, &[]).unwrap();
+    let image = Image::read(file(&files, "-F_Cu.gbr"));
+    let at = |p: [f64; 2]| image.copper_at(in_file(&board, p));
+    // Both are poured: well inside the supply's, and the ground's in
+    // the open far from it.
+    assert!(at([60_000.0, 10_000.0]) && at([40_000.0, 45_000.0]));
+    // From the supply's pour outwards there is a gap with no copper
+    // before the ground's begins: they are not one piece of copper.
+    let gap = (1..=30)
+        .map(|step| 50_000.0 - 100.0 * f64::from(step))
+        .filter(|x| !at([*x, 10_000.0]))
+        .count();
+    assert!(gap >= 2, "{gap}");
+    // R2's pad on the ground, 30 mm from the supply's pour: the
+    // ground's pour still comes up to it, right beside its copper.
+    assert!(at([25_080.0 + 900.0 + 400.0, 35_000.0]));
+}
+
 /// A pour as it is made can leave open what the whole pour joins: the
 /// check says so, and two pours of different nets on a layer are held
 /// apart.
