@@ -34,6 +34,24 @@ As a subprocess in batch mode, one process per run: `ngspice -n -b -r out.raw de
 
 **It runs in a directory of its own**, which is also its home, with nothing of the environment but the path, and `-n`: nobody's `.spiceinit` is read.
 
+**It is held to that directory by the system** (`crates/server/src/sim/held.rs`). A deck is text and ngspice does what a deck says: its `shell` command starts a program, and `write` and `>` write a file anywhere the user may. What a model's text may hold is checked before ngspice sees it (`docs/models.md`); this is the second line, for what that check misses. `daudio doctor` says which of these holds on a computer:
+
+| | macOS | Linux |
+| --- | --- | --- |
+| by what | `sandbox-exec`, with a profile written for each run | Landlock, on a kernel that has it: 5.13 or later, with `landlock` among its security modules |
+| writes | only in the run's directory (and `/dev/null`) | only in the run's directory, and in `/tmp`, where it may make a file and write one it may already write, and remove none |
+| starts a program | no: it may not fork, nor execute anything but ngspice | no: it may execute nothing but ngspice and the system's loader |
+| network | none | no TCP on a kernel from 6.7 (Landlock's fourth version); UDP and older kernels are not kept from it |
+| reads | anything the user may | anything the user may |
+
+- **`/tmp` on Linux** is there because ngspice makes a temporary file in every run with the C library's `tmpfile()`, which on Linux goes to `/tmp` whatever the environment says. On macOS it follows `TMPDIR`, which is the run's directory.
+- **It reads what the user reads.** A deck held so can still read a file; it has nowhere to send it but its own output, which is the run's log and results. Reading is not held because ngspice reads its own files from wherever it was installed.
+- **A script in ngspice's place** (`DAUDIO_NGSPICE`, or a wrapper named `ngspice` on the path, as some package managers make) has to start programs to be one. It is held to the same writing and the same network, and may start programs: on Linux the ones under the system's `bin` and `lib` directories. Which program is run is the user's to say; no deck says it.
+- **Where nothing holds it** (a kernel without Landlock, a system that is neither) the run is made all the same. `daudio doctor` then says `NOT held` with the reason, and only the check of a model's text stands between a model and the user's files.
+- **Not held:** the one call that asks ngspice its version, which is given no deck.
+
+A test gives the runner a deck that starts a program and writes outside its directory three ways, first shows that ngspice left free does all of it, and then that through the runner nothing is started and nothing is written outside while what the deck writes in its own directory is there (`ngspice_is_held_to_its_run_directory_and_starts_no_program`). Under `DAUDIO_SIM_TESTS=required` a system that holds nothing fails it.
+
 **Progress is read from the raw file.** ngspice writes results as it computes them, so the newest time (or frequency) in the file against the analysis's end says how far the run is.
 
 **Its exit status does not say whether a run worked.** A floating node or an ignored line still exits 0, and after a singular matrix ngspice may go on and print numbers. A run is good when the raw file has points and what ngspice printed has none of its complaints. A singular matrix it got over is not one: it meets it at its first guess, every voltage zero, where a net's only way onward conducts nothing yet, and a gmin or source stepping that it says it completed ends with the circuit as it is, solved; the run then carries a note. One that only its transient start got past is a net no direct current reaches, and stays a complaint. A complaint is said about the circuit's own parts through the netlist's map: a singular matrix names the net and the components on it, a model that is not there names the component, a transient run that stops names the net or part it stopped at.

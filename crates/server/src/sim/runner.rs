@@ -183,27 +183,35 @@ impl Inner {
         std::fs::write(directory.join("deck.cir"), text).map_err(io)?;
         let _ = std::fs::remove_file(directory.join("out.raw"));
         let printed = std::fs::File::create(directory.join("log.txt")).map_err(io)?;
-        let mut command = tokio::process::Command::new(&ngspice.program);
-        command
-            // A deck that is a script writes the raw file itself, and
-            // ngspice asked for one too would leave none.
-            .args(if scripted {
-                &["-n", "-b", "deck.cir"][..]
-            } else {
-                &["-n", "-b", "-r", "out.raw", "deck.cir"][..]
-            })
-            .current_dir(directory)
-            .env_clear()
-            .env("HOME", directory)
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .kill_on_drop(true);
+        // Held to this directory, by what the system has for it
+        // (`held`). A command is started once, so each try is another.
+        let hold = super::held::Hold::of(&ngspice.program, directory);
+        let command = || -> std::io::Result<tokio::process::Command> {
+            let mut command = hold.command(&ngspice.program);
+            command
+                // A deck that is a script writes the raw file itself, and
+                // ngspice asked for one too would leave none.
+                .args(if scripted {
+                    &["-n", "-b", "deck.cir"][..]
+                } else {
+                    &["-n", "-b", "-r", "out.raw", "deck.cir"][..]
+                })
+                .current_dir(directory)
+                .env_clear()
+                .env("HOME", directory)
+                // What it keeps for a moment it keeps here too: it is
+                // held to this directory (`held`).
+                .env("TMPDIR", directory)
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .kill_on_drop(true)
+                .stdin(Stdio::null())
+                .stdout(printed.try_clone()?)
+                .stderr(printed.try_clone()?);
+            Ok(command)
+        };
         let mut tried = 0;
         let mut child = loop {
-            command
-                .stdin(Stdio::null())
-                .stdout(printed.try_clone().map_err(io)?)
-                .stderr(printed.try_clone().map_err(io)?);
-            match command.spawn() {
+            match hold.spawn(command().map_err(io)?) {
                 Ok(child) => break child,
                 // There, and open for writing somewhere for a moment.
                 Err(error)
