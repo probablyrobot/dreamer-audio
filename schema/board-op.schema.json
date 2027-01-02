@@ -317,6 +317,29 @@
       }
     },
     {
+      "description": "What a net is at, where the circuit does not say it: copper is spaced for it, from other nets, from the board's edge and from a screw in one of its holes. `volts` is written as on a schematic (`450`, `6.3`, `-46V`); with `ac` it is the root mean square of an alternating voltage about the ground's, and the net is taken by its peak either way. With no `volts`, nothing is said of the net again.",
+      "type": "object",
+      "required": ["op", "net"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "volts" },
+        "net": { "type": "string" },
+        "volts": { "type": "string" },
+        "ac": { "type": "boolean" }
+      }
+    },
+    {
+      "description": "A table of the spacing a voltage asks, held beside the tool's own figures where it asks more: a standard's, by the name its giver knows it by, with rows of up to so many volts, so many micrometres, by rising voltage. The rows are held as given: nothing here knows the standard. With neither a name nor rows, the table is taken away.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "spacing" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rows": { "description": "Up to so many volts, so many micrometres; by rising voltage.", "type": "array", "minItems": 1, "maxItems": 40, "items": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 } }
+      }
+    },
+    {
       "description": "The rule set the board is held to (default, jlcpcb, oshpark, pcbway), and the optional rules asked for besides: star_ground, separation.",
       "type": "object",
       "required": ["op"],

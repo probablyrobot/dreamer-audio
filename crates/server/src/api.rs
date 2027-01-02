@@ -429,6 +429,15 @@ fn last_rest(shared: &Shared, project: &ProjectPath) -> Option<crate::sim::AtRes
             .rev()
             .filter(|other| other.stamp.as_ref() == Some(&stamp))
             .find_map(|other| crate::heat::under(&other.report));
+        // And how far it took each net from where it rests.
+        let mut point = point;
+        point.swing = had
+            .iter()
+            .rev()
+            .filter(|other| other.stamp.as_ref() == Some(&stamp))
+            .map(|other| crate::heat::swings(&other.report))
+            .find(|swing| !swing.is_empty())
+            .unwrap_or_default();
         crate::sim::AtRest {
             name: one.report.name.clone(),
             with: one
@@ -1055,11 +1064,21 @@ async fn sim_run(
         let mut at_rest = shared.at_rest.lock().expect("results lock");
         // What was found under signal stays while the circuit is the
         // one it was found on.
-        let under = at_rest
-            .get(&project)
-            .filter(|had| had.stamp == found.stamp)
-            .and_then(|had| had.under.clone());
-        at_rest.insert(project.clone(), AtRest { under, ..found });
+        let had = at_rest.get(&project).filter(|had| had.stamp == found.stamp);
+        let under = had.and_then(|had| had.under.clone());
+        let swing = had.map(|had| had.point.swing.clone()).unwrap_or_default();
+        let point = daudio_core::results::OperatingPoint {
+            swing,
+            ..found.point.clone()
+        };
+        at_rest.insert(
+            project.clone(),
+            AtRest {
+                under,
+                point,
+                ..found
+            },
+        );
     }
     if let (Some(under), Some(stamp)) = (crate::heat::under(&report), stamp.as_ref())
         && let Some(found) = shared
@@ -1070,6 +1089,7 @@ async fn sim_run(
             .filter(|found| &found.stamp == stamp)
     {
         found.under = Some(under);
+        found.point.swing = crate::heat::swings(&report);
     }
     let (one, still) = {
         let mut reports = kept(&shared, &project);

@@ -16,7 +16,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use super::rules::{Copper, Kind, spacing_for_voltage};
+use super::rules::{Copper, Figure, Kind, Span};
 use super::{Board, Point, Track, Via, said};
 use crate::circuit::Circuit;
 use crate::parts::Part;
@@ -79,16 +79,25 @@ struct Router {
     poured: Vec<(usize, usize)>,
     tracks: Vec<Track>,
     vias: Vec<Via>,
-    /// What each net is at when the circuit is at rest, where a run of
-    /// it was given.
-    volts: BTreeMap<String, f64>,
+    /// What each net is taken to be at, as the check takes it: where
+    /// it rests, as far as it swings, what the board says of it.
+    volts: BTreeMap<String, Span>,
+    /// The board as it was given, for what a voltage asks by its rules.
+    rules: Board,
+    /// The board's own holes: the middle of each, and how far from it a
+    /// screw is taken to reach.
+    screws: Vec<([f64; 2], f64)>,
     /// For the net being routed: the cells of each side that are nearer
     /// another net's copper than the voltage between the two allows,
-    /// where that asks more than the rule set's clearance.
+    /// where that asks more than the rule set's clearance, and nearer
+    /// the edge or a screw than its own voltage allows.
     barred: Option<[Vec<bool>; 2]>,
     /// The most any net was kept from another for the voltage between
-    /// them, and that voltage.
-    kept: Option<(i32, f64)>,
+    /// them, that voltage, and whether both were taken where they rest.
+    kept: Option<(i32, f64, bool)>,
+    /// The most any net was kept from the edge and from a screw for its
+    /// own voltage, and that voltage.
+    kept_in: Option<(i32, f64)>,
 }
 
 /// A point of the routing grid on a side.
@@ -203,15 +212,28 @@ impl Router {
             tracks: Vec::new(),
             vias: Vec::new(),
             volts: BTreeMap::new(),
+            rules: Board {
+                rules: board.rules.clone(),
+                ..Board::empty()
+            },
+            screws: board
+                .holes
+                .iter()
+                .map(|hole| {
+                    (
+                        [f64::from(hole.at[0]), f64::from(hole.at[1])],
+                        f64::from(hole.drill) / 2.0 + f64::from(hole.clear),
+                    )
+                })
+                .collect(),
             barred: None,
             kept: None,
+            kept_in: None,
         };
-        if let Some(rest) = rest {
-            let names: Vec<String> = router.ids.keys().cloned().collect();
-            for net in names {
-                if let Some(volts) = Board::volts_at(circuit, rest, &net) {
-                    router.volts.insert(net, volts);
-                }
+        let names: Vec<String> = router.ids.keys().cloned().collect();
+        for net in names {
+            if let Some(span) = board.span_of(circuit, rest, &net) {
+                router.volts.insert(net, span);
             }
         }
         for claims in &mut router.claims {
@@ -349,9 +371,10 @@ impl Router {
     }
 
     /// Bars a net's copper from where the voltage between it and
-    /// another net at rest asks more room than the rule set's
-    /// clearance: the spacing the check holds the two to. A track and a
-    /// via of the net are kept by the wider of the two.
+    /// another net asks more room than the rule set's clearance, and
+    /// from where its own voltage asks more room to the edge or to a
+    /// screw than the rules do: the spacing the check holds it to. A
+    /// track and a via of the net are kept by the wider of the two.
     fn bar(&mut self, net: &str, width: i32) {
         self.barred = None;
         let Some(own) = self.volts.get(net).copied() else {
@@ -361,6 +384,41 @@ impl Router {
         let cells = (self.size[0] * self.size[1]) as usize;
         let mut barred = [vec![false; cells], vec![false; cells]];
         let mut any = false;
+        // From the edge and from a screw, both taken at the ground's.
+        let alone = self.rules.spacing_asked(own.from_ground()).distance;
+        if alone > 0 {
+            let from_edge = (f64::from(alone) + half + MARGIN) as f32;
+            if f64::from(alone) > self.edge {
+                for (cell, inside) in self.inside.iter().enumerate() {
+                    if *inside < from_edge {
+                        barred[0][cell] = true;
+                        barred[1][cell] = true;
+                        any = true;
+                    }
+                }
+            }
+            for (at, reach) in &self.screws {
+                let reach = reach + f64::from(alone) + half + MARGIN;
+                for j in 0..self.size[1] {
+                    let y = f64::from((self.origin[1] + j) * FINE) - at[1];
+                    if y.abs() > reach {
+                        continue;
+                    }
+                    for i in 0..self.size[0] {
+                        let x = f64::from((self.origin[0] + i) * FINE) - at[0];
+                        if x.hypot(y) < reach {
+                            let cell = (j * self.size[0] + i) as usize;
+                            barred[0][cell] = true;
+                            barred[1][cell] = true;
+                            any = true;
+                        }
+                    }
+                }
+            }
+            if any && self.kept_in.is_none_or(|known| alone > known.0) {
+                self.kept_in = Some((alone, own.from_ground()));
+            }
+        }
         for piece in &self.copper {
             let Some(other) = piece
                 .net
@@ -370,18 +428,22 @@ impl Router {
             else {
                 continue;
             };
-            let between = (own - other).abs();
-            // As the check has it: nothing more is asked up to 30 V.
-            if between.is_nan() || between <= 30.0 {
+            let between = own.between(other);
+            if between.is_nan() {
                 continue;
             }
-            let creep = spacing_for_voltage(between);
+            // As the check has it.
+            let creep = self.rules.spacing_asked(between).distance;
             if f64::from(creep) <= self.clearance {
                 continue;
             }
             any = true;
             if self.kept.is_none_or(|known| creep > known.0) {
-                self.kept = Some((creep, between));
+                self.kept = Some((
+                    creep,
+                    between,
+                    own.by <= Figure::Rest && other.by <= Figure::Rest,
+                ));
             }
             let reach = f64::from(creep) + half + MARGIN;
             let bounds = piece.bounds();
@@ -786,8 +848,36 @@ fn ordered(board: &Board, circuit: &Circuit, catalogue: &[Part], order: usize) -
 }
 
 /// One order of nets tried: what it left unrouted, how long its copper
-/// is, the board, and the most it kept nets apart with the voltage.
-type Tried = (usize, i64, Board, Option<(i32, f64)>);
+/// is, the board, and the most it kept nets apart and in from the edge
+/// with the voltage.
+type Tried = (usize, i64, Board, Kept);
+
+/// The most nets were kept apart for the voltage between them (with
+/// whether both were taken where they rest), and the most one was kept
+/// from the edge and from a screw for its own.
+type Kept = (Option<(i32, f64, bool)>, Option<(i32, f64)>);
+
+/// What was kept for voltage, as an answer says it.
+fn kept_said((apart, inside): Kept) -> Vec<String> {
+    let mut said_of = Vec::new();
+    if let Some((creep, between, at_rest)) = apart {
+        said_of.push(format!(
+            "nets far apart in voltage{} are kept apart by what that asks: up to {} for {}",
+            if at_rest { " at rest" } else { "" },
+            said(creep),
+            eng(between, "V")
+        ));
+    }
+    if let Some((creep, volts)) = inside {
+        said_of.push(format!(
+            "a net far from the ground is kept from the board's edge and from a screw in one \
+             of its holes by what that asks: up to {} for {}",
+            said(creep),
+            eng(volts, "V")
+        ));
+    }
+    said_of
+}
 
 impl Board {
     /// Routes every connection that is not made, on the front and the
@@ -833,7 +923,7 @@ impl Board {
                 .as_ref()
                 .is_none_or(|known| (left, long) < (known.0, known.1))
             {
-                best = Some((left, long, tried, router.kept));
+                best = Some((left, long, tried, (router.kept, router.kept_in)));
             }
             if left == 0 && order == 0 {
                 break;
@@ -872,15 +962,8 @@ impl Board {
                     eng(Self::current_of(circuit, rest, &net), "A")
                 ));
             }
-            if let Some((creep, between)) = kept {
-                changes.push(format!(
-                    "nets far apart in voltage at rest are kept apart by what that asks: up to \
-                     {} for {}",
-                    said(creep),
-                    eng(between, "V")
-                ));
-            }
         }
+        changes.extend(kept_said(kept));
         if left > 0 {
             let mut nets: Vec<String> = self
                 .airwires(circuit, catalogue)
@@ -950,13 +1033,22 @@ impl Board {
                 "no way was found from {from} to {to} that keeps {} from everything else{}: \
                  move a part, or say the points",
                 said(router.clearance as i32),
-                router
-                    .kept
-                    .map_or_else(String::new, |(creep, between)| format!(
-                        ", and up to {} from nets {} from it at rest",
+                [
+                    router.kept.map(|(creep, between, at_rest)| format!(
+                        ", and up to {} from nets {} from it{}",
                         said(creep),
-                        eng(between, "V")
-                    ))
+                        eng(between, "V"),
+                        if at_rest { " at rest" } else { "" }
+                    )),
+                    router.kept_in.map(|(creep, volts)| format!(
+                        ", and {} from the edge and from a screw for the {} on it",
+                        said(creep),
+                        eng(volts, "V")
+                    )),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<String>()
             ));
         }
         let (tracks, vias) = (router.tracks.len(), router.vias.len());

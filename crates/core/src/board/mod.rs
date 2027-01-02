@@ -48,8 +48,9 @@ pub use op::{BoardOp, OP_NAMES, OpError, What};
 pub use print::{PRINT_CLEAR, Print, Printed};
 pub use room::Room;
 pub use rules::{
-    Copper, Fault, Kind, OPTIONAL_RULES, RuleSet, Rules, SEPARATION, WidthOf, faults_text,
-    rule_set_named, rule_sets, spacing_for_voltage, width_for_current,
+    Asked, Copper, Fault, Figure, Kind, OPTIONAL_RULES, RuleSet, Rules, SEPARATION, Spacing, Span,
+    VoltsOf, WidthOf, faults_text, rule_set_named, rule_sets, spacing_for_voltage,
+    width_for_current,
 };
 pub use strips::{Hole as StripHole, PITCH, Strips, hole_said};
 pub use summary::left_text;

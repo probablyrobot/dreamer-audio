@@ -203,6 +203,9 @@ impl Board {
         self.rules.widths.sort_by(|a, b| {
             (a.net.is_none(), &a.net, &a.class).cmp(&(b.net.is_none(), &b.net, &b.class))
         });
+        self.rules
+            .volts
+            .sort_by(|a, b| natural_order(&a.net, &b.net));
         self.parts.sort_by(order);
         self.tracks.sort_by(|a, b| {
             natural_order(&a.net, &b.net)
