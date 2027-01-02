@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use daudio_core::parts::{Change, Condition, Measure, Part, Query, params};
+use daudio_core::parts::{Change, Condition, FigureFrom, Measure, Part, Query, params};
 use daudio_server::client;
 use daudio_server::parts;
 use daudio_server::projects::Repository;
@@ -77,6 +77,49 @@ pub struct Said {
     /// a measurement.
     #[arg(long)]
     source: Option<String>,
+    /// Whose the values given with `--param` here are: `sheet` (read on
+    /// the maker's datasheet), `measured` (on the part in hand),
+    /// `model` (read from a model) or `typed` (nothing to show for it).
+    /// Kept with each of them, with the day.
+    #[arg(long, value_name = "WHOSE")]
+    whose: Option<String>,
+    /// With `--whose`: the conditions the values hold under, in words:
+    /// "100 µA, 5 V".
+    #[arg(long, requires = "whose", value_name = "CONDITIONS")]
+    at: Option<String>,
+    /// With `--whose`: the day they were read or measured [default:
+    /// today]
+    #[arg(long, requires = "whose", value_name = "YYYY-MM-DD")]
+    day: Option<String>,
+    /// With `--whose`: where they were read, where that is not the
+    /// part's datasheet.
+    #[arg(long, requires = "whose", value_name = "ADDRESS")]
+    address: Option<String>,
+    /// With `--whose`: which point of the part's spread they are:
+    /// `typical`, `least` or `most`.
+    #[arg(long, requires = "whose", value_name = "POINT")]
+    point: Option<String>,
+}
+
+impl Said {
+    /// Whose each of the named parameters is, as said beside them;
+    /// nothing where nothing was said.
+    fn whose(&self, names: impl Iterator<Item = String>) -> BTreeMap<String, FigureFrom> {
+        let Some(whose) = &self.whose else {
+            return BTreeMap::new();
+        };
+        let from = FigureFrom {
+            whose: whose.trim().to_owned(),
+            address: self.address.clone().unwrap_or_default().trim().to_owned(),
+            day: self
+                .day
+                .clone()
+                .map_or_else(crate::buying::today, |day| day.trim().to_owned()),
+            at: self.at.clone().unwrap_or_default().trim().to_owned(),
+            point: self.point.clone().unwrap_or_default().trim().to_owned(),
+        };
+        names.map(|name| (name, from.clone())).collect()
+    }
 }
 
 #[derive(Subcommand)]
@@ -137,6 +180,15 @@ pub enum PartsCommand {
         /// more than once.
         #[arg(long = "no-alternate", value_name = "ID")]
         no_alternates: Vec<String>,
+        /// With `--whose`: a parameter that is there already, to say
+        /// whose its value is without changing it. May be given more
+        /// than once.
+        #[arg(long = "whose-of", value_name = "NAME", requires = "whose")]
+        whose_of: Vec<String>,
+        /// A parameter to say nothing more of whose it is. May be given
+        /// more than once.
+        #[arg(long = "no-whose", value_name = "NAME")]
+        no_whose: Vec<String>,
     },
     /// Take a part out of the catalogue. Its record goes to the projects
     /// repository's trash. Needs the backend.
@@ -685,20 +737,23 @@ pub async fn run(
                 Some(file) => {
                     let had = record(&file)?;
                     // What is said beside the file is said over it.
+                    let set = named(&said.params)?;
                     let over = Change {
+                        from: said.whose(set.keys().cloned()),
                         manufacturer: said.manufacturer,
                         number: said.number,
                         datasheet: said.datasheet,
                         model: said.model,
                         notes: said.notes,
                         source: said.source,
-                        set: named(&said.params)?,
+                        set,
                         alternates: said.alternates,
                         ..Change::default()
                     };
                     had.changed(&over)
                 }
                 None => Part {
+                    from: said.whose(named(&said.params)?.into_keys()),
                     id: id.unwrap_or_default(),
                     kind: kind.unwrap_or_default(),
                     manufacturer: said.manufacturer.unwrap_or_default(),
@@ -726,8 +781,13 @@ pub async fn run(
             said,
             unset,
             no_alternates,
+            whose_of,
+            no_whose,
         } => {
+            let set = named(&said.params)?;
             let change = Change {
+                from: said.whose(set.keys().cloned().chain(whose_of)),
+                no_from: no_whose,
                 kind,
                 manufacturer: said.manufacturer,
                 number: said.number,
@@ -735,7 +795,7 @@ pub async fn run(
                 model: said.model,
                 notes: said.notes,
                 source: said.source,
-                set: named(&said.params)?,
+                set,
                 unset,
                 alternates: said.alternates,
                 no_alternates,

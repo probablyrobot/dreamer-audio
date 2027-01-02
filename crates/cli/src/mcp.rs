@@ -1922,6 +1922,45 @@ fn catalogue_tools() -> Value {
         serde_json::from_str(include_str!("../../../schema/enclosure-op.schema.json"))
             .expect("the schema of enclosure operations is JSON");
     let project = json!({ "type": "string", "description": PROJECT });
+    // Apart from the list: the list is as long as one `json!` takes.
+    let whose = json!({ "type": "object", "description":
+                        "Whose a parameter's value is, by the parameter's name, for one being \
+                         set or one that is there: {\"gain_min\": {\"whose\": \"sheet\", \
+                         \"at\": \"100 µA, 5 V\", \"point\": \"least\"}}. `whose` is `sheet` \
+                         (read on the maker's datasheet), `measured` (on the part in hand), \
+                         `model` or `typed`; `day` is today without one; `address` where it \
+                         was read, when that is not the part's datasheet; `at` its \
+                         conditions; `point` is `typical`, `least` or `most`. Say it for \
+                         every figure you read on a sheet. A value that is changed without \
+                         it no longer says whose it is.",
+                        "additionalProperties": { "type": "object" } });
+    let edit_properties = json!({
+        "id": { "type": "string" },
+        "kind": { "type": "string" },
+        "manufacturer": { "type": "string", "description":
+            "Who makes it; `any` for a class that many do." },
+        "number": { "type": "string", "description":
+            "The maker's number for it, as one orders it." },
+        "datasheet": { "type": "string", "description":
+            "The address of its datasheet." },
+        "model": { "type": "string", "description":
+            "The SPICE model that simulates it (models_list)." },
+        "notes": { "type": "string", "description":
+            "What else is worth knowing, in a line." },
+        "source": { "type": "string", "description":
+            "Where the record came from: the datasheet, a distributor's page, a \
+             measurement." },
+        "set": { "type": "object", "additionalProperties": { "type": "string" },
+            "description": "Parameters to give a value: {\"voltage\": \"630\"}." },
+        "unset": { "type": "array", "items": { "type": "string" }, "description":
+            "Parameters to take away." },
+        "alternates": { "type": "array", "items": { "type": "string" },
+            "description": "Parts that can stand in for it." },
+        "no_alternates": { "type": "array", "items": { "type": "string" },
+            "description": "Parts that cannot after all." },
+        "from": whose,
+        "no_from": { "type": "array", "items": { "type": "string" } },
+    });
     json!([
         {
             "name": "parts_search",
@@ -2083,31 +2122,7 @@ fn catalogue_tools() -> Value {
                 describes them.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "id": { "type": "string" },
-                    "kind": { "type": "string" },
-                    "manufacturer": { "type": "string", "description":
-                        "Who makes it; `any` for a class that many do." },
-                    "number": { "type": "string", "description":
-                        "The maker's number for it, as one orders it." },
-                    "datasheet": { "type": "string", "description":
-                        "The address of its datasheet." },
-                    "model": { "type": "string", "description":
-                        "The SPICE model that simulates it (models_list)." },
-                    "notes": { "type": "string", "description":
-                        "What else is worth knowing, in a line." },
-                    "source": { "type": "string", "description":
-                        "Where the record came from: the datasheet, a distributor's page, a \
-                         measurement." },
-                    "set": { "type": "object", "additionalProperties": { "type": "string" },
-                        "description": "Parameters to give a value: {\"voltage\": \"630\"}." },
-                    "unset": { "type": "array", "items": { "type": "string" }, "description":
-                        "Parameters to take away." },
-                    "alternates": { "type": "array", "items": { "type": "string" },
-                        "description": "Parts that can stand in for it." },
-                    "no_alternates": { "type": "array", "items": { "type": "string" },
-                        "description": "Parts that cannot after all." },
-                },
+                "properties": edit_properties,
                 "required": ["id"],
                 "additionalProperties": false,
             },

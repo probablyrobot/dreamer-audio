@@ -109,6 +109,32 @@ A part may have others (`colour`, `lead_spacing`); they are words, or numbers if
 
 A parameter that the source does not give is left out. Nothing is guessed.
 
+### Whose a figure is
+
+A record's `datasheet` and `source` are the whole record's. Beside them, each parameter may say whose its own value is (`from`, by the parameter's name):
+
+| | |
+| --- | --- |
+| `whose` | `sheet` (read on the maker's datasheet), `measured` (on the part in hand), `model` (read from a model) or `typed` (nothing to show for it) |
+| `day` | the day it was read or measured, `2027-01-02`; today's where none is given |
+| `address` | where it was read, when that is not the record's `datasheet` |
+| `at` | the conditions it holds under, in words: `100 µA, 5 V` |
+| `point` | `typical`, `least` or `most`, where that is known |
+
+```
+$ daudio parts edit 2N5088 --param gain_min=300 --param gain_max=900 --whose sheet --at "100 µA, 5 V"
+$ daudio parts edit 2N5088 --whose measured --whose-of idss_min      # of a value that is there, unchanged
+$ daudio parts edit 2N5088 --no-whose gain_min
+$ daudio parts show 2N5088
+  gain_min: 300 (its sheet's, least, at 100 µA, read 2027-01-02)
+```
+
+- `--whose` (with `--at`, `--day`, `--address`, `--point`) is said of every `--param` of the same command, and on `edit` of each `--whose-of NAME` besides. The tool `parts_edit` takes `from`, an entry for each name.
+- **A value that is changed without saying whose the new one is no longer says.** The entry goes with the value, not with the name.
+- A parameter with no entry does not say whose it is, and is shown as before. Nothing is filled in for it.
+- `daudio parts show` says it with each figure, and a run's note says it of a transistor's range or an op-amp's figures where the record says the same of all of them ("... as its part TL072 states (its sheet's, read 2027-01-02)").
+- The parts that come with the app say it for every figure read on a maker's sheet (`docs/parts.md`, "Where the seed's figures come from"). `daudio parts seed --add` gives a catalogue those entries for values it has as the seed has them, and for no value that is other.
+
 ## What is not stated
 
 `daudio parts missing [--project P]` (`parts_missing`) says which of those figures a run of the project's circuit models and nobody has stated, part by part: a capacitor's ESR and leakage, an inductor's winding, a potentiometer's track, a transformer's windings, a loudspeaker's figures, and the range of a transistor's gain and of a JFET's saturation current and cut-off, which a spread draws. Each line names the parameters that would state it and what is run in its place, and whose that is:
@@ -267,7 +293,7 @@ The pages are told with a `parts.changed` event.
 
 ## Where they are kept
 
-Three tables of `bench.sqlite` (`crates/server/src/db/migrations/0003-parts.sql`): `part`, a row for each; `part_param`, a row for each parameter of each; `part_alternate`, a row for each pair. So the difference a new part makes to the database, as `git diff` shows it through the dump, is its row and one line for each parameter and alternate:
+Three tables of `bench.sqlite` (`crates/server/src/db/migrations/0003-parts.sql`): `part`, a row for each; `part_param`, a row for each parameter of each; `part_alternate`, a row for each pair. Whose a parameter's value is has a table of its own beside them, `part_param_from` (`0011-part-param-from.sql`), a row for each parameter that says. So the difference a new part makes to the database, as `git diff` shows it through the dump, is its row and one line for each parameter and alternate:
 
 ```
 +INSERT INTO "part" VALUES('BC337-40', 'npn', 'onsemi', 'BC337-40', 'QN_GP', 'https://www.onsemi.com/pdf/datasheet/bc337-d.pdf', '', 'the maker''s datasheet', '2027-01-02');

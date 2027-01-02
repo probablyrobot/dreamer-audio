@@ -3327,10 +3327,16 @@ async fn parts_edit(
     State(shared): State<Arc<Shared>>,
     Json(body): Json<PartEdit>,
 ) -> Result<Json<Value>, Response> {
+    // A figure said to be somebody's with no day is of today.
+    let mut change = body.change.clone();
+    for from in change.from.values_mut() {
+        if from.day.trim().is_empty() {
+            from.day = today();
+        }
+    }
     let (part, changed) = {
         let mut database = shared.database.lock().expect("database lock");
-        crate::parts::edit(&mut database, &body.id, &body.change)
-            .map_err(|error| part_error(&error))?
+        crate::parts::edit(&mut database, &body.id, &change).map_err(|error| part_error(&error))?
     };
     if changed {
         shared.emit(Event::PartsChanged);

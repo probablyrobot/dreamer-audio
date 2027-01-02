@@ -197,6 +197,8 @@ pub struct Library {
     /// The parts the catalogue has, by key: a part that states no such
     /// figure is told from one there is no record of.
     known: BTreeSet<String>,
+    /// Whose each part's figures are, where its record says.
+    from: BTreeMap<String, BTreeMap<String, crate::parts::FigureFrom>>,
     /// What each op-amp of the catalogue states of itself, by the names
     /// a record of live figures has for them ([`crate::reduced`]).
     opamps: BTreeMap<String, BTreeMap<&'static str, f64>>,
@@ -685,6 +687,7 @@ impl Library {
             drivers: BTreeMap::new(),
             ranges: BTreeMap::new(),
             known: BTreeSet::new(),
+            from: BTreeMap::new(),
             opamps: BTreeMap::new(),
         })
     }
@@ -717,6 +720,11 @@ impl Library {
             .iter()
             .map(|part| crate::parts::key(&part.id))
             .collect();
+        self.from = parts
+            .iter()
+            .filter(|part| !part.from.is_empty())
+            .map(|part| (crate::parts::key(&part.id), part.from.clone()))
+            .collect();
         self.opamps = parts
             .iter()
             .filter(|part| crate::reduced::device_of(&part.kind) == Some("opamp"))
@@ -740,6 +748,29 @@ impl Library {
     /// has.
     pub fn opamp(&self, part: &str) -> Option<&BTreeMap<&'static str, f64>> {
         self.opamps.get(&crate::parts::key(part))
+    }
+
+    /// Whose the named figures of a part are, in words, where its
+    /// record says it of every one of them and says the same: `its
+    /// sheet's, read 2027-01-02`. Nothing where it does not, or says
+    /// it of some only.
+    pub fn whose(&self, part: &str, names: &[&str]) -> Option<String> {
+        let from = self.from.get(&crate::parts::key(part))?;
+        let first = from.get(*names.first()?)?;
+        names
+            .iter()
+            .all(|name| {
+                from.get(*name)
+                    .is_some_and(|one| one.whose == first.whose && one.day == first.day)
+            })
+            .then(|| {
+                crate::parts::FigureFrom {
+                    whose: first.whose.clone(),
+                    day: first.day.clone(),
+                    ..crate::parts::FigureFrom::default()
+                }
+                .said()
+            })
     }
 
     /// Whether the catalogue this library was given has a part of this
@@ -777,6 +808,7 @@ impl Library {
         self.drivers.clone_from(&other.drivers);
         self.ranges.clone_from(&other.ranges);
         self.known.clone_from(&other.known);
+        self.from.clone_from(&other.from);
         self.opamps.clone_from(&other.opamps);
         self
     }

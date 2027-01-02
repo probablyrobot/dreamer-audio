@@ -243,9 +243,17 @@ fn the_catalogue_is_searched_and_shown_without_a_backend() {
     let shown = home.run(&["parts", "show", "tl072"]).unwrap();
     assert_eq!(
         shown,
-        "TL072 (opamp)\n  manufacturer: Texas Instruments\n  number: TL072CP\n  aol: 106\n  \
-         channels: 2\n  gbw: 5.25M\n  ib: 65p\n  package: DIP-8\n  rin: 1000G\n  rout: 125\n  \
-         slew: 20\n  supply_max: 42\n  swing: 1.5\n  model: OPAMP_JFET\n  datasheet: \
+        "TL072 (opamp)\n  manufacturer: Texas Instruments\n  number: TL072CP\n  aol: 106 (its sheet's, read 2027-01-02)\n  \
+         channels: 2\n  \
+         gbw: 5.25M (its sheet's, read 2027-01-02)\n  \
+         ib: 65p (its sheet's, read 2027-01-02)\n  \
+         package: DIP-8\n  \
+         rin: 1000G (its sheet's, read 2027-01-02)\n  \
+         rout: 125 (its sheet's, read 2027-01-02)\n  \
+         slew: 20 (its sheet's, read 2027-01-02)\n  \
+         supply_max: 42 (its sheet's, read 2027-01-02)\n  \
+         swing: 1.5 (its sheet's, read 2027-01-02)\n  \
+         model: OPAMP_JFET\n  datasheet: \
          https://www.ti.com/lit/ds/symlink/tl072.pdf\n  alternates: NE5532, NJM4558, OPA2134\n  \
          notes: JFET inputs. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. \
          Its figures are those of its maker's sheet, read on 2027-01-02. They are the TL07xC's \
@@ -638,7 +646,8 @@ fn a_catalogue_is_told_what_the_seed_gained_and_given_it_only_when_asked() {
         );
         let shown = home.run(&["parts", "show", "MJL3281A"]).unwrap();
         assert!(
-            shown.contains("  tj_max: 150\n") && shown.contains("  power: 180\n"),
+            shown.contains("  tj_max: 150 (its sheet's, read 2027-01-02)\n")
+                && shown.contains("  power: 180\n"),
             "{shown}"
         );
         assert!(home.run(&["parts", "show", "HS-10"]).is_ok());
@@ -725,7 +734,8 @@ fn where_a_catalogue_differs_from_the_seed_is_listed_and_taken_one_part_at_a_tim
         );
         let shown = home.run(&["parts", "show", "TL072"]).unwrap();
         assert!(
-            shown.contains("  gbw: 5.25M\n") && shown.contains("  slew: 16\n"),
+            shown.contains("  gbw: 5.25M (its sheet's, read 2027-01-02)\n")
+                && shown.contains("  slew: 16\n"),
             "{shown}"
         );
         // What does not differ is not taken, and nothing is.
@@ -768,6 +778,124 @@ fn where_a_catalogue_differs_from_the_seed_is_listed_and_taken_one_part_at_a_tim
             .unwrap_err()
             .contains("the backend is not running")
     );
+}
+
+/// Whose a figure is is said when it is set or of one that is there,
+/// kept in the database, shown with the figure, dropped when the value
+/// changes without it, and refused where it is not a way a figure is
+/// got.
+#[test]
+fn whose_a_figure_is_is_kept_with_it_by_the_command_and_the_tool() {
+    let home = Home::with("booster");
+    home.with_backend(|| {
+        home.run(&[
+            "parts",
+            "add",
+            "MY-Q",
+            "--kind",
+            "npn",
+            "--param",
+            "gain_min=200",
+            "--param",
+            "voltage=40",
+            "--whose",
+            "sheet",
+            "--day",
+            "2026-11-03",
+            "--at",
+            "2 mA, 5 V",
+        ])
+        .unwrap();
+        let shown = home.run(&["parts", "show", "MY-Q"]).unwrap();
+        assert!(
+            shown.contains(
+                "  gain_min: 200 (its sheet's, at 2 mA, 5 V, read 2026-11-03)\n  voltage: 40 \
+                 (its sheet's, at 2 mA, 5 V, read 2026-11-03)\n"
+            ),
+            "{shown}"
+        );
+        // One that is there, measured; and a new value without a word.
+        home.run(&[
+            "parts",
+            "edit",
+            "MY-Q",
+            "--whose",
+            "measured",
+            "--day",
+            "2026-12-01",
+            "--whose-of",
+            "gain_min",
+        ])
+        .unwrap();
+        home.run(&["parts", "edit", "MY-Q", "--param", "voltage=45"])
+            .unwrap();
+        let shown = home.run(&["parts", "show", "MY-Q"]).unwrap();
+        assert!(
+            shown
+                .contains("  gain_min: 200 (measured on the part, on 2026-12-01)\n  voltage: 45\n"),
+            "{shown}"
+        );
+        // The tool: today's day where none is given.
+        let told = home.tools(&[(
+            "parts_edit",
+            json!({ "id": "MY-Q", "set": { "gain_max": "450" },
+                    "from": { "gain_max": { "whose": "sheet", "point": "most" } } }),
+        )]);
+        let said = both(&told[0]).unwrap();
+        assert!(
+            said.contains("  gain_max: 450 (its sheet's, most, read 20"),
+            "{said}"
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&home.run(&["parts", "show", "MY-Q", "--json"]).unwrap()).unwrap();
+        assert_eq!(json["from"]["gain_min"]["whose"], "measured");
+        assert_eq!(json["from"]["gain_max"]["point"], "most");
+        // What is no way a figure is got, and a parameter that is not
+        // there.
+        let refused = home
+            .run(&[
+                "parts",
+                "edit",
+                "MY-Q",
+                "--whose",
+                "heard",
+                "--whose-of",
+                "gain_min",
+            ])
+            .unwrap_err();
+        assert!(
+            refused.contains("whose gain_min is: one of sheet, measured, model, typed"),
+            "{refused}"
+        );
+        let refused = home
+            .run(&[
+                "parts",
+                "edit",
+                "MY-Q",
+                "--whose",
+                "sheet",
+                "--whose-of",
+                "colour",
+            ])
+            .unwrap_err();
+        assert!(
+            refused.contains("whose `colour` is cannot be said"),
+            "{refused}"
+        );
+        home.run(&["parts", "edit", "MY-Q", "--no-whose", "gain_min"])
+            .unwrap();
+        assert!(
+            home.run(&["parts", "show", "MY-Q"])
+                .unwrap()
+                .contains("  gain_min: 200\n")
+        );
+        // The seed's own say it, in a new catalogue.
+        assert!(
+            home.run(&["parts", "show", "TL072"])
+                .unwrap()
+                .contains("  gbw: 5.25M (its sheet's, read 2027-01-02)\n")
+        );
+    });
 }
 
 /// A part's live figures by the command and by the tool: what comes

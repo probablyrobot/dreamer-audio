@@ -212,6 +212,7 @@ pub fn take_seed(database: &mut Database) -> Result<Vec<daudio_core::parts::Gain
                 let parts = all(database)?;
                 let mut part = find(&parts, &one.id)?.clone();
                 part.params.extend(one.params.clone());
+                part.from.extend(one.from.clone());
                 database.put_part(&part).map_err(|error| io(&error))?;
             }
         }
