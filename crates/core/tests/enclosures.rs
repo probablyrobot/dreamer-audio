@@ -4497,3 +4497,185 @@ fn a_picture_that_may_be_cut_runs_over_the_edge_and_under_a_nut() {
          graphic is, and a rectangle or a circle that is filled"
     );
 }
+
+/// A circuit of nothing much, for a chassis to be made round.
+fn two_resistors() -> Circuit {
+    Circuit::from_json(
+        &json!({
+            "format": 1,
+            "components": [
+                { "ref": "R1", "kind": "resistor", "value": "100k", "pins": { "1": "in", "2": "out" } },
+                { "ref": "R2", "kind": "resistor", "value": "100k", "pins": { "1": "out", "2": "gnd" } },
+            ],
+            "nets": [{ "name": "gnd", "class": "ground" }],
+            "ports": [
+                { "name": "in", "kind": "input", "net": "in", "source": { "kind": "ideal" } },
+                { "name": "out", "kind": "output", "net": "out",
+                  "load": { "kind": "resistive", "resistance": "1M" } },
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+/// A chassis folded from sheet leaves a board the room under its top
+/// that nothing on a panel reaches into; the check says whether a board
+/// fits where it sits, and where it would where that is not said; and
+/// the board is drawn where it sits.
+#[test]
+fn a_folded_chassis_gives_a_board_its_room_and_says_whether_it_fits() {
+    use daudio_core::enclosure::scene::{Seen, board_under};
+    let circuit = two_resistors();
+    let chassis = made(
+        &circuit,
+        None,
+        &[],
+        &Enclosure::new(),
+        json!([
+            { "op": "shape", "kind": "folded", "size": [300000, 180000, 60000], "thickness": 1500 },
+            { "op": "place", "what": "T1", "kind": "transformer", "panel": "top",
+              "at": [250000, 90000], "size": [60000, 70000], "drill": 4000 },
+            { "op": "place", "what": "in", "kind": "jack", "panel": "front", "at": [40000, 30000] },
+            { "op": "place", "what": "level", "kind": "control", "panel": "top", "at": [120000, 90000],
+              "behind": 25000 },
+        ]),
+    );
+    // The deep control under the top parts the room in two, and the
+    // jack reaches into the front of the smaller part: the larger is
+    // from 1 mm past the control's body to 1 mm short of the right wall,
+    // and from wall to wall the other way. The transformer stands on
+    // the top and is in nobody's way under it.
+    let room = chassis.board_room(None).unwrap();
+    assert_eq!(room.at, [129_500, 2_500]);
+    assert_eq!(room.size, [168_000, 175_000]);
+    assert_eq!((room.under, room.tall), (10_700, 12_000));
+    // A box with a thing wherever a board could be leaves none.
+    let full = made(
+        &circuit,
+        None,
+        &[],
+        &chassis,
+        json!([
+            { "op": "place", "what": "block", "kind": "control", "panel": "top", "at": [150000, 90000],
+              "size": [290000, 170000], "behind": 25000 },
+        ]),
+    );
+    assert_eq!(full.board_room(None), None);
+
+    let board = |wide: i32, long: i32| {
+        let (board, _) = Board::started(&circuit, &[]).unwrap();
+        board
+            .changed_by(
+                &serde_json::from_value::<Vec<daudio_core::board::BoardOp>>(json!([
+                    { "op": "outline", "points": [[0, 0], [wide, 0], [wide, long], [0, long]] },
+                ]))
+                .unwrap(),
+                &circuit,
+                &[],
+            )
+            .unwrap()
+            .0
+    };
+    let small = board(100_000, 60_000);
+    let about_the_board = |check: &Check| -> (Vec<String>, Vec<String>, Vec<String>) {
+        let of = |lines: &[String]| {
+            lines
+                .iter()
+                .filter(|line| line.contains("board"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        (of(&check.left), of(&check.faults), of(&check.notes))
+    };
+    // Where the board sits is not said: the room is, and that it fits.
+    assert_eq!(
+        about_the_board(&chassis.check(&circuit, Some(&small), &[])),
+        (
+            vec![
+                "where the board sits in the box is not said, so its fit is not checked. The \
+                 largest room under the top that nothing on a panel reaches into is 168 mm by \
+                 175 mm, 129.5 mm from the left and 2.5 mm from the back (for a board 10.7 mm \
+                 under the top whose parts stand 12 mm from it, which are ours); the board, \
+                 100 mm by 60 mm, fits in it: `board` with `at` 129.5, 2.5 puts it there"
+                    .to_owned()
+            ],
+            vec![],
+            vec![]
+        )
+    );
+    let large = board(299_000, 100_000);
+    assert!(
+        about_the_board(&chassis.check(&circuit, Some(&large), &[])).0[0]
+            .ends_with("the board, 299 mm by 100 mm, is larger than it")
+    );
+    // Put there, it fits, and that is said with how near a wall it is.
+    let sat = made(
+        &circuit,
+        Some(&small),
+        &[],
+        &chassis,
+        json!([{ "op": "board", "at": room.at }]),
+    );
+    assert_eq!(
+        about_the_board(&sat.check(&circuit, Some(&small), &[])),
+        (
+            vec![],
+            vec![],
+            vec![
+                "the board, 100 mm by 60 mm, fits where it sits, 129.5 mm from the left and \
+                 2.5 mm from the back, 10.7 mm under the top with its parts taken to stand \
+                 12 mm from it: it is clear of what is on the panels, and 1 mm from the back \
+                 wall, the nearest, of which 1 mm is to be kept"
+                    .to_owned()
+            ]
+        )
+    );
+    // Under the control it does not, and a board wider than the box
+    // does not wherever it is; neither is then said to fit.
+    let under_it = made(
+        &circuit,
+        Some(&small),
+        &[],
+        &chassis,
+        json!([{ "op": "board", "at": [60000, 50000] }]),
+    );
+    assert_eq!(
+        about_the_board(&under_it.check(&circuit, Some(&small), &[])),
+        (
+            vec![],
+            vec!["level on the top is in the board's way".to_owned()],
+            vec![]
+        )
+    );
+    assert_eq!(
+        about_the_board(&sat.check(&circuit, Some(&large), &[])),
+        (
+            vec![],
+            vec![
+                "the board, 299 mm by 100 mm, does not fit inside the walls with 1 mm to spare"
+                    .to_owned()
+            ],
+            vec![]
+        )
+    );
+    // The drawing has the board where it sits, with its size; and none
+    // where the box does not say where that is.
+    let drawn = board_under(&sat, Some(&small), Seen::default()).unwrap();
+    assert_eq!(drawn.key, "board");
+    assert!(
+        drawn
+            .svg
+            .contains("points=\"129.5,2.5 229.5,2.5 229.5,62.5 129.5,62.5\""),
+        "{}",
+        drawn.svg
+    );
+    assert!(
+        drawn
+            .svg
+            .contains(">the board, 100 by 60 mm, seen through the top</text>")
+    );
+    assert_eq!(drawn.bounds, [129.5, 2.5, 229.5, 62.5]);
+    assert!(board_under(&chassis, Some(&small), Seen::default()).is_none());
+    assert!(board_under(&sat, None, Seen::default()).is_none());
+}

@@ -401,6 +401,15 @@ pub(crate) async fn pictured(
             }
         }
     }
+    // The board where it sits, unless the heat has drawn it already.
+    if !over.iter().any(|item| item.key == "heat:board") {
+        let board = enclosure::board(&store.directory(&project));
+        over.extend(daudio_core::enclosure::scene::board_under(
+            &found,
+            board.as_ref(),
+            seen,
+        ));
+    }
     let sheet = Sheet {
         seen,
         palette: if wanted.dark {

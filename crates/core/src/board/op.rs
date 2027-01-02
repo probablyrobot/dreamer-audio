@@ -175,7 +175,9 @@ pub enum BoardOp {
     /// Places everything that is not locked.
     PlaceAll {},
     /// The enclosure the board is for, which gives it its outline; or
-    /// none.
+    /// none. `project` is the project's own box: where the project is
+    /// kept it is answered with an `outline` of the room that box
+    /// leaves, since a board alone knows nothing of it.
     Enclosure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -1283,6 +1285,14 @@ impl Board {
                         return Err(
                             "a stripboard is cut to its circuit, not to a box: it takes no \
                              enclosure"
+                                .to_owned(),
+                        );
+                    }
+                    if name.eq_ignore_ascii_case("project") {
+                        return Err(
+                            "the project's own box is not known here: its room is taken \
+                             where the project is kept, by `daudio board enclosure project` \
+                             or the tool `board_edit`"
                                 .to_owned(),
                         );
                     }
