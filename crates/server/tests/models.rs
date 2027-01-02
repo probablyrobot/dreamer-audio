@@ -848,3 +848,161 @@ async fn a_models_figures_are_measured_and_held_against_a_parts_record() {
     let (models, imported) = prepare(&runner, &library, &bjt(), TODAY).await.unwrap();
     assert!(imported.figures.is_empty() && models[0].about.note.is_empty());
 }
+
+/// A model written for PSpice, which ngspice will not run as it reads a
+/// model itself, is tried with ngspice's PSpice behaviour set, kept as
+/// such, and run that way wherever it is used; a deck of our own
+/// writing gives the same answers read either way.
+#[tokio::test]
+async fn a_model_written_for_pspice_is_found_to_be_one_and_run_as_one() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let git = Git::with_env(&[
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ]);
+    let (Initialized::Created(repository) | Initialized::AlreadyThere(repository)) =
+        Repository::init(&directory.path().join("projects"), &git).unwrap();
+    let mut database = Database::open(&repository.database()).unwrap();
+    let import = Import {
+        text: fixture("models/opamp-pspice-dialect.lib"),
+        ..opamp()
+    };
+    let (had, _) = library(&database).unwrap();
+    let (models, imported) = prepare(&runner, &had, &import, TODAY).await.unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].about.dialect, "pspice");
+    let said = imported.text();
+    assert!(
+        said.contains(
+            "note: OPAMP_PSPICE_CLASS is read as PSpice: ngspice would not run it as it reads \
+             a model itself, and does with its PSpice behaviour set (ngbehavior=psa)."
+        ),
+        "{said}"
+    );
+    assert!(said.contains("as a follower on +-15 V it gives"), "{said}");
+    // It is kept as one, and a database read again has it so.
+    database.put_models(&models).unwrap();
+    let (all, left_out) = library(&database).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let kept = all.get("OPAMP_PSPICE_CLASS").unwrap();
+    assert_eq!(kept.about.dialect, "pspice");
+    assert!(daudio_server::models::kept_text(kept).contains("* dialect: pspice\n"));
+    assert!(
+        daudio_server::models::Listed::of(kept, false)
+            .text()
+            .contains("read as: PSpice (ngbehavior=psa)")
+    );
+    // The model the fixture's circuit names is ngspice's own, and its
+    // netlist says nothing; with this one in its place the netlist says
+    // how it is read, under another hash, and runs.
+    let text = fixture("circuits/overdrive.json");
+    assert!(text.contains("\"model\": \"OPAMP_AUDIO\""), "{text}");
+    let circuit = |text: &str| Circuit::from_json(text).unwrap();
+    let native = daudio_core::netlist::netlist(
+        &circuit(&text),
+        &all,
+        daudio_core::netlist::Options::default(),
+    )
+    .unwrap();
+    assert!(!native.pspice && !native.text.contains("PSpice"));
+    let swapped = text.replace(
+        "\"model\": \"OPAMP_AUDIO\"",
+        "\"model\": \"OPAMP_PSPICE_CLASS\"",
+    );
+    let made = daudio_core::netlist::netlist(
+        &circuit(&swapped),
+        &all,
+        daudio_core::netlist::Options::default(),
+    )
+    .unwrap();
+    assert!(made.pspice);
+    assert!(
+        made.text
+            .contains("* Read as PSpice (ngbehavior=psa), for OPAMP_PSPICE_CLASS\n"),
+        "{}",
+        made.text
+    );
+    let mut analysis = Analysis::new("op", Kind::Op);
+    analysis.limit = None;
+    let mut rests = Vec::new();
+    for text in [&text, &swapped] {
+        let report = run_on(
+            &runner,
+            &all,
+            &daudio_server::sounds::Library::starter_only(),
+            circuit(text),
+            directory.path(),
+            &ProjectPath::root(),
+            &analysis,
+        )
+        .await
+        .unwrap();
+        rests.push(
+            report
+                .table("nets")
+                .unwrap()
+                .column("voltage")
+                .unwrap()
+                .to_vec(),
+        );
+    }
+    // Another op-amp of the same class: every net rests near where it did.
+    for (ours, theirs) in rests[0].iter().zip(&rests[1]) {
+        assert!((ours - theirs).abs() < 0.05, "{rests:?}");
+    }
+    // Our own decks, read as PSpice: the same answers, for every kind
+    // of device we write: to the last digit for the transistors and
+    // the op-amps, and to a part in a thousand million for the tubes,
+    // whose expressions ngspice then works out in another order. This
+    // is what says that reading a whole deck that way, for one model
+    // in it, changes nothing of the rest.
+    for name in ["booster", "overdrive", "power-amp", "tube-amp"] {
+        let native = daudio_core::netlist::netlist(
+            &circuit(&fixture(&format!("circuits/{name}.json"))),
+            &all,
+            daudio_core::netlist::Options::default(),
+        )
+        .unwrap();
+        assert!(!native.pspice, "{name}");
+        let as_pspice = daudio_core::netlist::Netlist {
+            pspice: true,
+            ..native.clone()
+        };
+        assert_ne!(native.hash(), as_pspice.hash());
+        let mut both = Vec::new();
+        for netlist in [native, as_pspice] {
+            let outcome = runner
+                .run(daudio_server::sim::Request {
+                    project: None,
+                    name: "either".to_owned(),
+                    netlist,
+                    analysis: daudio_server::sim::Analysis::op(),
+                    limit: std::time::Duration::from_secs(120),
+                })
+                .await
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            both.push((outcome.cached, outcome.plots.clone()));
+        }
+        let (ours, theirs) = (&both[0].1, &both[1].1);
+        assert_eq!(ours.len(), theirs.len(), "{name}");
+        for (ours, theirs) in ours.iter().zip(theirs) {
+            assert_eq!(ours.vectors.len(), theirs.vectors.len(), "{name}");
+            for (ours, theirs) in ours.vectors.iter().zip(&theirs.vectors) {
+                assert_eq!(ours.name, theirs.name, "{name}");
+                for (a, b) in ours.real.iter().zip(&theirs.real) {
+                    let near = (a - b).abs() <= 1e-9 * a.abs().max(b.abs()) + 1e-12;
+                    assert!(near, "{name}: {} is {a} and {b}", ours.name);
+                    if name != "tube-amp" {
+                        assert_eq!(a, b, "{name}: {}", ours.name);
+                    }
+                }
+            }
+        }
+        // And neither is the other's kept result.
+        assert!(!both[1].0, "{name}");
+    }
+}

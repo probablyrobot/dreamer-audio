@@ -1981,6 +1981,9 @@ fn catalogue_tools() -> Value {
             "description": "A part's live figures: what the live engine plays for a diode, a \
                 transistor, a JFET, a tube or an op-amp, and where that came from. A tube's are \
                 read from its model: the numbers Koren's equations are written with there. An \
+                op-amp whose model was brought in (its maker's) is fitted to runs of that \
+                model with `id` alone: its gain-bandwidth, slew rate and swing, for the one \
+                pole that is played, while ngspice goes on running the model itself. Otherwise an \
                 op-amp's are the ones its own record states: `stated` writes a model from its \
                 `gbw`, its `slew` and what else of it the record has (`aol`, `swing`, `ib`, \
                 `rin`, `cin`, `rout`), says which were ours for want of the record's, and makes \

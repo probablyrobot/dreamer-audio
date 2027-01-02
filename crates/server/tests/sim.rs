@@ -69,6 +69,7 @@ fn filter() -> Netlist {
     Netlist {
         text: "* filter\nV1 in 0 SIN(0 1 1e3)\nR1 in out 1e3\nC1 out 0 1e-7\n".to_owned(),
         map: NameMap::default(),
+        pspice: false,
     }
 }
 

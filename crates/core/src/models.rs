@@ -65,7 +65,18 @@ pub struct About {
     pub note: String,
     /// Whether it comes with the app.
     pub shipped: bool,
+    /// How its text is to be read: nothing for ngspice's own reading,
+    /// [`PSPICE`] for one ngspice takes only with its PSpice behaviour
+    /// set. Found by running it when it is brought in, not said by it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dialect: String,
 }
+
+/// The dialect of a model that ngspice reads only with `ngbehavior=psa`.
+pub const PSPICE: &str = "pspice";
+
+/// What ngspice is told, before it reads a deck that has such a model.
+pub const PSPICE_BEHAVIOR: &str = "psa";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {

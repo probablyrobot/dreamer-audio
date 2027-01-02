@@ -121,6 +121,11 @@ pub struct Netlist {
     /// Lines ending in a newline; the first is the title.
     pub text: String,
     pub map: NameMap,
+    /// Whether a model in it is read only with ngspice's PSpice
+    /// behaviour set, and so the whole deck is. The text says so in a
+    /// line too, which makes its hash another; whoever runs it goes by
+    /// this and not by the line, which a model's own text could write.
+    pub pspice: bool,
 }
 
 /// 32 hexadecimal digits that are the same for the same text, here and on
@@ -138,7 +143,12 @@ pub fn hash_of(text: &str) -> String {
 impl Netlist {
     /// The hash of its text: what its runs are kept under.
     pub fn hash(&self) -> String {
-        hash_of(&self.text)
+        if self.pspice {
+            // Another reading is another result, whatever the text.
+            hash_of(&format!("{}* read as PSpice\n", self.text))
+        } else {
+            hash_of(&self.text)
+        }
     }
 }
 
@@ -1560,6 +1570,19 @@ pub fn netlist(
 
     let mut text = format!("* {title}\n");
     let models = library.with_needs(writer.models.iter().map(String::as_str));
+    let pspice: Vec<&str> = models
+        .iter()
+        .filter(|model| model.about.dialect == crate::models::PSPICE)
+        .map(|model| model.name.as_str())
+        .collect();
+    if !pspice.is_empty() {
+        text.push_str(&format!(
+            "* Read as PSpice (ngbehavior={}), for {}\n",
+            crate::models::PSPICE_BEHAVIOR,
+            pspice.join(", ")
+        ));
+    }
+    let pspice = !pspice.is_empty();
     if !models.is_empty() {
         text.push_str("* Models\n");
         for model in models {
@@ -1573,6 +1596,7 @@ pub fn netlist(
     Ok(Netlist {
         text,
         map: writer.map,
+        pspice,
     })
 }
 

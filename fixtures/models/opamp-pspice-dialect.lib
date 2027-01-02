@@ -1,0 +1,16 @@
+* An op-amp written the way PSpice reads one: an audio op-amp of some
+* 100 dB and 3 MHz, whose output is held inside its supplies by IF().
+* ngspice takes it only with its PSpice behaviour set.
+* Written for dreamer-audio's tests; it is no vendor's model.
+*
+* Pins: output, inverting input, non-inverting input, V-, V+.
+.subckt OPAMP_PSPICE_CLASS out inn inp vn vp
+RIN inp inn 1E12
+IQ vp vn 1.4M
+EREF ref 0 VALUE = { (V(vp)+V(vn))/2 }
+GM ref x VALUE = { LIMIT(1.9M*V(inp,inn), -1.38M, 1.38M) }
+RX x ref 50MEG
+CX x ref 106P
+EO xo 0 VALUE = { IF( V(x) > V(vp)-2, V(vp)-2, IF( V(x) < V(vn)+2, V(vn)+2, V(x) ) ) }
+RO xo out 120
+.ends OPAMP_PSPICE_CLASS
