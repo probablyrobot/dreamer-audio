@@ -678,7 +678,9 @@ fn a_database_from_elsewhere_cannot_carry_a_command_or_a_path() {
 /// range at the current the record states it for) measures inside the
 /// range there, and a JFET's in both of its ranges. A part added to the
 /// seed with a range its class's model is outside of is run within its
-/// own all the same, and this holds it.
+/// own all the same, and this holds it. One stated at a current away
+/// from the three a gain is measured at anyway (a power transistor's
+/// ampere) is measured at its own.
 #[tokio::test]
 async fn every_seed_transistor_that_states_a_range_is_run_within_it() {
     use daudio_core::modelfigures::{Verdict, compared};
@@ -715,8 +717,33 @@ async fn every_seed_transistor_that_states_a_range_is_run_within_it() {
                 .gain_at
                 .unwrap_or(daudio_core::parts::Ranges::GAIN_AT);
             if at > 0.1 {
-                // A power transistor's, stated at an ampere: the
-                // measuring circuit does not go there.
+                // A power transistor's, stated at an ampere: measured
+                // there, beside its record.
+                let figures = daudio_server::modelfigures::measured_beside(
+                    &runner, &with, &name, &part.kind, part,
+                )
+                .await
+                .unwrap();
+                let there = figures.last().unwrap();
+                assert!(
+                    there
+                        .how
+                        .contains("the current its record states its gain at"),
+                    "{}: {}",
+                    part.id,
+                    there.how
+                );
+                let (least, most) = ranges.gain.unwrap();
+                let middle = (least * most).sqrt();
+                eprintln!("{}: {} at 1 A for {middle}", part.id, there.value);
+                assert!(
+                    (least..=most).contains(&there.value)
+                        && (there.value / middle - 1.0).abs() < 0.1,
+                    "{}: {} {}",
+                    part.id,
+                    there.value,
+                    there.how
+                );
                 beyond.push(part.id.as_str());
                 continue;
             }
@@ -1425,6 +1452,156 @@ async fn a_tubes_model_is_measured_at_its_parts_own_point_and_said_to_play_live_
     let library = Library::generic().clone().with(models).unwrap();
     assert!(plays_live(&library, "TRIODE_GAS_CLASS", "triode").is_err());
     assert!(plays_live(&library, "TRIODE_12AX7", "triode").is_ok());
+}
+
+/// An op-amp whose record says which way its input current flows is
+/// run with it flowing that way: an input on a megohm rests above the
+/// ground where it flows out (a PNP input stage) and below where it
+/// flows in. A record that does not say is run as before, flowing in,
+/// and the run says that is assumed. The live engine plays each as
+/// ngspice runs it.
+#[tokio::test]
+async fn an_opamps_input_current_flows_the_way_its_record_says() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let part = |id: &str, way: Option<&str>| {
+        let mut part: Part = serde_json::from_value(serde_json::json!({
+            "id": id, "kind": "opamp", "model": "OPAMP_AUDIO",
+            "params": {"gbw": "3M", "slew": "1", "ib": "100n"},
+        }))
+        .unwrap();
+        if let Some(way) = way {
+            part.params
+                .insert("ib_direction".to_owned(), way.to_owned());
+        }
+        part
+    };
+    let parts = [
+        part("MADE-OUT", Some("out")),
+        part("MADE-IN", Some("in")),
+        part("MADE-UNSAID", None),
+    ];
+    let library = Library::generic().clone().with_parts(&parts);
+    let follower = |part: &str| {
+        let text = serde_json::json!({
+            "format": 1, "name": "Follower",
+            "components": [
+                {"ref": "R1", "kind": "resistor", "value": "1M", "pins": {"1": "in", "2": "plus"}},
+                {"ref": "U1", "kind": "opamp", "model": "OPAMP_AUDIO", "part": part,
+                 "pins": {"+": "plus", "-": "out", "v+": "vp", "v-": "vn", "out": "out"}},
+            ],
+            "nets": [{"name": "gnd", "class": "ground"}, {"name": "vp", "class": "supply"},
+                     {"name": "vn", "class": "supply"}],
+            "ports": [
+                {"name": "+15V", "kind": "supply", "net": "vp", "voltage": "15"},
+                {"name": "-15V", "kind": "supply", "net": "vn", "voltage": "-15"},
+                {"name": "in", "kind": "input", "net": "in", "source": {"kind": "ideal"}},
+                {"name": "out", "kind": "output", "net": "out",
+                 "load": {"kind": "resistive", "resistance": "10k"}},
+            ],
+        });
+        Circuit::from_json(&text.to_string()).unwrap()
+    };
+    let mut analysis = Analysis::new("rest", Kind::Op);
+    analysis.limit = None;
+    for (id, rests, says) in [
+        (
+            "MADE-OUT",
+            0.1,
+            "an input current of 100 nA out of each input",
+        ),
+        (
+            "MADE-IN",
+            -0.1,
+            "an input current of 100 nA into each input",
+        ),
+        (
+            "MADE-UNSAID",
+            -0.1,
+            "an input current of 100 nA (taken to flow into each input: its record does not say \
+             which way)",
+        ),
+    ] {
+        let report = run_on(
+            &runner,
+            &library,
+            &daudio_server::sounds::Library::starter_only(),
+            follower(id),
+            directory.path(),
+            &ProjectPath::root(),
+            &analysis,
+        )
+        .await
+        .unwrap();
+        let out = report
+            .table("nets")
+            .unwrap()
+            .value("out", "voltage")
+            .unwrap();
+        eprintln!("{id}: its output rests at {out} V");
+        assert!((out - rests).abs() < 2e-3, "{id}: {out}");
+        assert!(
+            report.notes.iter().any(|note| note.contains(says)),
+            "{id}: {:?}",
+            report.notes
+        );
+        let bent = daudio_server::live::bent_with(
+            &runner,
+            &library,
+            &daudio_server::sounds::Library::starter_only(),
+            &follower(id),
+            std::path::Path::new(""),
+            &ProjectPath::root(),
+            48_000.0,
+            None,
+            daudio_server::live::Asked::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            !bent.is_empty() && bent.iter().all(|one| one.meets),
+            "{id}: {bent:?}"
+        );
+    }
+    // The model written from a record for live play has it the same
+    // way, and its note says which.
+    for (one, written, says) in [
+        (
+            &parts[0],
+            "Ibp inp 0 -1e-7",
+            "flows out of its inputs, as its record says",
+        ),
+        (
+            &parts[1],
+            "Ibp inp 0 1e-7",
+            "flows into its inputs, as its record says",
+        ),
+        (
+            &parts[2],
+            "Ibp inp 0 1e-7",
+            "is taken to flow into its inputs: the record does not",
+        ),
+    ] {
+        let record = daudio_server::reduce::stated(one, TODAY).unwrap();
+        assert_eq!(record.problems(), Vec::<String>::new(), "{}", one.id);
+        let card = record.card("X_LIVE");
+        assert!(card.contains(written), "{}: {card}", one.id);
+        assert!(record.note.contains(says), "{}: {}", one.id, record.note);
+    }
+    // What is neither way is a problem of the record.
+    let mut wrong = part("MADE-WRONG", Some("sideways"));
+    wrong.source = "made up".to_owned();
+    assert!(
+        wrong
+            .problems()
+            .iter()
+            .any(|problem| problem.starts_with("ib_direction is `in`")),
+        "{:?}",
+        wrong.problems()
+    );
 }
 
 /// A tube whose grid takes current, driven through a resistor until it

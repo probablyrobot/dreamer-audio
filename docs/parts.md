@@ -48,6 +48,7 @@ A value is text, written as on a schematic: `400`, `625m`, `10M`, `1%`. These na
 | `aol` | number | an op-amp's gain with no feedback, at rest, in decibels |
 | `swing` | volts | how far short of each supply an op-amp's output stops |
 | `ib` | amperes | the current each input of an op-amp takes |
+| `ib_direction` | `in` or `out` | which way that current flows: into the inputs (an NPN input stage) or out of them (a PNP one). Simulated; with none it is run flowing in, and the run says that is assumed |
 | `rin` | ohms | the resistance between an op-amp's inputs |
 | `cin` | farads | the capacitance between an op-amp's inputs |
 | `rout` | ohms | the resistance of an op-amp's output, with no feedback |

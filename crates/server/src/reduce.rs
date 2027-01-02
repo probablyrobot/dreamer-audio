@@ -317,8 +317,24 @@ pub fn stated(part: &Part, today: &str) -> Result<Reduced, String> {
     }
     let mut params = BTreeMap::new();
     let mut ours = Vec::new();
+    // Which way the input current flows is the record's; one that does
+    // not say is written as flowing in, and the note says so.
+    let out = part
+        .params
+        .get("ib_direction")
+        .map(|way| way.trim() == "out");
+    let way = match (part.number("ib").is_some_and(|ib| ib > 0.0), out) {
+        (false, _) => "",
+        (true, Some(true)) => "Its input current flows out of its inputs, as its record says. ",
+        (true, Some(false)) => "Its input current flows into its inputs, as its record says. ",
+        (true, None) => {
+            "Its input current is taken to flow into its inputs: the record does not say which \
+             way. "
+        }
+    };
     for (name, unit) in taken("opamp") {
         let value = match part.number(name) {
+            Some(value) if *name == "ib" && out == Some(true) => -value,
             Some(value) => value,
             None => {
                 let Some((_, value)) = OURS.iter().find(|(of, _)| of == name) else {
@@ -354,8 +370,8 @@ pub fn stated(part: &Part, today: &str) -> Result<Reduced, String> {
         day: today.to_owned(),
         error: String::new(),
         note: format!(
-            "One pole, and an input stage that runs out of current at the slew rate. {}It has \
-             no noise of its own and takes no current from its supplies.",
+            "One pole, and an input stage that runs out of current at the slew rate. {}{way}It \
+             has no noise of its own and takes no current from its supplies.",
             if ours.is_empty() {
                 String::new()
             } else {

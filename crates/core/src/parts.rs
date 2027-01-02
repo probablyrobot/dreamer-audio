@@ -209,7 +209,7 @@ const fn param(name: &'static str, measure: Measure, what: &'static str) -> Para
 }
 
 /// The parameters with a meaning. A part may have others; they are words.
-pub const PARAMS: [Param; 47] = [
+pub const PARAMS: [Param; 48] = [
     param(
         "voltage",
         Measure::Of(Unit::Volt),
@@ -343,6 +343,13 @@ pub const PARAMS: [Param; 47] = [
         "ib",
         Measure::Of(Unit::Ampere),
         "the current each input of an op-amp takes",
+    ),
+    param(
+        "ib_direction",
+        Measure::Text,
+        "which way that current flows: `in` (into the inputs, as with an NPN input stage) or \
+         `out` (out of them, as with a PNP one). Simulated; a record with none is run with it \
+         flowing in, and the run says that is assumed",
     ),
     param(
         "rin",
@@ -844,6 +851,15 @@ impl Part {
                     self.kind.replace(|c: char| c.is_control(), " ")
                 ));
             }
+        }
+        if let Some(way) = self.params.get("ib_direction")
+            && !matches!(way.trim(), "in" | "out")
+        {
+            found.push(
+                "ib_direction is `in` (the current flows into the inputs) or `out` (out of \
+                 them)"
+                    .to_owned(),
+            );
         }
         for (name, from) in &self.from {
             if self.params.contains_key(name) {
