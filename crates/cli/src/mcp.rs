@@ -1945,6 +1945,23 @@ fn catalogue_tools() -> Value {
             },
         },
         {
+            "name": "parts_missing",
+            "description": "Which figures a run of the project's circuit models that nobody \
+                has stated, part by part: a capacitor's ESR and leakage, an inductor's winding, \
+                a potentiometer's track, a transformer's windings, a loudspeaker's figures, the \
+                range of a transistor's gain and of a JFET's saturation current and cut-off. \
+                Each with what is run in its place and whose that is: nothing, a figure of \
+                ours, or the class's of its model. Read them from the part's sheet and state \
+                them with `parts_edit`, with where they were read and the day as its source; \
+                never state one nobody read.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project": { "type": "string", "description":
+                    "The project; the selected one if left out." } },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "parts_seed",
             "description": "Say what the seed of parts of this build has that the catalogue \
                 has not: records added to the seed since the catalogue was made (materials, \
@@ -4017,6 +4034,11 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
             "parts_show" => {
                 let id = arguments["id"].as_str().ok_or("`id` is missing")?;
                 parts::shown(projects, id)?.text()
+            }
+            "parts_missing" => {
+                let project = project_of(arguments)?;
+                let (project, found) = parts::missing(projects, project.as_ref()).await?;
+                found.text(&project.to_string())
             }
             "parts_seed" => {
                 parts::seeded(projects, arguments["add"].as_bool().unwrap_or(false))

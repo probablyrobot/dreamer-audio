@@ -964,3 +964,72 @@ fn a_transformers_and_a_speakers_records_are_in_the_netlist() {
     assert!((hertz - 80.0).abs() < 1e-6, "{hertz}");
     assert!((62.0 * (farads / henries).sqrt() - 8.0).abs() < 1e-4);
 }
+
+/// What a run models and nobody states is listed by part, with what is
+/// run in its place, and a figure that is then stated is gone from it.
+#[test]
+fn the_figures_a_run_models_and_nobody_states_are_listed_by_part() {
+    let home = Home::with("booster");
+    let missing = |home: &Home| {
+        home.run(&["parts", "missing", "--project", "booster"])
+            .unwrap()
+    };
+    let before = missing(&home);
+    println!("{before}");
+    // The booster as it comes names no part: each component by itself.
+    assert!(before.starts_with("booster: "), "{before}");
+    assert!(
+        before.contains("\nC1, capacitor: names no part\n"),
+        "{before}"
+    );
+    assert!(
+        before.contains(
+            "\nRV1, potentiometer: names no part\n  how much of its track is under the wiper \
+             at half a turn (`taper_mid`, or `taper_mid_min` with `taper_mid_max`): not \
+             stated; run with ours: 10 %, by its taper's word `log`\n  what is left at an end \
+             of its track (`end_resistance`): not stated; run with ours: 1 Ω\n"
+        ),
+        "{before}"
+    );
+    // Its transistor names a part whose record states its gain's range.
+    assert!(!before.contains("Q1"), "{before}");
+    home.with_backend(|| {
+        home.run(&[
+            "parts",
+            "add",
+            "POT-TEST-B",
+            "--kind",
+            "potentiometer",
+            "--param",
+            "taper_mid=15%",
+            "--param",
+            "end_resistance=20",
+            "--source",
+            "https://maker.example/pot.pdf, 2027-01-02",
+        ])
+        .unwrap();
+        home.run(&[
+            "circuit",
+            "set",
+            "RV1",
+            "part",
+            "POT-TEST-B",
+            "--project",
+            "booster",
+        ])
+        .unwrap();
+    });
+    let after = missing(&home);
+    assert!(!after.contains("RV1"), "{after}");
+    assert!(!after.contains("Q1"), "{after}");
+    assert!(
+        after.contains("\nC1, capacitor: names no part\n"),
+        "{after}"
+    );
+    let json = home
+        .run(&["parts", "missing", "--project", "booster", "--json"])
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["project"], "booster");
+    assert_eq!(json["missing"]["complete"], 2);
+}

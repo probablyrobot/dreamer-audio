@@ -106,6 +106,28 @@ A part may have others (`colour`, `lead_spacing`); they are words, or numbers if
 
 A parameter that the source does not give is left out. Nothing is guessed.
 
+## What is not stated
+
+`daudio parts missing [--project P]` (`parts_missing`) says which of those figures a run of the project's circuit models and nobody has stated, part by part: a capacitor's ESR and leakage, an inductor's winding, a potentiometer's track, a transformer's windings, a loudspeaker's figures, and the range of a transistor's gain and of a JFET's saturation current and cut-off, which a spread draws. Each line names the parameters that would state it and what is run in its place, and whose that is:
+
+- **nothing**: a capacitor with no `esr` has no series resistance, and so on;
+- **ours**: 10 % of a `log` track at half a turn, 1 Ω at its ends, a transformer's windings as shares of its impedances, the usual speaker;
+- **the class's**: a transistor or a JFET with no range runs on its model as it is, which stands for a class of parts and is no one part's.
+
+```
+booster: 4 components and loads are run with figures that are not their own; 1 have every modelled figure stated
+C1, capacitor: names no part
+  its series resistance (ESR) (`esr`): not stated; run with nothing in its place: no series resistance
+  its leakage (`insulation`, or `leakage` with `voltage`): not stated; run with nothing in its place: nothing leaks across it
+RV1, potentiometer: names no part
+  how much of its track is under the wiper at half a turn (`taper_mid`, or `taper_mid_min` with `taper_mid_max`): not stated; run with ours: 10 %, by its taper's word `log`
+  what is left at an end of its track (`end_resistance`): not stated; run with ours: 1 Ω
+```
+
+A figure a component's value states itself (`mid=`, `rp=`) is not missing. Components of one part are listed together; one that names no part stands by itself, and a part the catalogue has no record of is said to be that. State a figure read from the part's sheet with `daudio parts edit ID --param NAME=VALUE --source "ADDRESS, DAY"`: where it was read and the day go with the record. A figure nobody read is left out, not guessed. The command only reads, and needs no backend.
+
+It covers what the netlist takes from a record. It does not say whether a model is the part's own or a class's beyond the ranges above, nor anything of diodes, op-amps and tubes, whose figures are held against their records by `daudio models verify`.
+
 ## Live figures
 
 A diode, a transistor, a JFET, a tube or an op-amp may have **live figures** beside its model (`live` in the record; `crates/core/src/reduced.rs`): the figures of the device's equations the live engine plays (`docs/live.md`), by the names a `.model` card has for them (for a tube the names Koren's equations have, for an op-amp the names of the parameters above), with
