@@ -9,10 +9,11 @@ use daudio_core::ProjectPath;
 use daudio_core::analysis::{Analysis, Kind};
 use daudio_core::circuit::Circuit;
 use daudio_core::models::{Library, ModelKind, Trust};
+use daudio_core::parts::Part;
 use daudio_server::db::Database;
 use daudio_server::git::Git;
 use daudio_server::models::{
-    Import, ImportError, check, chosen, library, measured_jfet, prepare, remove,
+    Import, ImportError, check, chosen, library, measured_jfet, plays_live, prepare, remove,
 };
 use daudio_server::projects::{Initialized, Repository};
 use daudio_server::sim::analyses::run_on;
@@ -957,4 +958,482 @@ async fn a_models_figures_are_measured_and_held_against_a_parts_record() {
     // Without a record nothing is measured and nothing is said of one.
     let (models, imported) = prepare(&runner, &library, &bjt(), TODAY).await.unwrap();
     assert!(imported.figures.is_empty() && models[0].about.note.is_empty());
+}
+
+/// A model written for PSpice, which ngspice will not run as it reads a
+/// model itself, is tried with ngspice's PSpice behaviour set, kept as
+/// such, and run that way wherever it is used; a deck of our own
+/// writing gives the same answers read either way.
+#[tokio::test]
+async fn a_model_written_for_pspice_is_found_to_be_one_and_run_as_one() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let git = Git::with_env(&[
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ]);
+    let (Initialized::Created(repository) | Initialized::AlreadyThere(repository)) =
+        Repository::init(&directory.path().join("projects"), &git).unwrap();
+    let mut database = Database::open(&repository.database()).unwrap();
+    let import = Import {
+        text: fixture("models/opamp-pspice-dialect.lib"),
+        ..opamp()
+    };
+    let (had, _) = library(&database).unwrap();
+    let (models, imported) = prepare(&runner, &had, &import, TODAY).await.unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].about.dialect, "pspice");
+    let said = imported.text();
+    assert!(
+        said.contains(
+            "note: OPAMP_PSPICE_CLASS is read as PSpice: ngspice would not run it as it reads \
+             a model itself, and does with its PSpice behaviour set (ngbehavior=psa)."
+        ),
+        "{said}"
+    );
+    assert!(said.contains("as a follower on +-15 V it gives"), "{said}");
+    // It is kept as one, and a database read again has it so.
+    database.put_models(&models).unwrap();
+    let (all, left_out) = library(&database).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let kept = all.get("OPAMP_PSPICE_CLASS").unwrap();
+    assert_eq!(kept.about.dialect, "pspice");
+    assert!(daudio_server::models::kept_text(kept).contains("* dialect: pspice\n"));
+    assert!(
+        daudio_server::models::Listed::of(kept, false)
+            .text()
+            .contains("read as: PSpice (ngbehavior=psa)")
+    );
+    // The model the fixture's circuit names is ngspice's own, and its
+    // netlist says nothing; with this one in its place the netlist says
+    // how it is read, under another hash, and runs.
+    let text = fixture("circuits/overdrive.json");
+    assert!(text.contains("\"model\": \"OPAMP_AUDIO\""), "{text}");
+    let circuit = |text: &str| Circuit::from_json(text).unwrap();
+    let native = daudio_core::netlist::netlist(
+        &circuit(&text),
+        &all,
+        daudio_core::netlist::Options::default(),
+    )
+    .unwrap();
+    assert!(!native.pspice && !native.text.contains("PSpice"));
+    let swapped = text.replace(
+        "\"model\": \"OPAMP_AUDIO\"",
+        "\"model\": \"OPAMP_PSPICE_CLASS\"",
+    );
+    let made = daudio_core::netlist::netlist(
+        &circuit(&swapped),
+        &all,
+        daudio_core::netlist::Options::default(),
+    )
+    .unwrap();
+    assert!(made.pspice);
+    assert!(
+        made.text
+            .contains("* Read as PSpice (ngbehavior=psa), for OPAMP_PSPICE_CLASS\n"),
+        "{}",
+        made.text
+    );
+    let mut analysis = Analysis::new("op", Kind::Op);
+    analysis.limit = None;
+    let mut rests = Vec::new();
+    for text in [&text, &swapped] {
+        let report = run_on(
+            &runner,
+            &all,
+            &daudio_server::sounds::Library::starter_only(),
+            circuit(text),
+            directory.path(),
+            &ProjectPath::root(),
+            &analysis,
+        )
+        .await
+        .unwrap();
+        rests.push(
+            report
+                .table("nets")
+                .unwrap()
+                .column("voltage")
+                .unwrap()
+                .to_vec(),
+        );
+    }
+    // Another op-amp of the same class: every net rests near where it did.
+    for (ours, theirs) in rests[0].iter().zip(&rests[1]) {
+        assert!((ours - theirs).abs() < 0.05, "{rests:?}");
+    }
+    // Our own decks, read as PSpice: the same answers, for every kind
+    // of device we write: to the last digit for the transistors and
+    // the op-amps, and to a part in a thousand million for the tubes,
+    // whose expressions ngspice then works out in another order. This
+    // is what says that reading a whole deck that way, for one model
+    // in it, changes nothing of the rest.
+    for name in ["booster", "overdrive", "power-amp", "tube-amp"] {
+        let native = daudio_core::netlist::netlist(
+            &circuit(&fixture(&format!("circuits/{name}.json"))),
+            &all,
+            daudio_core::netlist::Options::default(),
+        )
+        .unwrap();
+        assert!(!native.pspice, "{name}");
+        let as_pspice = daudio_core::netlist::Netlist {
+            pspice: true,
+            ..native.clone()
+        };
+        assert_ne!(native.hash(), as_pspice.hash());
+        let mut both = Vec::new();
+        for netlist in [native, as_pspice] {
+            let outcome = runner
+                .run(daudio_server::sim::Request {
+                    project: None,
+                    name: "either".to_owned(),
+                    netlist,
+                    analysis: daudio_server::sim::Analysis::op(),
+                    limit: std::time::Duration::from_secs(120),
+                })
+                .await
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            both.push((outcome.cached, outcome.plots.clone()));
+        }
+        let (ours, theirs) = (&both[0].1, &both[1].1);
+        assert_eq!(ours.len(), theirs.len(), "{name}");
+        for (ours, theirs) in ours.iter().zip(theirs) {
+            assert_eq!(ours.vectors.len(), theirs.vectors.len(), "{name}");
+            for (ours, theirs) in ours.vectors.iter().zip(&theirs.vectors) {
+                assert_eq!(ours.name, theirs.name, "{name}");
+                for (a, b) in ours.real.iter().zip(&theirs.real) {
+                    let near = (a - b).abs() <= 1e-9 * a.abs().max(b.abs()) + 1e-12;
+                    assert!(near, "{name}: {} is {a} and {b}", ours.name);
+                    if name != "tube-amp" {
+                        assert_eq!(a, b, "{name}: {}", ours.name);
+                    }
+                }
+            }
+        }
+        // And neither is the other's kept result.
+        assert!(!both[1].0, "{name}");
+    }
+}
+
+fn tube(file: &str, kind: &str, pins: &[&str], beside: Option<Part>) -> Import {
+    Import {
+        text: fixture(&format!("models/{file}")),
+        kind: Some(kind.to_owned()),
+        pins: Some(pins.iter().map(|pin| (*pin).to_owned()).collect()),
+        trust: Trust::Generic,
+        source: format!("fixtures/models/{file}"),
+        license: "Apache-2.0".to_owned(),
+        beside,
+        ..Import::default()
+    }
+}
+
+fn tube_part(id: &str, kind: &str, params: &[(&str, &str)]) -> Part {
+    Part {
+        id: id.to_owned(),
+        kind: kind.to_owned(),
+        params: params
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        ..Part::default()
+    }
+}
+
+/// A tube's model is held to its part at the operating point the
+/// part's own sheet states, and to no other; whether its grid and its
+/// screen take current is measured; and whether the live engine plays
+/// it is said when it is brought in.
+#[tokio::test]
+async fn a_tubes_model_is_measured_at_its_parts_own_point_and_said_to_play_live_or_not() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+
+    // A record with no point: nothing is measured, and it says what to
+    // give, since a tube's figures are at its sheet's point.
+    let bare = tube_part("TRI-BARE", "triode", &[("mu", "60")]);
+    let (_, imported) = prepare(
+        &runner,
+        Library::generic(),
+        &tube(
+            "triode-grid-current.lib",
+            "triode",
+            &["p", "g", "k"],
+            Some(bare),
+        ),
+        TODAY,
+    )
+    .await
+    .unwrap();
+    assert!(
+        imported.notes.iter().any(|note| note.contains(
+            "its figures were not held against the record of TRI-BARE: the record of TRI-BARE \
+             does not state the operating point its sheet's figures are at (`point_plate`, \
+             `point_grid` are missing)"
+        )),
+        "{:?}",
+        imported.notes
+    );
+
+    // With its point. The record's figures here are the ones this
+    // made-up model gives, but for the plate resistance, which is said
+    // to be three times what it is.
+    let stated = tube_part(
+        "TRI-TEST",
+        "triode",
+        &[
+            ("point_plate", "250"),
+            ("point_grid", "-2"),
+            ("plate_current", "6.4m"),
+            ("gm", "3.8"),
+            ("mu", "60"),
+            ("plate_resistance", "46k"),
+        ],
+    );
+    let (models, imported) = prepare(
+        &runner,
+        Library::generic(),
+        &tube(
+            "triode-grid-current.lib",
+            "triode",
+            &["p", "g", "k"],
+            Some(stated.clone()),
+        ),
+        TODAY,
+    )
+    .await
+    .unwrap();
+    let text = &imported.figures[0];
+    eprintln!("{text}\n{:?}", imported.notes);
+    let found = |name: &str| {
+        imported.compared[0]
+            .1
+            .iter()
+            .find(|one| one.name == name)
+            .unwrap_or_else(|| panic!("no {name} in {text}"))
+            .clone()
+    };
+    use daudio_core::modelfigures::Verdict;
+    for name in ["plate_current", "gm", "mu"] {
+        assert_eq!(found(name).verdict, Verdict::Agrees, "{name}: {text}");
+    }
+    assert_eq!(
+        found("plate_resistance").verdict,
+        Verdict::Differs,
+        "{text}"
+    );
+    assert!(
+        found("plate_current")
+            .how
+            .contains("at 250 V on its plate and -2.00 V on its grid"),
+        "{text}"
+    );
+    // Its grid takes current with the grid at the cathode: the law it
+    // is written with gives 4e-4 * 0.4^1.5 = 101 µA, less what the
+    // kilohm it is read through takes off.
+    let grid = found("grid_current");
+    assert_eq!(grid.verdict, Verdict::NotStated);
+    assert!((60e-6..101e-6).contains(&grid.value), "{text}");
+    assert!(
+        imported
+            .notes
+            .iter()
+            .any(|note| note.starts_with("TRIODE_GRID_CLASS is played live as it is written")),
+        "{:?}",
+        imported.notes
+    );
+
+    // The triode that comes with the app has a grid that conducts
+    // through a diode, which at the cathode's voltage is nothing.
+    let library = Library::generic().clone().with(models).unwrap();
+    let shipped = daudio_server::modelfigures::measured_beside(
+        &runner,
+        &library,
+        "TRIODE_12AX7",
+        "triode",
+        &stated,
+    )
+    .await
+    .unwrap();
+    let grid = shipped
+        .iter()
+        .find(|one| one.name == "grid_current")
+        .unwrap();
+    assert!(grid.value.abs() < 1e-7, "{grid:?}");
+
+    // A pentode whose screen takes what the plate gives up, beside
+    // Koren's, whose screen does not know where the plate is.
+    let power = tube_part(
+        "PEN-TEST",
+        "pentode",
+        &[
+            ("point_plate", "250"),
+            ("point_screen", "250"),
+            ("point_grid", "-12"),
+        ],
+    );
+    let (models, imported) = prepare(
+        &runner,
+        Library::generic(),
+        &tube(
+            "pentode-screen-knee.lib",
+            "pentode",
+            &["p", "g2", "g1", "k"],
+            Some(power.clone()),
+        ),
+        TODAY,
+    )
+    .await
+    .unwrap();
+    eprintln!("{}\n{:?}", imported.figures[0], imported.notes);
+    let value = |figures: &[daudio_core::modelfigures::Figure], name: &str| {
+        figures
+            .iter()
+            .find(|one| one.name == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .value
+    };
+    let library = Library::generic().clone().with(models).unwrap();
+    let mut rises = Vec::new();
+    for model in ["PENTODE_KNEE_CLASS", "PENTODE_EL34"] {
+        let figures = daudio_server::modelfigures::measured_beside(
+            &runner, &library, model, "pentode", &power,
+        )
+        .await
+        .unwrap();
+        rises.push(value(&figures, "screen_current_low") / value(&figures, "screen_current"));
+    }
+    // A tenth of the cathode's current at the point; with the plate at
+    // 25 V the plate has 0.9 * (1 - e^(-25/15)) of it and the screen
+    // the other 27 %: 2.7 times.
+    assert!((rises[0] - 2.7).abs() < 0.1, "{rises:?}");
+    assert!((rises[1] - 1.0).abs() < 0.01, "{rises:?}");
+    assert!(
+        imported
+            .notes
+            .iter()
+            .any(|note| note.starts_with("PENTODE_KNEE_CLASS is played live as it is written")),
+        "{:?}",
+        imported.notes
+    );
+    // A pentode's record needs its screen's voltage too.
+    let unscreened = tube_part(
+        "PEN-BARE",
+        "pentode",
+        &[("point_plate", "250"), ("point_grid", "-12")],
+    );
+    let refused = daudio_server::modelfigures::measured_beside(
+        &runner,
+        &library,
+        "PENTODE_EL34",
+        "pentode",
+        &unscreened,
+    )
+    .await
+    .unwrap_err();
+    assert!(refused.contains("(`point_screen` is missing)"), "{refused}");
+
+    // One the engine does not play is kept all the same, for ngspice,
+    // and says so; a circuit with it is not played.
+    let (models, imported) = prepare(
+        &runner,
+        Library::generic(),
+        &tube("triode-gas-current.lib", "triode", &["p", "g", "k"], None),
+        TODAY,
+    )
+    .await
+    .unwrap();
+    let note = imported
+        .notes
+        .iter()
+        .find(|note| note.starts_with("TRIODE_GAS_CLASS is not played live: "))
+        .unwrap_or_else(|| panic!("{:?}", imported.notes));
+    eprintln!("{note}");
+    assert!(
+        note.contains("reads a current")
+            && note.contains("ngspice runs it")
+            && note.contains("live play of such a circuit is refused"),
+        "{note}"
+    );
+    let library = Library::generic().clone().with(models).unwrap();
+    assert!(plays_live(&library, "TRIODE_GAS_CLASS", "triode").is_err());
+    assert!(plays_live(&library, "TRIODE_12AX7", "triode").is_ok());
+}
+
+/// A tube whose grid takes current, driven through a resistor until it
+/// does: the live engine with the model as it is written, against
+/// ngspice with the same model.
+#[tokio::test]
+async fn a_grid_that_takes_current_is_played_as_ngspice_runs_it() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let (models, _) = prepare(
+        &runner,
+        Library::generic(),
+        &tube("triode-grid-current.lib", "triode", &["p", "g", "k"], None),
+        TODAY,
+    )
+    .await
+    .unwrap();
+    let library = Library::generic().clone().with(models).unwrap();
+    let stage = |model: &str| {
+        let text = serde_json::json!({
+            "format": 1, "name": "Stage",
+            "components": [
+                {"ref": "R1", "kind": "resistor", "value": "220k", "pins": {"1": "in", "2": "g"}},
+                {"ref": "V1", "kind": "triode", "model": model,
+                 "pins": {"p": "p", "g": "g", "k": "k"}},
+                {"ref": "R2", "kind": "resistor", "value": "100k", "pins": {"1": "vcc", "2": "p"}},
+                {"ref": "R3", "kind": "resistor", "value": "1.5k", "pins": {"1": "k", "2": "gnd"}},
+                {"ref": "C1", "kind": "capacitor", "value": "100n", "pins": {"1": "p", "2": "out"}},
+            ],
+            "nets": [{"name": "gnd", "class": "ground"}, {"name": "vcc", "class": "supply"}],
+            "ports": [
+                {"name": "B+", "kind": "supply", "net": "vcc", "voltage": "250"},
+                {"name": "in", "kind": "input", "net": "in", "source": {"kind": "ideal"}},
+                {"name": "out", "kind": "output", "net": "out",
+                 "load": {"kind": "resistive", "resistance": "1M"}},
+            ],
+        });
+        Circuit::from_json(&text.to_string()).unwrap()
+    };
+    let asked = daudio_server::live::Asked {
+        levels: Some([0.1, 2.0, 8.0]),
+        ..Default::default()
+    };
+    let mut second = Vec::new();
+    for model in ["TRIODE_GRID_CLASS", "TRIODE_12AX7"] {
+        let bent = daudio_server::live::bent_with(
+            &runner,
+            &library,
+            &daudio_server::sounds::Library::starter_only(),
+            &stage(model),
+            std::path::Path::new(""),
+            &ProjectPath::root(),
+            48_000.0,
+            None,
+            asked,
+        )
+        .await
+        .unwrap();
+        for one in &bent {
+            eprintln!(
+                "{model} at {} V: out {:.3} V in ngspice, {:.3} V live; fundamental {:.3} dB, \
+                 harmonics {:.3} dB",
+                one.level, one.out_ngspice, one.out_live, one.fundamental, one.harmonics
+            );
+            assert!(one.meets, "{model}: {one:?}");
+        }
+        second.push(bent[2].ngspice[0]);
+    }
+    eprintln!("second harmonic at 8 V: {second:?}");
 }

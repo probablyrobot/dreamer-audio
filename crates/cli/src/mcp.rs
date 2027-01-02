@@ -197,6 +197,11 @@ pub fn tools() -> Value {
                         "An analysis to run as it is given here." },
                     "rows": { "type": "integer", "minimum": 2, "maximum": 2000, "description":
                         "How many rows of each table to give, evenly spread [default: 12]." },
+                    "temperature": { "type": "number", "minimum": -55, "maximum": 150,
+                        "description":
+                        "Run it at this temperature, in degrees Celsius, in place of the \
+                         analysis's own (27 if it says none). Run it once cold and once hot to \
+                         see what the circuit does over a range." },
                 },
                 "additionalProperties": false,
             },
@@ -412,7 +417,11 @@ pub fn tools() -> Value {
             "description": "Measure what a model does and hold it against the record of the \
                 part it stands for: a transistor's current gain at three currents, a JFET's \
                 saturation current and cut-off voltage, a zener's voltage, an op-amp's \
-                gain-bandwidth product, slew rate and output swing. Each figure says where it \
+                gain-bandwidth product, slew rate and output swing; a tube's plate current, \
+                transconductance, plate resistance and amplification factor at the operating \
+                point its part's record states (`point_plate`, `point_grid`, `point_screen`: a \
+                record with none says what to give), with its grid current and a pentode's \
+                screen current as its plate comes down. Each figure says where it \
                 was measured and whether it agrees with the record, differs from it, or the \
                 record states none. The record is the catalogue's; no datasheet is read. \
                 Without `parts`: every part that names the model. Runs ngspice; changes nothing.",
@@ -1985,6 +1994,9 @@ fn catalogue_tools() -> Value {
             "description": "A part's live figures: what the live engine plays for a diode, a \
                 transistor, a JFET, a tube or an op-amp, and where that came from. A tube's are \
                 read from its model: the numbers Koren's equations are written with there. An \
+                op-amp whose model was brought in (its maker's) is fitted to runs of that \
+                model with `id` alone: its gain-bandwidth, slew rate and swing, for the one \
+                pole that is played, while ngspice goes on running the model itself. Otherwise an \
                 op-amp's are the ones its own record states: `stated` writes a model from its \
                 `gbw`, its `slew` and what else of it the record has (`aol`, `swing`, `ib`, \
                 `rin`, `cin`, `rout`), says which were ours for want of the record's, and makes \
@@ -3477,7 +3489,13 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     }
                 };
                 let rows = arguments["rows"].as_u64().map_or(12, |rows| rows as usize);
-                let report = sim::analysed(projects, project.as_ref(), which).await?;
+                let report = sim::analysed_at(
+                    projects,
+                    project.as_ref(),
+                    which,
+                    arguments["temperature"].as_f64(),
+                )
+                .await?;
                 sim::report_text(&report, Some(rows.clamp(2, 2000)))
             }
             "sim_cancel" => {

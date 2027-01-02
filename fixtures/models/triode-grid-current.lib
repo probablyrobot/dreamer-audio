@@ -1,0 +1,16 @@
+* A made-up triode whose grid takes current, written for the tests of
+* this repository. It is no tube's and no maker's: the plate current is
+* Koren's equation with numbers of ours, and the grid's is a
+* three-halves law that starts 0.4 V under the cathode, as a grid's
+* does by its contact potential. Apache-2.0, as the repository.
+.subckt TRIODE_GRID_CLASS p g k
+.param mu=60 ex=1.35 kg1=900 kp=400 kvb=300
+Be1 e1 0 V=V(p,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(p,k)*V(p,k)))))
+Re1 e1 0 1G
+Bg1 p k I=2*uramp(V(e1))**ex/kg1
+Bgk g k I=4e-4*uramp(V(g,k)+0.4)**1.5
+Rpk p k 1G
+Cgk g k 1.6p
+Cgp g p 1.7p
+Cpk p k 0.5p
+.ends TRIODE_GRID_CLASS

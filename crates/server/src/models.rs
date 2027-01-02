@@ -123,6 +123,9 @@ pub struct Listed {
     pub imported: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// `pspice` for one ngspice reads only with its PSpice behaviour set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dialect: String,
     /// A subcircuit's own pins, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<String>,
@@ -164,6 +167,7 @@ impl Listed {
             },
             imported: about.imported.clone(),
             note: about.note.clone(),
+            dialect: about.dialect.clone(),
             pins,
             map: model.pins.clone().unwrap_or_default(),
             needs: model.needs.clone(),
@@ -206,6 +210,15 @@ impl Listed {
         say("license", &self.license);
         say("imported", &self.imported);
         say("note", &self.note);
+        if self.dialect == daudio_core::models::PSPICE {
+            say(
+                "read as",
+                &format!(
+                    "PSpice (ngbehavior={}): so is the whole deck of every run that uses it",
+                    daudio_core::models::PSPICE_BEHAVIOR
+                ),
+            );
+        }
         say("its pins", &self.pins.join(" "));
         say("ours on them", &self.map.join(" "));
         say("uses", &self.needs.join(", "));
@@ -598,6 +611,34 @@ pub(crate) fn circuit(components: Vec<Value>, ports: Vec<Value>) -> Value {
         "nets": [{ "name": "gnd", "class": "ground" }],
         "ports": ports,
     })
+}
+
+/// Whether the live engine plays a tube's model: a stage of one tube
+/// with it is compiled as any circuit is, and what the engine refuses
+/// is the answer.
+pub fn plays_live(library: &Library, model: &str, kind: &str) -> Result<(), Vec<String>> {
+    let mut pins = vec![("p", "p"), ("k", "k")];
+    if kind == "pentode" {
+        pins.extend([("g2", "vcc"), ("g1", "in")]);
+    } else {
+        pins.push(("g", "in"));
+    }
+    let load = if kind == "pentode" { "2k" } else { "100k" };
+    let stage = circuit(
+        vec![
+            part("R1", "resistor", load, &[("1", "vcc"), ("2", "p")]),
+            part("R2", "resistor", "1k", &[("1", "k"), ("2", "gnd")]),
+            device("X1", kind, model, &pins),
+        ],
+        vec![
+            supply("B+", "vcc", 250.0),
+            json!({ "name": "in", "kind": "input", "net": "in", "source": { "kind": "ideal" } }),
+            json!({ "name": "out", "kind": "output", "net": "p",
+                    "load": { "kind": "resistive", "resistance": "1M" } }),
+        ],
+    );
+    let stage = Circuit::from_json(&stage.to_string()).map_err(|error| vec![error.to_string()])?;
+    crate::live::compile(&stage, library, 48_000.0, None, None).map(|_| ())
 }
 
 /// The test circuit of a kind of component, with `model` in it.
@@ -1000,7 +1041,7 @@ pub async fn prepare(
                 .any(|model| model.name.eq_ignore_ascii_case(&had.name))
         })
         .cloned();
-    let with = Library::default()
+    let mut with = Library::default()
         .with(kept.chain(models.iter().cloned()))
         .map_err(refused)?;
     let mut imported = Imported {
@@ -1013,13 +1054,80 @@ pub async fn prepare(
     for model in &mut models {
         // One run says what a .model of a diode is, whichever it is used as.
         if let Some(kind) = model.about.kinds.first().cloned() {
-            imported
-                .checks
-                .push(check(runner, &with, &model.name, &kind).await?);
+            let checked = match check(runner, &with, &model.name, &kind).await {
+                // A subcircuit ngspice will not run as it reads one may
+                // be written for PSpice: it is tried once more with
+                // ngspice's PSpice behaviour set, and kept as such if
+                // it then does what its kind does.
+                Err(ImportError::Failed(native))
+                    if matches!(model.kind, ModelKind::Subcircuit(_))
+                        && native.contains(" did not run in the test circuit of ") =>
+                {
+                    if let Some(problem) = daudio_core::models::pspice_problem(&model.text) {
+                        return Err(ImportError::Failed(format!(
+                            "{native}. It was not tried as PSpice: {problem}"
+                        )));
+                    }
+                    let mut other = model.clone();
+                    other.about.dialect = daudio_core::models::PSPICE.to_owned();
+                    let others = with
+                        .models()
+                        .filter(|had| !had.name.eq_ignore_ascii_case(&other.name))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    let as_pspice = Library::default()
+                        .with(others.into_iter().chain([other]))
+                        .map_err(refused)?
+                        .with_parts_of(&with);
+                    match check(runner, &as_pspice, &model.name, &kind).await {
+                        Ok(did) => {
+                            model.about.dialect = daudio_core::models::PSPICE.to_owned();
+                            with = as_pspice;
+                            imported.notes.push(format!(
+                                "{} is read as PSpice: ngspice would not run it as it reads a \
+                                 model itself, and does with its PSpice behaviour set \
+                                 (ngbehavior={}). Every run of a circuit that uses it is read \
+                                 that way, the whole deck",
+                                model.name,
+                                daudio_core::models::PSPICE_BEHAVIOR
+                            ));
+                            did
+                        }
+                        // Not that either: what it said the first time.
+                        Err(_) => return Err(ImportError::Failed(native)),
+                    }
+                }
+                other => other?,
+            };
+            imported.checks.push(checked);
+            // Whether it can be heard as a knob is turned is said when
+            // it is brought in, not found out at the first note.
+            if matches!(kind.as_str(), "triode" | "pentode") {
+                imported
+                    .notes
+                    .push(match plays_live(&with, &model.name, &kind) {
+                        Ok(()) => format!(
+                            "{} is played live as it is written: the live engine plays every \
+                         source of it, so what it says of its grid's current, and of its \
+                         screen's, is heard as ngspice runs it",
+                            model.name
+                        ),
+                        Err(why) => format!(
+                            "{} is not played live: {}. ngspice runs it, so every analysis and \
+                         every render of a circuit with it is the model's; live play of such \
+                         a circuit is refused, and is not made to work with another model in \
+                         its place",
+                            model.name,
+                            why.join("; ")
+                        ),
+                    });
+            }
             // A model that does what its kind does is kept whatever its
             // figures are: they are said, and the reader judges.
             if let Some(part) = &import.beside {
-                match crate::modelfigures::measured(runner, &with, &model.name, &kind).await {
+                match crate::modelfigures::measured_beside(runner, &with, &model.name, &kind, part)
+                    .await
+                {
                     Ok(figures) => {
                         let compared = daudio_core::modelfigures::compared(&figures, part);
                         imported.figures.push(daudio_core::modelfigures::text(
@@ -1084,6 +1192,7 @@ pub fn kept_text(model: &Model) -> String {
     say("license", &about.license);
     say("imported", &about.imported);
     say("note", &about.note);
+    say("dialect", &about.dialect);
     text.push_str(&model.text);
     text
 }

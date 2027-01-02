@@ -164,6 +164,13 @@ fn modelled(kind: &str, value: Option<&str>, model: Option<&str>) -> Vec<Figure>
                     format!("ours: a coupling of {COUPLING} between its sides"),
                 ));
             }
+            if read.knee.is_none() {
+                figures.push(figure(
+                    "where its core saturates",
+                    &[&["saturation_flux"], &["rated_power", "rated_frequency"]],
+                    "nothing in its place: a core that never saturates".to_owned(),
+                ));
+            }
             figures
         }
         "npn" | "pnp" => vec![figure(
@@ -444,7 +451,7 @@ mod tests {
                     Some("T-GONE"),
                     false,
                     "T1".to_owned(),
-                    vec!["secondary_dcr", "leakage_inductance"]
+                    vec!["secondary_dcr", "leakage_inductance", "saturation_flux"]
                 ),
                 // The load says its own Q; the peak needs `qms` and
                 // `qes` of the record all the same.

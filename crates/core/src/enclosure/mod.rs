@@ -1081,7 +1081,7 @@ pub struct BoardPlace {
 /// The room a box leaves a board under its top: the largest rectangle
 /// inside the walls that nothing on a panel reaches into, seen from
 /// above as the top is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BoardRoom {
     /// Its corner, from the top's left and back edges.
     pub at: [i32; 2],
@@ -1092,6 +1092,66 @@ pub struct BoardRoom {
     /// where it does not.
     pub under: i32,
     pub tall: i32,
+    /// What is behind a panel over the room and was not counted as in
+    /// a board's way, since it ends nearer the top than the board's
+    /// near face: the board is taken to go under it.
+    pub above: Vec<Above>,
+}
+
+/// A thing behind a panel that ends nearer the top than a board's near
+/// face, and how far under the top's inside it reaches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Above {
+    pub what: String,
+    pub reach: i32,
+}
+
+/// What of the things behind the panels is over a board, or over the
+/// room of one, and ends nearer the top than its near face; and what to
+/// say of them, which is nothing where there are none.
+fn above<'a>(
+    solids: impl Iterator<Item = (&'a str, Solid)>,
+    over: [[i32; 2]; 2],
+    near: i32,
+    face: i32,
+) -> Vec<Above> {
+    solids
+        .filter(|(_, solid)| {
+            solid[2][1] <= near
+                && solid[0][0] < over[0][1]
+                && over[0][0] < solid[0][1]
+                && solid[1][0] < over[1][1]
+                && over[1][0] < solid[1][1]
+        })
+        .map(|(what, solid)| Above {
+            what: what.to_owned(),
+            reach: solid[2][1] - face,
+        })
+        .collect()
+}
+
+/// What is said of the things that were not counted.
+pub fn above_said(above: &[Above], under: i32) -> String {
+    if above.is_empty() {
+        return String::new();
+    }
+    format!(
+        ". Not counted as in its way, since {} above a board {} under the top: {}; the board \
+         is taken to go under {}, and the room {} lugs and wires need is not checked",
+        if above.len() == 1 {
+            "it ends"
+        } else {
+            "they end"
+        },
+        said(under),
+        above
+            .iter()
+            .map(|thing| format!("{} (reaches {})", thing.what, said(thing.reach)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        if above.len() == 1 { "it" } else { "them" },
+        if above.len() == 1 { "its" } else { "their" },
+    )
 }
 
 /// The least a room is across to be one for a board.
@@ -3600,11 +3660,15 @@ impl Enclosure {
         let deep = [face + under, face + under + BOARD_THICK + tall];
         let [left, right, back, front] = self.inside_at(deep[0])?;
         // What is in the way, each with the clearance about it.
-        let mut blocks: Vec<[i32; 4]> = self
+        let solids: Vec<(&str, Solid)> = self
             .items
             .iter()
             .filter(|item| item.behind() > 0 && !Self::is_on_board(board, &item.what))
-            .filter_map(|item| self.solid(item))
+            .filter_map(|item| Some((item.what.as_str(), self.solid(item)?)))
+            .collect();
+        let mut blocks: Vec<[i32; 4]> = solids
+            .iter()
+            .map(|(_, solid)| solid)
             .filter(|solid| solid[2][0] < deep[1] && deep[0] < solid[2][1])
             .map(|solid| {
                 [
@@ -3657,6 +3721,12 @@ impl Enclosure {
             size: [to - from, until - free],
             under,
             tall,
+            above: above(
+                solids.into_iter(),
+                [[from, to], [free, until]],
+                deep[0],
+                face,
+            ),
         })
     }
 
@@ -4149,7 +4219,7 @@ impl Enclosure {
                         "the board, {} by {}, fits where it sits, {} from the left and {} from \
                          the back, {} under the top with its parts taken to stand {} from it: \
                          it is clear of what is on the panels, and {} from the {nearest} \
-                         wall, the nearest, of which {} is to be kept",
+                         wall, the nearest, of which {} is to be kept{}",
                         said(wide),
                         said(long),
                         said(place.at[0]),
@@ -4157,7 +4227,19 @@ impl Enclosure {
                         said(place.under),
                         said(place.tall),
                         said(*least + CLEARANCE),
-                        said(CLEARANCE)
+                        said(CLEARANCE),
+                        above_said(
+                            &above(
+                                solids
+                                    .iter()
+                                    .filter(|(item, _)| item.behind() > 0 && !on_board(&item.what))
+                                    .map(|(item, body)| (item.what.as_str(), *body)),
+                                [solid[0], solid[1]],
+                                solid[2][0],
+                                face,
+                            ),
+                            place.under
+                        )
                     ));
                 }
             }
@@ -4169,7 +4251,7 @@ impl Enclosure {
                          checked. The largest room under the top that nothing on a panel \
                          reaches into is {} by {}, {} from the left and {} from the back (for a \
                          board {} under the top whose parts stand {} from it, which are ours); \
-                         the board, {} by {}, {}",
+                         the board, {} by {}, {}{}",
                         said(room.size[0]),
                         said(room.size[1]),
                         said(room.at[0]),
@@ -4186,7 +4268,8 @@ impl Enclosure {
                             )
                         } else {
                             "is larger than it".to_owned()
-                        }
+                        },
+                        above_said(&room.above, room.under)
                     ),
                     None => "where the board sits in the box is not said, so its fit is not \
                              checked; nothing on a panel leaves a board room under the top"

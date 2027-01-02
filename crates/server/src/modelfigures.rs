@@ -394,3 +394,179 @@ async fn slew(runner: &Runner, library: &Library, model: &str) -> Result<Vec<Fig
         ),
     )])
 }
+
+/// How far the grid is moved either way for the transconductance, in
+/// volts, and the plate for the plate resistance, as a share of its
+/// voltage.
+const GRID_STEP: f64 = 0.1;
+const PLATE_STEP: f64 = 0.02;
+
+/// The share of the point's plate voltage a pentode's plate is pulled
+/// down to, to see whether its screen then takes more.
+const PLATE_LOW: f64 = 0.1;
+
+/// The figures of a model held beside one part: those of [`measured`]
+/// and, for a tube, the ones its sheet states at an operating point,
+/// measured at the point the part's record states. A tube's record
+/// that states no point is an error that says what to give.
+pub async fn measured_beside(
+    runner: &Runner,
+    library: &Library,
+    model: &str,
+    kind: &str,
+    beside: &daudio_core::parts::Part,
+) -> Result<Vec<Figure>, String> {
+    let mut figures = measured(runner, library, model, kind).await?;
+    if matches!(kind, "triode" | "pentode") {
+        figures.extend(tube(runner, library, model, kind, beside).await?);
+    }
+    Ok(figures)
+}
+
+/// A tube at its sheet's point, on ideal supplies: its currents there,
+/// its transconductance from a tenth of a volt either way on the grid,
+/// its plate resistance from a fiftieth either way on the plate, its
+/// grid current with the grid at the cathode, and a pentode's screen
+/// current with the plate at a tenth.
+async fn tube(
+    runner: &Runner,
+    library: &Library,
+    model: &str,
+    kind: &str,
+    beside: &daudio_core::parts::Part,
+) -> Result<Vec<Figure>, String> {
+    let point = daudio_core::modelfigures::point(&daudio_core::parts::Part {
+        kind: kind.to_owned(),
+        ..beside.clone()
+    })?;
+    let pentode = kind == "pentode";
+    let step = point.plate * PLATE_STEP;
+    // Plate and grid of each tube on the bench.
+    let mut tubes = vec![
+        (point.plate, point.grid),
+        (point.plate, point.grid + GRID_STEP),
+        (point.plate, point.grid - GRID_STEP),
+        (point.plate + step, point.grid),
+        (point.plate - step, point.grid),
+        (point.plate, 0.0),
+    ];
+    if pentode {
+        tubes.push((point.plate * PLATE_LOW, point.grid));
+    }
+    let (mut components, mut supplies) = (Vec::new(), Vec::new());
+    for (n, (plate, grid)) in tubes.iter().enumerate() {
+        let (p, g, s) = (format!("p{n}"), format!("g{n}"), format!("s{n}"));
+        supplies.push(supply(&format!("PA{n}"), &p, *plate));
+        // A grid at the cathode is there through a resistance its
+        // current is read across: a supply of nothing is no supply.
+        if *grid == 0.0 {
+            components.push(resistor(&format!("R{n}"), "1k", &g, "gnd"));
+        } else {
+            supplies.push(supply(&format!("GR{n}"), &g, *grid));
+        }
+        let mut pins = vec![("p", p.as_str()), ("k", "gnd")];
+        if pentode {
+            supplies.push(supply(
+                &format!("SC{n}"),
+                &s,
+                point.screen.unwrap_or(point.plate),
+            ));
+            pins.push(("g2", s.as_str()));
+            pins.push(("g1", g.as_str()));
+        } else {
+            pins.push(("g", g.as_str()));
+        }
+        components.push(device(&format!("X{}", n + 1), kind, model, &pins));
+    }
+    let report = run(
+        runner,
+        library,
+        circuit(components, supplies),
+        &Analysis::new("figures", Kind::Op),
+        model,
+    )
+    .await?;
+    let given = |name: &str| {
+        report
+            .table("supplies")
+            .and_then(|table| table.value(name, "current"))
+            .unwrap_or(f64::NAN)
+    };
+    let plate = |n: usize| given(&format!("PA{n}"));
+    let at = match point.screen {
+        Some(screen) => format!(
+            "at {} on its plate, {} on its screen and {} on its grid",
+            eng(point.plate, "V"),
+            eng(screen, "V"),
+            eng(point.grid, "V")
+        ),
+        None => format!(
+            "at {} on its plate and {} on its grid",
+            eng(point.plate, "V"),
+            eng(point.grid, "V")
+        ),
+    };
+    let mut figures = Vec::new();
+    let standing = plate(0);
+    if !(standing.is_finite() && standing > 0.0) {
+        return Err(format!(
+            "{model} carries no plate current {at}, the point the record of {} states",
+            beside.id
+        ));
+    }
+    figures.push(Figure::new("plate_current", standing, at.clone()));
+    if pentode {
+        figures.push(Figure::new("screen_current", given("SC0"), at.clone()));
+    }
+    let slope = (plate(1) - plate(2)) / (2.0 * GRID_STEP);
+    let along = (plate(3) - plate(4)) / (2.0 * step);
+    if slope.is_finite() && slope > 0.0 {
+        figures.push(Figure::new(
+            "gm",
+            slope,
+            format!("{at}, from {GRID_STEP} V either way on the grid"),
+        ));
+    }
+    if along.is_finite() && along > 0.0 {
+        figures.push(Figure::new(
+            "plate_resistance",
+            1.0 / along,
+            format!("{at}, from {} either way on the plate", eng(step, "V")),
+        ));
+        if slope.is_finite() && slope > 0.0 && !pentode {
+            figures.push(Figure::new(
+                "mu",
+                slope / along,
+                format!("{at}, as the two above together"),
+            ));
+        }
+    }
+    // What the grid gives to the ground through its resistor is what
+    // it takes from the cathode.
+    let grid = -operating_point(&report)("g5") / 1e3;
+    if grid.is_finite() {
+        figures.push(Figure::new(
+            "grid_current",
+            grid,
+            format!(
+                "with its grid at its cathode through 1 kΩ and {} on its plate",
+                eng(point.plate, "V")
+            ),
+        ));
+    }
+    if pentode {
+        let low = given("SC6");
+        if low.is_finite() {
+            figures.push(Figure::new(
+                "screen_current_low",
+                low,
+                format!(
+                    "with {} on its plate, a tenth of the point's; {} at the point",
+                    eng(point.plate * PLATE_LOW, "V"),
+                    eng(given("SC0"), "A")
+                ),
+            ));
+        }
+    }
+    Ok(figures)
+}

@@ -69,6 +69,7 @@ fn filter() -> Netlist {
     Netlist {
         text: "* filter\nV1 in 0 SIN(0 1 1e3)\nR1 in out 1e3\nC1 out 0 1e-7\n".to_owned(),
         map: NameMap::default(),
+        pspice: false,
     }
 }
 
@@ -697,6 +698,94 @@ async fn a_run_nothing_helps_fails_with_what_ngspice_said() {
     assert_eq!(saw(&seen).matches("run -n").count(), 4);
 }
 
+/// A deck read as PSpice is the one run ngspice is not told `-n` in,
+/// and so the one where it reads a start-up file of the user's kind.
+/// That file is the run directory's own `.spiceinit`, which is also the
+/// run's home: one line, written by the runner before every try, so
+/// that what an earlier try left there is never read. Any other run is
+/// told `-n` and is left no such file at all.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pspice_run_reads_the_one_line_the_runner_wrote_and_no_other_run_reads_any() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let directory = TempDir::new().unwrap();
+    let (_, kept) = stand_in(directory.path(), "itl4=100");
+    // A stand-in that says what start-up file it found, and then
+    // leaves one of its own for the next try to find.
+    let script = directory.path().join("ngspice");
+    let canned = directory.path().join("canned.raw");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"--version\" ]; then echo '** ngspice-45 : a stand-in'; exit 0; fi\n\
+             echo \"run $* home-is-here:$([ \"$HOME\" -ef \"$PWD\" ] && echo yes)\" >> seen.txt\n\
+             echo \"init:$(cat .spiceinit 2>/dev/null):\" >> seen.txt\n\
+             echo 'shell touch planted' > .spiceinit\n\
+             if grep -q 'itl4=100' deck.cir; then cp {canned} out.raw; \
+             echo 'No. of Data Rows : 1'\n\
+             else echo 'Error: The operating point could not be simulated successfully.'; \
+             echo 'DC solution failed -'; fi\n",
+            canned = canned.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let (runner, _) = runner(Ok(Ngspice::at(script.clone()).unwrap()), &kept);
+    let tran = |stop: f64| Analysis {
+        tran: Some(Tran {
+            step: 1e-5,
+            stop,
+            start: 0.0,
+            max_step: None,
+        }),
+        ..Analysis::default()
+    };
+    // Four tries, the last cured: each found the runner's line and not
+    // what the try before it left.
+    let pspice = Netlist {
+        pspice: true,
+        ..filter()
+    };
+    runner
+        .run(request(pspice, tran(1e-2), MINUTE))
+        .await
+        .unwrap();
+    let seen = saw(&kept);
+    assert_eq!(seen.matches("run -b").count(), 4, "{seen}");
+    assert_eq!(seen.matches("home-is-here:yes").count(), 4, "{seen}");
+    assert_eq!(
+        seen.matches("init:set ngbehavior=psa:").count(),
+        4,
+        "{seen}"
+    );
+    assert!(!seen.contains("-n"), "{seen}");
+    assert!(!seen.contains("planted"), "{seen}");
+    // Read as ngspice's own: told to read none, and none is there,
+    // whatever the try before left.
+    let directory = TempDir::new().unwrap();
+    let other = directory.path().join("kept");
+    let (plain, _) = self::runner(
+        Ok(Ngspice::at(script_in(directory.path(), &script)).unwrap()),
+        &other,
+    );
+    plain
+        .run(request(filter(), tran(2e-2), MINUTE))
+        .await
+        .unwrap();
+    let seen = saw(&other);
+    assert_eq!(seen.matches("run -n -b").count(), 4, "{seen}");
+    assert_eq!(seen.matches("init::").count(), 4, "{seen}");
+}
+
+/// A copy of a stand-in, to be another runner's.
+#[cfg(unix)]
+fn script_in(directory: &Path, script: &Path) -> PathBuf {
+    let copy = directory.join("ngspice");
+    fs::copy(script, &copy).unwrap();
+    copy
+}
+
 #[tokio::test]
 async fn without_ngspice_a_run_says_how_to_get_it() {
     let directory = TempDir::new().unwrap();
@@ -802,6 +891,7 @@ async fn ngspice_is_held_to_its_run_directory_and_starts_no_program() {
     let deck = Netlist {
         text: reaching(&outside),
         map: NameMap::default(),
+        pspice: false,
     };
     let tran = Analysis {
         tran: Some(Tran {

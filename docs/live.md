@@ -110,20 +110,23 @@ Values come from the netlist, and so from the part chosen for a component where 
 | NPN, PNP | its model's two junctions, base charge, series resistances and charges | the change of its base resistance with current, quasi-saturation, the change of its transit time with bias, its substrate, temperature, noise, and what its card says besides |
 | N and P JFET | its model's channel, gate junctions, series resistances and charges | what its model says of the channel beyond the square law, temperature, noise, and what its card says besides |
 | op-amp | its model part by part where the engine plays every part of it, its input stage's expression as written; one written from a part's own figures has that part's gain-bandwidth, slew rate, swing and input current. `OPAMP_IDEAL`, or a model with parts the engine does not play, is ideal, and said to be | what the model itself leaves out of the part (the ones that come with the app have one pole, no noise, and take nothing from their supplies; each says in the library whether it has a slew limit) |
-| triode, pentode | the expressions of its model's sources as they are written, its capacitances, and the diode its grid conducts through | what the model leaves out of the tube: its heater and its warming up, microphonics, noise, ageing and the spread from one tube to the next, and any grid current but what the model's one diode gives |
+| triode, pentode | the expressions of its model's sources as they are written, its capacitances, and the diode its grid conducts through | what the model leaves out of the tube: its heater and its warming up, microphonics, noise, ageing and the spread from one tube to the next, and any grid or screen current but what the model itself says: the ones that come with the app have one diode for the grid and Koren's screen; one brought in with its own is played with its own (`docs/models.md`) |
 | rectifier tube | its model's diodes, as diodes | its warming up; the sag of a supply is only what its diodes' resistance gives |
-| transformer | its windings as inductors that share a core: the inductances, the resistances and the couplings the netlist gives ngspice (its value's, then its part's record's, then ours), the currents of all the windings from the voltages across all of them | nothing of what ngspice is given; neither has the saturation of its core, the core's losses or the capacitance of its windings |
+| transformer | its windings as inductors that share a core: the inductances, the resistances and the couplings the netlist gives ngspice (its value's, then its part's record's, then ours), the currents of all the windings from the voltages across all of them | nothing of what ngspice is given: the saturation of its core is in both where its value or its part says where it is (below). Neither has the core's hysteresis and losses or the capacitance of its windings |
 | MOSFET | refused, by the part's name: the circuit is not played | |
 
 Series resistance of a capacitor and an inductor is on the list because no part's record states one yet and the netlist has no place for it; when it has (M9-03), ngspice and the live model get it from the same line.
 
 ## Real parts
 
+Live play is at 27 degrees, whatever temperature an analysis was run at (`docs/analyses.md`); `daudio live status` says so under the parts it lists.
+
 Where what a component plays came from is said for each one (`daudio live status`, the pane's list): the model, the part chosen, and, for a diode, a transistor, a JFET, a tube or an op-amp whose part has **live figures** in the catalogue (`docs/parts.md`), how those were got, from what and under what terms. A part that has none says that none is kept.
 
 - A device that names no model plays its part's model. Where the part has none, or no part is chosen, it plays the usual one of its kind (`D_SIGNAL`, `QN_GP`, `JN_MID` and their like), in ngspice too, and is said to, and marked. A zener has no usual one: the voltage it breaks down at is what it is, so one with no model and no part's model is refused by its name, as a simulation refuses it.
 - A diode whose model is a subcircuit is played as the subcircuit is written, where the engine plays every part of it. Where a card was fitted to it (`daudio parts live ID`), the card plays in its place and says so with the fit's error; ngspice runs the subcircuit itself, so the check below is of the fit as well.
 - **A tube** plays its model, and `daudio parts live 12AX7` keeps beside the part the figures its equations are written with there (`MU`, `EX`, `KG1`, `KP`, `KVB`, the capacitances, the grid's resistor) with whose they are: the ones that come with the app are Koren's, and say so. Somebody with a fit of their own gives its figures with their source (`--given`, device `triode` or `pentode`): they are written as a model with Koren's equations, run in a tube's test circuit, and made the part's model, for ngspice and live alike.
+- **An op-amp** whose model is its maker's, brought in, is fitted to runs of that model: `daudio parts live ID` measures the model's gain-bandwidth, slew rate and swing in ngspice and keeps them for the one pole that is played (`docs/parts.md`); ngspice goes on running the maker's model. Where there is no such model:
 - **An op-amp** is a real part by the figures its own record states: `daudio parts live TL072 --stated` writes a model from its gain-bandwidth (`gbw`) and its slew rate (`slew`), and from its gain at rest, its swing, its input current and its input and output resistance where the record has them (`aol`, `swing`, `ib`, `rin`, `cin`, `rout`). The model is the shape of the ones that come with the app: one pole on a 53 pF capacitor, and an input stage whose current is what charges that capacitor at the slew rate. What the record does not state is ours (100 dB, 1.5 V short of each supply, no input current, 1 MΩ and 3 pF between the inputs, 100 Ω at the output), and each figure that was ours is named in the record. That model is run in an op-amp's test circuit and made the part's, so ngspice runs it too. A swing that is ours is a usual audio op-amp's on 9 V or more, and is not every circuit's: on one supply of 3.3 V it leaves the output 0.3 V, and on 2.7 V its two limits cross and nothing comes out, in ngspice as well, since both run the one model. So wherever such a part is used, what plays says it with the circuit's own supplies (`live::told`): that the 1.5 V is ours and not the part's, what it leaves the output between the supplies the op-amp's pins are on, that where it stops is our figure's doing where that is less than half of them or nothing, and how the part's own is stated (`daudio parts edit ID --set swing=50m`, then `daudio parts live ID --stated`). A gain of two on 3.3 V gives nothing with our swing and 1.98 with 50 mV stated (a test holds both).
 - **The ideal op-amp is a model that is chosen**, `OPAMP_IDEAL`: a gain of a million and nothing else, in ngspice as well, for hearing what a circuit owes its op-amp. A component with it is listed as ideal.
 - A resistor's, a capacitor's and a potentiometer's part says its tolerance and its taper where it is used. The value that plays is the one written.
@@ -297,7 +300,30 @@ Four things came of it.
 
 ### A core that saturates
 
-The netlist gives a transformer no saturation, so ngspice has none and neither has the live model: by the rule that the two never differ, saturation has to come into the netlist first. It can be written with what the engine plays already. The known answer is a core whose flux is what a capacitor makes of the primary's volts and whose magnetizing current is a source set by an expression of the flux, a tenth of an ampere a volt-second and 4 kA for its cube, beside coupled windings: ngspice 47 was asked for 50 Hz at 10 V, where the core is hardly bent, and at 40 V, where the output's crest is 3.16 V and not the 3.9 V of the turns, and the engine stepping once a sample is within a hundredth of the crest of each, with an answer for every step. **No circuit file can say that a core saturates yet**: a transformer in `circuit.json` has a ratio and nothing of its core, and what a real output transformer's core does is in no record. That is the next step, with a part's record to say it, and is not done here.
+A transformer's core saturates where its value or its part's record says it does (`sat=`, `saturation_flux`, or a rating; `docs/parts.md`), and then the netlist says so with what the engine plays already, so that ngspice and the live model have the same core (`transformer` in `crates/core/src/netlist.rs`):
+
+```
+G_T1_flux1 0 t1_flux t1_p 0 2e-1
+G_T1_flux2 0 t1_flux t1_s 0 1.6e0
+R_T1_flux t1_flux 0 1
+B_T1_core drive 0 I=2e-1*V(t1_flux)*V(t1_flux)*V(t1_flux)
+```
+
+That is `5k:8 20H rp=100 rs=0.5 sat=0.5`. Each `G` reads a winding's current across its resistance and weighs it by its turns against the primary's, into one ohm, so the volts of `t1_flux` are the flux the whole primary links. The windings stay the coupled inductors they were, and carry what their inductance says. The source beside the primary takes the rest: as much again at the knee, and by the cube of the flux, so a tenth of that at under half the knee and eight times it at twice.
+
+- **The flux is read from the windings' currents**, not made by adding up the primary's volts, so the flux of a direct current is in it: a single-ended stage's standing current uses up the core before any signal does. 10 V through 1k into a 20 H primary of 100 Ω gives 9.09 mA with no saturation and 9.512 mA with a knee at 0.1 V·s, which is the current that satisfies winding, core and resistor together (`a_direct_current_s_flux_is_in_the_core`).
+- **It needs a resistance in every winding**, since that is where the current is read. A value that says `rp=0` or `rs=0` and `sat=` is refused with that reason.
+- **Held to ngspice:** a 5k:8 transformer of 20 H behind 1k, with a knee at 4 mV·s, at 400 Hz. At 1 V the output is the unsaturated one's to a thousandth. At 60 V, some five times the knee's flux, it is 1.784 V against 1.870 V and its third harmonic is 21 dB under the fundamental, where the plain transformer's is under -110 dB. The live model, stepping as advised, is within 0.001 dB of ngspice's fundamental and 0.004 dB of its harmonics at each level (`a_core_that_saturates_is_the_same_in_ngspice_and_live`).
+
+What it is not:
+
+- **The shape of the bend is ours.** A cube of the flux is the simplest curve that is odd and bends; a real core's is sharper or softer by its iron and its gap, and no record says which. Only where the knee is comes from the part.
+- **No hysteresis, no remanence, no loss in the core.** The core remembers nothing and warms by nothing.
+- **What the core takes does not pass through the winding's resistance**: the source is beside the winding and its resistance together, so the drop across that resistance is short by the core's share when it saturates.
+- **One core figure for all the windings**, by their turns: leakage is as before and is not bent.
+- **An inductor's core does not saturate**: only a transformer's value and record can say so.
+
+A written-out core of the older kind, whose flux is what a capacitor makes of the primary's volts, is still played as it is written (`a_core_that_saturates_is_played_as_it_is_written` in `crates/live/tests/known.rs`); it misses a direct current's flux, which is why the circuit file's is not written that way.
 
 ### A stand-in for a circuit that cannot play
 

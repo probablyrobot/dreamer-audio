@@ -2984,16 +2984,41 @@ async fn the_bill_of_materials_pane_says_where_to_buy_for_a_region() {
             .contains("2N5088,onsemi,10,Q1,https://www.partsbarn.example/p/2N5088"),
         "{basket}"
     );
-    page.click("[data-basket=\"partsbarn\"]").await;
-    page.wait_for(&format!(
-        "{} === {}",
-        text("[data-state]"),
-        json!(format!(
-            "Saved {}. Nothing is ordered.",
-            basket["name"].as_str().unwrap()
-        ))
-    ))
-    .await;
+    // The list is loaded again whenever the backend says something
+    // changed, and that may fall between the press on Basket and its
+    // release: here it is made to, by the region changed behind the
+    // pane to another country the same shop sells to at the same
+    // prices. The click is not lost for it.
+    let region = |code: &'static str| {
+        let info = info.clone();
+        async move {
+            client::post(
+                &info,
+                "/api/bom/edit",
+                &json!({ "project": "booster", "ops": [{ "op": "region", "region": code }] }),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let saved = json!(format!(
+        "Saved {}. Nothing is ordered.",
+        basket["name"].as_str().unwrap()
+    ));
+    let at = page.place_of("[data-basket=\"partsbarn\"]").await;
+    page.mouse("mousePressed", at, true).await;
+    region("CA").await;
+    page.wait_for(&format!("{}.includes(' in CA')", text("[data-buying]")))
+        .await;
+    page.mouse("mouseReleased", at, false).await;
+    page.wait_for(&format!("{} === {saved}", text("[data-state]")))
+        .await;
+    // And what the pane said stays said when the list is loaded again
+    // for something else: the region is put back behind the pane.
+    region("US").await;
+    page.wait_for(&format!("{}.includes(' in US')", text("[data-buying]")))
+        .await;
+    assert_eq!(page.eval(&text("[data-state]")).await, saved);
 
     // A region that is no country is refused in the backend's words,
     // and the project keeps the one it had.
@@ -8726,14 +8751,17 @@ async fn the_analysis_pane_s_round_worked_out_ahead_is_the_model_s_own_run_from_
     //
     // The sound's clock here follows the blocks as they are made, and
     // runs on by itself only so that a worker that waits for the
-    // worklet is answered. On a computer that leaves the worker
-    // waiting for its turn after the knob is turned it runs on while
-    // nothing is made, and what was heard so (`free`) is that
-    // computer's wait and not the knob's delay: it is taken off.
-    // (Seen on the shared runners, 8910 samples where 5632 were said;
-    // and with the knob's message held back 150 ms, 10190 samples of
-    // which 3968 so, where 6195 were said.)
-    let after = number("after") - number("free");
+    // worklet is answered. A worker told of a knob waits for nothing,
+    // so from the turn until it has made the side anew nothing is
+    // heard by itself (`free` counts what was): on a computer that
+    // left the worker waiting for its turn, the clock ran on while
+    // nothing was made, past the place the worker then asked the
+    // worklet to go over at, and the knob was heard a whole round
+    // later. (Seen on the shared runners: 18229 samples after the
+    // turn, 3200 of them so, where 5760 were said and a round is
+    // 12007.) That was this test's clock and not the knob's delay.
+    assert_eq!(number("free"), 0.0, "{found}");
+    let after = number("after");
     if number("said") < 0.5 * 1.3 * length {
         // Sound before the round was whole, which takes 1.3 times its
         // length to make.
@@ -9186,7 +9214,10 @@ const ROUND_SAMPLES: &str = r"(async () => {
   // it can be made without running over where it began: that side is
   // left as it is until it is heard, and then made only behind what
   // is heard. Where it does go on making, the next block is here
-  // before this has been asked three times.
+  // before this has been asked three times. A worker that was told of
+  // a knob has something to make, whatever it made before: nothing
+  // is heard by itself from the turn until it has made a side anew
+  // (`making` is null from the turn until its first block of it).
   const rests = () => still || (making !== null && making.blocks >= Math.floor(LENGTH / BLOCK));
   const pause = () => new Promise((done) => setTimeout(done, 0));
   let owed = 0, quiet = 0;
@@ -9235,6 +9266,7 @@ const ROUND_SAMPLES: &str = r"(async () => {
   const knob = positions.length - 1;
   positions[knob] = 0.15;
   still = false;
+  making = null;
   unturned = order.length;
   maker.postMessage({ set: [[knob, 0.15]] });
   await run('the knob heard', rests, () => knobHeard !== null && played.length >= knobHeard + LENGTH + 2 * BLOCK);
@@ -12168,5 +12200,59 @@ async fn heat_on_the_enclosure_says_what_it_comes_to_and_keeps_the_solid() {
         "{stale}"
     );
     page.shot("heat-box-hot-stale").await;
+    server.shutdown().await.unwrap();
+}
+
+/// A page test that gives up waiting says what the page showed, so
+/// that a failure seen once on a shared runner can be read from its
+/// log: what stood where the wait looked, the page's own lines with
+/// their words, and the page's text. What the page said by itself is
+/// kept too, and printed when a test fails.
+#[tokio::test]
+async fn a_page_test_that_gives_up_waiting_says_what_the_page_showed() {
+    use futures_util::FutureExt as _;
+
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let url = format!(
+        "http://127.0.0.1:{}/projects#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 600, 400).await;
+    page.wait_for("document.body !== null").await;
+    // A line of the test's own, which the page leaves as it is.
+    page.eval(
+        "(() => { const line = document.createElement('p'); \
+         line.setAttribute('role', 'status'); line.dataset.mine = ''; \
+         line.textContent = 'a line of the page'; document.body.append(line); \
+         console.warn('said by the page', 7); return true; })()",
+    )
+    .await;
+    let gave_up = std::panic::AssertUnwindSafe(page.wait_for_within(
+        "document.querySelector('[data-mine]').textContent === 'another line'",
+        std::time::Duration::ZERO,
+    ))
+    .catch_unwind()
+    .await
+    .expect_err("the wait gives up");
+    let said = gave_up.downcast_ref::<String>().unwrap();
+    for part in [
+        "never true: `document.querySelector('[data-mine]').textContent === 'another line'`",
+        "before its first `===` stands: \"a line of the page\"",
+        "the page states: p[mine]: a line of the page\n",
+        "the page shows, from its top: ",
+    ] {
+        assert!(said.contains(part), "no `{part}` in: {said}");
+    }
+    assert!(
+        page.said()
+            .contains(&"console.warning: said by the page 7".to_owned()),
+        "{:?}",
+        page.said()
+    );
     server.shutdown().await.unwrap();
 }

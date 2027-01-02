@@ -45,7 +45,12 @@ fn written(name: &str, value: f64) -> String {
     match name {
         "gain" => format!("{value:.0}"),
         "slew" => format!("{} V/µs", short(value)),
-        "idss" => eng(value, "A"),
+        "idss" | "plate_current" | "screen_current" | "grid_current" | "screen_current_low" => {
+            eng(value, "A")
+        }
+        "gm" => eng(value, "A/V"),
+        "mu" => short(value),
+        "plate_resistance" => eng(value, "Ω"),
         "gbw" => eng(value, "Hz"),
         _ => eng(value, "V"),
     }
@@ -71,6 +76,13 @@ fn called(name: &str) -> &'static str {
         "gbw" => "gain-bandwidth product",
         "slew" => "slew rate",
         "swing" => "output stops short of its supply by",
+        "plate_current" => "plate current",
+        "screen_current" => "screen current",
+        "gm" => "transconductance",
+        "mu" => "amplification factor",
+        "plate_resistance" => "plate resistance",
+        "grid_current" => "grid current",
+        "screen_current_low" => "screen current with its plate pulled low",
         _ => "figure",
     }
 }
@@ -84,6 +96,56 @@ pub const TYPICAL: f64 = 1.5;
 /// How far a zener's voltage may be from its record's where the record
 /// states no tolerance, as a share. Ours.
 pub const ZENER: f64 = 0.1;
+
+/// The operating point a tube's record states its sheet's figures at:
+/// the plate's voltage, the grid's, and a pentode's screen's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    pub plate: f64,
+    pub grid: f64,
+    pub screen: Option<f64>,
+}
+
+/// The point a tube's record states, or what it lacks to state one.
+pub fn point(part: &Part) -> Result<Point, String> {
+    let pentode = part.kind == "pentode";
+    let mut lacking = Vec::new();
+    let mut read = |name: &str, wanted: bool| {
+        let value = part.number(name);
+        if value.is_none() && wanted {
+            lacking.push(format!("`{name}`"));
+        }
+        value
+    };
+    let (plate, grid, screen) = (
+        read("point_plate", true),
+        read("point_grid", true),
+        read("point_screen", pentode),
+    );
+    match (plate, grid) {
+        (Some(plate), Some(grid)) if lacking.is_empty() && plate > 0.0 => Ok(Point {
+            plate,
+            grid,
+            screen: screen.filter(|_| pentode),
+        }),
+        (Some(plate), _) if plate <= 0.0 => Err(format!(
+            "the record of {} states a plate voltage that is not over nothing",
+            part.id
+        )),
+        _ => Err(format!(
+            "the record of {} does not state the operating point its sheet's figures are at \
+             ({} {} missing): a tube's figures are measured at its own sheet's point and at no \
+             other. Give them from the sheet, with what it states there (`plate_current`, \
+             `gm`, `mu`, `plate_resistance`{}), and where the sheet is: `daudio parts edit {} \
+             --param point_plate=250 --param point_grid=-2 ... --source \"ADDRESS, DAY\"`",
+            part.id,
+            lacking.join(", "),
+            if lacking.len() == 1 { "is" } else { "are" },
+            if pentode { ", `screen_current`" } else { "" },
+            part.id,
+        )),
+    }
+}
 
 /// What a record says of a figure.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,7 +174,10 @@ fn stated(part: &Part, name: &str) -> Option<Stated> {
                     .map_or(ZENER, |percent| percent / 100.0),
             )
         }),
-        "gbw" | "slew" | "swing" => part.number(name).map(Stated::Typical),
+        "gbw" | "slew" | "swing" | "plate_current" | "screen_current" | "mu"
+        | "plate_resistance" => part.number(name).map(Stated::Typical),
+        // A record has it in milliamperes a volt, as a sheet does.
+        "gm" => part.number(name).map(|per| Stated::Typical(per * 1e-3)),
         _ => None,
     }
 }
@@ -230,6 +295,13 @@ pub fn compared(figures: &[Figure], part: &Part) -> Vec<Compared> {
 }
 
 /// What limits the comparison, said once under it.
+/// What limits a tube's comparison, said once under it.
+pub const TUBE_LIMITS: &str = "Each figure was measured at the operating point the part's record \
+     states, with ideal supplies on every electrode. The record's figures there are its sheet's \
+     typical ones, which a model agrees with from a third less to a half more (ours). The grid \
+     current, and a pentode's screen current with its plate pulled low, are in no record: they \
+     say whether the model has them at all.";
+
 pub const LIMITS: &str = "The record is what the catalogue says of the part, not its datasheet \
      read again, and it does not say at what current or voltage its figures hold; each figure \
      here says where it was measured. A single figure of a record is taken as a typical one, \

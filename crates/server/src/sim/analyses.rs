@@ -880,6 +880,13 @@ impl Bench<'_> {
         if let Some(reltol) = self.analysis.reltol {
             deck.options.push(format!("reltol={reltol:e}"));
         }
+        // Said only where it is not the usual: a run at 27 degrees is
+        // the run it always was, under the name it was kept by.
+        if let Some(degrees) = self.analysis.temperature
+            && (degrees - daudio_core::analysis::ROOM).abs() > f64::EPSILON
+        {
+            deck.options.push(format!("temp={degrees}"));
+        }
         let request = Request {
             project: Some(self.project.clone()),
             name: self.analysis.name.clone(),
@@ -2795,6 +2802,13 @@ pub async fn run_on(
         seconds: 0.0,
     };
     report.notes.extend(loaded);
+    if let Some(degrees) = analysis.temperature
+        && (degrees - daudio_core::analysis::ROOM).abs() > f64::EPSILON
+    {
+        report
+            .notes
+            .push(daudio_core::analysis::temperature_said(degrees));
+    }
     report
         .notes
         .extend(daudio_core::netlist::passives_said(&circuit, library));

@@ -1496,9 +1496,10 @@ const NOT_HELD: &[(&[&str], &str)] = &[
             "AXIAL-FILM-32x13",
             "AXIAL-FILM-40x17",
         ],
-        "it is ours, by the body it is named for: no maker's sheet was read for a film capacitor \
-         that lies down, whose bodies differ from maker to maker. Hold the part's own body and \
-         leads against it",
+        "dimensions assumed, not read from a sheet: every size of it is ours, by the body it is \
+         named for, and no maker's sheet was read for a film capacitor that lies down, whose \
+         bodies differ from maker to maker. Assumed: the five bodies, the leads 5 mm further \
+         apart than the body is long, the holes. Measure the part before ordering",
     ),
     (
         &[
@@ -1508,17 +1509,20 @@ const NOT_HELD: &[(&[&str], &str)] = &[
             "AXIAL-POLAR-40x21",
             "AXIAL-POLAR-50x26",
         ],
-        "it is ours, by the body it is named for: no maker's sheet was read for an electrolytic \
-         capacitor that lies down, whose bodies differ from maker to maker. Hold the part's own \
-         body and leads against it",
+        "dimensions assumed, not read from a sheet: every size of it is ours, by the body it is \
+         named for, and no maker's sheet was read for an electrolytic capacitor that lies down, \
+         whose bodies differ from maker to maker. Assumed: the five bodies, the leads 5 mm \
+         further apart than the body is long, the holes. Measure the part before ordering",
     ),
     (
         &["POT-24"],
-        "it is drawn after the drawing in Taiwan Alpha's sheet for its 24 mm metal shaft series \
-         (RV24AF-40: three holes of 1.2 mm on a circle of 18.8 mm about the shaft, 25 degrees \
-         apart, a body of 24 mm, a bush of M8), read from the drawing's picture and not held to \
-         it figure by figure; the hole of 8.5 mm for its bush is ours. Hold a part against it before a \
-         board is made",
+        "dimensions assumed, not read from a sheet. Its layout follows the drawing of the \
+         RV24AF-40 in Taiwan Alpha's sheet for its 24 mm metal shaft series \
+         (https://www.taiwanalpha.com/downloads?id=104&target=products), looked at on \
+         2027-01-02: the figures were taken off the drawing's picture by eye and none was held \
+         to the sheet. Assumed: the three holes of 1.2 mm, the circle of 18.8 mm about the shaft \
+         they are on, the 25 degrees between them, the body of 24 mm, the bush of M8. Ours: the \
+         pads of 2.4 mm and the hole of 8.5 mm in a panel. Measure the part before ordering",
     ),
     (
         &["DO-7"],
@@ -1599,6 +1603,86 @@ pub fn body_of(package: &str) -> Option<[f64; 2]> {
             size(pair[0].split_whitespace().next_back())?,
             size(pair[1].split_whitespace().next())?,
         ])
+    })
+}
+
+/// A footprint that is smaller than the body its part's record states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Smaller {
+    /// The body stated, as it bears on the board, in millimetres: the
+    /// length and how far across of one that lies down; how far across
+    /// a can that stands is, twice.
+    pub stated: [f64; 2],
+    /// What the footprint takes, in the same order.
+    pub takes: [f64; 2],
+    /// Whether that is the body the footprint is made for, as one of
+    /// those that come with the app and are sized by their body is, or
+    /// only the room of its courtyard, which a body must be inside.
+    pub made_for: bool,
+    /// Whether it is a can that stands.
+    pub stands: bool,
+}
+
+/// The body one of the footprints that come with the app is made for,
+/// where it is sized by its body: the resistors that lie down, the
+/// capacitors that lie down, and the cans that stand, by how far across.
+fn made_for(name: &str) -> Option<[f64; 2]> {
+    shipped_named(name).filter(|found| found.name == name)?;
+    if let Some(size) = name
+        .strip_prefix("AXIAL-FILM-")
+        .or_else(|| name.strip_prefix("AXIAL-POLAR-"))
+    {
+        return body_of(size);
+    }
+    if let Some(pitch) = name.strip_prefix("AXIAL-") {
+        return RESISTORS
+            .iter()
+            .find(|size| size[0].to_string() == pitch)
+            .map(|size| [size[1], size[2]]);
+    }
+    let across: f64 = name.strip_prefix("RADIAL-")?.parse().ok()?;
+    Some([across, across])
+}
+
+/// Whether a footprint is smaller than the body a package's words
+/// state, and by what. Only of a package whose two sizes are known for
+/// what they are: `axial 12 x 5 mm` lies down, so long and so far
+/// across; `radial 16x31.5` stands, so far across and so tall, and its
+/// height asks nothing of the board. None where the package states no
+/// body, or one of another kind, or the footprint takes it.
+pub fn smaller_than_body(package: &str, footprint: &Footprint) -> Option<Smaller> {
+    let words = package.trim().to_lowercase();
+    let stands = words.starts_with("radial");
+    if !stands && !words.starts_with("axial") {
+        return None;
+    }
+    let body = body_of(&words)?;
+    let stated = if stands {
+        [body[0], body[0]]
+    } else {
+        [body[0].max(body[1]), body[0].min(body[1])]
+    };
+    let (takes, made_for) = match made_for(&footprint.name) {
+        Some(takes) => (takes, true),
+        None => {
+            let [left, top, right, bottom] = footprint.courtyard;
+            let (wide, tall) = (
+                f64::from(right - left) / 1000.0,
+                f64::from(bottom - top) / 1000.0,
+            );
+            if stands {
+                ([wide.min(tall), wide.min(tall)], false)
+            } else {
+                ([wide.max(tall), wide.min(tall)], false)
+            }
+        }
+    };
+    // A hundredth of a millimetre is no difference.
+    (stated[0] > takes[0] + 0.01 || stated[1] > takes[1] + 0.01).then_some(Smaller {
+        stated,
+        takes,
+        made_for,
+        stands,
     })
 }
 

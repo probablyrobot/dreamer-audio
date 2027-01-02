@@ -1571,6 +1571,39 @@ fn a_board_takes_the_room_of_the_projects_own_chassis() {
         "{:?}",
         made[0]
     );
+    // A control of the usual depth that is not the board's own ends
+    // above where the board hangs: it takes nothing from the room, and
+    // both answers say that it was not counted.
+    home.run(&[
+        "enclosure",
+        "place",
+        "spare",
+        "top",
+        "120,60",
+        "--kind",
+        "control",
+        "--project",
+        "booster",
+    ])
+    .unwrap();
+    let not_counted = "Not counted as in its way, since it ends above a board 10.7 mm under the \
+                       top: spare (reaches 9.1 mm); the board is taken to go under it, and the \
+                       room its lugs and wires need is not checked";
+    let took = home.board(&["enclosure", "project"]).unwrap();
+    assert!(
+        took.contains(&format!(
+            "taken down to the half millimetre. {not_counted}; a smaller board is `outline` \
+             with its own size\n"
+        )),
+        "{took}"
+    );
+    let shown = home
+        .run(&["enclosure", "show", "--project", "booster"])
+        .unwrap();
+    assert!(
+        shown.contains(&format!("of which 1 mm is to be kept. {not_counted}")),
+        "{shown}"
+    );
 }
 
 /// A keep-out that holds pours back, the net a part's metal is on, and

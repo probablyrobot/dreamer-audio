@@ -65,7 +65,18 @@ pub struct About {
     pub note: String,
     /// Whether it comes with the app.
     pub shipped: bool,
+    /// How its text is to be read: nothing for ngspice's own reading,
+    /// [`PSPICE`] for one ngspice takes only with its PSpice behaviour
+    /// set. Found by running it when it is brought in, not said by it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dialect: String,
 }
+
+/// The dialect of a model that ngspice reads only with `ngbehavior=psa`.
+pub const PSPICE: &str = "pspice";
+
+/// What ngspice is told, before it reads a deck that has such a model.
+pub const PSPICE_BEHAVIOR: &str = "psa";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
@@ -407,6 +418,23 @@ pub fn line_problem(line: &str) -> Option<String> {
     Some(format!("`{word}` begins no line of a device's description"))
 }
 
+/// What keeps a model's text from being read as PSpice, if anything,
+/// beyond what keeps it from being a model at all ([`line_problem`]).
+/// A `U` line is digital logic to PSpice, some of it a stimulus read
+/// from a file. A model here is of an analog device and has no use for
+/// one, so none is taken, whatever ngspice would make of it.
+pub fn pspice_problem(text: &str) -> Option<String> {
+    text.lines().enumerate().find_map(|(number, line)| {
+        line.trim_start().starts_with(['u', 'U']).then(|| {
+            format!(
+                "line {} of its text is a `U` device, which is digital logic to PSpice; \
+                     a model read as PSpice holds none",
+                number + 1
+            )
+        })
+    })
+}
+
 impl Model {
     /// What keeps a model from being used, if anything: a name that is
     /// not one, a line in its text that is no part of a device's
@@ -421,6 +449,11 @@ impl Model {
             if let Some(problem) = line_problem(line) {
                 return Some(format!("line {} of its text: {problem}", number + 1));
             }
+        }
+        if self.about.dialect == PSPICE
+            && let Some(problem) = pspice_problem(&self.text)
+        {
+            return Some(problem);
         }
         // What is said about it is shown where it is listed: text only.
         let about = &self.about;
@@ -1217,5 +1250,39 @@ mod tests {
             library.get("T").unwrap().kind,
             ModelKind::Subcircuit(["p", "g", "k"].map(str::to_owned).to_vec())
         );
+    }
+
+    /// A model read as PSpice is a model first: what names a file,
+    /// runs a command or is no device is refused whichever way it is
+    /// read. Read as PSpice it also holds no `U` device, which is
+    /// digital logic there and may be a stimulus read from a file.
+    #[test]
+    fn a_model_read_as_pspice_holds_what_a_model_holds_and_no_digital_device() {
+        for line in [
+            ".control",
+            "*# shell touch x",
+            ".include \"other.lib\"",
+            ".lib other.lib",
+            ".stimlib other.stl",
+            ".stimulus s pwl",
+            ".probe",
+            ".options ngbehavior=psa",
+            ".csparam x=1",
+            "A1 in out filesrc",
+            ".model f filesource(file=x)",
+        ] {
+            assert!(line_problem(line).is_some(), "{line}");
+        }
+        assert_eq!(pspice_problem(".subckt A 1 2\nR1 1 2 1k\n.ends\n"), None);
+        let digital = ".subckt A 1 2\nR1 1 2 1k\n u1 stim(1,1) p g 2 io tv\n.ends\n";
+        assert_eq!(
+            pspice_problem(digital).unwrap(),
+            "line 3 of its text is a `U` device, which is digital logic to PSpice; a model \
+             read as PSpice holds none"
+        );
+        let mut model = Library::parse(digital).unwrap().get("A").unwrap().clone();
+        assert_eq!(model.problem(), None);
+        model.about.dialect = PSPICE.to_owned();
+        assert!(model.problem().unwrap().contains("`U` device"));
     }
 }

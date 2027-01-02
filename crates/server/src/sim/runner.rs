@@ -146,6 +146,8 @@ struct Run<'a> {
     scripted: bool,
     deadline: Instant,
     limit: Duration,
+    /// Whether ngspice is to read the deck as PSpice.
+    pspice: bool,
 }
 
 /// Ends when the job is cancelled, and never otherwise.
@@ -178,23 +180,42 @@ impl Inner {
             scripted,
             deadline,
             limit,
+            pspice,
         } = *run;
         let io = |error: std::io::Error| SimError::Io(format!("{}: {error}", directory.display()));
         std::fs::write(directory.join("deck.cir"), text).map_err(io)?;
         let _ = std::fs::remove_file(directory.join("out.raw"));
         let printed = std::fs::File::create(directory.join("log.txt")).map_err(io)?;
+        // ngspice takes its PSpice behaviour only from a `.spiceinit`
+        // it reads before the deck: the one written here, in the home
+        // that is this run's own directory, and nobody else's. It is
+        // written again before every try, so that nothing an earlier
+        // try left there is read. Any other run is told to read none,
+        // and finds none there.
+        let init = directory.join(".spiceinit");
+        let _ = std::fs::remove_file(&init);
+        if pspice {
+            std::fs::write(
+                &init,
+                format!("set ngbehavior={}\n", daudio_core::models::PSPICE_BEHAVIOR),
+            )
+            .map_err(io)?;
+        }
         // Held to this directory, by what the system has for it
         // (`held`). A command is started once, so each try is another.
         let hold = super::held::Hold::of(&ngspice.program, directory);
         let command = || -> std::io::Result<tokio::process::Command> {
             let mut command = hold.command(&ngspice.program);
+            if !pspice {
+                command.arg("-n");
+            }
             command
                 // A deck that is a script writes the raw file itself, and
                 // ngspice asked for one too would leave none.
                 .args(if scripted {
-                    &["-n", "-b", "deck.cir"][..]
+                    &["-b", "deck.cir"][..]
                 } else {
-                    &["-n", "-b", "-r", "out.raw", "deck.cir"][..]
+                    &["-b", "-r", "out.raw", "deck.cir"][..]
                 })
                 .current_dir(directory)
                 .env_clear()
@@ -292,6 +313,7 @@ impl Inner {
             scripted: request.analysis.scripted(),
             deadline,
             limit: request.limit,
+            pspice: request.netlist.pspice,
         };
         let mut last = None;
         for attempt in attempts {

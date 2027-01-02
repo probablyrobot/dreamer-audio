@@ -97,6 +97,7 @@ async fn the_reference_netlists_come_in_as_circuits_that_rest_where_the_original
         let original = Netlist {
             text: format!("* {name}, as it was written\n{models}\n{text}\nVIN in 0 DC 0\n"),
             map: NameMap::default(),
+            pspice: false,
         };
         let theirs = at_rest(&runner, original).await;
         let made = netlist(&circuit, Library::generic(), Options::default()).unwrap();
@@ -176,6 +177,7 @@ async fn our_sample_schematics_come_in_as_circuits_that_rest_where_their_netlist
         let original = Netlist {
             text: format!("* {name}, as it was written\n{models}\n{written}\nVIN in 0 DC 0\n"),
             map: NameMap::default(),
+            pspice: false,
         };
         let theirs = at_rest(&runner, original).await;
         let made = netlist(&circuit, Library::generic(), Options::default()).unwrap();

@@ -219,12 +219,17 @@ pub struct Transformer {
     /// one side about its centre tap, `kh=`: over 0, and 1 at most.
     pub coupling: Option<f64>,
     pub halves_coupling: Option<f64>,
+    /// Where its core saturates, `sat=`: the flux the whole primary
+    /// links, in volt-seconds, at which the core takes twice the
+    /// current the primary's inductance says.
+    pub knee: Option<f64>,
 }
 
 /// Reads a transformer's value: primary and secondary impedance and then,
 /// where they are known and in any order, the primary's inductance, the
 /// windings' resistances and the couplings: `3.4k:8`, `3.4k:8 40H`,
-/// `3.4k:8 32H rp=90 rs=0.4 k=0.9995 kh=0.9997`. Nothing is written twice.
+/// `3.4k:8 32H rp=90 rs=0.4 k=0.9995 kh=0.9997`, and where its core
+/// saturates, `sat=0.8` (volt-seconds). Nothing is written twice.
 pub fn parse_transformer(text: &str) -> Option<Transformer> {
     let mut words = text.split_whitespace();
     let (primary, secondary) = words.next()?.split_once(':')?;
@@ -236,6 +241,7 @@ pub fn parse_transformer(text: &str) -> Option<Transformer> {
         secondary_ohms: None,
         coupling: None,
         halves_coupling: None,
+        knee: None,
     };
     let once = |slot: &mut Option<f64>, value: f64| slot.replace(value).is_none().then_some(());
     for word in words {
@@ -262,6 +268,12 @@ pub fn parse_transformer(text: &str) -> Option<Transformer> {
                     &mut read.halves_coupling
                 };
                 once(slot, share)?;
+            }
+            Some(("sat", flux)) => {
+                // Volt-seconds: `0.8`, `800m`, `0.8Vs`.
+                let flux = parse_quantity(flux.trim_end_matches("Vs"), Unit::Volt)
+                    .filter(|flux| *flux > 0.0)?;
+                once(&mut read.knee, flux)?;
             }
             Some(_) => return None,
         }

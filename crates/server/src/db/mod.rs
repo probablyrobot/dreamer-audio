@@ -26,7 +26,7 @@ pub use search::{Hit, SearchSource};
 /// The migrations, in order. Migration `n` (from 1) takes the schema from
 /// version `n - 1` to `n`; the version is SQLite's `user_version`. Never
 /// change one that has shipped: add another.
-const MIGRATIONS: [&str; 9] = [
+const MIGRATIONS: [&str; 10] = [
     include_str!("migrations/0001-search.sql"),
     include_str!("migrations/0002-models.sql"),
     include_str!("migrations/0003-parts.sql"),
@@ -36,6 +36,7 @@ const MIGRATIONS: [&str; 9] = [
     include_str!("migrations/0007-buying.sql"),
     include_str!("migrations/0008-units.sql"),
     include_str!("migrations/0009-live.sql"),
+    include_str!("migrations/0010-model-dialect.sql"),
 ];
 
 /// The schema version that brought the parts catalogue. A database that

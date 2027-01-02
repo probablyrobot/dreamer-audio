@@ -26,6 +26,7 @@ Every kind also takes:
 - `driver` and `load`: what is on the other side of the input and of the output for this analysis, in place of what the circuit's ports say. A source is `{"kind": "pickup", "resistance": "8k", "inductance": "3", "capacitance": "500p"}` (the coil's resistance and inductance in series, the cable's capacitance across), `"line"` with its output `resistance`, or `"ideal"`. A load is `"resistive"` with a `resistance` and any `capacitance` beside it, or `"speaker"` with its nominal `resistance` and, where they are known, its `inductance`, `resonance` and `q` ([the circuit file](circuit-file.md) says what is taken where they are not).
 - `volume`: a guitar's volume control between the pickup and the cable, `{"pot": "500k", "at": 0.5}`. `at` is the part of the resistance under the wiper, from 0 to 1: not the knob's angle, since an audio taper at half way is near 0.1.
 - `reltol`: the simulator's relative tolerance. Its usual 0.001 is too coarse for distortion far below a percent; give 1e-5 or less.
+- `temperature`: the temperature the circuit is at, in degrees Celsius, from -55 to 150; 27 if not said, which is where every model's figures are given. See "At another temperature" below.
 - `limit`: how long a run may take, a minute if not said.
 
 Quantities are written as on a schematic, `"1kHz"`, `"100mV"`, `"20ms"`; a bare number is in the base unit. Amplitudes are peak.
@@ -248,3 +249,16 @@ A pane tall enough shows them under one another; a shorter one has a tab for eac
 The wheel zooms about the pointer, a drag moves, a double click shows everything again; the pointer is a cursor with a readout under the plot. Choosing another window, unit or block size, zooming, and reading at the cursor run nothing again: the pane works those out itself from the run's samples, with the DSP crate built to WebAssembly ([dsp.md](dsp.md)), the same code that made the report's own numbers.
 
 Signal measurements (level, harmonics, the band of a response, resampling, reading WAV; all of them in [dsp.md](dsp.md)) are in `crates/dsp`, which the analysis pane will use as WebAssembly for the same numbers.
+
+## At another temperature
+
+`daudio sim run NAME --temp DEGREES` (`sim_run` with `temperature`) runs an analysis at that temperature in place of its own; an analysis's settings may say one (`"temperature": 60`). `--temp` given more than once runs it at each in turn, so `--temp 0 --temp 50` is a cold and a hot corner, each answer under its temperature, and with `--csv` each one's tables under its temperature's name.
+
+The deck then says `.options temp=`, and ngspice puts every device there by its own model's figures:
+
+- **What moves:** each diode, transistor, JFET and MOSFET, in a subcircuit too: a junction's drop (about 2 mV a degree), its leakage, its gain where the model says how that moves (`XTB`), its resistances where it says (`TRS1` and the like). The figures are the model's own; a generic model that states none of them moves only as the device equations do.
+- **What does not:** resistors, capacitors, inductors, transformers and potentiometers are what they are at 27 degrees, since no part's record says how they move. A tube's model does not change with temperature, nor does the input stage of the op-amp model that comes with the app, which is written as an expression.
+- **One temperature for everything.** What a part warms itself by is not in it: a power transistor on a small heat sink is hotter than the box, and `daudio heat` says by how much; run the analysis at that temperature to see the circuit there, which puts every other part there too.
+- **Live play is always at 27 degrees** (`docs/live.md`), and the answer of a run at another temperature says so.
+
+A run at 27 degrees says nothing of temperature in its deck and is the run it always was, kept under the same name. The answer of any other says in a note what was and was not moved.

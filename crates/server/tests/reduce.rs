@@ -980,3 +980,136 @@ async fn a_spread_draws_a_transistor_within_the_gain_its_part_states() {
     };
     assert!(moved(&theirs) > 0.05, "{theirs:?}");
 }
+
+/// An op-amp whose model is its maker's kind of thing, a macromodel
+/// written for PSpice that the live engine cannot play, is fitted by
+/// running it: the gain-bandwidth, the slew rate and the swing are the
+/// model's own as ngspice shows them, a one-pole model stands in for
+/// it live, and ngspice goes on running the model itself.
+#[tokio::test]
+async fn an_op_amp_s_live_figures_are_fitted_to_runs_of_its_own_model() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let root = format!("{}/../../fixtures", env!("CARGO_MANIFEST_DIR"));
+    let import = Import {
+        text: std::fs::read_to_string(format!("{root}/models/opamp-pspice-dialect.lib")).unwrap(),
+        kind: Some("opamp".to_owned()),
+        pins: Some(["out", "-", "+", "v-", "v+"].map(str::to_owned).to_vec()),
+        trust: Trust::Generic,
+        source: "fixtures/models/opamp-pspice-dialect.lib".to_owned(),
+        license: "Apache-2.0".to_owned(),
+        ..Import::default()
+    };
+    let (models, _) = prepare(&runner, Library::generic(), &import, TODAY)
+        .await
+        .unwrap();
+    assert_eq!(models[0].about.dialect, "pspice");
+    let library = Library::generic().with(models).unwrap();
+    let mut part = Part {
+        id: "OP-MACRO".to_owned(),
+        kind: "opamp".to_owned(),
+        model: "OPAMP_PSPICE_CLASS".to_owned(),
+        params: [("rin".to_owned(), "10M".to_owned())].into(),
+        ..Part::default()
+    };
+    // Not read from it, and the refusal says what to do.
+    let refused = reduce::read(&library, &part, TODAY).unwrap_err();
+    assert!(
+        refused.contains("has them fitted to runs of that model"),
+        "{refused}"
+    );
+    let record = reduce::fit(&runner, &library, &part, TODAY).await.unwrap();
+    assert_eq!(record.problems(), Vec::<String>::new());
+    eprintln!(
+        "the fit: {}; {}; {}",
+        record.figures(),
+        record.error,
+        record.note
+    );
+    // The macromodel is 1.9 mS into 106 pF, with 1.38 mA at most, and
+    // stops 2 V from each supply: 2.85 MHz, 13 V/µs, 2 V.
+    let near = |name: &str, right: f64, within: f64| {
+        let found = record.number(name).unwrap();
+        assert!((found / right - 1.0).abs() < within, "{name}: {found}");
+    };
+    near("gbw", 1.9e-3 / (std::f64::consts::TAU * 106e-12), 0.1);
+    near("slew", 1.38e-3 / 106e-12 / 1e6, 0.1);
+    near("swing", 2.0, 0.1);
+    // What the runs do not give is the record's, then ours, each said.
+    near("rin", 1e7, 1e-9);
+    assert_eq!(
+        (record.how.as_str(), record.of.as_str()),
+        ("fitted", "OPAMP_PSPICE_CLASS")
+    );
+    assert!(
+        record
+            .note
+            .contains("Measured on the model in ngspice: GBW "),
+        "{}",
+        record.note
+    );
+    assert!(
+        record.note.contains("From the part's record: RIN "),
+        "{}",
+        record.note
+    );
+    assert!(
+        record
+            .note
+            .contains("Neither the model's runs nor the record give, and ours are used for: AOL "),
+        "{}",
+        record.note
+    );
+    assert!(record.source.contains("a fit to runs of it in ngspice"));
+
+    let circuit = with("overdrive", &|component| {
+        if component["kind"] == "opamp" {
+            component["part"] = json!("OP-MACRO");
+            component["model"] = json!("OPAMP_PSPICE_CLASS");
+        }
+    });
+    part.live = Some(record);
+    let catalogue = vec![part];
+    let ready = live::ready(&circuit, &library, &catalogue);
+    assert_eq!(ready.stands, ["OPAMP_PSPICE_CLASS"]);
+    let mut made = live::compile(&ready.circuit, &ready.playing, 48_000.0, None, None).unwrap();
+    live::told(&mut made, &ready, &catalogue);
+    let said = &made
+        .taken
+        .iter()
+        .find(|taken| taken.kind == "opamp")
+        .unwrap()
+        .from;
+    assert!(
+        said.contains("OP-MACRO's live figures were fitted to the model OPAMP_PSPICE_CLASS"),
+        "{said}"
+    );
+    // ngspice with the macromodel, read as PSpice; the live engine with
+    // the one pole.
+    let bent = live::bent(
+        &runner,
+        live::Both {
+            whole: &library,
+            playing: &ready.playing,
+            cuts: &[],
+        },
+        &daudio_server::sounds::Library::starter_only(),
+        &ready.circuit,
+        Path::new(""),
+        &ProjectPath::root(),
+        48_000.0,
+        None,
+    )
+    .await
+    .unwrap();
+    for one in &bent {
+        eprintln!(
+            "fitted overdrive at {} V: fundamental {:.3} dB, harmonics {:.3} dB",
+            one.level, one.fundamental, one.harmonics
+        );
+        assert!(one.meets, "{one:?}");
+    }
+}
