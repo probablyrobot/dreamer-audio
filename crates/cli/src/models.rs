@@ -124,6 +124,29 @@ pub enum ModelsCommand {
         /// Take the place of a model imported before under the same name.
         #[arg(long)]
         replace: bool,
+        /// The part of the catalogue it is a model of: its figures are
+        /// measured and held against that part's record.
+        #[arg(long, value_name = "ID")]
+        part: Option<String>,
+    },
+    /// Measure what a model does and hold it against a part's record: a
+    /// transistor's current gain, a JFET's saturation current and
+    /// cut-off voltage, a zener's voltage, an op-amp's gain-bandwidth
+    /// product, slew rate and output swing. Runs ngspice here; changes
+    /// nothing.
+    #[command(after_help = VERIFY_ABOUT)]
+    Verify {
+        /// The model: one that was imported, or one that comes with the app.
+        name: String,
+        /// The part whose record it is held against. Without it: every
+        /// part of the catalogue that names this model, or the part of
+        /// the model's own name.
+        #[arg(long, value_name = "ID")]
+        part: Vec<String>,
+        /// The kind of component it is measured as, where the model is
+        /// for more than one.
+        #[arg(long = "for", value_name = "KIND")]
+        kind: Option<String>,
     },
     /// Make a model of the JFET on the bench from two readings: its
     /// pinch-off voltage (the gate voltage at which it stops conducting)
@@ -416,7 +439,19 @@ pub(crate) async fn take(
             .map(|part| part.kind.clone())
     });
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let not_verified = "its figures were not compared with its datasheet";
+    let not_verified = match &record {
+        Some(record) => format!(
+            "its datasheet was not read; its figures are held against the catalogue's record \
+             of {}",
+            record.id
+        ),
+        None => format!(
+            "its datasheet was not read, and its figures were held against nothing: {part} is \
+             not a part of the catalogue. With a record of it (`daudio parts add`), `daudio \
+             models verify {} --part ID` holds them against that",
+            names[0]
+        ),
+    };
     let request = Import {
         text: file.text.clone(),
         names: names.clone(),
@@ -439,7 +474,7 @@ pub(crate) async fn take(
         note: format!(
             "fetched {today}{}: {} bytes, sha256 {}{}. Verified when it was brought in: that it \
              reads as a device's description, and what it did in its kind's test circuit. Not \
-             verified: {not_verified}",
+             verified: {not_verified}.",
             if got.address == asked {
                 String::new()
             } else {
@@ -454,6 +489,7 @@ pub(crate) async fn take(
             },
         ),
         replace: take.replace,
+        beside: record.clone(),
     };
     let imported = import(projects, &request).await?;
     text.push_str(&imported.text());
@@ -579,6 +615,114 @@ pub(crate) fn shown(projects: &Path, name: &str) -> Result<Listed, Failure> {
 const NEEDS_BACKEND: &str = "the backend is not running, and it is the one that writes the \
     model library; start it with `daudio up` or `daudio serve`";
 
+const VERIFY_ABOUT: &str = "\
+A model that loads may still be another part's, or a typical one where the part's
+sheet gives a range. This measures the model in small circuits, each of which says
+where it measured, and holds each figure against the part's record in the catalogue
+(`daudio parts show ID`). The record is the catalogue's: no datasheet is read, so a
+record that is wrong makes a sound model look wrong. A range (a gain from 300 to
+900) is agreed with inside it; a single figure (a gain-bandwidth product of 3 MHz)
+from a third less to a half more.";
+
+/// What a model was measured to do, and how that stands to the records
+/// of the parts it is held against: as a value and as text.
+pub(crate) async fn verify(
+    projects: &Path,
+    name: &str,
+    parts: &[String],
+    kind: Option<&str>,
+) -> Result<(serde_json::Value, String), Failure> {
+    use daudio_core::modelfigures;
+    let Some(repository) = Repository::open(projects)? else {
+        return Err(format!(
+            "{0} is not a projects repository; make one with `daudio projects init {0}`",
+            projects.display()
+        )
+        .into());
+    };
+    let library = models::library_of(&repository)?;
+    let Some(model) = library.get(name) else {
+        return Err(format!(
+            "there is no model {name}: `daudio models list` gives the ones there are"
+        )
+        .into());
+    };
+    let name = model.name.clone();
+    let kind = match kind {
+        Some(kind) if model.about.kinds.iter().any(|one| one == kind) => kind.to_owned(),
+        Some(kind) => {
+            return Err(format!(
+                "{name} is not a model for {kind}: it is for {}",
+                if model.about.kinds.is_empty() {
+                    "no kind of component, being one that only another model uses".to_owned()
+                } else {
+                    model.about.kinds.join(", ")
+                }
+            )
+            .into());
+        }
+        None => match model.about.kinds.first() {
+            Some(kind) => kind.clone(),
+            None => {
+                return Err(format!(
+                    "{name} is for no kind of component: it is one that only another model uses"
+                )
+                .into());
+            }
+        },
+    };
+    let beside: Vec<daudio_core::parts::Part> = if parts.is_empty() {
+        crate::parts::all(projects)?
+            .into_iter()
+            .filter(|part| {
+                part.model.eq_ignore_ascii_case(&name) || part.id.eq_ignore_ascii_case(&name)
+            })
+            .collect()
+    } else {
+        let mut found = Vec::new();
+        for id in parts {
+            found.push(crate::parts::shown(projects, id)?);
+        }
+        found
+    };
+    let runner = daudio_server::sim::Runner::new(repository.cache_dir().join("sim"), |_| {});
+    let figures = daudio_server::modelfigures::measured(&runner, &library, &name, &kind).await?;
+    let mut text = String::new();
+    let mut held = Vec::new();
+    if figures.is_empty() {
+        text.push_str(&format!(
+            "{name} as {kind}: no figure a record has is measured from a model of this kind\n"
+        ));
+    } else if beside.is_empty() {
+        text.push_str(&modelfigures::measured_text(&name, &figures));
+        text.push_str(
+            "held against nothing: no part of the catalogue names this model; say one with \
+             --part\n",
+        );
+    }
+    if !figures.is_empty() {
+        for part in &beside {
+            if part.kind != kind {
+                text.push_str(&format!(
+                    "{} is a {}, and {name} was measured as a {kind}\n",
+                    part.id, part.kind
+                ));
+            }
+            let compared = modelfigures::compared(&figures, part);
+            text.push_str(&modelfigures::text(&name, part, &compared));
+            held.push(json!({ "part": part.id, "figures": compared }));
+        }
+        if !beside.is_empty() {
+            text.push_str(modelfigures::LIMITS);
+            text.push('\n');
+        }
+    }
+    Ok((
+        json!({ "model": name, "for": kind, "measured": figures, "beside": held }),
+        text,
+    ))
+}
+
 pub(crate) async fn import(projects: &Path, import: &Import) -> Result<Imported, Failure> {
     match backend(projects).await? {
         Backend::Running(info) => {
@@ -686,7 +830,12 @@ pub async fn run(
             license,
             note,
             replace,
+            part,
         } => {
+            let beside = match part {
+                Some(id) => Some(crate::parts::shown(&projects, &id)?),
+                None => None,
+            };
             let (text, from) = match (text, file) {
                 (Some(text), _) => (text, String::new()),
                 (None, Some(file)) => file_text(&file)?,
@@ -704,12 +853,21 @@ pub async fn run(
                 license: license.unwrap_or_default(),
                 note: note.unwrap_or_default(),
                 replace,
+                beside,
             };
             let imported = import(&projects, &request).await?;
             if as_json {
                 println!("{:#}", json!(imported));
             } else {
                 print!("{}", imported.text());
+            }
+        }
+        ModelsCommand::Verify { name, part, kind } => {
+            let (value, text) = verify(&projects, &name, &part, kind.as_deref()).await?;
+            if as_json {
+                println!("{value:#}");
+            } else {
+                print!("{text}");
             }
         }
         ModelsCommand::Jfet {

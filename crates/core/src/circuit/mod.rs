@@ -24,7 +24,10 @@ pub use op::{CircuitOp, Field, OP_NAMES, OpError};
 pub use sheet::{ARRANGEMENTS, Arrangement, Drawn, Placed, Places, Put};
 pub(crate) use validate::is_name;
 pub use validate::{FARTHEST, Problem};
-pub use value::{Taper, Unit, parse_pot, parse_quantity, parse_ratio, parse_transformer};
+pub use value::{
+    Pot, Taper, Transformer, Unit, parse_pot, parse_pot_made, parse_quantity, parse_ratio,
+    parse_transformer,
+};
 
 /// The format this build reads and writes.
 pub const FORMAT: u32 = 1;
@@ -274,6 +277,10 @@ pub struct Termination {
     /// number.
     #[serde(default)]
     pub q: Option<String>,
+    /// A speaker's: the id of its record in the catalogue, whose
+    /// figures are simulated where the load does not say its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
 }
 
 /// A named point to measure: the voltage of a net (against `minus`, or

@@ -140,6 +140,28 @@ pub fn under(report: &Report) -> Option<BTreeMap<String, Under>> {
     )
 }
 
+/// The least and the most each net was at under signal, out of a
+/// `dissipation` report; nothing if it is not one, or is one from
+/// before nets were watched.
+pub fn swings(report: &Report) -> BTreeMap<String, [f64; 2]> {
+    if report.kind != Kind::Dissipation {
+        return BTreeMap::new();
+    }
+    let Some((table, least, most)) = report
+        .table("swing")
+        .and_then(|table| Some((table, table.column("least")?, table.column("most")?)))
+    else {
+        return BTreeMap::new();
+    };
+    table
+        .rows
+        .iter()
+        .zip(least.iter().zip(most))
+        .filter(|(_, (least, most))| least.is_finite() && most.is_finite() && least <= most)
+        .map(|(net, (least, most))| (net.clone(), [*least, *most]))
+        .collect()
+}
+
 /// The heat of a circuit's parts, from what its runs found.
 pub fn of(
     circuit: &Circuit,

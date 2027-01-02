@@ -535,3 +535,432 @@ fn a_model_is_brought_in_used_and_taken_out() {
         .unwrap();
     assert!(op.contains("supplies: 9V at 9.00 V gives 3.92 mA"), "{op}");
 }
+
+#[test]
+fn a_models_figures_are_held_against_the_records_of_its_parts() {
+    if !ngspice() {
+        return;
+    }
+    let home = Home::with("overdrive");
+    // Without a backend, and for a model that comes with the app: every
+    // part that names it, each against its own record.
+    let said = home.run(&["models", "verify", "QN_SMALL"]).unwrap();
+    assert!(
+        said.starts_with(
+            "QN_SMALL beside the record of 2N5088:\n  current gain 279 at 101 µA with 5.61 V \
+             from collector to emitter: DIFFERS from the record's 300 to 900\n  current gain 351 \
+             at 1.00 mA with 5.67 V from collector to emitter: agrees with the record's 300 to \
+             900\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("\nQN_SMALL beside the record of BC550C:\n"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with(
+            "A single figure of a record is taken as a typical one, which a model agrees with \
+             from a third less to a half more (ours)."
+        ),
+        "{said}"
+    );
+    // One part, said.
+    let said = home
+        .run(&["models", "verify", "OPAMP_JFET", "--part", "TL072"])
+        .unwrap();
+    assert!(
+        said.starts_with("OPAMP_JFET beside the record of TL072:\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains(": agrees with the record's 3.00 MHz\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains(": agrees with the record's 13.0 V/µs\n"),
+        "{said}"
+    );
+    assert!(!said.contains("DIFFERS"), "{said}");
+    let json = home
+        .run(&[
+            "models",
+            "verify",
+            "OPAMP_JFET",
+            "--part",
+            "TL072",
+            "--json",
+        ])
+        .unwrap();
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["for"], "opamp");
+    assert_eq!(json["beside"][0]["part"], "TL072");
+    assert_eq!(json["beside"][0]["figures"][2]["name"], "gbw");
+    assert_eq!(json["beside"][0]["figures"][2]["verdict"], "agrees");
+    assert_eq!(json["beside"][0]["figures"][0]["verdict"], "not_stated");
+    // A part of another kind is said to be one.
+    let said = home
+        .run(&["models", "verify", "QN_SMALL", "--part", "TL072"])
+        .unwrap();
+    assert!(
+        said.starts_with("TL072 is a opamp, and QN_SMALL was measured as a npn\n"),
+        "{said}"
+    );
+    // What has no figure, what is no model, what is not for the kind.
+    assert_eq!(
+        home.run(&["models", "verify", "TRIODE_12AX7"]).unwrap(),
+        "TRIODE_12AX7 as triode: no figure a record has is measured from a model of this kind"
+    );
+    assert_eq!(
+        home.run(&["models", "verify", "NOPE"]).unwrap_err(),
+        "daudio: there is no model NOPE: `daudio models list` gives the ones there are"
+    );
+    assert_eq!(
+        home.run(&["models", "verify", "QN_SMALL", "--for", "pnp"])
+            .unwrap_err(),
+        "daudio: QN_SMALL is not a model for pnp: it is for npn"
+    );
+    assert!(
+        home.run(&["models", "verify", "QN_SMALL", "--part", "NOPE"])
+            .unwrap_err()
+            .contains("NOPE"),
+    );
+    // The tool says the same.
+    let tool = home.tools(&[(
+        "models_verify",
+        json!({ "name": "OPAMP_JFET", "parts": ["TL072"] }),
+    )]);
+    assert_eq!(both(&tool[0]).unwrap().trim_end(), said_of(&home));
+
+    // Brought in beside a part: the answer says how it stands, and the
+    // model keeps that in its note. A model nothing names is measured
+    // and held against nothing.
+    home.with_backend(|| {
+        let file = fixture("2n5088-class.lib");
+        let said = home
+            .run(&[
+                "models", "import", &file, "--trust", "measured", "--part", "2N5088",
+            ])
+            .unwrap();
+        assert!(
+            said.contains("\nQ2N5088_CLASS beside the record of 2N5088:\n  current gain "),
+            "{said}"
+        );
+        assert!(!said.contains("DIFFERS"), "{said}");
+        let shown = home
+            .run(&["models", "show", "Q2N5088_CLASS", "--json"])
+            .unwrap();
+        let shown: Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(
+            shown["note"].as_str().unwrap(),
+            format!(
+                "Held against the record of 2N5088 on {}: gain as the record says.",
+                shown["imported"].as_str().unwrap()
+            )
+        );
+        let said = home.run(&["models", "verify", "Q2N5088_CLASS"]).unwrap();
+        assert!(
+            said.starts_with("Q2N5088_CLASS as it was measured:\n  current gain ")
+                && said.ends_with(
+                    "held against nothing: no part of the catalogue names this model; say one \
+                     with --part"
+                ),
+            "{said}"
+        );
+        // Through the tool, with the part named; a record is never given.
+        let tool = home.tools(&[(
+            "models_import",
+            json!({
+                "file": file, "trust": "measured", "replace": true, "part": "BC550C",
+                "beside": { "id": "X", "kind": "npn" },
+            }),
+        )]);
+        let said = both(&tool[0]).unwrap();
+        assert!(
+            said.contains("Q2N5088_CLASS beside the record of BC550C:"),
+            "{said}"
+        );
+    });
+}
+
+fn said_of(home: &Home) -> String {
+    home.run(&["models", "verify", "OPAMP_JFET", "--part", "TL072"])
+        .unwrap()
+}
+
+/// What a part's record states of a capacitor reaches the netlist of a
+/// circuit that names the part, from the catalogue of the repository.
+#[test]
+fn a_capacitors_stated_esr_is_in_the_netlist_of_a_circuit_that_names_its_part() {
+    let home = Home::with("overdrive");
+    let before = home
+        .run(&["sim", "netlist", "--project", "overdrive"])
+        .unwrap();
+    assert!(!before.to_ascii_lowercase().contains("_esr"), "{before}");
+    home.with_backend(|| {
+        home.run(&[
+            "parts",
+            "add",
+            "CE-TEST-47U",
+            "--kind",
+            "capacitor",
+            "--param",
+            "esr=1.2",
+            "--param",
+            "voltage=25",
+            "--param",
+            "leakage=5u",
+        ])
+        .unwrap();
+        home.run(&[
+            "circuit",
+            "set",
+            "C1",
+            "part",
+            "CE-TEST-47U",
+            "--project",
+            "overdrive",
+        ])
+        .unwrap();
+    });
+    let after = home
+        .run(&["sim", "netlist", "--project", "overdrive"])
+        .unwrap();
+    assert!(after.contains("R_C1_esr c1_esr "), "{after}");
+    assert!(after.contains(" 1.2e0\n"), "{after}");
+    // 25 V over 5 µA.
+    assert!(
+        after.contains("R_C1_leak ") && after.contains(" 5e6\n"),
+        "{after}"
+    );
+}
+
+/// A potentiometer is as the part chosen for it says it is made: in the
+/// netlist, on the knob's line, and drawn in a spread.
+#[test]
+fn a_potentiometer_is_run_turned_and_drawn_as_its_part_says_it_is_made() {
+    let home = Home::with("booster");
+    let project = ["--project", "booster"];
+    let controls = |home: &Home| {
+        home.run(&[&["circuit", "controls"][..], &project[..]].concat())
+            .unwrap()
+    };
+    home.with_backend(|| {
+        let before = controls(&home);
+        assert!(
+            before.contains("RV1 Volume: 0.70 · ") && before.contains(", log\n"),
+            "{before}"
+        );
+        home.run(&[
+            "parts",
+            "add",
+            "POT-TEST-A",
+            "--kind",
+            "potentiometer",
+            "--param",
+            "taper_mid_min=10%",
+            "--param",
+            "taper_mid_max=20%",
+            "--param",
+            "end_resistance=20",
+        ])
+        .unwrap();
+        home.run(
+            &[
+                &["circuit", "set", "RV1", "part", "POT-TEST-A"][..],
+                &project[..],
+            ]
+            .concat(),
+        )
+        .unwrap();
+        // The middle of the range, on the knob's line.
+        let after = controls(&home);
+        assert!(after.contains(", log, 15 % at half\n"), "{after}");
+        assert_ne!(before, after);
+        let spread = home
+            .run(
+                &[
+                    &["live", "spread", "--draws", "2", "--level", "10mV"][..],
+                    &project[..],
+                ]
+                .concat(),
+            )
+            .unwrap();
+        assert!(
+            spread.contains(", and of 1 potentiometer's taper (seed 1)"),
+            "{spread}"
+        );
+        assert!(
+            spread.contains(
+                "\ndrawn: RV1's taper, from 10 % to 20 % of its track under the wiper at half a \
+                 turn, as its part POT-TEST-A states\n"
+            ),
+            "{spread}"
+        );
+        // A value that is none is a problem of the circuit, as any
+        // value is, and the problem says what may be written.
+        let wrong = home
+            .run(
+                &[
+                    &["circuit", "set", "RV1", "value", "100k log mid=150%"][..],
+                    &project[..],
+                ]
+                .concat(),
+            )
+            .unwrap();
+        assert!(
+            wrong.contains("problem: RV1.value:") && wrong.contains("mid=15% (from 1% to 99%)"),
+            "{wrong}"
+        );
+        home.run(
+            &[
+                &["circuit", "set", "RV1", "value", "100k log mid=22% end=47"][..],
+                &project[..],
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert!(controls(&home).contains(", log, 22 % at half\n"));
+    });
+    // 0.7 of a turn on a track with 22 % at half, and 47 Ω at each end.
+    let netlist = home
+        .run(&[&["sim", "netlist"][..], &project[..]].concat())
+        .unwrap();
+    let ohms: Vec<f64> = netlist
+        .lines()
+        .filter(|line| line.starts_with("RV1_"))
+        .map(|line| line.rsplit(' ').next().unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(ohms.len(), 2, "{netlist}");
+    assert!((ohms[0] + ohms[1] - 100e3 - 94.0).abs() < 1e-3, "{ohms:?}");
+    let base = (0.78_f64 / 0.22).powi(2);
+    let along = (base.powf(0.7) - 1.0) / (base - 1.0);
+    assert!(
+        (ohms[0] - (along * 100e3 + 47.0)).abs() < 1e-3,
+        "{ohms:?} {along}"
+    );
+}
+
+/// A transformer's and a loudspeaker's records reach the netlist of a
+/// circuit that names them, from the command line: the tube amplifier's
+/// output transformer and its speaker. The figures are made up.
+#[test]
+fn a_transformers_and_a_speakers_records_are_in_the_netlist() {
+    let home = Home::with("tube-amp");
+    let project = ["--project", "tube-amp"];
+    let netlist = |home: &Home| {
+        home.run(&[&["sim", "netlist"][..], &project[..]].concat())
+            .unwrap()
+    };
+    let lines = |text: &str, starts: &[&str]| -> Vec<String> {
+        text.lines()
+            .filter(|line| starts.iter().any(|start| line.starts_with(start)))
+            .map(str::to_owned)
+            .collect()
+    };
+    let before = netlist(&home);
+    home.with_backend(|| {
+        home.run(&[
+            "parts",
+            "add",
+            "OT-TEST",
+            "--kind",
+            "transformer",
+            "--param",
+            "primary_inductance=32H",
+            "--param",
+            "primary_dcr=180",
+            "--param",
+            "secondary_dcr=0.6",
+            "--param",
+            "leakage_inductance=16mH",
+        ])
+        .unwrap();
+        home.run(&[
+            "parts", "add", "SPK-TEST", "--kind", "speaker", "--param", "re=6.2", "--param",
+            "le=0.9mH", "--param", "fs=80Hz", "--param", "qms=8", "--param", "qes=0.8",
+        ])
+        .unwrap();
+        home.run(
+            &[
+                &["circuit", "set", "T1", "part", "OT-TEST"][..],
+                &project[..],
+            ]
+            .concat(),
+        )
+        .unwrap();
+        // Only a speaker is a part of the catalogue.
+        let refused = home
+            .run(
+                &[
+                    &[
+                        "circuit",
+                        "add-port",
+                        "spk",
+                        "output",
+                        "spk",
+                        "--load",
+                        "resistive",
+                    ][..],
+                    &["--resistance", "8", "--part", "SPK-TEST"][..],
+                    &project[..],
+                ]
+                .concat(),
+            )
+            .unwrap_err();
+        assert!(
+            refused.contains("only a speaker is a part of the catalogue"),
+            "{refused}"
+        );
+        home.run(&[&["circuit", "remove-port", "spk"][..], &project[..]].concat())
+            .unwrap();
+        let said = home
+            .run(
+                &[
+                    &[
+                        "circuit", "add-port", "spk", "output", "spk", "--load", "speaker",
+                    ][..],
+                    &["--resistance", "8", "--part", "SPK-TEST"][..],
+                    &project[..],
+                ]
+                .concat(),
+            )
+            .unwrap();
+        println!("{said}");
+        let shown = home
+            .run(&[&["circuit", "read"][..], &project[..]].concat())
+            .unwrap();
+        assert!(shown.contains("load speaker R=8 part=SPK-TEST"), "{shown}");
+    });
+    let after = netlist(&home);
+    // The primary is in halves about its centre tap: a quarter of the
+    // inductance and half of the resistance each; the secondary is whole.
+    let wound = ["L_T1_", "R_T1_", "K_T1_1 ", "K_T1_2 "];
+    assert_ne!(lines(&before, &wound), lines(&after, &wound));
+    let k = (1.0_f64 - 16e-3 / 32.0).sqrt();
+    let number = |line: &str| -> f64 { line.rsplit(' ').next().unwrap().parse().unwrap() };
+    let named = |name: &str| -> f64 {
+        number(
+            after
+                .lines()
+                .find(|line| line.starts_with(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("{name}: {after}")),
+        )
+    };
+    assert_eq!(named("L_T1_p1"), 8.0);
+    assert_eq!(named("R_T1_p1"), 90.0);
+    assert_eq!(named("R_T1_s"), 0.6);
+    assert!((named("L_T1_s") - 32.0 * 8.0 / 3400.0).abs() < 1e-9);
+    // Between a half of the primary and the secondary: what the leakage
+    // makes it; between the halves: ours, as before.
+    assert!((named("K_T1_2") - k).abs() < 1e-9, "{after}");
+    assert_eq!(lines(&before, &["K_T1_1 "]), lines(&after, &["K_T1_1 "]));
+    // The speaker: its coil, and 6.2 Ω x 8 / 0.8 at 80 Hz with a Q of 8.
+    assert_eq!(named("R_spk_coil"), 6.2);
+    assert_eq!(named("L_spk_coil"), 0.9e-3);
+    assert_eq!(named("R_spk_cone"), 62.0);
+    let (henries, farads) = (named("L_spk_cone"), named("C_spk_cone"));
+    let hertz = 1.0 / (std::f64::consts::TAU * (henries * farads).sqrt());
+    assert!((hertz - 80.0).abs() < 1e-6, "{hertz}");
+    assert!((62.0 * (farads / henries).sqrt() - 8.0).abs() < 1e-4);
+}

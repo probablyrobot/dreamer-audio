@@ -313,14 +313,194 @@ pub const PARAMS: [Param; 46] = [
 
 /// Kinds of part that the catalogue has and no circuit does: they are
 /// not components, and are chosen for something a circuit has.
-pub const CATALOGUE_ONLY: [&str; 2] = ["heatsink", "material"];
+pub const CATALOGUE_ONLY: [&str; 3] = ["heatsink", "material", SPEAKER];
+
+/// The kind of a loudspeaker's record: what an output's speaker load
+/// names as its `part`.
+pub const SPEAKER: &str = "speaker";
 
 /// Further ones: `mu` is here and not above only to keep tubes together.
-const MORE: [Param; 1] = [param(
-    "mu",
-    Measure::Number,
-    "a triode's amplification factor",
-)];
+const MORE: [Param; 18] = [
+    param(
+        "primary_inductance",
+        Measure::Of(Unit::Henry),
+        "a transformer's primary's inductance, as its sheet states it. Simulated",
+    ),
+    param(
+        "primary_dcr",
+        Measure::Of(Unit::Ohm),
+        "the resistance of a transformer's whole primary winding to a direct current. Simulated",
+    ),
+    param(
+        "secondary_dcr",
+        Measure::Of(Unit::Ohm),
+        "the resistance of a transformer's whole secondary winding to a direct current. Simulated",
+    ),
+    param(
+        "leakage_inductance",
+        Measure::Of(Unit::Henry),
+        "a transformer's leakage inductance: what its primary measures with its secondary \
+         shorted. Simulated, as the coupling between the sides",
+    ),
+    param(
+        "re",
+        Measure::Of(Unit::Ohm),
+        "a loudspeaker's voice coil's resistance to a direct current (Re). Simulated",
+    ),
+    param(
+        "le",
+        Measure::Of(Unit::Henry),
+        "a loudspeaker's voice coil's inductance (Le). Simulated",
+    ),
+    param(
+        "fs",
+        Measure::Of(Unit::Hertz),
+        "where a loudspeaker's cone resonates in free air (fs). Simulated",
+    ),
+    param(
+        "qms",
+        Measure::Number,
+        "a loudspeaker's mechanical Q at that resonance (Qms). Simulated",
+    ),
+    param(
+        "qes",
+        Measure::Number,
+        "a loudspeaker's electrical Q at that resonance (Qes). Simulated, with `re` and `qms`, \
+         as how high its impedance rises there",
+    ),
+    param(
+        "taper_mid",
+        Measure::Percent,
+        "the share of a potentiometer's track between pin 1 and the wiper at half its rotation, \
+         as its sheet states it: some 15% for an audio taper, 50% for a linear one",
+    ),
+    param(
+        "taper_mid_min",
+        Measure::Percent,
+        "the least that share may be, by its sheet",
+    ),
+    param(
+        "taper_mid_max",
+        Measure::Percent,
+        "the greatest that share may be, by its sheet",
+    ),
+    param(
+        "end_resistance",
+        Measure::Of(Unit::Ohm),
+        "what is left between a potentiometer's wiper and an end of its track when it is \
+         turned all the way there (its residual resistance)",
+    ),
+    param("mu", Measure::Number, "a triode's amplification factor"),
+    param(
+        "esr",
+        Measure::Of(Unit::Ohm),
+        "a capacitor's equivalent series resistance, as its sheet states it (most state it at \
+         100 Hz or 120 Hz, or at 100 kHz): it is simulated in series with the capacitor",
+    ),
+    param(
+        "leakage",
+        Measure::Of(Unit::Ampere),
+        "the current a capacitor leaks at its rated `voltage`: the two make the resistance that \
+         is simulated across it",
+    ),
+    param(
+        "insulation",
+        Measure::Of(Unit::Ohm),
+        "a capacitor's insulation resistance: it is simulated across the capacitor",
+    ),
+    param(
+        "dcr",
+        Measure::Of(Unit::Ohm),
+        "the resistance of an inductor's winding: it is simulated in series with the inductor",
+    ),
+];
+
+/// What a part's record states of a capacitor or an inductor besides
+/// its value, as a netlist writes it: a resistance in series with it,
+/// and one across it. Only what the record states; nothing is assumed
+/// for a part that states none.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Passive {
+    /// A capacitor's `esr`, or an inductor's `dcr`, in ohms.
+    pub series: Option<f64>,
+    /// A capacitor's `insulation`, or its rated `voltage` over its
+    /// `leakage`, in ohms.
+    pub across: Option<f64>,
+}
+
+/// What a part's record states of how a potentiometer is made.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Track {
+    /// The share of the track between pin 1 and the wiper at half its
+    /// rotation, from 0 to 1: the record's `taper_mid`, or the middle
+    /// of the range it states.
+    pub mid: Option<f64>,
+    /// The least and the most that share may be.
+    pub mid_range: Option<(f64, f64)>,
+    /// Its `end_resistance`, in ohms.
+    pub end: Option<f64>,
+}
+
+/// What a part's record states of a transformer's windings.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Wound {
+    /// Its `primary_inductance`, in henries.
+    pub henries: Option<f64>,
+    /// Its `primary_dcr` and `secondary_dcr`, in ohms.
+    pub primary_ohms: Option<f64>,
+    pub secondary_ohms: Option<f64>,
+    /// Its `leakage_inductance`, in henries, seen from the primary.
+    pub leakage: Option<f64>,
+}
+
+/// What a part's record states of a loudspeaker, as its sheet's
+/// small-signal figures have it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Driver {
+    /// Its voice coil's resistance (`re`) in ohms and inductance (`le`)
+    /// in henries.
+    pub re: Option<f64>,
+    pub le: Option<f64>,
+    /// Where its cone resonates (`fs`), in hertz.
+    pub fs: Option<f64>,
+    /// Its mechanical and electrical Q there.
+    pub qms: Option<f64>,
+    pub qes: Option<f64>,
+}
+
+impl Driver {
+    /// What the cone's resonance adds to the voice coil's resistance at
+    /// its peak, in ohms: `re` times `qms` over `qes`. All three or
+    /// nothing.
+    pub fn cone_ohms(&self) -> Option<f64> {
+        Some(self.re? * self.qms? / self.qes?)
+    }
+}
+
+impl Passive {
+    /// What it is, in words, for a component of this reference.
+    pub fn said(&self, kind: &str) -> String {
+        let mut parts = Vec::new();
+        if let Some(ohms) = self.series {
+            parts.push(format!(
+                "{} in series ({})",
+                crate::results::eng(ohms, "Ω"),
+                if kind == "inductor" {
+                    "its winding"
+                } else {
+                    "its ESR"
+                }
+            ));
+        }
+        if let Some(ohms) = self.across {
+            parts.push(format!(
+                "{} across it (its leakage)",
+                crate::results::eng(ohms, "Ω")
+            ));
+        }
+        parts.join(" and ")
+    }
+}
 
 /// The parameter of this name, if it has a meaning.
 pub fn param_named(name: &str) -> Option<&'static Param> {
@@ -560,6 +740,94 @@ impl Part {
     /// A parameter as a number, if it has one that reads as one.
     pub fn number(&self, name: &str) -> Option<f64> {
         number(&self.kind, name, self.params.get(name)?)
+    }
+
+    /// What the record states of how a potentiometer is made; nothing
+    /// for another kind, or for a record that states none of it.
+    pub fn track(&self) -> Option<Track> {
+        if !matches!(self.kind.as_str(), "potentiometer" | "trimmer") {
+            return None;
+        }
+        let share = |name: &str| {
+            self.number(name)
+                .filter(|percent| (1.0..=99.0).contains(percent))
+                .map(|percent| percent / 100.0)
+        };
+        let mid_range = match (share("taper_mid_min"), share("taper_mid_max")) {
+            (Some(least), Some(most)) if least <= most => Some((least, most)),
+            _ => None,
+        };
+        let track = Track {
+            mid: share("taper_mid")
+                .or_else(|| mid_range.map(|(least, most)| f64::midpoint(least, most))),
+            mid_range,
+            end: self
+                .number("end_resistance")
+                .filter(|ohms| (0.0..=1e4).contains(ohms)),
+        };
+        (track != Track::default()).then_some(track)
+    }
+
+    /// What the record states of a transformer's windings; nothing for
+    /// another kind, or for a record that states none of it.
+    pub fn wound(&self) -> Option<Wound> {
+        if self.kind != "transformer" {
+            return None;
+        }
+        let stated = |name: &str| self.number(name).filter(|value| *value > 0.0);
+        let wound = Wound {
+            henries: stated("primary_inductance"),
+            primary_ohms: stated("primary_dcr"),
+            secondary_ohms: stated("secondary_dcr"),
+            leakage: stated("leakage_inductance"),
+        };
+        (wound != Wound::default()).then_some(wound)
+    }
+
+    /// What the record states of a loudspeaker; nothing for another
+    /// kind, or for a record that states none of it. Each figure within
+    /// what a load may say of itself.
+    pub fn driver(&self) -> Option<Driver> {
+        if self.kind != SPEAKER {
+            return None;
+        }
+        let within = |name: &str, least: f64, most: f64| {
+            self.number(name)
+                .filter(|value| (least..=most).contains(value))
+        };
+        let driver = Driver {
+            re: within("re", 1e-3, 1e4),
+            le: within("le", 1e-9, 1e4),
+            fs: within("fs", 1.0, 20e3),
+            qms: within("qms", 0.1, 100.0),
+            qes: within("qes", 0.01, 100.0),
+        };
+        (driver != Driver::default()).then_some(driver)
+    }
+
+    /// What the record states of a capacitor or an inductor that a
+    /// netlist writes beside its value; nothing for another kind, or
+    /// for a record that states none of it.
+    pub fn passive(&self) -> Option<Passive> {
+        let stated = |name: &str| {
+            self.number(name)
+                .filter(|value| value.is_finite() && *value > 0.0)
+        };
+        let passive = match self.kind.as_str() {
+            "capacitor" | "capacitor_polarized" => Passive {
+                series: stated("esr"),
+                across: stated("insulation").or_else(|| {
+                    let (volts, amperes) = (stated("voltage")?, stated("leakage")?);
+                    Some(volts / amperes)
+                }),
+            },
+            "inductor" => Passive {
+                series: stated("dcr"),
+                across: None,
+            },
+            _ => return None,
+        };
+        (passive != Passive::default()).then_some(passive)
     }
 
     /// The record after a change.

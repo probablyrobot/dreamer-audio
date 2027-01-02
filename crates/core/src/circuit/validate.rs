@@ -400,7 +400,9 @@ impl Check<'_> {
                     at,
                     format!(
                         "\"{text}\" is not a potentiometer's value; write a resistance and, \
-                         if it is not linear, its taper: 500k log, 10k, 1M revlog"
+                         if it is not linear, its taper: 500k log, 10k, 1M revlog. After \
+                         those, what is known of the part: mid=15% (from 1% to 99%), end=20 \
+                         (ohms, up to 10k)"
                     ),
                 ),
                 Some((resistance, _)) if !(10.0..=1e7).contains(&resistance) => self.report(
@@ -710,6 +712,23 @@ impl Check<'_> {
                 self.report(
                     format!("{at}.{field}"),
                     format!("\"{text}\" is not a resonance's Q: a number from 0.1 to 100"),
+                );
+            }
+        }
+        // And only a speaker is a part of the catalogue.
+        if let Some(part) = &termination.part {
+            if termination.kind != "speaker" {
+                self.report(
+                    format!("{at}.part"),
+                    format!(
+                        "only a speaker is a part of the catalogue; this is a {} {what}",
+                        termination.kind
+                    ),
+                );
+            } else if part.trim().is_empty() {
+                self.report(
+                    format!("{at}.part"),
+                    "empty; write the id of a speaker's record, or leave it out".to_owned(),
                 );
             }
         }

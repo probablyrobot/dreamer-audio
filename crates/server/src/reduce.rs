@@ -739,7 +739,7 @@ pub fn standing_in(library: &Library, parts: &[Part]) -> (Library, Vec<String>) 
         })
         .cloned();
     match Library::default().with(kept.chain(cards)) {
-        Ok(with) => (with, names),
+        Ok(with) => (with.with_parts_of(library), names),
         Err(_) => (library.clone(), Vec::new()),
     }
 }
@@ -816,6 +816,7 @@ pub fn taking(part: &Part, from: &str) -> Result<(Import, Reduced), String> {
         license: origin.license.clone(),
         note: record.note.clone(),
         replace: true,
+        beside: None,
     };
     Ok((import, record))
 }
@@ -1066,6 +1067,7 @@ async fn made(
         license: record.license.clone(),
         note: record.note.clone(),
         replace: true,
+        beside: None,
     };
     let checks = imported(shared, library, &import, today).await?;
     Ok((record, name, checks))

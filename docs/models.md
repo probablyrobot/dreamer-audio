@@ -13,7 +13,7 @@ daudio models jfet J201_A --vp -0.62 --idss 0.31m
 daudio models remove J201_A
 ```
 
-The agent's tools are the same: `models_list`, `models_show`, `models_import`, `models_find`, `models_jfet`, `models_remove`. A `file` a tool is given (here, in `import_spice` and its kind, and in `ref_add`) is named from the projects repository or whole, from the root: a relative path that climbs out with `..`, or leads out through a link, is refused and not read.
+The agent's tools are the same: `models_list`, `models_show`, `models_import`, `models_find`, `models_verify`, `models_jfet`, `models_remove`. A `file` a tool is given (here, in `import_spice` and its kind, and in `ref_add`) is named from the projects repository or whole, from the root: a relative path that climbs out with `..`, or leads out through a link, is refused and not read.
 
 ## The models that come with the app
 
@@ -133,7 +133,7 @@ The model that is the part's is the one whose name is the part's number, or has 
 | license | `--license`, or what is known here of the maker's terms with the page and the day it was read, or `not established` |
 | note | the day, the address it redirected to, the bytes and their SHA-256, the file of the ZIP, and what was and was not verified |
 
-The answer says what the check found, what was not verified (nothing compares a model's figures with its datasheet yet), the terms, and how live play takes a model of its sort (`docs/live.md`): a diode's, a transistor's or a JFET's card is read figure for figure; a maker's op-amp is a macromodel, which live play takes as ideal unless it is made of what the engine plays, so that ngspice and live play differ by the part's own bandwidth, slew rate and swing until those are stated (`daudio parts live ID --stated`). The part's record is changed only with `--use`.
+The answer says what the check found, how the model's figures stand to the part's record where the part is in the catalogue ("Holding a model against its part's record" below), what was not verified (no datasheet is read), the terms, and how live play takes a model of its sort (`docs/live.md`): a diode's, a transistor's or a JFET's card is read figure for figure; a maker's op-amp is a macromodel, which live play takes as ideal unless it is made of what the engine plays, so that ngspice and live play differ by the part's own bandwidth, slew rate and swing until those are stated (`daudio parts live ID --stated`). The part's record is changed only with `--use`.
 
 A maker that asks for a login (Nisshinbo, for the 4558), refuses a program, or gives only an encrypted file gives nothing that can be taken: download it yourself and use `daudio models import`.
 
@@ -154,6 +154,49 @@ Ours: a summary of what a page said on a day (`TERMS` in `crates/core/src/modelf
 | STMicroelectronics | Not established: the product page did not open | not read, 2027-01-01 |
 
 **Tried once against a real site.** On 2027-01-01 Texas Instruments' TL072 model was fetched by hand: a plain request for `https://www.ti.com/lit/zip/SLOJ067` redirects once, on the same site, to a ZIP of 668 bytes with one file of SPICE text, which states no terms of its own. Given to `models find --take` through a stand-in, it was read, run as a follower by ngspice 47 and kept. Every test asks stand-ins on this computer, with models written for the tests; no other maker's site has been tried, and several refuse a program (above), so the first take from each is its first real test.
+
+## Holding a model against its part's record
+
+A model that loads and does what its kind does may still be another part's, or a typical one where the part's sheet gives a range. `daudio models verify NAME` (the tool `models_verify`) measures what the model does and holds it against the record of the part it stands for (`docs/parts.md`). It runs ngspice in the command's own process, needs no backend, and changes nothing.
+
+```sh
+daudio models verify QN_SMALL                 # against every part that names it
+daudio models verify OPAMP_JFET --part TL072  # against one part's record
+daudio models import bc550c.lib --trust vendor --part BC550C   # the same, as it is brought in
+```
+
+```
+QN_SMALL beside the record of BC550C:
+  current gain 279 at 101 µA with 5.61 V from collector to emitter: DIFFERS from the record's 420 to 800
+  current gain 351 at 1.00 mA with 5.67 V from collector to emitter: DIFFERS from the record's 420 to 800
+  current gain 370 at 9.94 mA with 5.73 V from collector to emitter: DIFFERS from the record's 420 to 800
+```
+
+which is a generic model being generic: it is of a class, and a BC550C is the high-gain end of it.
+
+What is measured, each in a circuit of ours (`crates/server/src/modelfigures.rs`) and each saying where:
+
+| Kind | Figure | How | Held against |
+| --- | --- | --- | --- |
+| `npn`, `pnp` | current gain | at 100 µA, 1 mA and 10 mA, with some 5.6 V from collector to emitter | `gain_min` to `gain_max` |
+| `jfet_n`, `jfet_p` | saturation current | the gate at the source, 15 V across it | `idss_min` to `idss_max` |
+| | cut-off voltage | the gate voltage at which it carries some ten nanoamperes, on 15 V | `vgs_off_min` to `vgs_off_max` |
+| `zener` | zener voltage | at about 5 mA | `zener_voltage`, within the record's `tolerance` or a tenth |
+| `opamp` | gain-bandwidth product | wired for a gain of 101 on ±15 V into 10 kΩ: where the response is 3 dB down, times the gain | `gbw` |
+| | slew rate | as a follower given a step from −5 V to 5 V: a tenth to nine tenths of the way | `slew` |
+| | how far short of each supply the output stops | wired for a gain of two and asked for 20 V, into 10 kΩ | `swing` |
+
+A figure **agrees**, **DIFFERS**, or the record states none. A range is agreed with inside it. A single figure of a record is a typical one, and a model agrees with it from a third less to a half more; the zener's tenth and this band are ours.
+
+What this does not do:
+
+- **It reads no datasheet.** The record is what the catalogue says of the part, typed by somebody or taken from a source the record names. A record that is wrong makes a sound model look wrong, and a part with no record, or a record without the figure, is held against nothing.
+- **A record does not say where its figures hold**, and a sheet does: a 2N5088's gain is stated at 100 µA, a BC550C's at 2 mA, a J201's cut-off at 10 nA and 20 V. That is why a gain is measured at three currents and each figure says where it was measured. One of three outside a range is said as it is.
+- **A model with no slew limit in it has no slew rate.** What is measured is then its bandwidth's rise, and is far above any sheet's figure; the line says how long the step took.
+- Noise, distortion, input current, capacitances, and anything of a tube, a MOSFET, a plain diode or an LED are not measured.
+- A model that differs is still imported: it did what its kind does. The model's note keeps the outcome and the day (`Held against the record of BC550C on 2027-01-02: gain NOT as the record says.`), and `models verify` says it again whenever it is asked.
+
+`models find --take` does this by itself where the part is in the catalogue.
 
 ## A measured JFET
 

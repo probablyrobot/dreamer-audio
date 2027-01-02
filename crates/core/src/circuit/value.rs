@@ -130,17 +130,68 @@ pub enum Taper {
 }
 
 /// Reads a potentiometer's value: a resistance and, optionally, a taper
-/// (`lin`, `log` or `revlog`). Without one it is linear.
+/// (`lin`, `log` or `revlog`). Without one it is linear. What the value
+/// says of how the part is made (`mid=`, `end=`) is [`parse_pot_made`]'s.
 pub fn parse_pot(text: &str) -> Option<(f64, Taper)> {
-    let mut words = text.split_whitespace();
-    let resistance = parse_quantity(words.next()?, Unit::Ohm)?;
-    let taper = match words.next() {
-        None | Some("lin") => Taper::Linear,
-        Some("log") => Taper::Logarithmic,
-        Some("revlog") => Taper::ReverseLogarithmic,
-        Some(_) => return None,
+    parse_pot_made(text).map(|pot| (pot.ohms, pot.taper))
+}
+
+/// A potentiometer as its value writes it: its track's resistance, its
+/// taper, and what of the part itself is known. What is not written is
+/// `None`, and whoever makes a netlist of it says what it took instead.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pot {
+    pub ohms: f64,
+    pub taper: Taper,
+    /// `mid=15%`: the share of the track between pin 1 and the wiper at
+    /// half its rotation, from 0 to 1.
+    pub mid: Option<f64>,
+    /// `end=20`: what is left between the wiper and an end of the
+    /// track when it is turned all the way there, in ohms.
+    pub end: Option<f64>,
+}
+
+/// Reads a potentiometer's value with what it says of the part:
+/// `100k log mid=15% end=20`. `mid` is from 1 % to 99 %, `end` up to
+/// 10 kΩ; each is said at most once, in either order, after the taper.
+pub fn parse_pot_made(text: &str) -> Option<Pot> {
+    let mut words = text.split_whitespace().peekable();
+    let ohms = parse_quantity(words.next()?, Unit::Ohm)?;
+    let taper = match words.peek().copied() {
+        Some("lin") => Some(Taper::Linear),
+        Some("log") => Some(Taper::Logarithmic),
+        Some("revlog") => Some(Taper::ReverseLogarithmic),
+        _ => None,
     };
-    words.next().is_none().then_some((resistance, taper))
+    if taper.is_some() {
+        words.next();
+    }
+    let mut pot = Pot {
+        ohms,
+        taper: taper.unwrap_or(Taper::Linear),
+        mid: None,
+        end: None,
+    };
+    for word in words {
+        match word.split_once('=')? {
+            ("mid", share) if pot.mid.is_none() => {
+                let percent: f64 = share.strip_suffix('%').unwrap_or(share).parse().ok()?;
+                if !(1.0..=99.0).contains(&percent) {
+                    return None;
+                }
+                pot.mid = Some(percent / 100.0);
+            }
+            ("end", ohms) if pot.end.is_none() => {
+                let ohms = parse_quantity(ohms, Unit::Ohm)?;
+                if !(0.0..=1e4).contains(&ohms) {
+                    return None;
+                }
+                pot.end = Some(ohms);
+            }
+            _ => return None,
+        }
+    }
+    Some(pot)
 }
 
 /// Reads a transformer's value: primary and secondary impedance, as in
@@ -224,6 +275,45 @@ mod tests {
 
     fn close(a: Option<f64>, b: f64) -> bool {
         a.is_some_and(|a| (a - b).abs() <= b.abs() * 1e-12)
+    }
+
+    #[test]
+    fn a_potentiometers_value_may_say_how_the_part_is_made() {
+        assert_eq!(parse_pot("100k log"), Some((100e3, Taper::Logarithmic)));
+        assert_eq!(
+            parse_pot_made("100k log"),
+            Some(Pot {
+                ohms: 100e3,
+                taper: Taper::Logarithmic,
+                mid: None,
+                end: None
+            })
+        );
+        let made = parse_pot_made("100k log mid=15% end=20").unwrap();
+        assert!(close(made.mid, 0.15) && close(made.end, 20.0));
+        // In either order, without a taper, and the resistance and the
+        // taper are read the same by whoever wants only those.
+        let made = parse_pot_made("10k end=1k5 mid=50").unwrap();
+        assert_eq!(made.taper, Taper::Linear);
+        assert!(close(made.mid, 0.5) && close(made.end, 1500.0));
+        assert_eq!(
+            parse_pot("1M revlog mid=85%"),
+            Some((1e6, Taper::ReverseLogarithmic))
+        );
+        for wrong in [
+            "100k log mid=0%",
+            "100k log mid=100%",
+            "100k log mid=15% mid=20%",
+            "100k mid=15% log",
+            "100k log end=20k",
+            "100k log end=-1",
+            "100k log middle=15%",
+            "100k log 15%",
+            "100k log mid=",
+        ] {
+            assert_eq!(parse_pot_made(wrong), None, "{wrong}");
+            assert_eq!(parse_pot(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

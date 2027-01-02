@@ -166,9 +166,20 @@ impl Model {
 
 /// Models by name. SPICE does not tell capitals from small letters, and
 /// neither does this.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Library {
     models: BTreeMap<String, Model>,
+    /// What the catalogue's parts state of a capacitor or an inductor
+    /// besides its value, by the part's key: a netlist is made from a
+    /// circuit and this library, and writes it for a component whose
+    /// part is one of these.
+    passives: BTreeMap<String, crate::parts::Passive>,
+    /// What they state of how a potentiometer is made, the same way.
+    tracks: BTreeMap<String, crate::parts::Track>,
+    /// What they state of a transformer's windings.
+    wound: BTreeMap<String, crate::parts::Wound>,
+    /// What they state of a loudspeaker.
+    drivers: BTreeMap<String, crate::parts::Driver>,
 }
 
 /// The words of a line: letters, digits and `_`, in capitals.
@@ -594,7 +605,66 @@ impl Library {
                 .collect();
             model.needs = std::mem::take(&mut needs).into_iter().collect();
         }
-        Ok(Self { models })
+        Ok(Self {
+            models,
+            passives: BTreeMap::new(),
+            tracks: BTreeMap::new(),
+            wound: BTreeMap::new(),
+            drivers: BTreeMap::new(),
+        })
+    }
+
+    /// This library with what these parts state of their capacitors and
+    /// inductors, in place of what it had.
+    #[must_use]
+    pub fn with_parts(mut self, parts: &[crate::parts::Part]) -> Self {
+        self.passives = parts
+            .iter()
+            .filter_map(|part| Some((crate::parts::key(&part.id), part.passive()?)))
+            .collect();
+        self.tracks = parts
+            .iter()
+            .filter_map(|part| Some((crate::parts::key(&part.id), part.track()?)))
+            .collect();
+        self.wound = parts
+            .iter()
+            .filter_map(|part| Some((crate::parts::key(&part.id), part.wound()?)))
+            .collect();
+        self.drivers = parts
+            .iter()
+            .filter_map(|part| Some((crate::parts::key(&part.id), part.driver()?)))
+            .collect();
+        self
+    }
+
+    /// What the part of this id states of a transformer's windings.
+    pub fn wound(&self, part: &str) -> Option<&crate::parts::Wound> {
+        self.wound.get(&crate::parts::key(part))
+    }
+
+    /// What the part of this id states of a loudspeaker.
+    pub fn driver(&self, part: &str) -> Option<&crate::parts::Driver> {
+        self.drivers.get(&crate::parts::key(part))
+    }
+
+    /// What the part of this id states of how a potentiometer is made.
+    pub fn track(&self, part: &str) -> Option<&crate::parts::Track> {
+        self.tracks.get(&crate::parts::key(part))
+    }
+
+    /// This library with what another has of parts.
+    #[must_use]
+    pub fn with_parts_of(mut self, other: &Self) -> Self {
+        self.passives.clone_from(&other.passives);
+        self.tracks.clone_from(&other.tracks);
+        self.wound.clone_from(&other.wound);
+        self.drivers.clone_from(&other.drivers);
+        self
+    }
+
+    /// What the part of this id states of a capacitor or an inductor.
+    pub fn passive(&self, part: &str) -> Option<&crate::parts::Passive> {
+        self.passives.get(&crate::parts::key(part))
     }
 
     /// The models that come with the app.

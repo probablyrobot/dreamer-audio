@@ -10,7 +10,7 @@ use std::f64::consts::TAU;
 
 use crate::circuit::{
     Circuit, Component, ControlKind, Problem, Setting, Taper, Termination, Unit, kind_named,
-    parse_pot, parse_quantity, parse_transformer, split_reference,
+    parse_quantity, parse_transformer, split_reference,
 };
 use crate::models::{Library, ModelKind};
 
@@ -180,6 +180,225 @@ impl Default for Options<'_> {
     }
 }
 
+/// The capacitors and inductors of a circuit that are written with a
+/// resistance their part states, in a sentence; nothing where there is
+/// none.
+pub fn passives_said(circuit: &Circuit, library: &Library) -> Option<String> {
+    let said: Vec<String> = circuit
+        .components
+        .iter()
+        .filter(|component| {
+            matches!(
+                component.kind.as_str(),
+                "capacitor" | "capacitor_polarized" | "inductor"
+            )
+        })
+        .filter_map(|component| {
+            let part = component.part.as_deref()?;
+            let passive = library.passive(part)?;
+            Some(format!(
+                "{} with {}, as its part {part} states",
+                component.reference,
+                passive.said(&component.kind)
+            ))
+        })
+        .collect();
+    (!said.is_empty()).then(|| {
+        format!(
+            "run with what their parts state besides a value: {}. A resistance is the same at \
+             every frequency and temperature here, which an ESR is not",
+            said.join("; ")
+        )
+    })
+}
+
+/// A transformer's windings as they are simulated: what its value
+/// says, then what the record of its part states, then ours.
+struct Wound {
+    henries: f64,
+    primary_ohms: f64,
+    secondary_ohms: f64,
+    coupling: f64,
+    /// What of those the part's record gave, in words.
+    from_part: Vec<String>,
+}
+
+impl Wound {
+    fn of(read: &crate::circuit::Transformer, part: Option<&str>, library: &Library) -> Self {
+        let record = part
+            .and_then(|part| library.wound(part))
+            .copied()
+            .unwrap_or_default();
+        let mut from_part = Vec::new();
+        let mut pick =
+            |own: Option<f64>, record: Option<f64>, ours: f64, what: &str, unit: &str| match (
+                own, record,
+            ) {
+                (Some(own), _) => own,
+                (None, Some(stated)) => {
+                    from_part.push(format!("{what} of {}", crate::results::eng(stated, unit)));
+                    stated
+                }
+                (None, None) => ours,
+            };
+        let henries = pick(
+            read.henries,
+            record.henries,
+            read.primary / (TAU * TRANSFORMER_CORNER),
+            "a primary",
+            "H",
+        );
+        let primary_ohms = pick(
+            read.primary_ohms,
+            record.primary_ohms,
+            read.primary * PRIMARY_LOSS,
+            "a primary winding",
+            "Ω",
+        );
+        let secondary_ohms = pick(
+            read.secondary_ohms,
+            record.secondary_ohms,
+            read.secondary * SECONDARY_LOSS,
+            "a secondary winding",
+            "Ω",
+        );
+        // A leakage inductance is what the primary measures with the
+        // secondary shorted: the primary's, times one less the
+        // coupling squared. One that is not under the primary's own is
+        // no leakage of this transformer and is left.
+        let coupling = match (read.coupling, record.leakage) {
+            (Some(own), _) => own,
+            (None, Some(leakage)) if leakage < henries => {
+                from_part.push(format!(
+                    "a leakage inductance of {}",
+                    crate::results::eng(leakage, "H")
+                ));
+                (1.0 - leakage / henries).sqrt()
+            }
+            _ => COUPLING,
+        };
+        Self {
+            henries,
+            primary_ohms,
+            secondary_ohms,
+            coupling,
+            from_part,
+        }
+    }
+}
+
+/// The transformers and speaker loads of a circuit that are run with
+/// what the record of their part states, in sentences; and the speaker
+/// loads that name a part whose record states nothing of a speaker.
+pub fn records_said(circuit: &Circuit, library: &Library) -> Vec<String> {
+    let mut said = Vec::new();
+    let wound: Vec<String> = circuit
+        .components
+        .iter()
+        .filter(|component| component.kind == "transformer")
+        .filter_map(|component| {
+            let read = component.value.as_deref().and_then(parse_transformer)?;
+            let part = component.part.as_deref()?;
+            let wound = Wound::of(&read, Some(part), library);
+            (!wound.from_part.is_empty()).then(|| {
+                format!(
+                    "{} with {}, as its part {part} states",
+                    component.reference,
+                    wound.from_part.join(", ")
+                )
+            })
+        })
+        .collect();
+    if !wound.is_empty() {
+        said.push(format!("run as wound: {}", wound.join("; ")));
+    }
+    for port in &circuit.ports {
+        let Some(load) = port.load.as_ref().filter(|load| load.kind == "speaker") else {
+            continue;
+        };
+        let Some(part) = load.part.as_deref() else {
+            continue;
+        };
+        let Some(record) = library.driver(part) else {
+            said.push(format!(
+                "the load of {} names the part {part}, and the catalogue has no speaker of that \
+                 id that states a figure: it is run as the usual speaker of its impedance",
+                port.name
+            ));
+            continue;
+        };
+        let mut figures = Vec::new();
+        let eng = crate::results::eng;
+        if let Some(ohms) = record.re {
+            figures.push(format!("a voice coil of {}", eng(ohms, "Ω")));
+        }
+        if let (None, Some(henries)) = (&load.inductance, record.le) {
+            figures.push(format!("{} of inductance", eng(henries, "H")));
+        }
+        if let (None, Some(hertz)) = (&load.resonance, record.fs) {
+            figures.push(format!("a resonance at {}", eng(hertz, "Hz")));
+        }
+        if let (None, Some(q)) = (&load.q, record.qms) {
+            figures.push(format!("a Q of {q} there"));
+        }
+        if let Some(ohms) = record.cone_ohms() {
+            figures.push(format!("{} more at its peak", eng(ohms, "Ω")));
+        }
+        if !figures.is_empty() {
+            said.push(format!(
+                "the load of {} is the speaker {part}, with {} as its record states; what the \
+                 load says of itself goes first, and the rest is the usual speaker's",
+                port.name,
+                figures.join(", ")
+            ));
+        }
+    }
+    said
+}
+
+/// The potentiometers of a circuit whose track is run as their value
+/// or their part states it is made, in a sentence; nothing where none
+/// states anything.
+pub fn tracks_said(circuit: &Circuit, library: &Library) -> Option<String> {
+    let said: Vec<String> = circuit
+        .components
+        .iter()
+        .filter(|component| matches!(component.kind.as_str(), "potentiometer" | "trimmer"))
+        .filter_map(|component| {
+            let part = component.part.as_deref();
+            let track = track(component.value.as_deref()?, part, library)?;
+            let who = |stated: Stated| match (stated, part) {
+                (Stated::Part, Some(part)) => format!("as its part {part} states"),
+                _ => "as its value states".to_owned(),
+            };
+            let mut parts = Vec::new();
+            if let Some((mid, stated)) = track.mid {
+                parts.push(format!(
+                    "{:.0} % of its track under the wiper at half a turn, {}",
+                    mid * 100.0,
+                    who(stated)
+                ));
+            }
+            if let Some(stated) = track.end_stated {
+                parts.push(format!(
+                    "{} left at each end, {}",
+                    crate::results::eng(track.end, "Ω"),
+                    who(stated)
+                ));
+            }
+            (!parts.is_empty())
+                .then(|| format!("{} with {}", component.reference, parts.join(" and ")))
+        })
+        .collect();
+    (!said.is_empty()).then(|| {
+        format!(
+            "run as made: {}. Between its ends and its middle a track is taken to follow an \
+             exponential curve, which a real one does only nearly",
+            said.join("; ")
+        )
+    })
+}
+
 /// A speaker as it is simulated: a voice coil's resistance and
 /// inductance, then the cone's resonance as a resistor, an inductor and a
 /// capacitor side by side.
@@ -204,11 +423,42 @@ const SPEAKER_CONE_HENRIES: f64 = 18e-3;
 const SPEAKER_CONE_FARADS: f64 = 350e-6;
 
 impl Speaker {
-    /// A driver of this nominal impedance: what its load says of it, and
-    /// the usual for the rest.
-    fn of(ohms: f64, load: &Termination) -> Self {
+    /// A driver of this nominal impedance: what its load says of it,
+    /// then what the record of the part it names states, and the usual
+    /// for the rest.
+    fn of(ohms: f64, load: &Termination, library: &Library) -> Self {
+        let record = load
+            .part
+            .as_deref()
+            .and_then(|part| library.driver(part))
+            .copied()
+            .unwrap_or_default();
+        // The record's, in the words a load says its own in.
+        let stated = Termination {
+            inductance: load.inductance.clone(),
+            resonance: load
+                .resonance
+                .clone()
+                .or_else(|| record.fs.map(|hertz| format!("{hertz}Hz"))),
+            q: load.q.clone().or_else(|| record.qms.map(|q| q.to_string())),
+            ..Termination::default()
+        };
+        let mut speaker = Self::usual(ohms, &stated, record.cone_ohms());
+        if let Some(ohms) = record.re {
+            speaker.coil_ohms = ohms;
+        }
+        if let (None, Some(henries)) = (&load.inductance, record.le) {
+            speaker.coil_henries = henries;
+        }
+        speaker
+    }
+
+    /// The same from a load alone, with what the cone's resonance adds
+    /// at its peak where a record states it.
+    fn usual(ohms: f64, load: &Termination, cone: Option<f64>) -> Self {
         let scale = ohms / 8.0;
-        let cone_ohms = SPEAKER_CONE_OHMS * scale;
+        let usual_ohms = SPEAKER_CONE_OHMS * scale;
+        let cone_ohms = cone.unwrap_or(usual_ohms);
         let (usual_henries, usual_farads) =
             (SPEAKER_CONE_HENRIES * scale, SPEAKER_CONE_FARADS / scale);
         // The cone as the amplifier sees it is a resistor, an inductor
@@ -223,13 +473,14 @@ impl Speaker {
             .q
             .as_deref()
             .and_then(|text| text.parse::<f64>().ok())
-            .unwrap_or_else(|| cone_ohms * (usual_farads / usual_henries).sqrt());
-        let (cone_henries, cone_farads) = if load.resonance.is_none() && load.q.is_none() {
-            // Nothing said: the usual, to the digit.
-            (usual_henries, usual_farads)
-        } else {
-            (cone_ohms / (TAU * hertz * q), q / (TAU * hertz * cone_ohms))
-        };
+            .unwrap_or_else(|| usual_ohms * (usual_farads / usual_henries).sqrt());
+        let (cone_henries, cone_farads) =
+            if load.resonance.is_none() && load.q.is_none() && cone.is_none() {
+                // Nothing said: the usual, to the digit.
+                (usual_henries, usual_farads)
+            } else {
+                (cone_ohms / (TAU * hertz * q), q / (TAU * hertz * cone_ohms))
+            };
         Self {
             coil_ohms: SPEAKER_COIL_OHMS * scale,
             coil_henries: load
@@ -247,7 +498,11 @@ impl Speaker {
 /// The impedance of a load as the netlist has it, at a frequency: its
 /// real and imaginary parts in ohms. `None` for a load with no
 /// resistance written.
-pub fn load_impedance(load: &crate::circuit::Termination, frequency: f64) -> Option<(f64, f64)> {
+pub fn load_impedance(
+    load: &crate::circuit::Termination,
+    frequency: f64,
+    library: &Library,
+) -> Option<(f64, f64)> {
     let ohms = parse_quantity(load.resistance.as_deref()?, Unit::Ohm)?;
     let omega = TAU * frequency;
     // One over a complex number.
@@ -256,7 +511,7 @@ pub fn load_impedance(load: &crate::circuit::Termination, frequency: f64) -> Opt
         (re / size, -im / size)
     };
     if load.kind == "speaker" {
-        let speaker = Speaker::of(ohms, load);
+        let speaker = Speaker::of(ohms, load, library);
         let cone = over((
             1.0 / speaker.cone_ohms,
             omega * speaker.cone_farads - 1.0 / (omega * speaker.cone_henries),
@@ -288,13 +543,104 @@ pub fn num(value: f64) -> String {
 }
 
 /// How far along its track a potentiometer's wiper is, from pin 1.
+#[cfg(test)]
 pub(crate) fn travel(turn: f64, taper: Taper) -> f64 {
-    let log = |turn: f64| (LOG_BASE.powf(turn) - 1.0) / (LOG_BASE - 1.0);
+    travel_to(turn, taper, LOG_BASE)
+}
+
+/// The same for a logarithmic track that is the logarithm to `base`.
+fn travel_to(turn: f64, taper: Taper, base: f64) -> f64 {
+    let log = |turn: f64| (base.powf(turn) - 1.0) / (base - 1.0);
     match taper {
         Taper::Linear => turn,
         Taper::Logarithmic => log(turn),
         Taper::ReverseLogarithmic => 1.0 - log(1.0 - turn),
     }
+}
+
+/// A potentiometer as it is simulated: its track, the law its wiper
+/// follows, and what is left at each end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Track {
+    pub ohms: f64,
+    /// The taper its value names.
+    pub named: Taper,
+    /// The law: a taper, and what a logarithmic one is the logarithm
+    /// to. They are the named taper and [`LOG_BASE`] unless a mid-point
+    /// is stated, and then whatever puts that share of the track under
+    /// the wiper at half its rotation.
+    pub taper: Taper,
+    pub base: f64,
+    /// The stated share of the track between pin 1 and the wiper at
+    /// half its rotation, and who states it.
+    pub mid: Option<(f64, Stated)>,
+    /// The least either part of the track is, in ohms, and who states
+    /// it; [`POT_END`] where nobody does.
+    pub end: f64,
+    pub end_stated: Option<Stated>,
+}
+
+/// Who states a figure of a potentiometer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stated {
+    /// The component's own value: `mid=`, `end=`.
+    Value,
+    /// The record of the part chosen for it.
+    Part,
+}
+
+impl Track {
+    /// How far along the track the wiper is, from pin 1, at a rotation
+    /// from 0 to 1.
+    pub fn along(&self, turn: f64) -> f64 {
+        travel_to(turn, self.taper, self.base)
+    }
+
+    /// The share at half a turn, as it is simulated.
+    pub fn half(&self) -> f64 {
+        self.along(0.5)
+    }
+}
+
+/// The law that puts `mid` of a track under the wiper at half its
+/// rotation: an exponential one, as the usual logarithmic track is
+/// taken to be, to the base that gives it. A real track is two or
+/// three straight pieces of carbon and follows no such curve exactly:
+/// the ends and the middle are right, and between them it is near.
+fn law(mid: f64) -> (Taper, f64) {
+    if (mid - 0.5).abs() < 1e-9 {
+        (Taper::Linear, LOG_BASE)
+    } else if mid < 0.5 {
+        (Taper::Logarithmic, ((1.0 - mid) / mid).powi(2))
+    } else {
+        (Taper::ReverseLogarithmic, (mid / (1.0 - mid)).powi(2))
+    }
+}
+
+/// A potentiometer as it is simulated, from its value, the part chosen
+/// for it and what the catalogue's parts state. The value's own
+/// figures go before the part's; what neither states is ours.
+pub fn track(value: &str, part: Option<&str>, library: &Library) -> Option<Track> {
+    let pot = crate::circuit::parse_pot_made(value)?;
+    let record = part.and_then(|part| library.track(part));
+    let mid = pot
+        .mid
+        .map(|mid| (mid, Stated::Value))
+        .or_else(|| Some((record?.mid?, Stated::Part)));
+    let end = pot
+        .end
+        .map(|end| (end, Stated::Value))
+        .or_else(|| Some((record?.end?, Stated::Part)));
+    let (taper, base) = mid.map_or((pot.taper, LOG_BASE), |(mid, _)| law(mid));
+    Some(Track {
+        ohms: pot.ohms,
+        named: pot.taper,
+        taper,
+        base,
+        mid,
+        end: end.map_or(POT_END, |(end, _)| end),
+        end_stated: end.map(|(_, who)| who),
+    })
 }
 
 /// Names that differ even where capitals are not told from small letters.
@@ -560,7 +906,7 @@ impl<'a> Writer<'a> {
                     if load.kind == "speaker" {
                         // A voice coil and the cone's resonance, scaled
                         // from an 8 ohm driver to this impedance.
-                        let speaker = Speaker::of(ohms, load);
+                        let speaker = Speaker::of(ohms, load, self.library);
                         let coil = self.inner(&format!("{}_coil", port.name), origin.clone());
                         let cone = self.inner(&format!("{}_cone", port.name), origin.clone());
                         for (letter, what, from, to, value) in [
@@ -713,10 +1059,37 @@ impl<'a> Writer<'a> {
             let Some(amount) = parse_quantity(value, unit) else {
                 return;
             };
+            // What its part states of it besides its value: a
+            // resistance in series, on a node of its own, and one
+            // across the whole.
+            let passive = match (letter, component.part.as_deref()) {
+                ('C' | 'L', Some(part)) => writer.library.passive(part).copied(),
+                _ => None,
+            }
+            .unwrap_or_default();
             let name = writer.element(letter, reference, origin.clone());
+            let far = match passive.series {
+                Some(ohms) => {
+                    let what = if letter == 'L' { "dcr" } else { "esr" };
+                    let inside = writer.inner(&format!("{reference}_{what}"), origin.clone());
+                    let series =
+                        writer.element('R', &format!("{reference}_{what}"), origin.clone());
+                    writer
+                        .lines
+                        .push(format!("{series} {inside} {} {}", nodes[1], num(ohms)));
+                    inside
+                }
+                None => nodes[1].clone(),
+            };
             writer
                 .lines
-                .push(format!("{name} {} {}", nodes.join(" "), num(amount)));
+                .push(format!("{name} {} {far} {}", nodes[0], num(amount)));
+            if let Some(ohms) = passive.across {
+                let across = writer.element('R', &format!("{reference}_leak"), origin.clone());
+                writer
+                    .lines
+                    .push(format!("{across} {} {} {}", nodes[0], nodes[1], num(ohms)));
+            }
         };
         let device = |letter: char, types: &[&str], writer: &mut Self, mut nodes: Vec<String>| {
             let Some(subcircuit) = writer.model(component, types, nodes.len()) else {
@@ -769,21 +1142,22 @@ impl<'a> Writer<'a> {
                 }
             }
             "potentiometer" | "trimmer" => {
-                let Some((ohms, taper)) = parse_pot(value) else {
+                let Some(track) = track(value, component.part.as_deref(), self.library) else {
                     return;
                 };
+                let ohms = track.ohms;
                 let turn = match self.setting(reference) {
                     Some(Setting::Rotation(turn)) => turn.clamp(0.0, 1.0),
                     _ => 0.5,
                 };
-                let along = travel(turn, taper);
+                let along = track.along(turn);
                 for (end, from, to, share) in [("lo", 0, 1, along), ("hi", 1, 2, 1.0 - along)] {
                     let name = self.element('R', &format!("{reference}_{end}"), origin.clone());
                     self.lines.push(format!(
                         "{name} {} {} {}",
                         nodes[from],
                         nodes[to],
-                        num(share * ohms + POT_END)
+                        num(share * ohms + track.end)
                     ));
                 }
             }
@@ -843,10 +1217,11 @@ impl<'a> Writer<'a> {
         let Some(read) = component.value.as_deref().and_then(parse_transformer) else {
             return;
         };
+        let wound = Wound::of(&read, component.part.as_deref(), self.library);
         let (primary, secondary) = (read.primary, read.secondary);
-        let henries = read.henries.unwrap_or(primary / (TAU * TRANSFORMER_CORNER));
+        let henries = wound.henries;
         let (between, halves) = (
-            read.coupling.unwrap_or(COUPLING),
+            wound.coupling,
             read.halves_coupling.unwrap_or(HALVES_COUPLING),
         );
         let tap = |pin: &str| match component.pins.get(pin) {
@@ -860,7 +1235,7 @@ impl<'a> Writer<'a> {
                 &nodes[1],
                 tap("pct"),
                 henries,
-                read.primary_ohms.unwrap_or(primary * PRIMARY_LOSS),
+                wound.primary_ohms,
             ),
             (
                 "s",
@@ -868,7 +1243,7 @@ impl<'a> Writer<'a> {
                 &nodes[3],
                 tap("sct"),
                 henries * secondary / primary,
-                read.secondary_ohms.unwrap_or(secondary * SECONDARY_LOSS),
+                wound.secondary_ohms,
             ),
         ];
         // Each winding: its name, and which side it is of.
@@ -1233,6 +1608,76 @@ mod tests {
                 (travel(turn, taper) - along).abs() < 1e-12,
                 "{turn} {taper:?}"
             );
+        }
+    }
+
+    /// A track is the named taper and ours unless its value or its
+    /// part's record states how it is made; the value goes first.
+    #[test]
+    fn a_track_is_as_its_value_or_its_part_states_it_is_made() {
+        use crate::parts::Part;
+        let part = |id: &str, params: &[(&str, &str)]| Part {
+            id: id.to_owned(),
+            kind: "potentiometer".to_owned(),
+            params: params
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..Part::default()
+        };
+        let library = Library::default().with_parts(&[
+            part("A-15", &[("taper_mid", "15%"), ("end_resistance", "20")]),
+            part(
+                "A-RANGE",
+                &[("taper_mid_min", "10%"), ("taper_mid_max", "25%")],
+            ),
+            part("PLAIN", &[("taper", "A")]),
+        ]);
+        // As written, nothing is stated: the law is what it was.
+        for taper in ["lin", "log", "revlog"] {
+            let value = format!("100k {taper}");
+            let usual = track(&value, Some("PLAIN"), &library).unwrap();
+            assert_eq!(
+                (usual.mid, usual.end, usual.end_stated),
+                (None, POT_END, None)
+            );
+            for turn in [0.0, 0.3, 0.5, 0.8, 1.0] {
+                assert_eq!(
+                    usual.along(turn),
+                    travel(turn, usual.named),
+                    "{taper} {turn}"
+                );
+            }
+        }
+        // The part's: 15 % at half a turn, whatever the turn the ends
+        // are the ends, and 20 Ω is left at each.
+        let made = track("100k log", Some("A-15"), &library).unwrap();
+        assert_eq!(made.mid, Some((0.15, Stated::Part)));
+        assert_eq!((made.end, made.end_stated), (20.0, Some(Stated::Part)));
+        assert!((made.half() - 0.15).abs() < 1e-12);
+        assert!(made.along(0.0).abs() < 1e-12 && (made.along(1.0) - 1.0).abs() < 1e-12);
+        assert!(made.along(0.25) < made.along(0.5) && made.along(0.5) < made.along(0.75));
+        // A range alone is taken at its middle.
+        let ranged = track("100k log", Some("a-range"), &library).unwrap();
+        assert!((ranged.half() - 0.175).abs() < 1e-12);
+        assert_eq!(ranged.end, POT_END);
+        // The value's own goes before the part's, each figure by itself.
+        let own = track("100k log mid=22%", Some("A-15"), &library).unwrap();
+        assert_eq!(own.mid, Some((0.22, Stated::Value)));
+        assert!((own.half() - 0.22).abs() < 1e-12);
+        assert_eq!(own.end_stated, Some(Stated::Part));
+        // A reverse track, and a linear one that is not quite.
+        let reverse = track("100k revlog mid=85%", None, &library).unwrap();
+        assert!((reverse.half() - 0.85).abs() < 1e-12);
+        assert_eq!(reverse.taper, Taper::ReverseLogarithmic);
+        let linear = track("100k mid=50%", None, &library).unwrap();
+        assert_eq!(linear.taper, Taper::Linear);
+        assert!((linear.along(0.3) - 0.3).abs() < 1e-12);
+        assert!((track("100k mid=45%", None, &library).unwrap().half() - 0.45).abs() < 1e-12);
+        // 10 % is the usual logarithmic track.
+        let tenth = track("100k log mid=10%", None, &library).unwrap();
+        for turn in [0.2, 0.5, 0.9] {
+            assert!((tenth.along(turn) - travel(turn, Taper::Logarithmic)).abs() < 1e-12);
         }
     }
 

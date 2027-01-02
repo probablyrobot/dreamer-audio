@@ -106,6 +106,7 @@ fn termination(termination: &Termination) -> String {
         optional("capacitance", termination.capacitance.as_ref()),
         optional("resonance", termination.resonance.as_ref()),
         optional("q", termination.q.as_ref()),
+        optional("part", termination.part.as_ref()),
     ])
 }
 

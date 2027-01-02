@@ -207,6 +207,12 @@ pub enum LiveCommand {
         /// live model's.
         #[arg(long)]
         ngspice: bool,
+        /// Draw the values alone: every transistor and JFET keeps the
+        /// model it names. Without it, one whose part states a range of
+        /// gain, or of saturation current and cut-off voltage, is drawn
+        /// within it.
+        #[arg(long)]
+        values_only: bool,
         /// Samples a second: any rate from 44100 to 768000;
         /// 48000 unless said.
         #[arg(long, value_name = "HZ")]
@@ -309,8 +315,52 @@ pub(crate) fn spread_said(answer: &Value) -> String {
             )
         })
         .collect();
-    text.push_str(&format!("drawn: {}\n", varied.join(", ")));
-    for one in answer["plan"]["fixed"].as_array().into_iter().flatten() {
+    if !varied.is_empty() {
+        text.push_str(&format!("drawn: {}\n", varied.join(", ")));
+    }
+    for one in answer["plan"]["devices"].as_array().into_iter().flatten() {
+        let range = |name: &str, unit: &str| -> Option<String> {
+            let (least, most) = (one[name][0].as_f64()?, one[name][1].as_f64()?);
+            Some(if unit.is_empty() {
+                format!("{least:.0} to {most:.0}")
+            } else {
+                format!(
+                    "{} to {}",
+                    daudio_core::results::eng(least, unit),
+                    daudio_core::results::eng(most, unit)
+                )
+            })
+        };
+        let what = match (range("gain", ""), range("idss", "A"), range("cut_off", "V")) {
+            (Some(gain), _, _) => format!("a gain of {gain}"),
+            (None, Some(current), Some(cut_off)) => format!(
+                "a saturation current of {current} with a cut-off {cut_off} from its source"
+            ),
+            _ => continue,
+        };
+        text.push_str(&format!(
+            "drawn: {} {what}, as its part {} states, in cards of its model {}\n",
+            one["ref"].as_str().unwrap_or_default(),
+            one["part"].as_str().unwrap_or_default(),
+            one["model"].as_str().unwrap_or_default(),
+        ));
+    }
+    for one in answer["plan"]["tapers"].as_array().into_iter().flatten() {
+        text.push_str(&format!(
+            "drawn: {}'s taper, from {:.0} % to {:.0} % of its track under the wiper at half a \
+             turn, as its part {} states\n",
+            one["ref"].as_str().unwrap_or_default(),
+            one["mid"][0].as_f64().unwrap_or(f64::NAN) * 100.0,
+            one["mid"][1].as_f64().unwrap_or(f64::NAN) * 100.0,
+            one["part"].as_str().unwrap_or_default(),
+        ));
+    }
+    for one in answer["plan"]["fixed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(answer["plan"]["undrawn"].as_array().into_iter().flatten())
+    {
         text.push_str(&format!("left: {}\n", one.as_str().unwrap_or_default()));
     }
     text.push_str(&format!(
@@ -821,10 +871,13 @@ pub async fn run(
             matched,
             level,
             ngspice,
+            values_only,
             rate,
             over,
         } => {
-            let asked = spread_asked(draws, seed, &matched, level.as_deref(), ngspice, rate, over)?;
+            let mut asked =
+                spread_asked(draws, seed, &matched, level.as_deref(), ngspice, rate, over)?;
+            asked["values_only"] = json!(values_only);
             let answer = spread(&projects, project, asked).await?;
             if target.json() {
                 println!("{answer:#}");

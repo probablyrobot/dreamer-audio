@@ -66,7 +66,10 @@ pub fn library(database: &Database) -> Result<(Library, Vec<String>), String> {
         ));
     }
     library = library.with(own)?;
-    Ok((library, notes))
+    // What the catalogue's parts state of their capacitors and
+    // inductors goes with the models: a netlist is made from both.
+    let parts = crate::parts::all(database).map_err(|error| error.to_string())?;
+    Ok((library.with_parts(&parts), notes))
 }
 
 /// The same for a database nobody has open to write: it is only read, and
@@ -251,6 +254,10 @@ pub struct Import {
     /// Take the place of a model that was brought in before.
     #[serde(default)]
     pub replace: bool,
+    /// The part it is a model of: its figures are measured and held
+    /// against this record's (`crate::modelfigures`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<daudio_core::parts::Part>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -298,6 +305,13 @@ pub struct Imported {
     pub checks: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// What each model was measured to do, beside the record of the
+    /// part it was said to be a model of, as text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub figures: Vec<String>,
+    /// The same, for a program: the model, and each of its figures.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compared: Vec<(String, Vec<daudio_core::modelfigures::Compared>)>,
 }
 
 impl Imported {
@@ -311,6 +325,13 @@ impl Imported {
         }
         for note in &self.notes {
             text.push_str(&format!("note: {note}\n"));
+        }
+        for figures in &self.figures {
+            text.push_str(figures);
+        }
+        if !self.compared.is_empty() {
+            text.push_str(daudio_core::modelfigures::LIMITS);
+            text.push('\n');
         }
         text
     }
@@ -390,6 +411,7 @@ pub fn measured_jfet(
             note.to_owned()
         },
         replace: true,
+        beside: None,
         ..Import::default()
     })
 }
@@ -957,7 +979,15 @@ pub async fn prepare(
     import: &Import,
     today: &str,
 ) -> Result<(Vec<Model>, Imported), ImportError> {
-    let models = chosen(library, import, today)?;
+    // A record's name goes into the model's note: one that is not a
+    // part's record is not taken from whoever asked.
+    if let Some(part) = &import.beside {
+        let problems = part.problems();
+        if !problems.is_empty() {
+            return Err(ImportError::Refused(problems));
+        }
+    }
+    let mut models = chosen(library, import, today)?;
     // The library as it will be: what is replaced is taken out first.
     let kept = library
         .models()
@@ -974,17 +1004,46 @@ pub async fn prepare(
         models: Vec::new(),
         checks: Vec::new(),
         notes: Vec::new(),
+        figures: Vec::new(),
+        compared: Vec::new(),
     };
-    for model in &models {
+    for model in &mut models {
         // One run says what a .model of a diode is, whichever it is used as.
-        if let Some(kind) = model.about.kinds.first() {
+        if let Some(kind) = model.about.kinds.first().cloned() {
             imported
                 .checks
-                .push(check(runner, &with, &model.name, kind).await?);
+                .push(check(runner, &with, &model.name, &kind).await?);
+            // A model that does what its kind does is kept whatever its
+            // figures are: they are said, and the reader judges.
+            if let Some(part) = &import.beside {
+                match crate::modelfigures::measured(runner, &with, &model.name, &kind).await {
+                    Ok(figures) => {
+                        let compared = daudio_core::modelfigures::compared(&figures, part);
+                        imported.figures.push(daudio_core::modelfigures::text(
+                            &model.name,
+                            part,
+                            &compared,
+                        ));
+                        let summary = daudio_core::modelfigures::summary(part, &compared, today);
+                        model.about.note = if model.about.note.is_empty() {
+                            summary
+                        } else {
+                            format!("{} {summary}", model.about.note)
+                        };
+                        imported.compared.push((model.name.clone(), compared));
+                    }
+                    Err(problem) => imported.notes.push(format!(
+                        "its figures were not held against the record of {}: {problem}",
+                        part.id
+                    )),
+                }
+            }
         }
-        imported
-            .models
-            .push(Listed::of(with.get(&model.name).unwrap_or(model), false));
+        let listed = Listed::of(with.get(&model.name).unwrap_or(model), false);
+        imported.models.push(Listed {
+            note: model.about.note.clone(),
+            ..listed
+        });
     }
     if import.source.is_empty() {
         imported
