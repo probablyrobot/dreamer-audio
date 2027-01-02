@@ -12163,3 +12163,57 @@ async fn heat_on_the_enclosure_says_what_it_comes_to_and_keeps_the_solid() {
     page.shot("heat-box-hot-stale").await;
     server.shutdown().await.unwrap();
 }
+
+/// A page test that gives up waiting says what the page showed, so
+/// that a failure seen once on a shared runner can be read from its
+/// log: what stood where the wait looked, the page's own lines with
+/// their words, and the page's text. What the page said by itself is
+/// kept too, and printed when a test fails.
+#[tokio::test]
+async fn a_page_test_that_gives_up_waiting_says_what_the_page_showed() {
+    use futures_util::FutureExt as _;
+
+    let Some(mut browser) = Browser::start().await else {
+        return;
+    };
+    let bench = Bench::empty();
+    let server = bench.start_with_pages().await;
+    let info = server.info().clone();
+    let url = format!(
+        "http://127.0.0.1:{}/projects#token={}",
+        info.port, info.token
+    );
+    let mut page = browser.open(&url, 600, 400).await;
+    page.wait_for("document.body !== null").await;
+    // A line of the test's own, which the page leaves as it is.
+    page.eval(
+        "(() => { const line = document.createElement('p'); \
+         line.setAttribute('role', 'status'); line.dataset.mine = ''; \
+         line.textContent = 'a line of the page'; document.body.append(line); \
+         console.warn('said by the page', 7); return true; })()",
+    )
+    .await;
+    let gave_up = std::panic::AssertUnwindSafe(page.wait_for_within(
+        "document.querySelector('[data-mine]').textContent === 'another line'",
+        std::time::Duration::ZERO,
+    ))
+    .catch_unwind()
+    .await
+    .expect_err("the wait gives up");
+    let said = gave_up.downcast_ref::<String>().unwrap();
+    for part in [
+        "never true: `document.querySelector('[data-mine]').textContent === 'another line'`",
+        "before its first `===` stands: \"a line of the page\"",
+        "the page states: p[mine]: a line of the page\n",
+        "the page shows, from its top: ",
+    ] {
+        assert!(said.contains(part), "no `{part}` in: {said}");
+    }
+    assert!(
+        page.said()
+            .contains(&"console.warning: said by the page 7".to_owned()),
+        "{:?}",
+        page.said()
+    );
+    server.shutdown().await.unwrap();
+}
