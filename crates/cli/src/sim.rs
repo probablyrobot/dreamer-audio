@@ -43,7 +43,8 @@ pub(crate) const SETTINGS: &str = "An analysis is a JSON object with a `name` an
     several settings of one control ({\"control\": \"RV1\", \"steps\": 5} or {\"control\": \
     \"SW1\"} or with `values`; a `tran` with a sine can sweep the signal too, {\"control\": \
     \"amplitude\", \"values\": [\"10m\", \"100m\", \"1\"]} or \"frequency\", for distortion \
-    against level or frequency), `reltol` (1e-5 or less for distortion far below a percent), \
+    against level or frequency), `reltol` (1e-5 or less for distortion far below a percent), `temperature` (degrees \
+    Celsius; 27 if not said, and only the semiconductors are moved), \
     `limit` (seconds a run may take), `driver` and `load` to put another source or load on \
     the ports for this analysis ({\"kind\": \"pickup\", \"resistance\": \"8k\", \
     \"inductance\": \"3\", \"capacitance\": \"500p\"} or \"line\" or \"ideal\"; {\"kind\": \
@@ -105,6 +106,12 @@ pub enum SimCommand {
         /// Run settings given here as JSON, without keeping them.
         #[arg(long, value_name = "JSON")]
         settings: Option<String>,
+        /// Run it at this temperature, in degrees Celsius, in place of
+        /// the analysis's own (27 if it says none). Given more than
+        /// once, it is run at each in turn: `--temp 0 --temp 50` is a
+        /// cold and a hot corner.
+        #[arg(long, value_name = "DEGREES", allow_hyphen_values = true)]
+        temp: Vec<f64>,
         /// Also print the numbers: up to this many rows of each table.
         #[arg(long, value_name = "N")]
         rows: Option<usize>,
@@ -244,9 +251,23 @@ pub(crate) async fn analysed(
     chosen: Option<&ProjectPath>,
     which: Which,
 ) -> Result<Report, Failure> {
+    analysed_at(projects, chosen, which, None).await
+}
+
+/// The same at a temperature, in degrees Celsius, in place of the
+/// analysis's own.
+pub(crate) async fn analysed_at(
+    projects: &Path,
+    chosen: Option<&ProjectPath>,
+    which: Which,
+    temperature: Option<f64>,
+) -> Result<Report, Failure> {
     match backend(projects).await? {
         Backend::Running(info) => {
             let mut body = json!({});
+            if let Some(degrees) = temperature {
+                body["temperature"] = json!(degrees);
+            }
             if let Some(project) = chosen {
                 body["project"] = json!(project);
             }
@@ -270,10 +291,13 @@ pub(crate) async fn analysed(
             };
             store.must_be_project(project)?;
             let directory = store.directory(project);
-            let analysis = match which {
+            let mut analysis = match which {
                 Which::Named(name) => analyses::named(&directory, &name)?,
                 Which::Settings(settings) => *settings,
             };
+            if temperature.is_some() {
+                analysis.temperature = temperature;
+            }
             let runner = Runner::new(store.repository().cache_dir().join("sim"), |_| {});
             let library = daudio_server::models::library_of(store.repository())?;
             let sounds = daudio_server::sounds::library_of(store.repository())?;
@@ -423,35 +447,64 @@ pub async fn run(
         SimCommand::Run {
             name,
             settings,
+            temp,
             rows,
             csv,
         } => {
-            let which = match (settings, name) {
-                (Some(settings), _) => Which::Settings(Box::new(parsed(&settings)?)),
-                (None, Some(name)) => Which::Named(name),
-                (None, None) => return Err("name an analysis, or give --settings".into()),
+            let settings = settings.as_deref().map(parsed).transpose()?;
+            if settings.is_none() && name.is_none() {
+                return Err("name an analysis, or give --settings".into());
+            }
+            // Once as it is, or once at each temperature asked for.
+            let several = temp.len() > 1;
+            let at: Vec<Option<f64>> = if temp.is_empty() {
+                vec![None]
+            } else {
+                temp.into_iter().map(Some).collect()
             };
-            let report = analysed(&projects, target.project(), which).await?;
-            if let Some(directory) = &csv {
-                std::fs::create_dir_all(directory)
-                    .map_err(|error| format!("{}: {error}", directory.display()))?;
-                for table in &report.tables {
-                    let file =
-                        directory.join(format!("{}.csv", table.name.replace(['/', ' '], "-")));
-                    std::fs::write(&file, table.csv())
-                        .map_err(|error| format!("{}: {error}", file.display()))?;
+            let mut reports = Vec::new();
+            for degrees in at {
+                let which = match (&settings, &name) {
+                    (Some(settings), _) => Which::Settings(Box::new(settings.clone())),
+                    (None, Some(name)) => Which::Named(name.clone()),
+                    (None, None) => unreachable!("one of them is given"),
+                };
+                let report = analysed_at(&projects, target.project(), which, degrees).await?;
+                let mut wrote = None;
+                if let Some(directory) = &csv {
+                    std::fs::create_dir_all(directory)
+                        .map_err(|error| format!("{}: {error}", directory.display()))?;
+                    // The tables of each temperature under its name.
+                    let before = match degrees {
+                        Some(degrees) if several => format!("{degrees}C-"),
+                        _ => String::new(),
+                    };
+                    for table in &report.tables {
+                        let file = directory.join(format!(
+                            "{before}{}.csv",
+                            table.name.replace(['/', ' '], "-")
+                        ));
+                        std::fs::write(&file, table.csv())
+                            .map_err(|error| format!("{}: {error}", file.display()))?;
+                    }
+                    wrote = Some(report.tables.len());
                 }
+                if !target.json() {
+                    if let (true, Some(degrees)) = (several, degrees) {
+                        println!("at {degrees} °C:");
+                    }
+                    print!("{}", report_text(&report, rows));
+                    if let (Some(count), Some(directory)) = (wrote, &csv) {
+                        println!("wrote {count} tables to {}", directory.display());
+                    }
+                }
+                reports.push(report);
             }
             if target.json() {
-                println!("{:#}", json!(report));
-            } else {
-                print!("{}", report_text(&report, rows));
-                if let Some(directory) = &csv {
-                    println!(
-                        "wrote {} tables to {}",
-                        report.tables.len(),
-                        directory.display()
-                    );
+                if several {
+                    println!("{:#}", json!(reports));
+                } else {
+                    println!("{:#}", json!(reports[0]));
                 }
             }
         }

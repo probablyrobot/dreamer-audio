@@ -943,3 +943,113 @@ fn rendered_sound_is_listed_started_switched_and_stopped() {
         assert!(play(&["status"]).unwrap().starts_with("overdrive: stopped"));
     });
 }
+
+/// An analysis is run at a temperature: the deck says it, the devices
+/// move as their own models say, the answer says what was and was not
+/// moved, and a run at 27 degrees is the run it always was.
+#[test]
+fn an_analysis_is_run_cold_and_hot_and_says_what_moved() {
+    if !ngspice() {
+        return;
+    }
+    let home = Home::with("booster");
+    // The base, which is one junction above ground here.
+    let junction = |said: &str| -> f64 {
+        let after = said
+            .split("nets: b ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no base in: {said}"));
+        let mut words = after.split_whitespace();
+        let (number, unit) = (words.next().unwrap(), words.next().unwrap());
+        let scale = if unit.starts_with("mV") { 1e-3 } else { 1.0 };
+        number.parse::<f64>().unwrap() * scale
+    };
+    let usual = home
+        .run(&["sim", "run", "op", "--project", "booster"])
+        .unwrap();
+    assert!(!usual.contains("°C"), "{usual}");
+    let room = home
+        .run(&["sim", "run", "op", "--temp", "27", "--project", "booster"])
+        .unwrap();
+    // The same run, kept: nothing of the deck says 27 degrees.
+    assert_eq!(
+        room,
+        usual.replacen(
+            "operating point",
+            "operating point (kept from an earlier run)",
+            1
+        )
+    );
+
+    let corners = home
+        .run(&[
+            "sim",
+            "run",
+            "op",
+            "--temp",
+            "-10",
+            "--temp",
+            "60",
+            "--project",
+            "booster",
+        ])
+        .unwrap();
+    let (cold, hot) = corners
+        .split_once("at 60 °C:\n")
+        .unwrap_or_else(|| panic!("{corners}"));
+    assert!(cold.starts_with("at -10 °C:\n"), "{cold}");
+    for (one, degrees) in [(cold, "-10"), (hot, "60")] {
+        assert!(
+            one.contains(&format!(
+                "run at {degrees} °C, not the 27 °C every model's figures are given at"
+            )) && one.contains("Resistors, capacitors, inductors, transformers and potentiometers are what they are at 27 °C")
+                && one.contains("Live play is always at 27 °C"),
+            "{one}"
+        );
+    }
+    // A junction's drop falls by about 2 mV a degree: 70 degrees is
+    // between 100 and 200 mV.
+    let fell = junction(cold) - junction(hot);
+    assert!((0.1..0.2).contains(&fell), "{fell}: {corners}");
+    let between = junction(&usual);
+    assert!(junction(hot) < between && between < junction(cold));
+
+    // Kept in an analysis's settings, and through the tool.
+    let said = home.tools(&[
+        (
+            "sim_run",
+            json!({ "project": "booster", "name": "op", "temperature": 60 }),
+        ),
+        (
+            "sim_run",
+            json!({ "project": "booster", "settings": { "name": "hot", "kind": "op", "temperature": 60 } }),
+        ),
+        (
+            "sim_run",
+            json!({ "project": "booster", "settings": { "name": "far", "kind": "op", "temperature": 200 } }),
+        ),
+    ]);
+    let through = both(&said[0]).unwrap();
+    assert!(
+        through.contains("run at 60 °C") && (junction(through) - junction(hot)).abs() < 1e-6,
+        "{through}"
+    );
+    assert!(both(&said[1]).unwrap().contains("run at 60 °C"), "{said:?}");
+    assert!(
+        both(&said[2])
+            .unwrap_err()
+            .contains("`temperature` must be from -55 to 150 degrees Celsius"),
+        "{said:?}"
+    );
+    // The backend takes it the same way.
+    home.with_backend(|| {
+        let through = home
+            .run(&["sim", "run", "op", "--temp", "60", "--project", "booster"])
+            .unwrap();
+        assert!(
+            (junction(&through) - junction(hot)).abs() < 1e-6,
+            "{through}"
+        );
+        assert!(through.contains("run at 60 °C"), "{through}");
+    });
+}

@@ -119,6 +119,8 @@ Series resistance of a capacitor and an inductor is on the list because no part'
 
 ## Real parts
 
+Live play is at 27 degrees, whatever temperature an analysis was run at (`docs/analyses.md`); `daudio live status` says so under the parts it lists.
+
 Where what a component plays came from is said for each one (`daudio live status`, the pane's list): the model, the part chosen, and, for a diode, a transistor, a JFET, a tube or an op-amp whose part has **live figures** in the catalogue (`docs/parts.md`), how those were got, from what and under what terms. A part that has none says that none is kept.
 
 - A device that names no model plays its part's model. Where the part has none, or no part is chosen, it plays the usual one of its kind (`D_SIGNAL`, `QN_GP`, `JN_MID` and their like), in ngspice too, and is said to, and marked. A zener has no usual one: the voltage it breaks down at is what it is, so one with no model and no part's model is refused by its name, as a simulation refuses it.

@@ -975,6 +975,10 @@ struct SimRun {
     /// on the circuit as it is now, at the positions that are tried.
     #[serde(default)]
     again: Option<u64>,
+    /// The temperature to run it at, in degrees Celsius, in place of
+    /// the analysis's own.
+    #[serde(default)]
+    temperature: Option<f64>,
 }
 
 /// Runs an analysis on a project's circuit and answers with its report.
@@ -1006,7 +1010,7 @@ async fn sim_run(
                 )
             })
     });
-    let analysis = match (before.transpose()?.or(body.settings), body.name) {
+    let mut analysis = match (before.transpose()?.or(body.settings), body.name) {
         (Some(settings), _) => settings,
         (None, Some(name)) => analyses::named(&directory, &name).map_err(|e| refused(&e))?,
         (None, None) => {
@@ -1017,6 +1021,9 @@ async fn sim_run(
             ));
         }
     };
+    if body.temperature.is_some() {
+        analysis.temperature = body.temperature;
+    }
     let library = shared
         .library()
         .map_err(|problem| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem))?;
