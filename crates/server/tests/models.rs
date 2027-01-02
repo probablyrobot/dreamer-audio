@@ -672,6 +672,101 @@ fn a_database_from_elsewhere_cannot_carry_a_command_or_a_path() {
     assert_eq!(notes.len(), 2);
 }
 
+/// Every transistor that comes with the app and states a range is run
+/// as a part that is within it: the model a circuit is given for it
+/// (its class's, moved so that its gain is the middle of the record's
+/// range at the current the record states it for) measures inside the
+/// range there, and a JFET's in both of its ranges. A part added to the
+/// seed with a range its class's model is outside of is run within its
+/// own all the same, and this holds it.
+#[tokio::test]
+async fn every_seed_transistor_that_states_a_range_is_run_within_it() {
+    use daudio_core::modelfigures::{Verdict, compared};
+    use daudio_server::modelfigures::measured;
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let seed = daudio_core::parts::seed();
+    let library = Library::generic().clone().with_parts(&seed);
+    let (mut held, mut beyond) = (Vec::new(), Vec::new());
+    for part in &seed {
+        let Some(ranges) = part.ranges().filter(|_| !part.model.is_empty()) else {
+            continue;
+        };
+        let component: daudio_core::circuit::Component =
+            serde_json::from_value(serde_json::json!({
+                "ref": "Q1", "kind": part.kind, "model": part.model, "part": part.id, "pins": {}
+            }))
+            .unwrap();
+        let own = daudio_core::netlist::own_model(&component, &library)
+            .unwrap_or_else(|| panic!("{} is given no model of its own", part.id));
+        let name = own.name.clone();
+        let with = library.with([own]).unwrap();
+        let figures = measured(&runner, &with, &name, &part.kind).await.unwrap();
+        let beside = compared(&figures, part);
+        assert!(!beside.is_empty(), "{}", part.id);
+        if ranges.gain.is_some() {
+            // The gain is measured at 100 µA, 1 mA and 10 mA: the one
+            // nearest the current the record's range is stated for is
+            // the one the record speaks of.
+            let at = ranges
+                .gain_at
+                .unwrap_or(daudio_core::parts::Ranges::GAIN_AT);
+            if at > 0.1 {
+                // A power transistor's, stated at an ampere: the
+                // measuring circuit does not go there.
+                beyond.push(part.id.as_str());
+                continue;
+            }
+            let nearest = if at < 3.2e-4 {
+                0
+            } else if at < 3.2e-3 {
+                1
+            } else {
+                2
+            };
+            let gains: Vec<_> = beside.iter().filter(|one| one.name == "gain").collect();
+            assert_eq!(gains.len(), 3, "{}: {beside:?}", part.id);
+            assert_eq!(
+                gains[nearest].verdict,
+                Verdict::Agrees,
+                "{}: {beside:?}",
+                part.id
+            );
+            // And it is the middle of the range there, to one part in
+            // ten: what the card's large currents and its collector's
+            // voltage add is left out of where it is put.
+            let (least, most) = ranges.gain.unwrap();
+            let middle = (least * most).sqrt();
+            assert!(
+                (gains[nearest].value / middle - 1.0).abs() < 0.1,
+                "{}: {} for {middle}",
+                part.id,
+                gains[nearest].value
+            );
+        } else {
+            assert!(
+                beside.iter().all(|one| one.verdict == Verdict::Agrees),
+                "{}: {beside:?}",
+                part.id
+            );
+        }
+        held.push(part.id.as_str());
+    }
+    // The ones there are now: a part that loses its range drops out of
+    // the check, and that is seen here.
+    assert_eq!(
+        held,
+        [
+            "2N3904", "2N3906", "2N5088", "2N5089", "2N5457", "2N5458", "BC547B", "BC549C",
+            "BC550C", "BC557B", "BC560C", "J201", "MPF102"
+        ]
+    );
+    assert_eq!(beyond, ["MJL1302A", "MJL3281A"]);
+}
+
 #[tokio::test]
 async fn a_models_figures_are_measured_and_held_against_a_parts_record() {
     use daudio_core::modelfigures::{Verdict, compared};

@@ -348,7 +348,10 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         );
         let transistor = said.lines().find(|line| line.starts_with("  Q1, ")).unwrap();
         assert!(
-            transistor.contains("BF 450") && transistor.contains("the model QN_SMALL") && transistor.contains("2N5088"),
+            transistor.contains("BF 861.472184")
+                && transistor.contains("ISE 26.1 fA")
+                && transistor.contains("the model QN_SMALL_OF_Q1")
+                && transistor.contains("2N5088"),
             "{transistor}"
         );
         assert!(said.contains("left out of every npn: "), "{said}");
@@ -385,12 +388,15 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         );
         assert!(
             spread.contains(
-                "\ndrawn: Q1 a gain of 300 to 900, as its part 2N5088 states, in cards of its \
-                 model QN_SMALL\n"
+                "\ndrawn: Q1 a gain of 300 to 900 at 100 µA, as its part 2N5088 states, in \
+                 cards of its model QN_SMALL\n"
             ) && !spread.contains("\ndrawn: \n"),
             "{spread}"
         );
-        assert!(spread.contains("BF drawn evenly within it"), "{spread}");
+        assert!(
+            spread.contains("has its gain drawn evenly within it, at the collector current"),
+            "{spread}"
+        );
         let refused = home
             .run(&["live", "spread", "--values-only", "--project", "booster"])
             .unwrap_err();
