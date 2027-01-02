@@ -51,6 +51,7 @@ stroke-linecap:round;stroke-linejoin:round}\
 stroke-width:0.1;stroke-linejoin:round}\
 .pcb.air line{stroke:currentColor;stroke-width:0.08;stroke-opacity:0.8;stroke-linecap:round}\
 .pcb.hole circle{fill:var(--well,#11151a);stroke:var(--faint,#8b97a5);stroke-width:0.1}\
+.pcb.hole circle.clear{fill:none;stroke-dasharray:0.5 0.35}\
 .pcb.behind .silk,.pcb.behind text{opacity:0.4}\
 .pcb.unplaced .silk,.pcb.unplaced text{stroke-dasharray:0.5 0.3;color:var(--faint,#8b97a5)}\
 .pcb.tray text{font-size:1.4px;fill:var(--faint,#8b97a5)}\
@@ -1024,25 +1025,48 @@ pub fn drawing(board: &Board, circuit: &Circuit, catalogue: &[Part], seen: Seen<
     for hole in &board.holes {
         let c = pen.at(hole.at);
         let key = format!("hole:{},{}", hole.at[0], hole.at[1]);
-        about.insert(
-            key.clone(),
-            vec![
-                row("hole", said(hole.drill)),
+        about.insert(key.clone(), {
+            let mut rows = vec![
+                row(
+                    "hole",
+                    format!(
+                        "{}, {}",
+                        said(hole.drill),
+                        if hole.plated { "plated" } else { "not plated" }
+                    ),
+                ),
                 row(
                     "at",
                     format!("{}, {} mm", n(mm(hole.at[0])), n(mm(hole.at[1]))),
                 ),
-            ],
-        );
+            ];
+            if hole.clear > 0 {
+                rows.push(row("kept clear", format!("{} about it", said(hole.clear))));
+            }
+            rows
+        });
         items.push(Item {
             svg: format!(
-                "<g class=\"pcb hole\" data-key=\"{}\"><circle cx=\"{}\" cy=\"{}\" r=\"{}\"/></g>",
+                "<g class=\"pcb hole\" data-key=\"{}\"><circle cx=\"{}\" cy=\"{}\" r=\"{}\"/>{}</g>",
                 attr(&key),
                 n(c[0]),
                 n(c[1]),
-                n(mm(hole.drill) / 2.0)
+                n(mm(hole.drill) / 2.0),
+                if hole.clear > 0 {
+                    format!(
+                        "<circle class=\"clear\" cx=\"{}\" cy=\"{}\" r=\"{}\"/>",
+                        n(c[0]),
+                        n(c[1]),
+                        n(mm(hole.drill) / 2.0 + mm(hole.clear))
+                    )
+                } else {
+                    String::new()
+                }
             ),
-            bounds: grown([c[0], c[1], c[0], c[1]], mm(hole.drill) / 2.0),
+            bounds: grown(
+                [c[0], c[1], c[0], c[1]],
+                mm(hole.drill) / 2.0 + mm(hole.clear),
+            ),
             key,
         });
     }

@@ -10,7 +10,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use daudio_core::board::{self, Airwire, Board, BoardOp, Left, OpError, PadAt, Point, Problem};
+use daudio_core::board::{
+    self, Airwire, Board, BoardOp, Left, OffWire, OpError, PadAt, Point, Problem,
+};
 use daudio_core::circuit::Circuit;
 use daudio_core::parts::Part;
 use daudio_core::results::OperatingPoint;
@@ -89,6 +91,10 @@ pub struct View {
     pub pads: Vec<PadAt>,
     /// The connections still to make, as lines to draw.
     pub airwires: Vec<Airwire>,
+    /// Where the wire of each pin of what is off the board goes.
+    pub wires: Vec<OffWire>,
+    /// What is off the board, in words; empty where nothing is.
+    pub off: String,
     /// The board in words.
     pub summary: String,
 }
@@ -100,6 +106,8 @@ impl View {
             left: board.left(circuit, catalogue),
             pads: board.pads(circuit, catalogue),
             airwires: board.airwires(circuit, catalogue),
+            wires: board.off_wires(circuit),
+            off: board.off_text(circuit),
             summary: board.summary(circuit, catalogue),
             board,
         }

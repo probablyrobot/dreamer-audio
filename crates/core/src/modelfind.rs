@@ -270,15 +270,23 @@ pub struct Candidate {
     pub terms: String,
 }
 
+/// A text with nothing in it that is not text, on one line.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// The candidates a search's results make, a maker's files first, then
 /// its pages, then everybody else's, each in the order the search gave.
 pub fn candidates(found: &[Found]) -> Vec<Candidate> {
     let mut all: Vec<Candidate> = found
         .iter()
         .map(|found| Candidate {
-            address: found.address.clone(),
-            title: found.title.clone(),
-            extract: found.extract.clone(),
+            // A stranger's text, shown on a terminal: text only.
+            address: one_line(&found.address),
+            title: one_line(&found.title),
+            extract: one_line(&found.extract),
             site: maker_site(&found.address).map(str::to_owned),
             form: form_of(&found.address),
             terms: terms_said(&found.address),
@@ -373,7 +381,9 @@ pub fn as_text(bytes: &[u8]) -> Result<String, String> {
     }
     let text: String = String::from_utf8_lossy(bytes)
         .chars()
-        .filter(|c| *c != '\u{1a}')
+        // What is not text is not kept: an escape would move a
+        // terminal's cursor or colour it where the model is shown.
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
         .collect();
     Ok(text)
 }
@@ -587,6 +597,31 @@ pub fn live_said(model: &ModelKind, kind: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_fetched_and_found_is_shown_as_text_only() {
+        // One escape in a long file is under what makes a file not text.
+        let mut bytes = b"* a maker's model of a diode, with its own notes above it\n".repeat(8);
+        bytes.extend_from_slice(b".model DX D(IS=1n)\n* \x1b[2Jgone \xc2\x9b31m\r\n+ RS=1\t\n");
+        let text = super::as_text(&bytes).unwrap();
+        assert!(
+            !text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        );
+        assert!(text.contains("* [2Jgone 31m"), "{text:?}");
+        let found: crate::websearch::Found = serde_json::from_value(serde_json::json!({
+            "address": "https://www.ti.com/x\u{1b}[0m",
+            "title": "TL072\u{1b}]0;mine\u{7}",
+            "extract": "a\u{9b}b",
+            "providers": [],
+        }))
+        .unwrap();
+        let candidate = &super::candidates(&[found])[0];
+        for shown in [&candidate.address, &candidate.title, &candidate.extract] {
+            assert!(!shown.chars().any(char::is_control), "{shown:?}");
+        }
+    }
+
     use super::*;
     use crate::websearch::Provider;
 

@@ -506,7 +506,10 @@ fn the_kicad_file_holds_the_same_board() {
         let at = footprint.one("at");
         assert_eq!(at.list().len(), 3, "a footprint is written unturned");
         for pad in footprint.all("pad") {
-            if pad.list()[2].word() == "np_thru_hole" {
+            // A hole for a screw, plated or not, is no pad of the
+            // circuit's.
+            if pad.list()[2].word() == "np_thru_hole" || footprint.list()[1].word() == "daudio:HOLE"
+            {
                 continue;
             }
             let on = pad.one("at");
@@ -1104,24 +1107,17 @@ fn made() -> (Board, Circuit, Vec<Part>) {
     let catalogue = parts::seed();
     let ops: Vec<BoardOp> = serde_json::from_value(json!([
         {"op": "outline", "points": [[0, 0], [70000, 0], [70000, 50000], [0, 50000]]},
+        {"op": "hole", "at": [3500, 46500], "drill": 3200, "clear": 1500},
+        {"op": "hole", "at": [66500, 3500], "drill": 3200, "plated": true},
+        {"op": "keepout", "name": "bracket", "area": [30000, 40000, 40000, 50000]},
+        {"op": "text", "at": [60000, 47000], "text": "REV A", "size": 1500},
         {"op": "place_all"},
         {"op": "route_all"},
     ]))
     .unwrap();
-    let (mut board, _) = Board::started(&circuit, &catalogue)
+    let (board, _) = Board::started(&circuit, &catalogue)
         .and_then(|(board, _)| board.changed_by(&ops, &circuit, &catalogue))
         .unwrap();
-    board.holes.push(daudio_core::board::Hole {
-        at: [3_500, 46_500],
-        drill: 3_200,
-    });
-    board.texts.push(daudio_core::board::Text {
-        text: "REV A".to_owned(),
-        at: [60_000, 47_000],
-        side: "front".to_owned(),
-        size: 1_500,
-        rot: 0,
-    });
     assert_eq!(board.problems(), Vec::new(), "the made board");
     (board, circuit, catalogue)
 }
@@ -1265,9 +1261,25 @@ fn a_name_is_printed_over_nothing_else_on_any_board() {
         print_is_clear(&board, &circuit, &catalogue),
         Vec::<String>::new()
     );
-    // It has a hole with no copper, and so a file of them.
+    // It has a hole with no copper, and so a file of them; its plated
+    // hole is drilled with the pads' and the vias'.
     let files = board.fabrication(&circuit, &catalogue).unwrap();
     assert_eq!(drilled(file(&files, "-NPTH.drl")).len(), 1);
+    let plated = drilled(file(&files, "-PTH.drl")).len();
+    let mut bare = board.clone();
+    bare.holes.retain(|hole| !hole.plated);
+    let without = bare.fabrication(&circuit, &catalogue).unwrap();
+    assert_eq!(drilled(file(&without, "-PTH.drl")).len(), plated - 1);
+    // The router laid nothing in the area kept free or in the room the
+    // first hole keeps clear, and placing put nothing over either hole:
+    // the check, which measures the copper itself, finds no fault.
+    assert_eq!(board.faults(&circuit, &catalogue, None), Vec::new());
+    assert!(
+        !board
+            .left(&circuit, &catalogue)
+            .iter()
+            .any(|left| left.what == "overlap" || left.what == "keepout"),
+    );
     assert_eq!(
         board.fabrication_said(&circuit, &catalogue),
         Vec::<String>::new()

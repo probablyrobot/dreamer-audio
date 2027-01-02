@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::board::{Board, Fault, Left, Placed, devices, hole_said, of_package};
+use crate::board::{Board, Fault, Left, OffKey, Placed, devices, hole_said, of_package};
 use crate::bom::{Bom, money, money_text};
 use crate::buying::Buying;
 use crate::circuit::Circuit;
@@ -1506,6 +1506,8 @@ fn wiring(inputs: &Inputs<'_>, notes: &mut Vec<String>) -> Vec<Wire> {
             .ports
             .iter()
             .filter(|port| port.kind == kind)
+            // One that is off the board is wired as a thing off it is.
+            .filter(|port| !board.is_off(OffKey::Port(&port.name)))
             .map(|port| port.name.as_str())
             .collect()
     };
@@ -1772,6 +1774,55 @@ fn wiring(inputs: &Inputs<'_>, notes: &mut Vec<String>) -> Vec<Wire> {
                  wires have no lengths"
             ));
         }
+    }
+    // What is said to be off the board: a wire from each pin to the pad
+    // of the board on its net. A pin whose net has nothing on the board
+    // is wired to other things off it, which the schematic says and
+    // nothing here places.
+    let mut elsewhere = 0;
+    for off in board.off_wires(inputs.circuit) {
+        let Some(first) = off.to.first() else {
+            elsewhere += usize::from(matches!(off.how, "chassis" | "wired"));
+            continue;
+        };
+        let placed = board
+            .parts
+            .iter()
+            .find(|placed| placed.key().is_some_and(|key| &key.to_string() == first));
+        let name = |pad: &String| {
+            pad.strip_prefix("pad ")
+                .or_else(|| pad.strip_prefix("port "))
+                .unwrap_or(pad)
+                .to_owned()
+        };
+        let names: Vec<String> = off.to.iter().map(name).collect();
+        let from = board_pad(
+            // Where there are several, which one is the builder's to
+            // choose, and the length is not worked out.
+            placed.filter(|_| names.len() == 1),
+            &names.join(" or "),
+        );
+        // A part's pin is `V1a.p`; a port is named whole.
+        let (to, what) = match off.pin.split_once('.') {
+            Some((component, pin)) => (
+                format!("{}, its pin {pin}", said_of(component)),
+                off.of.as_str(),
+            ),
+            None => (
+                format!("the {}", off.pin),
+                off.of.strip_prefix("port ").unwrap_or(&off.of),
+            ),
+        };
+        wire((&from.0, from.1), (&to, item_at(what)), &off.net);
+    }
+    if elsewhere > 0 {
+        notes.push(format!(
+            "{} of what is off the board {} on no net of the board: {} wired off it as the \
+             schematic says, and no length is worked out",
+            count(elsewhere, "pin", "pins"),
+            if elsewhere == 1 { "is" } else { "are" },
+            if elsewhere == 1 { "it is" } else { "they are" },
+        ));
     }
     // What is on a panel and has pads of its own on the board: nothing
     // says whether it stands on the board there or is wired to it.

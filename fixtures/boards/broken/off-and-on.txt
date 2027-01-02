@@ -1,0 +1,7 @@
+off.V1a: `V1a` is not a part's reference: letters and a number, and no section's letter, since a case is off the board whole
+off.R1: it is on the board too: a part is on the board or off it
+off.port in: it is on the board too: a port is on the board or off it
+off.T1: it is off the board twice
+off.net heater: a net has no pins to say a pad for; `to` is a part's or a port's
+off.V2: where it is is one line of at most 80 characters
+off.V2: `V2.p` to `not a name` is not a pin and a pad's name
