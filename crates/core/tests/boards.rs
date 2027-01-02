@@ -171,7 +171,7 @@ fn the_boards_have_the_footprints_their_parts_and_ratings_ask_for() {
     assert_eq!(footprint("tube-amp.json", "T1"), "WIRE-5");
     assert_eq!(footprint("tube-amp.json", "L1"), "WIRE-2");
     // On 470 V the filter capacitors are large cans.
-    assert_eq!(footprint("tube-amp.json", "C1"), "RADIAL-16");
+    assert_eq!(footprint("tube-amp.json", "C1"), "RADIAL-30");
     assert_eq!(footprint("power-amp.json", "C1"), "RADIAL-35");
 
     // The pins of the overdrive's op-amp are on the pads a dual has
@@ -199,6 +199,225 @@ fn the_boards_have_the_footprints_their_parts_and_ratings_ask_for() {
         .unwrap();
     assert_eq!(supply.net.as_deref(), Some("vcc"));
     assert_eq!(supply.name(), "U1 pad 8");
+}
+
+/// A part whose record states its body gets a footprint that takes
+/// that body, whatever its rating would have given it; a capacitor that
+/// lies down gets one that lies down; and a can is as far across as a
+/// maker's table of sizes has it for what it holds at its voltage.
+#[test]
+fn a_part_is_given_the_footprint_its_own_body_asks_for() {
+    use daudio_core::board::{By, Seen, Wanted, body_of, can_across, chosen, unverified};
+    // What a package's words state.
+    assert_eq!(body_of("axial 12 x 5 mm"), Some([12.0, 5.0]));
+    assert_eq!(body_of("Axial 14x28mm"), Some([14.0, 28.0]));
+    assert_eq!(body_of("radial 16 × 31.5"), Some([16.0, 31.5]));
+    assert_eq!(body_of("radial 5 mm"), None);
+    assert_eq!(body_of("axial"), None);
+    assert_eq!(body_of("16 mm, solder lugs or PCB"), None);
+
+    let made = |kind: &str, value: &str, params: Value| -> Option<(&'static str, By)> {
+        let part: Part = serde_json::from_value(json!({
+            "id": "MADE-UP", "manufacturer": "any", "number": "made up", "kind": kind,
+            "params": params,
+        }))
+        .unwrap();
+        chosen(&Wanted {
+            kind,
+            value: Some(value),
+            part: Some(&part),
+            sections: 1,
+            pins: 2,
+            supply: 9.0,
+            seen: Seen::default(),
+        })
+    };
+    let by_record = |kind: &str, value: &str, params: Value| -> &'static str {
+        let (footprint, by) = made(kind, value, params).unwrap();
+        assert_eq!(by, By::Record, "{footprint}");
+        footprint
+    };
+    // A resistor of one watt with no body on record has room for the
+    // larger of those sold; one whose record states its body has the
+    // footprint that body fits, smaller or larger.
+    assert_eq!(
+        by_record(
+            "resistor",
+            "100k",
+            json!({ "power": "1", "package": "axial" })
+        ),
+        "AXIAL-20.32"
+    );
+    assert_eq!(
+        by_record(
+            "resistor",
+            "100k",
+            json!({ "power": "1", "package": "axial 11.5 x 4.5 mm" })
+        ),
+        "AXIAL-15.24"
+    );
+    assert_eq!(
+        by_record(
+            "resistor",
+            "100k",
+            json!({ "power": "1", "package": "axial 12 x 5 mm" })
+        ),
+        "AXIAL-20.32"
+    );
+    assert_eq!(
+        by_record(
+            "resistor",
+            "100k",
+            json!({ "power": "1", "package": "axial 6 x 2.3 mm" })
+        ),
+        "AXIAL-10.16"
+    );
+    // A film capacitor that lies down: by its body, written either way
+    // about; and with no body stated, by what it holds and its voltage.
+    for package in ["axial 26 x 10 mm", "axial 10 x 25"] {
+        assert_eq!(
+            by_record(
+                "capacitor",
+                "100n",
+                json!({ "voltage": "630", "package": package })
+            ),
+            "AXIAL-FILM-26x10"
+        );
+    }
+    assert_eq!(
+        by_record(
+            "capacitor",
+            "22n",
+            json!({ "voltage": "500", "package": "axial" })
+        ),
+        "AXIAL-FILM-19x8"
+    );
+    // An electrolytic one that lies down, and one that stands.
+    assert_eq!(
+        by_record(
+            "capacitor_polarized",
+            "47u",
+            json!({ "voltage": "350", "package": "axial 14 x 28 mm" })
+        ),
+        "AXIAL-POLAR-28x14"
+    );
+    assert_eq!(
+        by_record(
+            "capacitor_polarized",
+            "47u",
+            json!({ "voltage": "350", "package": "axial" })
+        ),
+        "AXIAL-POLAR-36x16"
+    );
+    assert_eq!(
+        by_record(
+            "capacitor_polarized",
+            "47u",
+            json!({ "voltage": "450", "package": "radial 16 x 31.5" })
+        ),
+        "RADIAL-16"
+    );
+    // A body larger than any of the family gets the largest.
+    assert_eq!(
+        by_record(
+            "capacitor",
+            "1u",
+            json!({ "voltage": "630", "package": "axial 60 x 30 mm" })
+        ),
+        "AXIAL-FILM-40x17"
+    );
+    // A potentiometer of 24 mm with pins for a board, and one that has
+    // only lugs to solder wires to, which is three pads for its wires.
+    assert_eq!(
+        by_record(
+            "potentiometer",
+            "1M log",
+            json!({ "package": "24 mm, PCB pins" })
+        ),
+        "POT-24"
+    );
+    assert_eq!(
+        by_record(
+            "potentiometer",
+            "1M log",
+            json!({ "package": "24 mm, solder lugs" })
+        ),
+        "WIRE-3"
+    );
+    assert_eq!(
+        by_record(
+            "potentiometer",
+            "1M log",
+            json!({ "package": "16 mm, solder lugs or PCB" })
+        ),
+        "POT-16"
+    );
+
+    // A can, as Nichicon's sheet for its UVR series has it.
+    for (micro, volts, across) in [
+        (47.0, 450.0, 18.0),
+        (47.0, 350.0, 16.0),
+        (22.0, 450.0, 16.0),
+        (10.0, 450.0, 12.5),
+        (1.0, 450.0, 8.0),
+        (1000.0, 16.0, 10.0),
+        (100.0, 50.0, 8.0),
+        (470.0, 63.0, 12.5),
+        // The least rated voltage that is enough: 300 V is the row for 315.
+        (47.0, 300.0, 16.0),
+        // Under what the table lists, smaller cans of ours, up to 100 V.
+        (10.0, 16.0, 5.0),
+        (47.0, 16.0, 6.3),
+        (220.0, 16.0, 8.0),
+        (0.47, 450.0, 8.0),
+        // Over what it lists, cans that snap in, ours.
+        (100.0, 450.0, 22.0),
+        (220.0, 450.0, 30.0),
+        (10000.0, 50.0, 30.0),
+        // Over 450 V: the row for 450 V, for more microfarads.
+        (47.0, 600.0, 22.0),
+    ] {
+        assert_eq!(
+            can_across(micro * 1e-6, volts),
+            across,
+            "{micro} uF at {volts} V"
+        );
+    }
+
+    // The new footprints are whole, and each says that no sheet holds it.
+    for name in [
+        "AXIAL-FILM-13x6",
+        "AXIAL-FILM-19x8",
+        "AXIAL-FILM-26x10",
+        "AXIAL-FILM-32x13",
+        "AXIAL-FILM-40x17",
+        "AXIAL-POLAR-20x10",
+        "AXIAL-POLAR-28x14",
+        "AXIAL-POLAR-36x16",
+        "AXIAL-POLAR-40x21",
+        "AXIAL-POLAR-50x26",
+        "POT-24",
+    ] {
+        let footprint = daudio_core::board::shipped_named(name).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(footprint.problems(), Vec::<String>::new(), "{name}");
+        assert!(unverified(name).is_some(), "{name}");
+        assert!(daudio_core::board::sheet_of(name).is_none(), "{name}");
+    }
+    // The leads of one that lies down are past its body at both ends.
+    let lying = daudio_core::board::shipped_named("AXIAL-POLAR-28x14").unwrap();
+    assert_eq!(
+        lying.pads.iter().map(|pad| pad.at).collect::<Vec<_>>(),
+        [[-16510, 0], [16510, 0]]
+    );
+    // The 24 mm potentiometer's three pins are 18.8 mm from its shaft.
+    let pot = daudio_core::board::shipped_named("POT-24").unwrap();
+    let shaft = pot.panel.unwrap();
+    assert_eq!(shaft[2], 8500);
+    for pad in &pot.pads {
+        let away = f64::from(pad.at[0] - shaft[0]).hypot(f64::from(pad.at[1] - shaft[1]));
+        assert!((away - 18800.0).abs() < 2.0, "{}: {away}", pad.name);
+        assert_eq!(pad.drill, 1200);
+    }
 }
 
 #[test]

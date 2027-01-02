@@ -652,7 +652,7 @@ fn a_footprint_follows_what_the_run_says_of_its_part_and_a_usual_one_is_said_to_
         rated,
         [
             "C1 has the footprint RADIAL-6.3, the usual for 18.0 V, and the run at rest asks 438 V \
-             of it: the usual for that is RADIAL-12.5",
+             of it: the usual for that is RADIAL-18",
             "C2 has the footprint BOX-5, the usual for 63.0 V, and the run at rest asks 438 V of \
              it: the usual for that is BOX-10",
             "Q1 has the footprint TO-92, the usual for 625 mW, and the run at rest asks 7.20 W of \
@@ -677,7 +677,7 @@ fn a_footprint_follows_what_the_run_says_of_its_part_and_a_usual_one_is_said_to_
         .unwrap()
         .changed_by_at(&ops, &circuit, &catalogue, Some(&point))
         .unwrap();
-    assert_eq!(footprint(&seen, "C1"), "RADIAL-12.5");
+    assert_eq!(footprint(&seen, "C1"), "RADIAL-18");
     assert_eq!(footprint(&seen, "C2"), "BOX-10");
     // 12 V across it: the least a film capacitor is sold for is more.
     assert_eq!(footprint(&seen, "C3"), "BOX-5");
