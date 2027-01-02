@@ -78,7 +78,7 @@ The operations are `origin` (`daudio circuit origin SOURCE [--transcribed]`) and
 | `capacitor` | `1` `2` | capacitance, 0.1 pF to 10 F |
 | `capacitor_polarized` | `+` `-` | capacitance |
 | `inductor` | `1` `2` | inductance, 1 nH to 10 kH |
-| `transformer` | `p1` `p2` `s1` `s2`, and optionally the centre taps `pct` `sct` | primary and secondary impedance, then what is known of the part itself, in any order and each once: the primary's inductance, the resistance of the whole primary's winding and of the secondary's, how much of the flux the two sides share and the halves of one side: `3.4k:8`, `3.4k:8 40H`, `3.4k:8 32H rp=90 rs=0.4 k=0.9995 kh=0.9997`. What is not written is taken to be the usual (below) |
+| `transformer` | `p1` `p2` `s1` `s2`, and optionally the centre taps `pct` `sct` | primary and secondary impedance, then what is known of the part itself, in any order and each once: the primary's inductance, the resistance of the whole primary's winding and of the secondary's, how much of the flux the two sides share and the halves of one side: `3.4k:8`, `3.4k:8 40H`, `3.4k:8 32H rp=90 rs=0.4 k=0.9995 kh=0.9997`; and where its core saturates, `sat=0.8`: the flux the whole primary links, in volt-seconds, at which the core takes twice the current the primary's inductance says. What is not written is taken to be the usual (below), but for `sat=`: a core nobody says anything of never saturates |
 | `diode`, `led`, `zener` | `a` `k` | |
 | `npn`, `pnp` | `c` `b` `e` | |
 | `jfet_n`, `jfet_p`, `mosfet_n`, `mosfet_p` | `d` `g` `s` | |
