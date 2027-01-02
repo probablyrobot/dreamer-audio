@@ -5,6 +5,7 @@
 //! usual places. Without one the page tests are skipped with a note,
 //! unless `DAUDIO_PAGE_TESTS=required`, as it is in CI.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -54,7 +55,59 @@ pub struct Browser {
     child: Child,
     socket: Socket,
     next_id: u64,
+    /// What the pages said by themselves since the browser started,
+    /// the newest last: their console, what was thrown and not caught,
+    /// and what the browser logged of them, as a request that failed.
+    /// A test that fails prints them.
+    said: VecDeque<String>,
     _profile: TempDir,
+}
+
+/// How many lines of what the pages said are kept, and how long a line.
+const SAID: usize = 40;
+const SAID_LONG: usize = 400;
+
+/// A line for what a page said by itself, out of an event of the
+/// browser's; `None` for an event that is none of that.
+fn said_by(event: &Value) -> Option<String> {
+    let params = &event["params"];
+    let line = match event["method"].as_str()? {
+        "Runtime.consoleAPICalled" => {
+            let words: Vec<String> = params["args"]
+                .as_array()?
+                .iter()
+                .map(|one| match (&one["value"], &one["description"]) {
+                    (Value::String(text), _) | (_, Value::String(text)) => text.clone(),
+                    (Value::Null, _) => one["type"].as_str().unwrap_or("?").to_owned(),
+                    (value, _) => value.to_string(),
+                })
+                .collect();
+            format!(
+                "console.{}: {}",
+                params["type"].as_str().unwrap_or("log"),
+                words.join(" ")
+            )
+        }
+        "Runtime.exceptionThrown" => {
+            let thrown = &params["exceptionDetails"];
+            format!(
+                "not caught: {} {}",
+                thrown["text"].as_str().unwrap_or(""),
+                thrown["exception"]["description"].as_str().unwrap_or("")
+            )
+        }
+        "Log.entryAdded" => {
+            let entry = &params["entry"];
+            format!(
+                "the browser, {}: {} {}",
+                entry["level"].as_str().unwrap_or(""),
+                entry["text"].as_str().unwrap_or(""),
+                entry["url"].as_str().unwrap_or("")
+            )
+        }
+        _ => return None,
+    };
+    Some(line.chars().take(SAID_LONG).collect())
 }
 
 /// One open page.
@@ -137,6 +190,7 @@ impl Browser {
             child,
             socket,
             next_id: 0,
+            said: VecDeque::new(),
             _profile: profile,
         })
     }
@@ -165,6 +219,12 @@ impl Browser {
                     answer["error"]
                 );
                 return answer["result"].clone();
+            }
+            if let Some(line) = said_by(&answer) {
+                if self.said.len() == SAID {
+                    self.said.pop_front();
+                }
+                self.said.push_back(line);
             }
         }
     }
@@ -196,6 +256,9 @@ impl Browser {
             json!({ "enabled": true }),
         )
         .await;
+        // What the page says by itself is kept for a test that fails.
+        page.call("Runtime.enable", json!({})).await;
+        page.call("Log.enable", json!({})).await;
         page.call("Page.navigate", json!({ "url": url })).await;
         page
     }
@@ -203,6 +266,14 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
+        // A test that failed: what its pages said by themselves, which
+        // is often why.
+        if std::thread::panicking() && !self.said.is_empty() {
+            eprintln!("what the pages said by themselves, the newest last:");
+            for line in &self.said {
+                eprintln!("  {line}");
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -254,13 +325,65 @@ impl Page<'_> {
                 return;
             }
             if started.elapsed() > within {
-                let seen = self
-                    .eval("document.body ? document.body.innerText.slice(0, 600) : ''")
-                    .await;
-                panic!("never true: `{expression}`\nlast answer: {result}\nthe page shows: {seen}");
+                let shown = self.shown(expression).await;
+                panic!("never true: `{expression}`\nlast answer: {result}\n{shown}");
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+    }
+
+    /// What the pages said by themselves so far, the newest last.
+    #[allow(dead_code)]
+    pub fn said(&self) -> Vec<String> {
+        self.browser.said.iter().cloned().collect()
+    }
+
+    /// What the page shows now, for a wait that gave up: what stands
+    /// before the first `===` of what was waited for, which is most
+    /// often the very thing that was not as expected; every line of
+    /// the page that states something (a status, a lamp) with its
+    /// words; and the page's text from its top.
+    async fn shown(&mut self, expression: &str) -> String {
+        let mut shown = String::new();
+        if let Some((left, _)) = expression.split_once(" === ") {
+            // It may be no expression by itself, and is left out then.
+            let now = self
+                .call(
+                    "Runtime.evaluate",
+                    json!({ "expression": left, "awaitPromise": true, "returnByValue": true }),
+                )
+                .await;
+            if now.get("exceptionDetails").is_none() {
+                shown.push_str(&format!(
+                    "before its first `===` stands: {}\n",
+                    now["result"].get("value").unwrap_or(&Value::Null)
+                ));
+            }
+        }
+        let lines = self
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": STATED, "returnByValue": true }),
+            )
+            .await;
+        for line in lines["result"]["value"].as_array().into_iter().flatten() {
+            shown.push_str(&format!(
+                "the page states: {}\n",
+                line.as_str().unwrap_or("")
+            ));
+        }
+        let seen = self
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": "document.body ? document.body.innerText.slice(0, 1500) : ''",
+                        "returnByValue": true }),
+            )
+            .await;
+        shown.push_str(&format!(
+            "the page shows, from its top: {}",
+            seen["result"].get("value").unwrap_or(&Value::Null)
+        ));
+        shown
     }
 
     /// Presses and releases a key, as a keyboard does.
@@ -513,3 +636,10 @@ fn base64(text: &str) -> Vec<u8> {
     }
     bytes
 }
+
+/// Every line of a page that states something and is not empty: what
+/// has the role of a status or an alert, a lamp, or a line a pane
+/// calls its state. Each with the names it is found by and its words.
+const STATED: &str = r"[...document.querySelectorAll('[role=status], [role=alert], .lamp, [data-state]')]
+  .filter((one) => one.textContent.trim() !== '')
+  .map((one) => `${one.tagName.toLowerCase()}[${Object.keys(one.dataset).join(',')}]${one.dataset.lamp ? ` (${one.dataset.lamp})` : ''}: ${one.textContent.trim().slice(0, 300)}`)";
