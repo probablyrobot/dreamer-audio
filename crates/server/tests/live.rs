@@ -419,6 +419,16 @@ async fn the_live_models_are_within_their_stated_error_of_ngspice_at_five_positi
 }
 
 async fn bent(runner: &Runner, directory: &TempDir, circuit: &Circuit) -> Vec<live::Bent> {
+    bent_at(runner, directory, circuit, None).await
+}
+
+/// As [`bent`], stepping so many times a sample.
+async fn bent_at(
+    runner: &Runner,
+    directory: &TempDir,
+    circuit: &Circuit,
+    over: Option<usize>,
+) -> Vec<live::Bent> {
     live::bent(
         runner,
         Library::generic(),
@@ -427,7 +437,7 @@ async fn bent(runner: &Runner, directory: &TempDir, circuit: &Circuit) -> Vec<li
         Path::new(directory.path()),
         &ProjectPath::root(),
         48_000.0,
-        None,
+        over,
     )
     .await
     .unwrap_or_else(|said| panic!("{said:?}"))
@@ -863,13 +873,34 @@ fn an_ideal_op_amp_is_a_model_that_is_chosen_and_said() {
 /// is run at 1e-5 and again at 1e-4, a harmonic is judged where the
 /// two agree within 0.1 dB, and the special bound is gone.
 ///
-/// What is left is mostly the stepping still, and is open: played at
-/// 96 kHz and at 192 kHz stepping eight times, which is sixteen and
-/// thirty-two steps of this sine's sample, the model's fundamental is
-/// 39.33 and 39.43 V and its fifth harmonic -22.28 and -21.97 dB,
-/// towards ngspice's settled 39.48 V and -21.81 dB. Eight steps is the
-/// most the engine takes at 48 kHz, and this circuit is not playable
-/// in real time at that.
+/// What is left is the stepping, and stepping more often does not
+/// end it. Sixteen steps a sample are offered since 1 January 2027, to
+/// whoever asks and never as advice, and a sine that is over the limit
+/// is played at them too against the same answers of ngspice. Found
+/// that day: at 100 mV with the knobs as they stand 0.023 and 0.274 dB
+/// where eight steps have 0.096 and 0.727; with a knob at an end, ten
+/// of the twelve within the limit for the harmonics that are judged
+/// where eight steps have two, the other two being the third knob full
+/// up at 0.520 dB and the last full up at 2.970 dB (17 of its harmonics
+/// not settled by ngspice); and at 1 V 0.079 and 3.528 dB where eight
+/// have 0.418 and 5.836. So at 1 V and with the last knob full up no
+/// stepping there is brings it inside, and the check says that, and
+/// that the render is the exact one. Six of the fifteen meet the limit
+/// at sixteen, ngspice having settled on all that is judged of them,
+/// and three at eight.
+///
+/// Thirty-two steps were not offered, being worse: 11 of the 15 within
+/// the limit for what is judged where sixteen had 13, measured so, since a
+/// step the solver has no answer for keeps the last, and there are
+/// more of those the shorter the step is (none at eight, 1 at sixteen
+/// and 114 at thirty-two in 60 ms of the 1 V sine). Why it does not go
+/// to ngspice's answer: the output valves cut off into the leakage of
+/// the transformer, and what comes of that is fast. With every step
+/// that an estimate of its error found too long taken as two halves,
+/// eight deep, the same equations are within 0.03 dB at 100 mV and
+/// 0.04 dB at 1 V, at 354 and 716 times real time, which is what
+/// ngspice takes (about 550 times): the equations are right, and
+/// following that edge is what costs, for ngspice as for this.
 ///
 /// These are the harmonics ngspice's two answers agree on, which for
 /// this circuit is not all of them: 5 of the 19 of the 100 mV sine are
@@ -902,22 +933,115 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     let runner = runner(&directory);
     let amp = fixture("tube-amp");
     let found = bent(&runner, &directory, &amp).await;
-    // It is advised eight steps, the most there is, and held at them
-    // it does not meet the limit: whoever checks it is told that no
-    // stepping offered meets it at this rate, and is not sent to step
-    // more often. Held at fewer, the ones left to try are named.
-    let said = live::bent_said(&found, live::TONE, 8, 48_000.0);
+    // It is advised eight steps and held at them it does not meet the
+    // limit. Whoever checks it is told what sixteen bring within it,
+    // and of what no stepping there is does, that it is outside, by
+    // how much, and that the render is the exact one.
+    let said = live::bent_said(&found, live::TONE, 8);
+    eprintln!("{said}");
     assert!(
         said.contains("It does not meet the limit of 0.5 dB, which is ours, with")
-            && said.contains("It steps 8 times a sample, the most there is")
-            && said.contains("no stepping that is offered meets it there")
+            && said.contains("Stepping 16 times a sample (`--over 16`), ")
+            && said.contains("Outside the limit of 0.5 dB at every stepping there is, with 1 V (")
+            && said.contains("Render with ngspice is the exact one.")
+            && said.contains("Live play is not to be taken for the circuit there"),
+        "{said}"
+    );
+    // Held at the sixteen that are the most there is.
+    let finer = bent_at(&runner, &directory, &amp, Some(16)).await;
+    let said = live::bent_said(&finer, live::TONE, 16);
+    eprintln!("{said}");
+    assert!(
+        said.contains("Outside the limit of 0.5 dB at every stepping there is, with 1 V (")
             && !said.contains("`--over"),
         "{said}"
     );
-    let said = live::bent_said(&found, live::TONE, 2, 48_000.0);
+    assert_eq!(finer.len(), found.len());
+    for (one, finer) in found.iter().zip(&finer) {
+        eprintln!(
+            "the tube amplifier at sixteen steps, {} V {} {}: the fundamental {:.3} dB, the \
+             harmonics {:.3} dB, {} not settled, {}{}",
+            finer.level,
+            finer.control,
+            finer.position,
+            finer.fundamental,
+            finer.harmonics,
+            finer.unsettled,
+            if finer.meets {
+                "meets"
+            } else {
+                "does not meet"
+            },
+            if finer.why.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", finer.why)
+            },
+        );
+        // What a check at eight says of sixteen is what a check at
+        // sixteen finds: the same model against the same answers.
+        if one.why == "over the limit" {
+            let [more] = &one.more[..] else {
+                panic!("{one:?}")
+            };
+            assert_eq!(more.over, 16);
+            assert!(
+                (more.fundamental - finer.fundamental).abs() < 1e-6
+                    && (more.harmonics - finer.harmonics).abs() < 1e-6,
+                "{more:?} {finer:?}"
+            );
+        } else {
+            assert!(one.more.is_empty(), "{one:?}");
+        }
+        assert!(finer.more.is_empty(), "{finer:?}");
+    }
+    let at = |level: f64, control: &str, position: f64| {
+        finer
+            .iter()
+            .find(|one| {
+                (one.level - level).abs() < 1e-9
+                    && one.control == control
+                    && (one.position - position).abs() < 1e-9
+            })
+            .unwrap()
+    };
+    // At 100 mV as it stands it is within the limit for what ngspice
+    // settled on, at sixteen.
+    let stands = at(0.1, "", 0.0);
     assert!(
-        said.contains("(`--over 4`, `--over 8`)") && !said.contains("the most there is"),
-        "{said}"
+        stands.fundamental <= 0.05 && stands.harmonics <= 0.4,
+        "{stands:?}"
+    );
+    // At 1 V and with the last knob full up it is not, and nothing
+    // beyond sixteen is offered: that is what is said to be outside.
+    for outside in [at(1.0, "", 0.0), at(0.1, "RV6", 1.0)] {
+        assert!(
+            outside.why == "over the limit"
+                && outside.fundamental <= 0.2
+                && outside.harmonics <= 4.5
+                && outside.outside(16).is_some(),
+            "{outside:?}"
+        );
+    }
+    // With a knob at an end at 100 mV: ten of the twelve were within
+    // the limit for what is judged, and two at eight.
+    let ends = |all: &[live::Bent]| {
+        all.iter()
+            .filter(|one| !one.control.is_empty() && one.why != "over the limit")
+            .count()
+    };
+    assert!(
+        ends(&finer) >= 8 && ends(&finer) > ends(&found),
+        "{} and {}",
+        ends(&finer),
+        ends(&found)
+    );
+    assert!(
+        finer
+            .iter()
+            .filter(|one| !one.control.is_empty())
+            .all(|one| one.fundamental <= 0.2 && one.harmonics <= 4.0),
+        "{finer:?}"
     );
     for one in &found {
         eprintln!(

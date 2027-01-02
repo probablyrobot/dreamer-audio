@@ -9563,6 +9563,21 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
         "true"
     );
 
+    // It meets the limit, so nothing is said to be outside it beside
+    // what plays; and sixteen steps are there to be chosen.
+    assert_eq!(
+        page.eval("document.querySelector('[data-live-outside]').textContent")
+            .await,
+        ""
+    );
+    assert_eq!(
+        page.eval(&format!(
+            "[...{over}.options].map((one) => one.value).join(' ')"
+        ))
+        .await,
+        " 1 2 4 8 16"
+    );
+
     // Four times a sample, chosen as a person chooses it: the same
     // signal is asked for again, and the model that plays steps so.
     page.eval(&format!(
@@ -9628,7 +9643,7 @@ async fn the_analysis_pane_plays_a_circuit_that_clips_live_and_its_stepping_is_c
     assert!(
         refused
             .to_string()
-            .contains("a model steps 1, 2, 4 or 8 times a sample, not 3"),
+            .contains("a model steps 1, 2, 4, 8 or 16 times a sample, not 3"),
         "{refused:?}"
     );
     page.click("[data-source-stop]").await;
