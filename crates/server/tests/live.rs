@@ -851,6 +851,26 @@ fn an_ideal_op_amp_is_a_model_that_is_chosen_and_said() {
     assert_eq!(real.model.devices.len(), 3);
 }
 
+/// With a catalogue, the op-amp that plays is the one ngspice is
+/// given: the model written from its part's own figures, and not its
+/// class's as it is.
+#[test]
+fn the_live_model_plays_an_op_amp_written_from_its_parts_figures() {
+    let library = Library::generic()
+        .clone()
+        .with_parts(&daudio_core::parts::seed());
+    let live = live::compile(&fixture("distortion"), &library, 48_000.0, None, None)
+        .unwrap_or_else(|said| panic!("{said:?}"));
+    let said = live
+        .taken
+        .iter()
+        .find(|taken| taken.reference == "U1")
+        .unwrap();
+    assert_eq!(said.is, "OPAMP_JFET_OF_U1, part by part");
+    // Its clamps and its input stage bend, as the class's do.
+    assert_eq!(live.model.devices.len(), 3);
+}
+
 /// The tube amplifier whole against ngspice with a sine, stepping the
 /// eight times a sample it is advised, found on 29 December 2026. At
 /// 10 mV it meets the limit: the fundamental within 0.001 dB and the

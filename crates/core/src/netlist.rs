@@ -255,11 +255,6 @@ impl Gain {
         })
     }
 
-    /// The gain at a collector current, by the two currents the base
-    /// takes: one a share of the collector's, one that grows more
-    /// slowly than it. What a card says of large currents and of the
-    /// collector's voltage is left out: a few parts in a hundred where
-    /// a sheet states a gain.
     /// The figures of a card whose gain at a collector current is a
     /// given one: the whole curve moved by as much as it takes, its
     /// gain at every current, by moving both currents the base takes.
@@ -268,6 +263,11 @@ impl Gain {
         [("BF", self.forward * by), ("ISE", self.leak / by)]
     }
 
+    /// The gain at a collector current, by the two currents the base
+    /// takes: one a share of the collector's, one that grows more
+    /// slowly than it. What a card says of large currents and of the
+    /// collector's voltage is left out: a few parts in a hundred where
+    /// a sheet states a gain.
     pub(crate) fn at(&self, amperes: f64) -> f64 {
         let leak = self.leak * (amperes / self.saturation).powf(self.ideality / self.emission);
         1.0 / (1.0 / self.forward + leak / amperes)
@@ -298,6 +298,9 @@ fn of_a_class(model: &crate::models::Model) -> bool {
 fn own(component: &Component, library: &Library) -> Option<Own> {
     use crate::parts::Ranges;
     use crate::results::eng;
+    if crate::reduced::device_of(&component.kind) == Some("opamp") {
+        return own_opamp(component, library);
+    }
     if !ranged(component) {
         return None;
     }
@@ -345,15 +348,7 @@ fn own(component: &Component, library: &Library) -> Option<Own> {
     if figures.is_empty() {
         return None;
     }
-    let name = format!(
-        "{}_OF_{}",
-        model.name,
-        component
-            .reference
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect::<String>()
-    );
+    let name = own_name(&model.name, &component.reference);
     let text = crate::spread::card_text(&model.text, &name, &figures)?;
     Some(Own {
         name,
@@ -363,6 +358,166 @@ fn own(component: &Component, library: &Library) -> Option<Own> {
             component.reference,
             said.join(" and "),
             model.name
+        ),
+    })
+}
+
+/// The name of a component's own model of its class's.
+fn own_name(model: &str, reference: &str) -> String {
+    format!(
+        "{model}_OF_{}",
+        reference
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            })
+            .collect::<String>()
+    )
+}
+
+/// The figures of an op-amp model that comes with the app, read from
+/// its lines, by the names a record has for them: the models are all
+/// of one form, one pole with an input stage that may run out of
+/// current. Nothing for a model of another form (the ideal one). One
+/// with no slew limit has no `slew`.
+fn opamp_of_class(text: &str) -> Option<BTreeMap<&'static str, f64>> {
+    use crate::import::spice::number;
+    let mut lines = BTreeMap::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        if let Some(first) = words.next() {
+            lines.insert(first.to_ascii_lowercase(), words.collect::<Vec<_>>());
+        }
+    }
+    let last = |name: &str| lines.get(name)?.last().and_then(|word| number(word));
+    let (across, pole) = (last("rp")?, last("cp")?);
+    // Either a stage that runs out of current, `I=most*tanh(k*V(..))`,
+    // or one that does not, a transconductance.
+    let (transconductance, most) = match lines.get("bg1") {
+        Some(words) => {
+            let (most, rest) = words.last()?.strip_prefix("I=")?.split_once("*tanh(")?;
+            let (most, slope) = (number(most)?, number(rest.split_once('*')?.0)?);
+            (most * slope, Some(most))
+        }
+        None => (last("g1")?, None),
+    };
+    let mut figures = BTreeMap::from([
+        ("gbw", transconductance / (core::f64::consts::TAU * pole)),
+        ("aol", 20.0 * (across * transconductance).log10()),
+        ("swing", last("vhi")? - crate::reduced::CLAMP),
+        ("ib", last("ibp").unwrap_or(0.0)),
+        ("rin", last("rid")?),
+        ("cin", last("cid").unwrap_or(0.0)),
+        ("rout", last("ro")?),
+    ]);
+    if let Some(most) = most {
+        figures.insert("slew", most / pole / 1e6);
+    }
+    figures
+        .values()
+        .all(|value| value.is_finite())
+        .then_some(figures)
+}
+
+/// Why an op-amp whose model is its class's is run with that as it
+/// is, in words; nothing for one that is given a model of its own.
+fn opamp_as_class(component: &Component, library: &Library) -> Option<String> {
+    let Some(part) = component.part.as_deref() else {
+        return Some("no part is chosen".to_owned());
+    };
+    let Some(stated) = library.opamp(part) else {
+        return Some(if library.knows(part) {
+            format!("the part {part} is no op-amp in the catalogue")
+        } else {
+            format!("the part {part} is not in the catalogue")
+        });
+    };
+    if stated.is_empty() {
+        return Some(format!(
+            "the part {part} states none of an op-amp's figures"
+        ));
+    }
+    let model = library.get(component.model.as_deref()?)?;
+    (!stated.contains_key("slew") && !opamp_of_class(&model.text)?.contains_key("slew")).then(
+        || {
+            format!(
+                "the part {part} states no slew rate, and its class's model has none to take \
+                 in its place"
+            )
+        },
+    )
+}
+
+/// The model of its own an op-amp is run with, where its model is its
+/// class's and its part's record states any of an op-amp's figures:
+/// one written from the record's figures, with the class's for those
+/// the record does not state, and each said by whose it is.
+fn own_opamp(component: &Component, library: &Library) -> Option<Own> {
+    let part = component.part.as_deref()?;
+    let model = library.get(component.model.as_deref()?)?;
+    if !of_a_class(model) {
+        return None;
+    }
+    let class = opamp_of_class(&model.text)?;
+    let stated = library.opamp(part).filter(|stated| !stated.is_empty())?;
+    let (mut params, mut own_, mut classes) = (BTreeMap::new(), Vec::new(), Vec::new());
+    for (name, unit) in crate::reduced::taken("opamp") {
+        let (value, said) = match (stated.get(name), class.get(name)) {
+            (Some(value), _) => (*value, &mut own_),
+            (None, Some(value)) => (*value, &mut classes),
+            (None, None) => continue,
+        };
+        // Nothing is said of a current or a capacitance of the class's
+        // that is none.
+        if value > 0.0 || stated.contains_key(name) {
+            let called = match *name {
+                "gbw" => "a gain-bandwidth of",
+                "slew" => "a slew rate of",
+                "aol" => "a gain of",
+                "swing" => "an output that stops short of each supply by",
+                "ib" => "an input current of",
+                "rin" => "an input resistance of",
+                "cin" => "an input capacitance of",
+                "rout" => "an output resistance of",
+                other => other,
+            };
+            let figure = crate::reduced::figure(name, value, unit);
+            let written = figure
+                .split_once(' ')
+                .map_or(figure.as_str(), |(_, rest)| rest);
+            said.push(format!("{called} {written}"));
+        }
+        params.insert((*name).to_owned(), num(value));
+    }
+    if !params.contains_key("slew") {
+        return None;
+    }
+    let name = own_name(&model.name, &component.reference);
+    let text = crate::reduced::Reduced {
+        device: "opamp".to_owned(),
+        params,
+        ..crate::reduced::Reduced::default()
+    }
+    .card(&name)
+        + "\n";
+    Some(Own {
+        name,
+        text,
+        said: format!(
+            "{} with {}, as its part {part} states{}",
+            component.reference,
+            own_.join(", "),
+            if classes.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    ", and with {} of {}, a model of its class",
+                    classes.join(", "),
+                    model.name
+                )
+            }
         ),
     })
 }
@@ -401,13 +556,26 @@ pub fn transistors_said(circuit: &Circuit, library: &Library) -> Vec<String> {
             .collect()
     };
     let (mut own_, mut class, mut theirs) = (Vec::new(), Vec::new(), Vec::new());
-    for component in circuit.components.iter().filter(|c| ranged(c)) {
+    for component in &circuit.components {
+        let opamp = crate::reduced::device_of(&component.kind) == Some("opamp");
+        if !opamp && !ranged(component) {
+            continue;
+        }
         let reference = &component.reference;
         let Some(model) = component.model.as_deref().and_then(|m| library.get(m)) else {
             continue;
         };
         if let Some(card) = own(component, library) {
             own_.push(card.said);
+        } else if opamp {
+            // An op-amp of another form than the class's (the ideal
+            // one, which is of no part) is run as it is.
+            match opamp_as_class(component, library)
+                .filter(|_| of_a_class(model) && opamp_of_class(&model.text).is_some())
+            {
+                Some(why) => put(&mut class, format!("{}: {why}", model.name), reference),
+                None => put(&mut theirs, model.name.clone(), reference),
+            }
         } else if of_a_class(model) {
             let what = if component.kind.starts_with("jfet") {
                 "saturation current and cut-off voltage"
@@ -427,12 +595,21 @@ pub fn transistors_said(circuit: &Circuit, library: &Library) -> Vec<String> {
         }
     }
     let (class, theirs) = (together(class), together(theirs));
+    let ranges = circuit
+        .components
+        .iter()
+        .any(|component| ranged(component) && own(component, library).is_some());
     let mut said = Vec::new();
     if !own_.is_empty() {
         said.push(format!(
-            "run with their parts' own figures: {}. A part is anywhere in its range, and a \
-             spread draws it: this is the one point a single run takes",
-            own_.join("; ")
+            "run with their parts' own figures: {}.{}",
+            own_.join("; "),
+            if ranges {
+                " A part is anywhere in its range, and a spread draws it: this is the one \
+                 point a single run takes"
+            } else {
+                ""
+            }
         ));
     }
     if !class.is_empty() {
@@ -1426,9 +1603,10 @@ impl<'a> Writer<'a> {
                 return;
             };
             let mut model = component.model.as_deref().unwrap_or_default().to_owned();
-            // A transistor whose part states its range is run with a
-            // card of its own, and not with its class's as it is.
-            if !subcircuit && let Some(card) = own(component, writer.library) {
+            // A transistor whose part states its range, or an op-amp
+            // whose part states its figures, is run with a model of
+            // its own, and not with its class's as it is.
+            if let Some(card) = own(component, writer.library) {
                 model.clone_from(&card.name);
                 writer.cards.insert(card.name, card.text);
             }
@@ -2231,5 +2409,115 @@ mod tests {
         one.components[2].model = Some("QN_SMALL_D0_Q1".to_owned());
         let text = netlist(&one, &drawn, Options::default()).unwrap().text;
         assert!(text.contains("\nQ1 vcc in 0 QN_SMALL_D0_Q1\n"), "{text}");
+    }
+
+    /// An op-amp whose part states its figures is run with a model of
+    /// its own written from them, with its class's for the ones the
+    /// record does not state, and whose each is is said; one with no
+    /// part, or the ideal one, is run as it is.
+    #[test]
+    fn an_opamp_is_run_with_its_parts_own_figures_and_whose_each_is_is_said() {
+        let seed = crate::parts::seed();
+        let library = Library::generic().clone().with_parts(&seed);
+        let opamp = |reference: &str, model: &str, part: Option<&str>| {
+            let part = part.map_or(String::new(), |part| format!(r#""part": "{part}", "#));
+            format!(
+                r#"{{"ref": "{reference}", "kind": "opamp", "model": "{model}", {part}"pins": {{"+": "in", "-": "{reference}o", "out": "{reference}o", "v+": "vcc", "v-": "vee"}}}}"#
+            )
+        };
+        let circuit = Circuit::from_json(&format!(
+            r#"{{"format": 1, "name": "whose", "nets": [{{"name": "gnd", "class": "ground"}}],
+                "components": [
+                  {{"ref": "V1", "kind": "voltage_source", "value": "15", "pins": {{"+": "vcc", "-": "gnd"}}}},
+                  {{"ref": "V2", "kind": "voltage_source", "value": "15", "pins": {{"+": "gnd", "-": "vee"}}}},
+                  {{"ref": "V3", "kind": "voltage_source", "value": "1", "pins": {{"+": "in", "-": "gnd"}}}},
+                  {}, {}, {}, {}, {}]}}"#,
+            opamp("U1a", "OPAMP_JFET", Some("TL072")),
+            opamp("U2", "OPAMP_LOWNOISE", Some("NE5532")),
+            opamp("U3", "OPAMP_AUDIO", Some("NJM4558")),
+            opamp("U4", "OPAMP_JFET", None),
+            opamp("U5", "OPAMP_IDEAL", Some("TL072")),
+        ))
+        .unwrap();
+        let text = netlist(&circuit, &library, Options::default())
+            .unwrap()
+            .text;
+        // The TL072's: 5.25 MHz and 20 V/µs, where its class's model
+        // has 3 MHz and 13 V/µs; the class's input capacitance, which
+        // the record does not state.
+        for has in [
+            ".subckt OPAMP_JFET_OF_U1A inp inn vp vn out\nRid inp inn 1e12\nCid inp inn 3e-12\n\
+             Ibp inp 0 6.5e-11\nIbn inn 0 6.5e-11\n",
+            "\nBg1 mid x I=1.06e-3*tanh(1.64933614e0*V(inp,inn))\nRp x mid 1.14126095e8\n\
+             Cp x mid 5.3e-11\nVhi vp chi 2.1e0\n",
+            "\nRo xo out 1.25e2\n.ends OPAMP_JFET_OF_U1A\n.subckt OPAMP_LOWNOISE_OF_U2 ",
+            "\nX_U1a in u1ao vcc vee u1ao OPAMP_JFET_OF_U1A\n",
+            "\nX_U2 in u2o vcc vee u2o OPAMP_LOWNOISE_OF_U2\n",
+            "\nX_U3 in u3o vcc vee u3o OPAMP_AUDIO_OF_U3\n",
+            "\nX_U4 in u4o vcc vee u4o OPAMP_JFET\n",
+            "\nX_U5 in u5o vcc vee u5o OPAMP_IDEAL\n",
+            // The class's own are still there, for the clamp they use.
+            "\n.model D_CLAMP D(",
+        ] {
+            assert!(text.contains(has), "{has}\n{text}");
+        }
+        assert_eq!(text.matches(".subckt OPAMP_").count(), 7, "{text}");
+        assert_eq!(
+            transistors_said(&circuit, &library),
+            [
+                "run with their parts' own figures: U1a with a gain-bandwidth of 5.25 MHz, a \
+                 slew rate of 20.0 V/µs, a gain of 106 dB, an output that stops short of each \
+                 supply by 1.50 V, an input current of 65.0 pA, an input resistance of 1000 \
+                 GΩ, an output resistance of 125 Ω, as its part TL072 states, and with an \
+                 input capacitance of 3.00 pF of OPAMP_JFET, a model of its class; U2 with a \
+                 gain-bandwidth of 12.0 MHz, a slew rate of 5.00 V/µs, a gain of 100 dB, an \
+                 input current of 200 nA, an input resistance of 300 kΩ, as its part NE5532 \
+                 states, and with an output that stops short of each supply by 2.00 V, an \
+                 input capacitance of 5.00 pF, an output resistance of 30.0 Ω of \
+                 OPAMP_LOWNOISE, a model of its class; U3 with a gain-bandwidth of 3.00 MHz, a \
+                 slew rate of 1.00 V/µs, a gain of 100 dB, an output that stops short of each \
+                 supply by 2.00 V, an input current of 25.0 nA, an input resistance of 5.00 \
+                 MΩ, as its part NJM4558 states, and with an input capacitance of 2.00 pF, an \
+                 output resistance of 60.0 Ω of OPAMP_AUDIO, a model of its class.",
+                "run with their class's figures, which are not the part's: U4 as OPAMP_JFET: \
+                 no part is chosen",
+                "run with a model of their own, as it is: U5 as OPAMP_IDEAL",
+            ]
+        );
+        // The figures of each class's model are read from its own
+        // lines: what the models' notes say they are.
+        let class = |name: &str| opamp_of_class(&Library::generic().get(name).unwrap().text);
+        let jfet = class("OPAMP_JFET").unwrap();
+        assert!((jfet["gbw"] / 3e6 - 1.0).abs() < 0.01, "{jfet:?}");
+        assert!((jfet["slew"] / 13.0 - 1.0).abs() < 0.01, "{jfet:?}");
+        assert!(
+            (jfet["aol"] - 106.0).abs() < 0.1 && jfet["swing"] == 1.5,
+            "{jfet:?}"
+        );
+        let audio = class("OPAMP_AUDIO").unwrap();
+        assert!(!audio.contains_key("slew") && (audio["aol"] - 100.0).abs() < 0.01);
+        assert!(class("OPAMP_IDEAL").is_none());
+        // A part that states no slew rate, on a class that has none, is
+        // run with the class's as it is, and that is said.
+        let mut catalogue = seed.clone();
+        for part in &mut catalogue {
+            if part.id == "NJM4558" {
+                part.params.remove("slew");
+            }
+        }
+        let library = Library::generic().clone().with_parts(&catalogue);
+        let text = netlist(&circuit, &library, Options::default())
+            .unwrap()
+            .text;
+        assert!(
+            text.contains("\nX_U3 in u3o vcc vee u3o OPAMP_AUDIO\n"),
+            "{text}"
+        );
+        assert_eq!(
+            transistors_said(&circuit, &library)[1],
+            "run with their class's figures, which are not the part's: U3 as OPAMP_AUDIO: the \
+             part NJM4558 states no slew rate, and its class's model has none to take in its \
+             place; U4 as OPAMP_JFET: no part is chosen"
+        );
     }
 }

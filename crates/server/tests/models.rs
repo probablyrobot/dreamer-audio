@@ -767,6 +767,67 @@ async fn every_seed_transistor_that_states_a_range_is_run_within_it() {
     assert_eq!(beyond, ["MJL1302A", "MJL3281A"]);
 }
 
+/// Every op-amp that comes with the app and names a class's model is
+/// run as itself: the model a circuit is given for it, written from
+/// its record's figures, measures what the record states. Its class's
+/// model, as it is, does not for the ones named here, which is why it
+/// is not what is run.
+#[tokio::test]
+async fn every_seed_opamp_is_run_with_the_figures_its_record_states() {
+    use daudio_core::modelfigures::{Verdict, compared};
+    use daudio_server::modelfigures::measured;
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let seed = daudio_core::parts::seed();
+    let library = Library::generic().clone().with_parts(&seed);
+    let (mut held, mut class_differs) = (Vec::new(), Vec::new());
+    for part in seed.iter().filter(|part| part.kind == "opamp") {
+        if part.model.is_empty() {
+            continue;
+        }
+        let component: daudio_core::circuit::Component =
+            serde_json::from_value(serde_json::json!({
+                "ref": "U1", "kind": "opamp", "model": part.model, "part": part.id, "pins": {}
+            }))
+            .unwrap();
+        let own = daudio_core::netlist::own_model(&component, &library)
+            .unwrap_or_else(|| panic!("{} is given no model of its own", part.id));
+        let name = own.name.clone();
+        let with = library.with([own]).unwrap();
+        let beside = compared(
+            &measured(&runner, &with, &name, "opamp").await.unwrap(),
+            part,
+        );
+        let stated: Vec<_> = beside
+            .iter()
+            .filter(|one| one.verdict != Verdict::NotStated)
+            .collect();
+        assert!(
+            stated.len() >= 2 && stated.iter().all(|one| one.verdict == Verdict::Agrees),
+            "{}: {beside:?}",
+            part.id
+        );
+        held.push(part.id.as_str());
+        let class = compared(
+            &measured(&runner, &library, &part.model, "opamp")
+                .await
+                .unwrap(),
+            part,
+        );
+        if class.iter().any(|one| one.verdict == Verdict::Differs) {
+            class_differs.push(part.id.as_str());
+        }
+    }
+    assert_eq!(held, ["NE5532", "NJM4558", "OPA2134", "TL071", "TL072"]);
+    assert_eq!(
+        class_differs,
+        ["NE5532", "NJM4558", "OPA2134", "TL071", "TL072"]
+    );
+}
+
 #[tokio::test]
 async fn a_models_figures_are_measured_and_held_against_a_parts_record() {
     use daudio_core::modelfigures::{Verdict, compared};

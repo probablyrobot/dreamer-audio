@@ -197,6 +197,9 @@ pub struct Library {
     /// The parts the catalogue has, by key: a part that states no such
     /// figure is told from one there is no record of.
     known: BTreeSet<String>,
+    /// What each op-amp of the catalogue states of itself, by the names
+    /// a record of live figures has for them ([`crate::reduced`]).
+    opamps: BTreeMap<String, BTreeMap<&'static str, f64>>,
 }
 
 /// The words of a line: letters, digits and `_`, in capitals.
@@ -682,6 +685,7 @@ impl Library {
             drivers: BTreeMap::new(),
             ranges: BTreeMap::new(),
             known: BTreeSet::new(),
+            opamps: BTreeMap::new(),
         })
     }
 
@@ -713,7 +717,29 @@ impl Library {
             .iter()
             .map(|part| crate::parts::key(&part.id))
             .collect();
+        self.opamps = parts
+            .iter()
+            .filter(|part| crate::reduced::device_of(&part.kind) == Some("opamp"))
+            .map(|part| {
+                let stated = crate::reduced::taken("opamp")
+                    .iter()
+                    .filter_map(|(name, _)| {
+                        let value = part.number(name)?;
+                        (value.is_finite() && value >= 0.0).then_some((*name, value))
+                    })
+                    .collect();
+                (crate::parts::key(&part.id), stated)
+            })
+            .collect();
         self
+    }
+
+    /// What the op-amp of this id states of itself: its gain-bandwidth,
+    /// slew rate, gain, swing, input current, and the resistances and
+    /// capacitance of its inputs and output, those of them its record
+    /// has.
+    pub fn opamp(&self, part: &str) -> Option<&BTreeMap<&'static str, f64>> {
+        self.opamps.get(&crate::parts::key(part))
     }
 
     /// Whether the catalogue this library was given has a part of this
@@ -751,6 +777,7 @@ impl Library {
         self.drivers.clone_from(&other.drivers);
         self.ranges.clone_from(&other.ranges);
         self.known.clone_from(&other.known);
+        self.opamps.clone_from(&other.opamps);
         self
     }
 
