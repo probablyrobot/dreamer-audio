@@ -8713,14 +8713,17 @@ async fn the_analysis_pane_s_round_worked_out_ahead_is_the_model_s_own_run_from_
     //
     // The sound's clock here follows the blocks as they are made, and
     // runs on by itself only so that a worker that waits for the
-    // worklet is answered. On a computer that leaves the worker
-    // waiting for its turn after the knob is turned it runs on while
-    // nothing is made, and what was heard so (`free`) is that
-    // computer's wait and not the knob's delay: it is taken off.
-    // (Seen on the shared runners, 8910 samples where 5632 were said;
-    // and with the knob's message held back 150 ms, 10190 samples of
-    // which 3968 so, where 6195 were said.)
-    let after = number("after") - number("free");
+    // worklet is answered. A worker told of a knob waits for nothing,
+    // so from the turn until it has made the side anew nothing is
+    // heard by itself (`free` counts what was): on a computer that
+    // left the worker waiting for its turn, the clock ran on while
+    // nothing was made, past the place the worker then asked the
+    // worklet to go over at, and the knob was heard a whole round
+    // later. (Seen on the shared runners: 18229 samples after the
+    // turn, 3200 of them so, where 5760 were said and a round is
+    // 12007.) That was this test's clock and not the knob's delay.
+    assert_eq!(number("free"), 0.0, "{found}");
+    let after = number("after");
     if number("said") < 0.5 * 1.3 * length {
         // Sound before the round was whole, which takes 1.3 times its
         // length to make.
@@ -9173,7 +9176,10 @@ const ROUND_SAMPLES: &str = r"(async () => {
   // it can be made without running over where it began: that side is
   // left as it is until it is heard, and then made only behind what
   // is heard. Where it does go on making, the next block is here
-  // before this has been asked three times.
+  // before this has been asked three times. A worker that was told of
+  // a knob has something to make, whatever it made before: nothing
+  // is heard by itself from the turn until it has made a side anew
+  // (`making` is null from the turn until its first block of it).
   const rests = () => still || (making !== null && making.blocks >= Math.floor(LENGTH / BLOCK));
   const pause = () => new Promise((done) => setTimeout(done, 0));
   let owed = 0, quiet = 0;
@@ -9222,6 +9228,7 @@ const ROUND_SAMPLES: &str = r"(async () => {
   const knob = positions.length - 1;
   positions[knob] = 0.15;
   still = false;
+  making = null;
   unturned = order.length;
   maker.postMessage({ set: [[knob, 0.15]] });
   await run('the knob heard', rests, () => knobHeard !== null && played.length >= knobHeard + LENGTH + 2 * BLOCK);
