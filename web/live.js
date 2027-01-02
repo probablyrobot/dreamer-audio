@@ -131,11 +131,15 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
   // refused the last asking for that.
   let unmade = null;
   let applying = 0;
-  // Whether this pane has seen it play, whether the stop was asked
-  // here, what the backend says ended it, and so why it stopped where
-  // this pane did not stop it.
+  // Whether this pane has seen it play, how many stops asked here are
+  // yet to be answered, what the backend says ended it, and so why it
+  // stopped where this pane did not stop it.
   let seen = false;
-  let stoppedHere = false;
+  let stopping = 0;
+  // How many times something asked of the backend here was begun or
+  // answered: what an asking of what plays is given after one of
+  // those may be older than what the pane knows.
+  let changes = 0;
   let ended = null;
   let why = null;
   // What was last said of the blocks, in the backend's words.
@@ -338,18 +342,19 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     const mine = ++applying;
     // A play that this pane saw and did not stop has stopped: by what
     // the backend says ended it, or by a stop asked somewhere else, or
-    // the backend holds nothing of it because it was started anew.
+    // the backend holds nothing of it because it was started anew. A
+    // stop asked here is this pane's until it is answered, whatever
+    // the pane is told of the play meanwhile.
     if (playing()) [seen, why] = [true, null];
     else if (seen) {
       seen = false;
-      why = stoppedHere
+      why = stopping > 0
         ? null
         : (ended ??
           (state
             ? "a stop was asked somewhere else: in another pane, by the command daudio live stop, or by an agent"
             : "the backend holds no live play of this project any more: it was started again since, and what plays live is not kept from one run of it to the next"));
     }
-    stoppedHere = false;
     const player = engine();
     if (!player) return show();
     if (!playing()) {
@@ -478,19 +483,28 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
       heldOf = null;
       return apply();
     }
-    try {
-      const answer = await request(`/api/live${query()}`);
-      state = answer.live;
-      ended = answer.ended ?? null;
-    } catch {
-      // No answer this once: what was asked is still so.
+    for (;;) {
+      const known = changes;
+      try {
+        const answer = await request(`/api/live${query()}`);
+        // Something was asked of the backend here since, or answered:
+        // this may be of before it, so it is asked again.
+        if (known !== changes) continue;
+        state = answer.live;
+        ended = answer.ended ?? null;
+      } catch {
+        // No answer this once: what was asked is still so.
+      }
+      break;
     }
     await apply();
   }
 
   async function change(op) {
-    if (op.op === "stop") stoppedHere = true;
+    const stop = op.op === "stop";
+    if (stop) stopping += 1;
     if (op.op === "start") why = null;
+    changes += 1;
     try {
       state = (await request("/api/live", { project: project(), ...op })).live;
       failed = null;
@@ -509,7 +523,12 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
         refused = error.message;
       }
     }
-    await apply();
+    changes += 1;
+    try {
+      await apply();
+    } finally {
+      if (stop) stopping -= 1;
+    }
   }
 
   // A knob was turned or the circuit changed: the engine's knobs are

@@ -9390,8 +9390,78 @@ async fn the_analysis_pane_s_line_says_what_a_round_s_seconds_took_and_why_a_pla
         .await;
     page.eval("window.daudioAnalysis.live.stop(); true").await;
     page.wait_for(&format!("{word} === 'stopped'")).await;
+
+    // Played again, and stopped here while the pane is told once more
+    // that it plays: the pane asks what plays whenever the backend
+    // says something changed, and such an answer was on its way when
+    // the stop was pressed soon after a play. The test holds the stop
+    // back on its way to the backend and lets the other asking through,
+    // so that the order is this one every time. It is this pane's own
+    // stop all the same.
+    page.eval(HELD_BACK).await;
+    page.click("[data-play-live]").await;
+    page.wait_for_within(&format!("{state}.live?.playing === true"), STEPPED_WITHIN)
+        .await;
+    page.eval("window.hold.stops = true; window.daudioAnalysis.live.stop(); true")
+        .await;
+    page.wait_for("window.hold.waiting.length === 1").await;
+    page.eval("window.daudioAnalysis.live.refresh().then(() => true)")
+        .await;
+    assert_eq!(page.eval(&format!("{state}.live.playing")).await, true);
+    page.eval("window.hold.stops = false; window.hold.release(); true")
+        .await;
+    page.wait_for(&format!("{state}.live?.playing === false"))
+        .await;
+    assert_eq!(page.eval(word).await, "stopped");
+
+    // And the other way about: what plays was asked before the stop,
+    // and the answer, that it plays, comes after the stop's own. It is
+    // older than what the pane knows, and the pane does not take it
+    // for the play having begun again.
+    page.click("[data-play-live]").await;
+    page.wait_for_within(&format!("{state}.live?.playing === true"), STEPPED_WITHIN)
+        .await;
+    page.eval(
+        "window.hold.answers = 1; \
+         window.late = window.daudioAnalysis.live.refresh().then(() => true); true",
+    )
+    .await;
+    page.wait_for("window.hold.waiting.length === 1").await;
+    page.eval("window.daudioAnalysis.live.stop().then(() => true)")
+        .await;
+    page.wait_for(&format!("{word} === 'stopped'")).await;
+    page.eval("window.hold.release(); window.late").await;
+    assert_eq!(page.eval(&format!("{state}.live.playing")).await, false);
+    assert_eq!(page.eval(word).await, "stopped");
     server.shutdown().await.unwrap();
 }
+
+/// For a page test's script: what the pane asks of `/api/live` is held
+/// back by the test. With `hold.stops`, a stop waits before it is sent;
+/// `hold.answers` is how many of the next askings of what plays have
+/// their answer wait before the pane is given it: the pane asks by
+/// itself too, and those are not held. `hold.release()` lets go of all
+/// that wait. Nothing of the pane's scripts is changed.
+const HELD_BACK: &str = r"(() => {
+  const real = window.fetch.bind(window);
+  const hold = window.hold = {
+    stops: false,
+    answers: 0,
+    waiting: [],
+    release: () => { for (const go of hold.waiting.splice(0)) go(); },
+  };
+  const wait = () => new Promise((go) => hold.waiting.push(go));
+  window.fetch = async (path, init) => {
+    const live = /^\/api\/live(\?|$)/.test(String(path));
+    if (live && hold.stops && init?.method === 'POST' && JSON.parse(init.body).op === 'stop') await wait();
+    const held = live && hold.answers > 0 && init?.method === 'GET';
+    if (held) hold.answers -= 1;
+    const answer = await real(path, init);
+    if (held) await wait();
+    return answer;
+  };
+  return true;
+})()";
 
 /// Whether the live engine's module is built, from the crates as they
 /// are now.
