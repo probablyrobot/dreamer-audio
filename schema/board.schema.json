@@ -115,7 +115,8 @@
         "at": { "description": "Where the footprint's middle is; left out until it is placed.", "$ref": "#/$defs/point" },
         "side": { "$ref": "#/$defs/side" },
         "rot": { "$ref": "#/$defs/turn" },
-        "locked": { "description": "Not to be moved by a step that places everything.", "type": "boolean" }
+        "locked": { "description": "Not to be moved by a step that places everything.", "type": "boolean" },
+        "metal": { "description": "The net the part's own metal is on (its body, the screws in its mounting holes, its lugs), where it is not the chassis's.", "type": "string" }
       }
     },
     "track": {
@@ -190,7 +191,8 @@
           "minItems": 4,
           "maxItems": 4
         },
-        "why": { "description": "What it is kept free for.", "type": "string" }
+        "why": { "description": "What it is kept free for.", "type": "string" },
+        "no_pour": { "description": "A pour is held back from it too: it is kept for voltage, or for hardware that touches the board. Where it is left out a pour may lie in it.", "type": "boolean" }
       }
     },
     "hole": {
@@ -260,6 +262,11 @@
           "description": "Holes with no copper: each x, y, diameter.",
           "type": "array",
           "items": { "type": "array", "items": { "type": "integer" }, "minItems": 3, "maxItems": 3 }
+        },
+        "metal": {
+          "description": "Where metal of its body that is no pad is over the board on its own side: each left, top, right, bottom. A round body is the square about it.",
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 }
         },
         "panel": {
           "description": "Where a control or a lamp mounted on the board comes through a panel: x, y of its shaft or lens, and the diameter of the hole it needs.",

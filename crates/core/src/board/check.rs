@@ -310,6 +310,14 @@ impl Board {
                 ),
                 _ => {}
             }
+            if let Some(net) = &placed.metal
+                && !is_name(net)
+            {
+                report(
+                    format!("{at}.metal"),
+                    format!("`{net}` is not a net's name"),
+                );
+            }
             if !seen.insert(at.clone()) {
                 report(at.clone(), "it is on the board twice".to_owned());
             }

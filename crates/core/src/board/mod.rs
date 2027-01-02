@@ -140,6 +140,12 @@ pub struct Keepout {
     /// What it is kept free for.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// Whether a pour is held back from it too. A keep-out is for
+    /// placing and for tracks, and copper may be poured under what
+    /// stands in it; one that is kept for voltage or for hardware that
+    /// touches the board says this, and no pour comes into it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_pour: bool,
 }
 
 /// Something of the circuit that is not on the board. It is exactly one
@@ -236,6 +242,10 @@ pub struct Placed {
     /// Not to be moved by a step that places everything.
     #[serde(default)]
     pub locked: bool,
+    /// The net the part's own metal is on, where it is not the
+    /// chassis's: its body, the screws in its mounting holes, its lugs.
+    #[serde(default)]
+    pub metal: Option<String>,
 }
 
 fn front() -> String {
@@ -514,6 +524,7 @@ mod tests {
             side: side.to_owned(),
             rot,
             locked: false,
+            metal: None,
         }
     }
 

@@ -88,6 +88,8 @@ struct Router {
     /// The board's own holes: the middle of each, and how far from it a
     /// screw is taken to reach.
     screws: Vec<([f64; 2], f64)>,
+    /// The parts' own metal that is no pad of a net.
+    hardware: Vec<super::rules::Hardware>,
     /// For the net being routed: the cells of each side that are nearer
     /// another net's copper than the voltage between the two allows,
     /// where that asks more than the rule set's clearance, and nearer
@@ -207,6 +209,7 @@ impl Router {
             bottom.div_euclid(FINE) - origin[1] + 2,
         ];
         let mut copper = board.copper(circuit, catalogue);
+        let hardware = board.hardware(circuit, catalogue, &copper);
         // Holes with no copper are in every net's way.
         let hole = |at: Point, drill: i32| Copper {
             kind: Kind::Via,
@@ -372,6 +375,7 @@ impl Router {
                     )
                 })
                 .collect(),
+            hardware,
             barred: None,
             kept: None,
             kept_in: None,
@@ -693,6 +697,66 @@ impl Router {
                         }
                     }
                 }
+            }
+        }
+        // From a part's own metal that is no pad of a net: at the
+        // chassis's, or on the net the board says.
+        for index in 0..self.hardware.len() {
+            let hardware = &self.hardware[index];
+            if hardware.net.as_deref() == Some(net) {
+                continue;
+            }
+            let its = match &hardware.net {
+                None => Span {
+                    least: 0.0,
+                    most: 0.0,
+                    by: Figure::Ground,
+                },
+                Some(on) => match self.volts.get(on.as_str()) {
+                    Some(span) => *span,
+                    None => continue,
+                },
+            };
+            let between = own.between(&its);
+            if between.is_nan() {
+                continue;
+            }
+            let creep = self.rules.spacing_asked(between).distance;
+            if creep <= 0 || hardware.stands >= creep {
+                continue;
+            }
+            let reach = f64::from(creep) + half + MARGIN;
+            let bounds = hardware.shape.bounds();
+            let first = [
+                (((bounds[0] - reach) / f64::from(FINE)).floor() as i32 - self.origin[0]).max(0),
+                (((bounds[1] - reach) / f64::from(FINE)).floor() as i32 - self.origin[1]).max(0),
+            ];
+            let last = [
+                (((bounds[2] + reach) / f64::from(FINE)).ceil() as i32 - self.origin[0])
+                    .min(self.size[0] - 1),
+                (((bounds[3] + reach) / f64::from(FINE)).ceil() as i32 - self.origin[1])
+                    .min(self.size[1] - 1),
+            ];
+            for j in first[1]..=last[1] {
+                for i in first[0]..=last[0] {
+                    let p = [
+                        f64::from((self.origin[0] + i) * FINE),
+                        f64::from((self.origin[1] + j) * FINE),
+                    ];
+                    if hardware.shape.away(p) >= reach {
+                        continue;
+                    }
+                    let cell = (j * self.size[0] + i) as usize;
+                    for (side, cells) in barred.iter_mut().enumerate() {
+                        if hardware.shape.layers & self.sides[side] != 0 {
+                            cells[cell] = true;
+                            any = true;
+                        }
+                    }
+                }
+            }
+            if self.kept_in.is_none_or(|known| creep > known.0) {
+                self.kept_in = Some((creep, between));
             }
         }
         if any {
@@ -1090,8 +1154,8 @@ fn kept_said((apart, inside): Kept) -> Vec<String> {
     }
     if let Some((creep, volts)) = inside {
         said_of.push(format!(
-            "a net far from the ground is kept from the board's edge and from a screw in one \
-             of its holes by what that asks: up to {} for {}",
+            "a net far from the ground is kept from the board's edge, from a screw in one of \
+             its holes and from a part's own metal by what that asks: up to {} for {}",
             said(creep),
             eng(volts, "V")
         ));

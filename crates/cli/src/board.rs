@@ -372,7 +372,20 @@ pub enum BoardCommand {
         /// What it is kept free for.
         #[arg(long)]
         why: Option<String>,
+        /// No pour comes into it either: for one kept for voltage, or
+        /// for hardware that touches the board.
+        #[arg(long, conflicts_with = "pour")]
+        no_pour: bool,
+        /// A pour may lie in it again.
+        #[arg(long)]
+        pour: bool,
     },
+    /// The net a part's own metal is on: its body, the screws in its
+    /// mounting holes, its lugs: `metal RV1 gnd`. With no net, the
+    /// chassis's, at the ground's, which is what it is taken to be on
+    /// where nothing says. Copper is spaced from it for the voltage
+    /// between them.
+    Metal { what: String, net: Option<String> },
     /// A hole for a screw or a standoff, by its place and its diameter
     /// in millimetres: `hole 3.5,3.5 3.2 --clear 2`. It is drilled with
     /// the maker's other holes, nothing is placed over it, and no copper
@@ -415,9 +428,18 @@ pub enum BoardCommand {
     /// the drill files, where each part goes, the bill of materials with
     /// footprints, a KiCad board file, and the enclosure's drilling
     /// template as a PDF at full size. Run `faults` first.
+    ///
+    /// Where the board has a pour, the circuit is run at rest first, as
+    /// `faults` runs it: the pour is held back from other nets' copper,
+    /// from the edge, from screws and from the parts' own metal by what
+    /// the voltage between them asks, and the answer says how far.
     Export {
         #[arg(value_name = "DIRECTORY")]
         directory: PathBuf,
+        /// Do not run the circuit: a pour is then held back by the
+        /// rules' clearance and by the voltages the board says.
+        #[arg(long)]
+        no_run: bool,
     },
     /// Write a picture of the board, as the pane draws it. With no file
     /// it prints the SVG.
@@ -668,6 +690,7 @@ pub(crate) async fn export(
     projects: &Path,
     chosen: Option<&ProjectPath>,
     directory: &Path,
+    run: bool,
 ) -> Result<(ProjectPath, Vec<(String, String)>, Vec<String>), Failure> {
     let (store, project, circuit) = circuit::on_disk(projects, chosen).await?;
     let catalogue = parts::all_of(store.repository())?;
@@ -676,12 +699,32 @@ pub(crate) async fn export(
             "the project has no board yet: `daudio board new` starts one from its circuit".into(),
         );
     };
+    // A pour is held back by voltage, which the run at rest gives: only
+    // a board that has one asks for the run.
+    let mut rest = None;
+    let mut unrun = None;
+    if !board.zones.is_empty() {
+        match at_rest(projects, &project, run).await {
+            Ok(mut point) => {
+                swung(projects, &project, &store.directory(&project), &mut point).await;
+                rest = Some(point);
+            }
+            Err(why) => unrun = Some(why),
+        }
+    }
+    let rest = rest.as_ref();
     let name = project.name().unwrap_or("board").to_owned();
     // What is not written, and why: a file of holes where there are
     // none, a name that found no clear room.
-    let said = board.fabrication_said(&circuit, &catalogue);
+    let mut said = board.fabrication_said_at(&circuit, &catalogue, rest);
+    if let Some(why) = unrun {
+        said.push(format!(
+            "the circuit was not run at rest ({why}), so a pour is held back by voltage only \
+             where the board says a net's"
+        ));
+    }
     let mut files: Vec<(String, String, Vec<u8>)> = Vec::new();
-    for file in board.fabrication(&circuit, &catalogue)? {
+    for file in board.fabrication_at(&circuit, &catalogue, rest)? {
         files.push((
             format!("{name}{}", file.ending),
             file.about,
@@ -697,7 +740,7 @@ pub(crate) async fn export(
     files.push((
         format!("{name}.kicad_pcb"),
         "the board for KiCad, to finish it there".to_owned(),
-        board.kicad(&circuit, &catalogue)?.into_bytes(),
+        board.kicad_at(&circuit, &catalogue, rest)?.into_bytes(),
     ));
     // The template only where there is a box to drill.
     if board.enclosure.is_some() {
@@ -1439,8 +1482,8 @@ pub async fn run(
             }
         }
         BoardCommand::RouteAll => BoardOp::RouteAll {},
-        BoardCommand::Export { directory } => {
-            let (project, wrote, said) = export(&projects, chosen, &directory).await?;
+        BoardCommand::Export { directory, no_run } => {
+            let (project, wrote, said) = export(&projects, chosen, &directory, !no_run).await?;
             if target.json {
                 let files: Vec<_> = wrote
                     .iter()
@@ -1526,7 +1569,22 @@ pub async fn run(
                 ExitCode::FAILURE
             });
         }
-        BoardCommand::Keepout { name, corners, why } => BoardOp::Keepout {
+        BoardCommand::Metal { what, net } => BoardOp::Metal {
+            what: What::parse(&what),
+            net,
+        },
+        BoardCommand::Keepout {
+            name,
+            corners,
+            why,
+            no_pour,
+            pour,
+        } => BoardOp::Keepout {
+            no_pour: match (no_pour, pour) {
+                (true, _) => Some(true),
+                (_, true) => Some(false),
+                _ => None,
+            },
             name,
             area: match corners.as_slice() {
                 [] => None,
