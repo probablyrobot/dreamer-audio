@@ -93,6 +93,7 @@ pub fn examine(projects: &Path, harness: &str) -> Report {
     let git = git();
     let checks = vec![
         ngspice(),
+        ngspice_held(),
         dreamer(),
         harness_on_path(harness),
         git.clone(),
@@ -196,6 +197,29 @@ fn shown(version: (u32, u32)) -> String {
     match version {
         (major, 0) => major.to_string(),
         (major, minor) => format!("{major}.{minor}"),
+    }
+}
+
+/// Whether ngspice is held to its run directory on this system, and by
+/// what (`docs/ngspice.md`). Not being held never fails the doctor: the
+/// runs are made all the same, and this says what then stands between
+/// a model's text and the user's files.
+fn ngspice_held() -> Check {
+    let program =
+        std::env::var_os("DAUDIO_NGSPICE").map_or_else(|| "ngspice".into(), PathBuf::from);
+    let hold = daudio_server::sim::held::Hold::of(&program, &std::env::temp_dir());
+    if hold.holds() {
+        Check::ok("ngspice held", hold.said())
+    } else {
+        Check {
+            found: Some(hold.said()),
+            ..Check::missing(
+                "ngspice held",
+                "macOS's sandbox-exec, or a Linux kernel with Landlock (5.13 or later, with \
+                 `landlock` among its security modules): see docs/ngspice.md",
+            )
+        }
+        .optional()
     }
 }
 

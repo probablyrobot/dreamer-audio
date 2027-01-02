@@ -34,7 +34,35 @@ As a subprocess in batch mode, one process per run: `ngspice -n -b -r out.raw de
 
 **It runs in a directory of its own**, which is also its home, with nothing of the environment but the path, and `-n`: nobody's `.spiceinit` is read.
 
-**A deck with a model written for PSpice is read as PSpice.** ngspice takes its PSpice behaviour (`ngbehavior=psa`) only from a `.spiceinit` it reads before the deck, not from the deck. So a run whose netlist has such a model (`docs/models.md`, the check) is started without `-n`, with a `.spiceinit` of one line that the runner writes into that run's own directory: the only one there is to read, since that directory is the run's home. Any other run removes the file and is started with `-n` as before. ngspice 47 reads `VALUE =`, `TABLE`, `LIMIT()` and `POLY()` as it is; `IF()` and `STP()` it takes only that way. The whole deck is then read so, and a test holds our own decks to the same answers either way: the reference circuits of transistors and op-amps to the last digit, the tube amplifier to a part in a thousand million, since ngspice then works out the tubes' expressions in another order (`a_model_written_for_pspice_is_found_to_be_one_and_run_as_one`).
+**It is held to that directory by the system** (`crates/server/src/sim/held.rs`). A deck is text and ngspice does what a deck says: its `shell` command starts a program, and `write` and `>` write a file anywhere the user may. What a model's text may hold is checked before ngspice sees it (`docs/models.md`); this is the second line, for what that check misses. `daudio doctor` says which of these holds on a computer:
+
+| | macOS | Linux |
+| --- | --- | --- |
+| by what | `sandbox-exec`, with a profile written for each run | Landlock, on a kernel that has it: 5.13 or later, with `landlock` among its security modules |
+| writes | only in the run's directory (and `/dev/null`) | only in the run's directory, and in `/tmp`, where it may make a file and write one it may already write, and remove none |
+| starts a program | no: it may not fork, nor execute anything but ngspice | no: it may execute nothing but ngspice and the system's loader |
+| network | none | no TCP on a kernel from 6.7 (Landlock's fourth version); UDP and older kernels are not kept from it |
+| reads | anything the user may | anything the user may |
+
+- **`/tmp` on Linux** is there because ngspice makes a temporary file in every run with the C library's `tmpfile()`, which on Linux goes to `/tmp` whatever the environment says. On macOS it follows `TMPDIR`, which is the run's directory.
+- **It reads what the user reads.** A deck held so can still read a file; it has nowhere to send it but its own output, which is the run's log and results. Reading is not held because ngspice reads its own files from wherever it was installed.
+- **A script in ngspice's place** (`DAUDIO_NGSPICE`, or a wrapper named `ngspice` on the path, as some package managers make) has to start programs to be one. It is held to the same writing and the same network, and may start programs: on Linux the ones under the system's `bin` and `lib` directories. Which program is run is the user's to say; no deck says it.
+- **Where nothing holds it** (a kernel without Landlock, a system that is neither) the run is made all the same. `daudio doctor` then says `NOT held` with the reason, and only the check of a model's text stands between a model and the user's files.
+- **Not held:** the one call that asks ngspice its version, which is given no deck.
+
+A test gives the runner a deck that starts a program and writes outside its directory three ways, first shows that ngspice left free does all of it, and then that through the runner nothing is started and nothing is written outside while what the deck writes in its own directory is there (`ngspice_is_held_to_its_run_directory_and_starts_no_program`). Under `DAUDIO_SIM_TESTS=required` a system that holds nothing fails it.
+
+**A deck with a model written for PSpice is read as PSpice.** ngspice takes its PSpice behaviour (`ngbehavior=psa`) only from a `.spiceinit` it reads before the deck, not from the deck. So a run whose netlist has such a model (`docs/models.md`, the check) is started without `-n`, with a `.spiceinit` of one line that the runner writes into that run's own directory: the only one there is to read, since that directory is the run's home. Any other run removes the file and is started with `-n` as before. What ngspice 47 then reads at its start, found by trying it with a file that says its name in each place:
+
+| | with `-n` | without (a PSpice run) |
+| --- | --- | --- |
+| its own `spinit`, from where it was installed (or `SPICE_SCRIPTS`, which a run is not given) | read | read |
+| `.spiceinit` in the directory it runs in | not read | read |
+| `.spiceinit` in the home directory, when that is another | not read | not read when the run directory has one |
+
+So dropping `-n` adds one file, the runner's line. ngspice's own `spinit` is read in every run and always was; it is the user's installation, and no run can write where it is (held, above). The runner writes the line again before every try, so what a try left in the file is not what the next one reads, and a model's text cannot write it: what writes a file is a command, and a model holds none (`.control`, `*#` and a quoted name are refused whichever way it is read). A test gives the runner a stand-in that spoils the file at every try and sees each try find the runner's line, and a run not read as PSpice find no file (`a_pspice_run_reads_the_one_line_the_runner_wrote_and_no_other_run_reads_any`).
+
+**What a model read as PSpice may hold** is what any model may, less one thing: a `U` device. To PSpice that is digital logic, some of it a stimulus read from a file, and ngspice's PSpice behaviour is said to turn such lines into code models (not tried here); a model here is of an analog device and needs none, so a text with a `U` line is not tried as PSpice nor run as it (`pspice_problem`). Checked against the guard, each refused: `.control`, `*#`, `.include` and `.lib` with a name, `.stimlib`, `.stimulus`, `.probe`, `.options`, `.csparam`, an `A` device, a `.model` of a kind that reads a file. Not known: whether ngspice's PSpice behaviour gives any other line that the guard lets through a meaning that reaches a file. Its source was not read for this; the hold above is what stands behind that. ngspice 47 reads `VALUE =`, `TABLE`, `LIMIT()` and `POLY()` as it is; `IF()` and `STP()` it takes only that way. The whole deck is then read so, and a test holds our own decks to the same answers either way: the reference circuits of transistors and op-amps to the last digit, the tube amplifier to a part in a thousand million, since ngspice then works out the tubes' expressions in another order (`a_model_written_for_pspice_is_found_to_be_one_and_run_as_one`).
 
 **Progress is read from the raw file.** ngspice writes results as it computes them, so the newest time (or frequency) in the file against the analysis's end says how far the run is.
 

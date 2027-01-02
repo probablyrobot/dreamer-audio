@@ -1032,6 +1032,11 @@ pub async fn prepare(
                     if matches!(model.kind, ModelKind::Subcircuit(_))
                         && native.contains(" did not run in the test circuit of ") =>
                 {
+                    if let Some(problem) = daudio_core::models::pspice_problem(&model.text) {
+                        return Err(ImportError::Failed(format!(
+                            "{native}. It was not tried as PSpice: {problem}"
+                        )));
+                    }
                     let mut other = model.clone();
                     other.about.dialect = daudio_core::models::PSPICE.to_owned();
                     let others = with
