@@ -115,6 +115,7 @@ fn a_complete_machine_passes() {
         names,
         [
             "ngspice",
+            "ngspice held",
             "dream",
             "harness",
             "git",

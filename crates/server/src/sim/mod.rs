@@ -8,6 +8,7 @@
 //! what they answer with.
 
 pub mod analyses;
+pub mod held;
 pub mod ngspice;
 pub mod raw;
 pub mod report;

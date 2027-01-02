@@ -365,26 +365,48 @@ fn stand_in(directory: &Path, cure: &str) -> (Ngspice, PathBuf) {
         }]),
     )
     .unwrap();
-    let seen = directory.join("seen.txt");
+    // What it saw it writes where it runs: it is held to that
+    // directory, as ngspice is (`saw` reads it back).
+    let seen = directory.join("kept");
     let script = directory.join("ngspice");
     fs::write(
         &script,
         format!(
             "#!/bin/sh\n\
              if [ \"$1\" = \"--version\" ]; then echo '** ngspice-45 : a stand-in'; exit 0; fi\n\
-             echo \"run $* in $PWD with home $HOME\" >> {seen}\n\
-             env | sort >> {seen}\n\
-             grep '^.options' deck.cir >> {seen}\n\
+             echo \"run $* in $PWD with home $HOME\" >> seen.txt\n\
+             env | sort >> seen.txt\n\
+             grep '^.options' deck.cir >> seen.txt\n\
              if grep -q '{cure}' deck.cir; then cp {canned} out.raw; echo 'No. of Data Rows : 1'\n\
              else echo 'Error: The operating point could not be simulated successfully.'; \
              echo 'DC solution failed -'; fi\n",
-            seen = seen.display(),
             canned = canned.display(),
         ),
     )
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     (Ngspice::at(script).unwrap(), seen)
+}
+
+/// What a stand-in wrote of its runs, in every run directory under the
+/// one results are kept in.
+fn saw(kept: &Path) -> String {
+    let mut files = Vec::new();
+    let mut look = vec![kept.to_owned()];
+    while let Some(directory) = look.pop() {
+        for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
+            if entry.path().is_dir() {
+                look.push(entry.path());
+            } else if entry.file_name() == "seen.txt" {
+                files.push(entry.path());
+            }
+        }
+    }
+    files.sort();
+    files
+        .iter()
+        .map(|file| fs::read_to_string(file).unwrap())
+        .collect()
 }
 
 #[cfg(unix)]
@@ -407,7 +429,7 @@ async fn a_run_that_does_not_converge_is_helped_in_order_and_says_so() {
             "the run did not converge as asked; it did with gmin stepping"
         ]
     );
-    let seen = fs::read_to_string(seen).unwrap();
+    let seen = saw(&seen);
     // As asked, then with the supplies stepped up, then with gmin stepping.
     let options: Vec<&str> = seen
         .lines()
@@ -441,6 +463,7 @@ async fn a_run_that_does_not_converge_is_helped_in_order_and_says_so() {
         assert!(
             [
                 "HOME",
+                "TMPDIR",
                 "PATH",
                 "PWD",
                 "OLDPWD",
@@ -638,7 +661,7 @@ async fn a_result_that_is_read_again_is_the_last_to_go() {
 #[tokio::test]
 async fn a_run_nothing_helps_fails_with_what_ngspice_said() {
     let directory = TempDir::new().unwrap();
-    let (ngspice, seen) = stand_in(directory.path(), "nothing cures this");
+    let (ngspice, _) = stand_in(directory.path(), "nothing cures this");
     let (runner, _) = runner(Ok(ngspice), &directory.path().join("kept"));
     let error = runner
         .run(request(filter(), Analysis::op(), MINUTE))
@@ -649,9 +672,18 @@ async fn a_run_nothing_helps_fails_with_what_ngspice_said() {
         "ngspice found no operating point (DC solution failed -)"
     );
     // An operating point: as asked and two kinds of help. A transient
-    // run has a third, a tighter step.
-    let runs = |seen: &Path| fs::read_to_string(seen).unwrap().matches("run -n").count();
-    assert_eq!(runs(&seen), 3);
+    // run has a third, a tighter step: a stand-in that only that one
+    // cures fails an operating point and gives a transient run its
+    // answer at the fourth try. (A stand-in is held to its run
+    // directory as ngspice is, and a run that fails leaves none, so
+    // what it saw is read from a run that did not.)
+    let directory = TempDir::new().unwrap();
+    let (ngspice, seen) = stand_in(directory.path(), "itl4=100");
+    let (cured, _) = self::runner(Ok(ngspice), &seen);
+    cured
+        .run(request(filter(), Analysis::op(), MINUTE))
+        .await
+        .unwrap_err();
     let tran = Analysis {
         tran: Some(Tran {
             step: 1e-5,
@@ -661,11 +693,8 @@ async fn a_run_nothing_helps_fails_with_what_ngspice_said() {
         }),
         ..Analysis::default()
     };
-    runner
-        .run(request(filter(), tran, MINUTE))
-        .await
-        .unwrap_err();
-    assert_eq!(runs(&seen), 3 + 4);
+    cured.run(request(filter(), tran, MINUTE)).await.unwrap();
+    assert_eq!(saw(&seen).matches("run -n").count(), 4);
 }
 
 #[tokio::test]
@@ -692,4 +721,115 @@ async fn without_ngspice_a_run_says_how_to_get_it() {
         runner.wait(99).await.unwrap_err().to_string(),
         "there is no run 99"
     );
+}
+
+/// A deck that starts a program and writes outside its run directory.
+/// Nothing of ours writes one, and a model's text is checked so that it
+/// cannot be one; this is what happens when that check has missed.
+fn reaching(outside: &Path) -> String {
+    let outside = outside.display();
+    format!(
+        "* reaching out\nV1 in 0 SIN(0 1 1e3)\nR1 in out 1e3\nC1 out 0 1e-7\n\
+         .control\nshell touch {outside}/started\n\
+         tran 1e-5 1e-3\nwrite {outside}/written.raw v(out)\nwrite here.raw v(out)\n\
+         echo hello > {outside}/said.txt\n.endc\n"
+    )
+}
+
+/// ngspice is held to its run directory: a deck that tries to start a
+/// program, or to write outside, is stopped by the system, and a run
+/// that does neither is as it was.
+#[tokio::test]
+async fn ngspice_is_held_to_its_run_directory_and_starts_no_program() {
+    if !ngspice() {
+        return;
+    }
+    let found = Ngspice::at("ngspice".into()).unwrap();
+    // Not under /tmp: on Linux a file may be made there, since the C
+    // library's `tmpfile()` goes there whatever it is told
+    // (`docs/ngspice.md`), and this is about everywhere else.
+    let directory = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let hold = daudio_server::sim::held::Hold::of(&found.program, directory.path());
+    eprintln!("ngspice here is {}", hold.said());
+    if !hold.holds() {
+        // A system with nothing to hold a program with says so, and
+        // that is all there is to test on it. Under CI that is a
+        // failure: both of its systems have the means.
+        assert!(
+            std::env::var("DAUDIO_SIM_TESTS").as_deref() != Ok("required"),
+            "DAUDIO_SIM_TESTS=required, and ngspice is {}",
+            hold.said()
+        );
+        return;
+    }
+    assert!(hold.said().contains("starts no program"), "{}", hold.said());
+
+    // What the deck does when nothing holds ngspice: so that the files
+    // it leaves are known to be what this test looks for.
+    let (free, outside) = (
+        directory.path().join("free"),
+        directory.path().join("out-a"),
+    );
+    fs::create_dir_all(&free).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(free.join("deck.cir"), reaching(&outside)).unwrap();
+    let ran = std::process::Command::new(&found.program)
+        .args(["-n", "-b", "deck.cir"])
+        .current_dir(&free)
+        .output()
+        .unwrap();
+    let left = |directory: &Path| -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        left(&outside),
+        ["said.txt", "started", "written.raw"],
+        "{}",
+        String::from_utf8_lossy(&ran.stdout)
+    );
+
+    // The same deck through the runner: nothing is started and nothing
+    // is written outside, and what it writes in its own directory is.
+    let outside = directory.path().join("out-b");
+    fs::create_dir_all(&outside).unwrap();
+    let kept = directory.path().join("kept");
+    let (runner, _) = runner(Ngspice::at("ngspice".into()), &kept);
+    let deck = Netlist {
+        text: reaching(&outside),
+        map: NameMap::default(),
+    };
+    let tran = Analysis {
+        tran: Some(Tran {
+            step: 1e-5,
+            stop: 1e-3,
+            start: 0.0,
+            max_step: None,
+        }),
+        save: vec!["v(out)".to_owned()],
+        ..Analysis::default()
+    };
+    let _ = runner.run(request(deck, tran.clone(), MINUTE)).await;
+    assert_eq!(left(&outside), Vec::<String>::new());
+    let mut inside = Vec::new();
+    let mut look = vec![kept.clone()];
+    while let Some(directory) = look.pop() {
+        for entry in fs::read_dir(&directory).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                look.push(entry.path());
+            } else {
+                inside.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    assert!(inside.contains(&"here.raw".to_owned()), "{inside:?}");
+
+    // And an honest deck runs as it did.
+    let ran = runner.run(request(filter(), tran, MINUTE)).await.unwrap();
+    assert!(ran.plots[0].points() > 50, "{:?}", ran.plots[0].name);
 }
