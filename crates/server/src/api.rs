@@ -2138,8 +2138,42 @@ fn live_rate(asked: Option<f64>) -> Result<f64, Response> {
 /// three levels and with each knob at its ends.
 async fn live_check(
     State(shared): State<Arc<Shared>>,
-    Query(mut of): Query<LiveModel>,
+    Query(of): Query<LiveModel>,
 ) -> Result<Json<Value>, Response> {
+    // Holding a model to ngspice makes models and plays tones through
+    // them between ngspice's runs, a second and more at a stretch: on
+    // a thread of its own, not on one that answers other requests.
+    // Whoever asked going away ends it as before: `asking` is let go
+    // of with this answer, and what is made there is then dropped.
+    let (asking, gone) = tokio::sync::oneshot::channel::<()>();
+    let runtime = tokio::runtime::Handle::current();
+    let held = tokio::task::spawn_blocking(move || {
+        runtime.block_on(async {
+            tokio::select! {
+                held = live_checked(shared, of) => Some(held),
+                _ = gone => None,
+            }
+        })
+    })
+    .await;
+    drop(asking);
+    match held {
+        Ok(Some(held)) => held,
+        Ok(None) => Err(refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "io",
+            "the check was given up: nobody waits for it",
+        )),
+        Err(error) => Err(refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "io",
+            &format!("the model was not held to ngspice: {error}"),
+        )),
+    }
+}
+
+/// What [`live_check`] answers, worked out where it is called.
+async fn live_checked(shared: Arc<Shared>, mut of: LiveModel) -> Result<Json<Value>, Response> {
     let (project, file) = circuit_file(&shared, of.project.take())?;
     let io = |problem: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, "io", &problem);
     let library = shared.library().map_err(io)?;
