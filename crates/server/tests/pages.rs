@@ -8050,37 +8050,56 @@ async fn the_analysis_pane_s_lamp_is_the_run_s_whatever_is_answered_late() {
              one.dispatchEvent(new Event('input', {{ bubbles: true }})); return true; }})()"
         )
     };
-    let moment = "new Promise((done) => setTimeout(() => done(true), 400))";
+    // The line that says what a run makes is written when the answer
+    // about the settings is taken in: it says when one has been, held
+    // by the test or not.
+    let taken = |time: &str| {
+        format!(
+            "document.querySelector('[data-signal-makes]').textContent\
+             .includes('{time} of this signal')"
+        )
+    };
     page.eval(&changed("20ms")).await;
-    page.eval(moment).await;
-    page.wait_for(&format!("{state} === 'ready'")).await;
+    page.wait_for(&format!("{} && {state} === 'ready'", taken("20ms")))
+        .await;
 
+    // What the lamp is made to say is listened to from before a press,
+    // each word as it is written: a run of some twenty milliseconds
+    // may be over before the test can look at the lamp, and a lamp
+    // read after the press then says `ran`.
+    page.eval(
+        "(() => { window.lamps = []; \
+         new MutationObserver((changes) => { \
+           for (const change of changes) for (const word of change.addedNodes) { \
+             if (window.lamps.at(-1) !== word.data) window.lamps.push(word.data); } }) \
+           .observe(document.querySelector('[data-signal-state]'), { childList: true }); \
+         return true; })()",
+    )
+    .await;
     // Answered while the run goes on, or after it if the run is the
     // quicker: either way the lamp is not `ready`.
     page.eval("window.hold = true").await;
     page.eval(&changed("21ms")).await;
     page.wait_for("window.held.length === 1").await;
+    page.eval("window.lamps.length = 0; true").await;
     page.click("[data-run-signal]").await;
-    assert_eq!(page.eval(state).await, "running");
+    page.wait_for("window.lamps[0] === 'running'").await;
     assert_eq!(page.eval("window.letThrough()").await, 1);
-    for _ in 0..8 {
-        let lamp = page.eval(state).await;
-        assert!(lamp == "running" || lamp == "ran", "{lamp}");
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    page.wait_for(&format!("{state} !== 'running'")).await;
+    page.wait_for(&taken("21ms")).await;
+    page.wait_for("window.lamps.at(-1) === 'ran'").await;
+    assert_eq!(page.eval("window.lamps").await, json!(["running", "ran"]));
     assert_eq!(page.eval(state).await, "ran");
 
     // Answered after the run is over.
     page.eval("window.hold = true").await;
     page.eval(&changed("22ms")).await;
     page.wait_for("window.held.length === 1").await;
+    page.eval("window.lamps.length = 0; true").await;
     page.click("[data-run-signal]").await;
-    assert_eq!(page.eval(state).await, "running");
-    page.wait_for(&format!("{state} !== 'running'")).await;
-    assert_eq!(page.eval(state).await, "ran");
+    page.wait_for("window.lamps.at(-1) === 'ran'").await;
     assert_eq!(page.eval("window.letThrough()").await, 1);
-    page.eval(moment).await;
+    page.wait_for(&taken("22ms")).await;
+    assert_eq!(page.eval("window.lamps").await, json!(["running", "ran"]));
     assert_eq!(page.eval(state).await, "ran");
 
     // Settings changed after the run are looked at, and say so.
