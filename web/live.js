@@ -257,7 +257,11 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     // Where the check found it outside the limit at every stepping
     // there is, that is said beside what plays, and not only among the
     // check's figures.
-    outside.textContent = playing() && held && held !== "going" && held.outside ? plain(held.outside) : "";
+    // In brief, the furthest and how many more: the pane is narrow.
+    // The whole list is the line's title, and the check's own words.
+    const out = playing() && held && held !== "going" && held.outside ? held : null;
+    outside.textContent = out ? plain(out.outside_short ?? out.outside) : "";
+    outside.title = out ? plain(out.outside) : "";
     // How often the model steps is what was asked, and the backend's
     // advice is beside it in the backend's words.
     able(

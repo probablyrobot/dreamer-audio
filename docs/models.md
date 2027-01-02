@@ -174,7 +174,14 @@ A part is anywhere in its range; the middle is only the one point a single run t
 
 A test gives each transistor that comes with the app and states a range its card, measures it in ngspice, and holds the gain to the middle of the range within one part in ten at the current the range is stated for (`every_seed_transistor_that_states_a_range_is_run_within_it`). The two power transistors are stated at an ampere, where the measuring circuit does not go: their cards are made the same way and not measured.
 
-Op-amps are not yet run so: one is run with its class's model whatever its record states, and `daudio models verify MODEL --part ID` says where they differ.
+**An op-amp whose part states any of an op-amp's figures** (`gbw`, `slew`, `aol`, `swing`, `ib`, `rin`, `cin`, `rout`) and whose model is a class's is run with a model of its own too, `MODEL_OF_REFERENCE`: the same form as the class's (one pole, an input stage that runs out of current at the slew rate, an output that stops short of its supplies), written from the record's figures. A figure the record does not state is the class's, read from the class's own model, and the run's note lists which are which: "U1 with a gain-bandwidth of 12.0 MHz, a slew rate of 5.00 V/µs, a gain of 100 dB, an input current of 200 nA, an input resistance of 300 kΩ, as its part NE5532 states, and with an output that stops short of each supply by 2.00 V, an input capacitance of 5.00 pF, an output resistance of 30.0 Ω of OPAMP_LOWNOISE, a model of its class".
+
+- An input current the record states is in the model, as a current into each input: the class's models have none. An input fed through a large resistance moves by that current times the resistance, as the part's does.
+- `OPAMP_AUDIO` has no slew limit. A part on it that states no slew rate either is run with the class's model as it is, and the note says so.
+- `OPAMP_IDEAL` is of no part and is always run as it is.
+- A record's figures are its sheet's typical ones; one part may differ, and nothing draws an op-amp's in a spread.
+
+A test gives each op-amp that comes with the app its model, measures it in ngspice and holds its gain-bandwidth, slew rate and swing to its record (`every_seed_opamp_is_run_with_the_figures_its_record_states`); the class's models as they are differ from every one of the five.
 
 ## Holding a model against its part's record
 

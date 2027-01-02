@@ -1978,15 +1978,25 @@ body.pane {
   color: var(--mark);
 }
 
-/* What the check found outside the limit at every stepping: a line of
-   its own, which may fold. */
-.analysis-pane .readout.lamp {
-  display: flex;
+/* What the check found outside the limit at every stepping. It comes
+   while the circuit plays, and a while after the play began: its room
+   is two lines, kept whether it says anything or not, so that its
+   coming moves nothing under it. What does not fit in two lines at this
+   width is cut with an ellipsis, and the line's title has all of it. */
+.analysis-pane .readout.outside {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  box-sizing: border-box;
+  height: 2.9em;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: 1.45;
   white-space: normal;
-}
-
-.analysis-pane .readout.lamp:empty {
-  display: none;
+  overflow-wrap: anywhere;
+  color: var(--changed);
 }
 
 .analysis-pane .readout.delta:empty {
