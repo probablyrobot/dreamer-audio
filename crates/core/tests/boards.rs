@@ -1412,6 +1412,173 @@ fn copper_is_spaced_for_its_voltage_from_nets_the_edge_and_screws() {
     }
 }
 
+/// Two stages with a supply and a ground between them, made up for the
+/// optional rules.
+fn in_two_stages() -> Circuit {
+    Circuit::from_json(
+        &json!({
+            "format": 1,
+            "stages": [{ "id": "first", "name": "First" }, { "id": "second", "name": "Second" }],
+            "components": [
+                { "ref": "R1", "kind": "resistor", "value": "1k", "stage": "first",
+                  "pins": { "1": "vcc", "2": "x1" } },
+                { "ref": "R2", "kind": "resistor", "value": "1k", "stage": "second",
+                  "pins": { "1": "vcc", "2": "x2" } },
+                { "ref": "R3", "kind": "resistor", "value": "10k", "stage": "first",
+                  "pins": { "1": "x1", "2": "gnd" } },
+                { "ref": "R4", "kind": "resistor", "value": "10k", "stage": "second",
+                  "pins": { "1": "x2", "2": "gnd" } },
+                { "ref": "R5", "kind": "resistor", "value": "1M", "stage": "first",
+                  "pins": { "1": "in", "2": "gnd" } },
+                { "ref": "R6", "kind": "resistor", "value": "1M", "stage": "second",
+                  "pins": { "1": "out", "2": "gnd" } },
+            ],
+            "nets": [{ "name": "gnd", "class": "ground" }, { "name": "vcc", "class": "supply" }],
+            "ports": [
+                { "name": "in", "kind": "input", "net": "in", "source": { "kind": "ideal" } },
+                { "name": "out", "kind": "output", "net": "out",
+                  "load": { "kind": "resistive", "resistance": "1M" } },
+                { "name": "vcc", "kind": "supply", "net": "vcc", "voltage": "9" },
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+/// Route all lays what the optional rules the board asks for allow: a
+/// supply's track keeps its distance from a signal's, and under a star
+/// the ground of each stage is joined in itself and the way back to the
+/// star is left for the hand, and said to be.
+#[test]
+fn route_all_keeps_the_optional_rules_the_board_asks_for() {
+    let circuit = in_two_stages();
+    let change = |board: &Board, given: Value| board.changed_by(&ops(given), &circuit, &[]);
+    let (board, _) = Board::started(&circuit, &[]).unwrap();
+    // The supply's two pads one above the other, and a signal's tracks
+    // on both sides of the straight way between them, front and back.
+    let mut laid = vec![
+        json!({ "op": "outline", "points": [[0, 0], [80000, 0], [80000, 50000], [0, 50000]] }),
+        json!({ "op": "place", "ref": "R1", "at": [20000, 15000] }),
+        json!({ "op": "place", "ref": "R2", "at": [20000, 35000] }),
+        json!({ "op": "place", "ref": "R3", "at": [40000, 15000] }),
+        json!({ "op": "place", "ref": "R4", "at": [40000, 35000] }),
+        json!({ "op": "place", "ref": "R5", "at": [60000, 15000] }),
+        json!({ "op": "place", "ref": "R6", "at": [60000, 35000] }),
+        json!({ "op": "pad", "name": "gnd", "net": "gnd" }),
+        json!({ "op": "place", "pad": "gnd", "at": [72000, 25000] }),
+    ];
+    for layer in ["front", "back"] {
+        for x in [13500, 16300] {
+            laid.push(
+                json!({ "op": "route", "net": "in", "layer": layer, "width": 300,
+                              "points": [[x, 19000], [x, 31000]] }),
+            );
+        }
+    }
+    let (placed, _) = change(&board, Value::Array(laid)).unwrap();
+    let of = |board: &Board, rule: &str| -> Vec<String> {
+        board
+            .faults(&circuit, &[], None)
+            .into_iter()
+            .filter(|fault| fault.rule == rule)
+            .map(|fault| fault.text)
+            .collect()
+    };
+    let asked = json!({ "op": "rules", "also": ["star_ground", "separation"] });
+
+    // Routed before the rules are asked for, the board breaks both: the
+    // supply goes straight down between the signal's tracks, and the
+    // ground is one tree.
+    let (blind, _) = change(&placed, json!([{ "op": "route_all" }, asked])).unwrap();
+    assert!(
+        of(&blind, "separation")
+            .iter()
+            .any(|fault| fault.contains("a supply and a signal are to keep 1 mm apart")),
+        "{:?}",
+        of(&blind, "separation")
+    );
+    assert!(
+        of(&blind, "star_ground").iter().any(|fault| fault
+            .starts_with("the stages first and second share one way back to pad gnd on gnd")),
+        "{:?}",
+        of(&blind, "star_ground")
+    );
+
+    // Asked for first, route all keeps both.
+    let (kept, answer) = change(&placed, json!([asked, { "op": "route_all" }])).unwrap();
+    assert_eq!(of(&kept, "separation"), Vec::<String>::new());
+    assert_eq!(of(&kept, "star_ground"), Vec::<String>::new());
+    // The supply is joined, by a way about the signal's tracks.
+    let unrouted = kinds(&kept.left(&circuit, &[]), "unrouted");
+    assert!(
+        unrouted.iter().all(|left| !left.contains("vcc")),
+        "{unrouted:?}"
+    );
+    // Each stage's ground is joined in itself: what is left is the two
+    // ways back to the star, and no more.
+    assert_eq!(
+        kept.airwires(&circuit, &[])
+            .iter()
+            .filter(|wire| wire.net == "gnd")
+            .count(),
+        2
+    );
+    assert!(kept.tracks.iter().any(|track| track.net == "gnd"));
+    assert_eq!(
+        answer[2..],
+        [
+            "a supply's track and a signal's are kept 1 mm apart, as `separation` asks",
+            "gnd is left for the hand where `star_ground` asks each stage its own way back: \
+             the ground of each of first, second is joined in itself where a way was found, and \
+             to nothing of another's, and 2 connections of gnd are not made. Lay a track from \
+             each stage to pad gnd along points (`route` with `points`), each ending on the pad \
+             apart from the others: two that touch there are one way to the check",
+        ],
+        "{answer:?}"
+    );
+
+    // Each stage's own way back, by hand, ending apart on the pad: the
+    // star is whole and nothing is left.
+    let (whole, _) = change(
+        &kept,
+        json!([
+            { "op": "route", "net": "gnd", "layer": "front", "width": 600,
+              "points": [[65080, 15000], [72000, 15000], [72000, 24400]] },
+            { "op": "route", "net": "gnd", "layer": "front", "width": 600,
+              "points": [[65080, 35000], [72000, 35000], [72000, 25600]] },
+        ]),
+    )
+    .unwrap();
+    assert_eq!(of(&whole, "star_ground"), Vec::<String>::new());
+    assert_eq!(of(&whole, "unrouted"), Vec::<String>::new());
+
+    // With no stage named more than once, any way of joining the ground
+    // is a star to the check, and route all joins it all.
+    let plain = divider();
+    let (low, _) = Board::started(&plain, &[]).unwrap();
+    let (low, answer) = low
+        .changed_by(
+            &ops(json!([
+                { "op": "outline", "points": [[0, 0], [60000, 0], [60000, 30000], [0, 30000]] },
+                { "op": "pad", "name": "gnd", "net": "gnd" },
+                { "op": "rules", "also": ["star_ground"] },
+                { "op": "place_all" },
+                { "op": "route_all" },
+            ])),
+            &plain,
+            &[],
+        )
+        .unwrap();
+    assert!(
+        low.airwires(&plain, &[])
+            .iter()
+            .all(|wire| wire.net != "gnd"),
+        "{answer:?}"
+    );
+    assert!(!answer.join("\n").contains("left for the hand"));
+}
+
 #[test]
 fn every_broken_file_gives_its_message() {
     let directory = fixtures().join("boards/broken");

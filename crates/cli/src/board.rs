@@ -599,8 +599,10 @@ pub(crate) fn rules_text() -> String {
     text.push_str(
         "Optional rules: star_ground (each stage's ground has its own way back to the pad of \
          the ground's wire, and the ground is not poured), separation (a supply's track keeps \
-         1 mm from a signal's). The makers' figures are their pages' on the day said: hold a \
-         board against the maker's page before ordering.\n",
+         1 mm from a signal's). Route all keeps both where they are asked for before it runs; \
+         under a star it leaves each stage's way back to the ground's pad for the hand. The \
+         makers' figures are their pages' on the day said: hold a board against the maker's \
+         page before ordering.\n",
     );
     text
 }
