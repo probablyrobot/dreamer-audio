@@ -232,7 +232,11 @@ pub enum BoardCommand {
     /// stages. A start to work from.
     PlaceAll,
     /// The enclosure the board is for, which gives it its outline:
-    /// `enclosure 125B`. `enclosure none` for no enclosure.
+    /// `enclosure 125B`. `enclosure none` for no enclosure. `enclosure
+    /// project` is the project's own box, of any shape: the board takes
+    /// the largest room under its top that is inside the walls and
+    /// clear of what is on the panels, and the box is told where the
+    /// board then sits.
     Enclosure { name: String },
     /// The enclosures there are templates for.
     Enclosures,

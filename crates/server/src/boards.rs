@@ -207,6 +207,11 @@ pub fn start_at(
     })
 }
 
+/// Whether an operation asks for the room of the project's own box.
+fn is_own_box(op: &BoardOp) -> bool {
+    matches!(op, BoardOp::Enclosure { name: Some(name) } if name.eq_ignore_ascii_case("project"))
+}
+
 /// Makes these changes to a project's board, all or none.
 pub fn edit(directory: &Path, catalogue: &[Part], ops: &[BoardOp]) -> Result<Edited, BoardError> {
     edit_at(directory, catalogue, ops, None)
@@ -223,13 +228,88 @@ pub fn edit_at(
 ) -> Result<Edited, BoardError> {
     let (before, board) = read(directory)?.ok_or(BoardError::Missing)?;
     let circuit = circuit(directory)?;
-    let (changed, changes) = board
+    // `enclosure project` is the project's own box: the board takes the
+    // room it leaves under its top as its outline, and the box is told
+    // where that is.
+    let mut room = None;
+    let mut own = Vec::new();
+    let ops: &[BoardOp] = if let Some(index) = ops.iter().position(is_own_box) {
+        let refused = |message: String| {
+            BoardError::Refused(daudio_core::board::OpError {
+                index: index + 1,
+                op: "enclosure",
+                message,
+            })
+        };
+        let found =
+            crate::enclosure::kept(directory).map_err(|problem| refused(problem.to_string()))?;
+        if found.shape.is_none() {
+            return Err(refused(
+                "the project has no box yet, so there is no room to take: `daudio enclosure \
+                 box` chooses or sizes one"
+                    .to_owned(),
+            ));
+        }
+        let Some(found) = found.board_room(Some(&board)) else {
+            return Err(refused(format!(
+                "the project's box leaves no room of {} under its top that nothing on a panel \
+                 reaches into",
+                board::said(10_000)
+            )));
+        };
+        // To the half millimetre under: a board is not cut finer.
+        let [wide, long] = found.size.map(|size| size - size % 500);
+        for op in ops {
+            own.push(if is_own_box(op) {
+                BoardOp::Outline {
+                    points: vec![[0, 0], [wide, 0], [wide, long], [0, long]],
+                }
+            } else {
+                op.clone()
+            });
+        }
+        room = Some(found);
+        &own
+    } else {
+        ops
+    };
+    let (changed, mut changes) = board
         .changed_by_at(ops, &circuit, catalogue, rest)
         .map_err(BoardError::Refused)?;
     let after = changed.to_json();
     // A change that changes nothing writes nothing.
     if after != before {
         write_whole(&directory.join(board::FILE), &after)?;
+    }
+    if let Some(room) = room {
+        changes.push(format!(
+            "that is the room the project's box leaves under its top, inside its walls and \
+             clear of what is on its panels, for a board {} under the top whose parts stand \
+             {} from it, taken down to the half millimetre{}; a smaller board is `outline` \
+             with its own size",
+            board::said(room.under),
+            board::said(room.tall),
+            if changed.enclosure.is_some() {
+                ". The board is still laid out for a standard box's face: `enclosure none` \
+                 takes that away"
+            } else {
+                ""
+            }
+        ));
+        let place = daudio_core::enclosure::EnclosureOp::Board {
+            at: Some(room.at),
+            under: None,
+            tall: None,
+        };
+        match crate::enclosure::edit(directory, &circuit, catalogue, &[place]) {
+            Ok(said) => changes.extend(said.into_iter().map(|said| format!("in the box, {said}"))),
+            Err(problem) => changes.push(format!(
+                "the box was not told where the board sits ({problem}): it is {} from the \
+                 left and {} from the back",
+                board::said(room.at[0]),
+                board::said(room.at[1])
+            )),
+        }
     }
     Ok(Edited {
         changes,

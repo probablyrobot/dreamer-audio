@@ -266,6 +266,7 @@ daudio board footprint Q5 TO-220   # say which footprint something has
 daudio board footprints tube       # the footprints there are
 daudio board left                  # what the circuit has that the board has not yet
 daudio board enclosure 125B        # the box it is for, which gives it its outline
+daudio board enclosure project     # or the room the project's own chassis leaves it
 daudio board place-all             # controls at the box's holes, wires at the edges, the rest by stage
 daudio board place R1 12.7,9 --rot 90          # or one thing at a time: turn, flip, move, align, lock
 daudio board route-all             # every connection, on the front and the back
