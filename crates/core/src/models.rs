@@ -223,6 +223,67 @@ pub fn name_problem(name: &str) -> Option<String> {
 /// text.
 const DESCRIBING: [&str; 6] = [".model", ".subckt", ".ends", ".param", ".params", ".func"];
 
+/// The kinds of `.model` a device's description has: the simulator's own
+/// devices. Its other kinds are code models, and some of those read a
+/// file or start a program.
+const KINDS: [&str; 21] = [
+    "d", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "vdmos", "nmf", "pmf", "nhfet", "phfet", "sw",
+    "csw", "r", "c", "l", "ltra", "urc", "txl", "cpl",
+];
+
+/// Code models that read a file or start a program, wherever in a line
+/// they are named: a `.model` may name its kind on a line of its own.
+const REACHING_OUT: [&str; 6] = [
+    "filesource",
+    "d_source",
+    "d_state",
+    "d_process",
+    "d_cosim",
+    "file",
+];
+
+/// What in a line goes beyond describing a device, if anything: an
+/// element that is a code model, a `.model` of a kind that is not one of
+/// the simulator's own devices, or the name of something that reads a
+/// file or starts a program.
+fn beyond_a_device(trimmed: &str) -> Option<String> {
+    let lower = trimmed.to_ascii_lowercase();
+    let mut words = lower
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        .filter(|word| !word.is_empty());
+    if let Some(named) = words.clone().find(|word| REACHING_OUT.contains(word)) {
+        return Some(format!(
+            "it names `{named}`, which is how a model reads a file or starts a program; a \
+             model here does neither"
+        ));
+    }
+    let first = words.next().unwrap_or_default();
+    if trimmed.starts_with(['a', 'A']) {
+        return Some(
+            "it begins with `a`, an element made of code and not of a device; a model here \
+             holds none"
+                .to_owned(),
+        );
+    }
+    if first == ".model" {
+        // The name, then the kind, if the kind is on this line. A name
+        // may have a dash or a plus in it, so these are told by the
+        // spaces between them.
+        let kind = lower
+            .split_whitespace()
+            .nth(2)
+            .map(|kind| kind.split('(').next().unwrap_or_default())
+            .filter(|kind| !kind.is_empty());
+        if let Some(kind) = kind.filter(|kind| !KINDS.contains(kind)) {
+            return Some(format!(
+                "`{kind}` is not a kind of device a model is taken for ({})",
+                KINDS.join(", ")
+            ));
+        }
+    }
+    None
+}
+
 /// What is wrong with a line of a model's text, if anything. The text is
 /// given to the simulator as it is, and the simulator does what a deck
 /// says: a `.control` block runs commands, and `.include` and `.lib`
@@ -231,11 +292,16 @@ const DESCRIBING: [&str; 6] = [".model", ".subckt", ".ends", ".param", ".params"
 /// it names no file.
 pub fn line_problem(line: &str) -> Option<String> {
     let trimmed = line.trim();
+    // A comment is shown as it is where a model is shown, so it too is
+    // text and nothing that moves a terminal's cursor or colours it.
+    if trimmed.chars().any(|c| c.is_control() && c != '\t') {
+        return Some("it holds a character that is not text".to_owned());
+    }
     if trimmed.is_empty() || trimmed.starts_with('*') {
         return None;
     }
-    if trimmed.chars().any(|c| c.is_control() && c != '\t') {
-        return Some("it holds a character that is not text".to_owned());
+    if let Some(problem) = beyond_a_device(trimmed) {
+        return Some(problem);
     }
     if trimmed.contains('"') {
         return Some(
@@ -279,6 +345,23 @@ impl Model {
             if let Some(problem) = line_problem(line) {
                 return Some(format!("line {} of its text: {problem}", number + 1));
             }
+        }
+        // What is said about it is shown where it is listed: text only.
+        let about = &self.about;
+        let said = [
+            &about.what,
+            &about.source,
+            &about.license,
+            &about.imported,
+            &about.note,
+        ];
+        let not_text = |text: &String| text.chars().any(char::is_control);
+        if said.into_iter().any(not_text)
+            || about.kinds.iter().any(not_text)
+            || about.like.iter().any(not_text)
+            || self.pins.iter().flatten().any(not_text)
+        {
+            return Some("what is said about it holds a character that is not text".to_owned());
         }
         // Its text is the one device it is named for, and nothing after.
         match Library::parse(&self.text) {
@@ -626,6 +709,36 @@ impl Library {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_model_s_line_describes_a_device_and_reaches_for_nothing() {
+        use super::line_problem;
+        for fine in [
+            ".model DX D(IS=1n RS=0.6)",
+            ".MODEL QX NPN (BF=400",
+            "+ AF=1 KF=2e-15)",
+            ".model J1 NJF(VTO=-1 BETA=1m)",
+            ".subckt OP 1 2 3",
+            "B1 3 0 V=tanh(V(1,2))",
+            "* a comment with a word: file",
+        ] {
+            assert_eq!(line_problem(fine), None, "{fine}");
+        }
+        for (wrong, said) in [
+            ("A1 [1] [2] reader", "an element made of code"),
+            ("a1 %v([1]) filesrc", "an element made of code"),
+            (".model reader filesource (file=/etc/passwd)", "filesource"),
+            (".model run d_process (process_file=/bin/sh)", "d_process"),
+            ("+ d_process(process_file=sh)", "d_process"),
+            (".model s d_source(input_file=x)", "d_source"),
+            (".model x mystery(a=1)", "not a kind of device"),
+            ("* \u{1b}[2J", "not text"),
+            ("* \u{9b}31m", "not text"),
+        ] {
+            let problem = line_problem(wrong).unwrap_or_default();
+            assert!(problem.contains(said), "{wrong}: {problem}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -650,7 +763,11 @@ mod tests {
             ("1 a k", "line 2: `1` begins no line"),
             (
                 "A1 a k src\n.model src filesource(file=\"/etc/passwd\")",
-                "line 3: it holds a quoted text",
+                "line 2: it begins with `a`, an element made of code",
+            ),
+            (
+                "R1 a k 1k\n.model src filesource(file=/etc/passwd)",
+                "line 3: it names `filesource`",
             ),
             (
                 "R1 a k 1k \u{1b}[2J",
@@ -665,10 +782,14 @@ mod tests {
         for (text, why) in [
             (
                 ".model src filesource(file=\"x\")\n",
-                "line 1: it holds a quoted text",
+                "line 1: it names `filesource`",
             ),
             (
                 ".model d1 D(IS=1e-14\n+ file=\"x\")\n",
+                "line 2: it names `file`",
+            ),
+            (
+                ".model d1 D(IS=1e-14\n+ note=\"x\")\n",
                 "line 2: it holds a quoted text",
             ),
         ] {
@@ -762,6 +883,16 @@ mod tests {
             said(with("d1", "")),
             "its text is not the one device it is named for"
         );
+        // What is said about it is text too, in every place it is said.
+        let mut told = sound.clone();
+        told.about.note = "measured\u{1b}[2J".to_owned();
+        assert!(said(told).contains("not text"));
+        let mut told = sound.clone();
+        told.about.like = vec!["1N4148\u{9b}31m".to_owned()];
+        assert!(said(told).contains("not text"));
+        let mut told = sound.clone();
+        told.pins = Some(vec!["in\u{7}".to_owned()]);
+        assert!(said(told).contains("not text"));
     }
 
     #[test]

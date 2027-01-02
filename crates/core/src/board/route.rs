@@ -130,8 +130,11 @@ impl Router {
                 }
             }
         }
+        // One that keeps more about it clear than the rules ask of a
+        // hole is in the way as a hole that much wider.
         for known in &board.holes {
-            copper.push(hole(known.at, known.drill));
+            let more = (known.keeps(set.clearance) - set.clearance).max(0);
+            copper.push(hole(known.at, known.drill + 2 * more));
         }
         for placed in &board.parts {
             if let Some(footprint) = board.footprint(&placed.footprint) {
@@ -222,6 +225,46 @@ impl Router {
         }
         for piece in copper {
             router.lay(piece);
+        }
+        // An area that is kept free is nobody's: no track or via is laid
+        // with any of its copper in it. What already has a net there (a
+        // pad of a part that stands in it) stays that net's.
+        for keepout in &board.keepouts {
+            let [l, t, r, b] = keepout.area.map(f64::from);
+            for claims in &mut router.claims {
+                let reach = claims.half;
+                let first = [
+                    (((l - reach) / f64::from(FINE)).floor() as i32 - origin[0]).max(0),
+                    (((t - reach) / f64::from(FINE)).floor() as i32 - origin[1]).max(0),
+                ];
+                let last = [
+                    (((r + reach) / f64::from(FINE)).ceil() as i32 - origin[0]).min(size[0] - 1),
+                    (((b + reach) / f64::from(FINE)).ceil() as i32 - origin[1]).min(size[1] - 1),
+                ];
+                for j in first[1]..=last[1] {
+                    for i in first[0]..=last[0] {
+                        let p = [
+                            f64::from((origin[0] + i) * FINE),
+                            f64::from((origin[1] + j) * FINE),
+                        ];
+                        // How far the point is from the area; nothing
+                        // inside it.
+                        let away = (l - p[0])
+                            .max(p[0] - r)
+                            .max(0.0)
+                            .hypot((t - p[1]).max(p[1] - b).max(0.0));
+                        if away > reach {
+                            continue;
+                        }
+                        let cell = (j * size[0] + i) as usize;
+                        for side in 0..2 {
+                            if claims.cells[side][cell] == FREE {
+                                claims.cells[side][cell] = NOBODY;
+                            }
+                        }
+                    }
+                }
+            }
         }
         Some(router)
     }

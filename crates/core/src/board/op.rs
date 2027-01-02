@@ -6,6 +6,7 @@
 //! what is left. None of them touches the circuit: the parts and nets are
 //! its to say.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -13,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use super::footprint::{By, USUAL_CAN_VOLTS, USUAL_FILM_VOLTS};
 use super::left::{devices, nets};
 use super::{
-    Board, Footprint, Keepout, Key, OPTIONAL_RULES, Placed, Point, SIDES, Track, Via, WidthOf,
-    Zone, enclosure_named, name_problem, rule_set_named, said, shipped_named,
+    Board, Footprint, Keepout, Key, OPTIONAL_RULES, Off, OffKey, Placed, Point, SIDES, Track, Via,
+    WidthOf, Zone, enclosure_named, name_problem, rule_set_named, said, shipped_named,
 };
 use crate::bom::{POWER_MARGIN, VOLTAGE_MARGIN};
 use crate::circuit::{Circuit, is_name};
@@ -87,6 +88,36 @@ pub enum BoardOp {
         #[serde(flatten)]
         what: What,
     },
+    /// Says that a part or a port of the circuit is not on the board
+    /// but on the chassis or a panel, each pin wired to a pad of the
+    /// board on its net; or that a net is joined by wire and gets no
+    /// copper. Exactly one of `ref`, `port` and `net`. A part or a port
+    /// gives up its footprint and its place.
+    Off {
+        #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<String>,
+        /// Where it is, in a few words; not given, as it was.
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
+        /// The pad a pin's wire goes to, where its net has more than
+        /// one: `V1a.p` (or `p` where the case has one section) to a
+        /// pad's name, or to `port:NAME`. The ones not given stay.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        to: BTreeMap<String, String>,
+    },
+    /// Says that a part, a port or a net is on the board after all.
+    On {
+        #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<String>,
+    },
     /// Takes off the board everything the circuit no longer has, and the
     /// copper on nets it no longer has.
     Prune {},
@@ -156,6 +187,36 @@ pub enum BoardOp {
         area: Option<[i32; 4]>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+    },
+    /// A hole for a screw or a standoff at a place, or another size for
+    /// the one there; with no `drill`, takes the one there away.
+    Hole {
+        at: Point,
+        /// Its diameter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drill: Option<i32>,
+        /// Whether its wall is plated; not given, as it was, or not.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plated: Option<bool>,
+        /// How far about its edge no copper is to come; not given, as
+        /// it was, or nothing more than the rules ask.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clear: Option<i32>,
+    },
+    /// Words printed on a side at a place, or other words for the ones
+    /// there; with no `text`, takes the ones there away.
+    Text {
+        at: Point,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        /// `front` unless said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        side: Option<String>,
+        /// The height of a capital; not given, as it was, or 1 mm.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rot: Option<u16>,
     },
     /// Copper between pads of one net: from one pad to another, by a
     /// way that is looked for; or along the points said, on a layer.
@@ -251,13 +312,15 @@ pub enum BoardOp {
     StripAll {},
 }
 
-pub const OP_NAMES: [&str; 31] = [
+pub const OP_NAMES: [&str; 35] = [
     "fill",
     "footprint",
     "outline",
     "layers",
     "pad",
     "forget",
+    "off",
+    "on",
     "prune",
     "import",
     "unimport",
@@ -271,6 +334,8 @@ pub const OP_NAMES: [&str; 31] = [
     "place_all",
     "enclosure",
     "keepout",
+    "hole",
+    "text",
     "route",
     "unroute",
     "via",
@@ -294,6 +359,8 @@ impl BoardOp {
             Self::Layers { .. } => "layers",
             Self::Pad { .. } => "pad",
             Self::Forget { .. } => "forget",
+            Self::Off { .. } => "off",
+            Self::On { .. } => "on",
             Self::Prune {} => "prune",
             Self::Import { .. } => "import",
             Self::Unimport { .. } => "unimport",
@@ -307,6 +374,8 @@ impl BoardOp {
             Self::PlaceAll {} => "place_all",
             Self::Enclosure { .. } => "enclosure",
             Self::Keepout { .. } => "keepout",
+            Self::Hole { .. } => "hole",
+            Self::Text { .. } => "text",
             Self::Route { .. } => "route",
             Self::Unroute { .. } => "unroute",
             Self::Via { .. } => "via",
@@ -387,6 +456,20 @@ fn new(key: Key<'_>, net: Option<&str>, footprint: &str) -> Placed {
     }
 }
 
+/// What an `off` or an `on` is about, or why it names nothing.
+fn off_key<'a>(
+    reference: &'a Option<String>,
+    port: &'a Option<String>,
+    net: &'a Option<String>,
+) -> Result<OffKey<'a>, String> {
+    match (reference, port, net) {
+        (Some(reference), None, None) => Ok(OffKey::Part(reference)),
+        (None, Some(port), None) => Ok(OffKey::Port(port)),
+        (None, None, Some(net)) => Ok(OffKey::Net(net)),
+        _ => Err("say what with exactly one of `ref`, `port` and `net`".to_owned()),
+    }
+}
+
 impl Board {
     /// The footprint called `name`, whatever its case, or why there is
     /// none: its own spelling is what a board keeps.
@@ -450,7 +533,7 @@ impl Board {
                 let mut at_least = 0;
                 for device in devices(circuit) {
                     let key = Key::Part(&device.reference);
-                    if self.placed(key).is_some() {
+                    if self.placed(key).is_some() || self.is_off(OffKey::Part(&device.reference)) {
                         continue;
                     }
                     let (footprint, by) =
@@ -511,7 +594,7 @@ impl Board {
                 }
                 for port in &circuit.ports {
                     let key = Key::Port(&port.name);
-                    if self.placed(key).is_none() {
+                    if self.placed(key).is_none() && !self.is_off(OffKey::Port(&port.name)) {
                         self.parts.push(new(key, None, "WIRE-1"));
                         changes.push(format!(
                             "port {} (net {}) has a pad for its wire, WIRE-1",
@@ -526,6 +609,17 @@ impl Board {
                 let known = self.placed(key).is_some();
                 if !known && !in_circuit(key) {
                     return Err(format!("there is no {key} in the circuit or on the board"));
+                }
+                let away = match key {
+                    Key::Part(reference) => self.is_off(OffKey::Part(reference)),
+                    Key::Port(name) => self.is_off(OffKey::Port(name)),
+                    Key::Pad(_) => false,
+                };
+                if away {
+                    return Err(format!(
+                        "{key} is said to be off the board, where it has no footprint: `on` \
+                         puts it back"
+                    ));
                 }
                 match self
                     .parts
@@ -631,11 +725,185 @@ impl Board {
                 if in_circuit(key) {
                     return Err(format!(
                         "{key} is in the circuit, and a board has every part of its circuit; \
-                         take it out of the circuit first"
+                         take it out of the circuit first, or say with `off` that it is on the \
+                         chassis"
                     ));
                 }
                 self.parts.retain(|placed| placed.key() != Some(key));
                 changes.push(format!("{key} is off the board"));
+            }
+            BoardOp::Off {
+                reference,
+                port,
+                net,
+                place,
+                to,
+            } => {
+                let key = off_key(reference, port, net)?;
+                let all = devices(circuit);
+                // The pins it has, each with its net, as `to` names them.
+                let pins: Vec<(String, Option<&str>)> = match key {
+                    OffKey::Part(name) => {
+                        let device = all
+                            .iter()
+                            .find(|device| device.reference == name)
+                            .ok_or_else(|| format!("the circuit has no part `{name}`"))?;
+                        device
+                            .components
+                            .iter()
+                            .flat_map(|component| {
+                                component.pins.iter().map(|(pin, net)| {
+                                    (format!("{}.{pin}", component.reference), net.as_deref())
+                                })
+                            })
+                            .collect()
+                    }
+                    OffKey::Port(name) => {
+                        let port = circuit
+                            .ports
+                            .iter()
+                            .find(|port| port.name == name)
+                            .ok_or_else(|| format!("the circuit has no port `{name}`"))?;
+                        vec![(name.to_owned(), Some(port.net.as_str()))]
+                    }
+                    OffKey::Net(name) => {
+                        if !nets(circuit).contains(name) {
+                            return Err(format!("the circuit has no net `{name}`"));
+                        }
+                        if !to.is_empty() {
+                            return Err(
+                                "a net has no pins to say a pad for: `to` is a part's or a port's"
+                                    .to_owned(),
+                            );
+                        }
+                        Vec::new()
+                    }
+                };
+                if let Some(place) = place
+                    && (place.len() > 80 || place.chars().any(char::is_control))
+                {
+                    return Err("where it is is one line of at most 80 characters".to_owned());
+                }
+                // Each pad said is one the board has, on the pin's net.
+                let mut said: BTreeMap<String, String> = BTreeMap::new();
+                for (pin, pad) in to {
+                    let found: Vec<&(String, Option<&str>)> = pins
+                        .iter()
+                        .filter(|(known, _)| {
+                            known == pin
+                                || known.split_once('.').is_some_and(|(_, short)| short == pin)
+                        })
+                        .collect();
+                    let [(pin, on)] = found.as_slice() else {
+                        return Err(if found.is_empty() {
+                            format!(
+                                "{key} has no pin `{pin}`: it has {}",
+                                pins.iter()
+                                    .map(|(pin, _)| pin.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        } else {
+                            format!(
+                                "{key} has more than one pin `{pin}`: say which section's, as \
+                                 in {}",
+                                found[0].0
+                            )
+                        });
+                    };
+                    let Some(on) = on else {
+                        return Err(format!("{pin} is on no net, and has no wire"));
+                    };
+                    let (wanted, its_net) = match pad.strip_prefix("port:") {
+                        Some(port) => (
+                            Key::Port(port),
+                            circuit
+                                .ports
+                                .iter()
+                                .find(|known| known.name == port)
+                                .map(|known| known.net.as_str()),
+                        ),
+                        None => (
+                            Key::Pad(pad),
+                            self.placed(Key::Pad(pad))
+                                .and_then(|placed| placed.net.as_deref()),
+                        ),
+                    };
+                    if self.placed(wanted).is_none() {
+                        return Err(format!("{wanted} is not on the board"));
+                    }
+                    if its_net != Some(on) {
+                        return Err(format!(
+                            "{wanted} is on net {}, and {pin} is on {on}",
+                            its_net.unwrap_or_default()
+                        ));
+                    }
+                    said.insert(pin.clone(), pad.clone());
+                }
+                // It gives up its footprint and its place.
+                let on_board = match key {
+                    OffKey::Part(name) => Some(Key::Part(name)),
+                    OffKey::Port(name) => Some(Key::Port(name)),
+                    OffKey::Net(_) => None,
+                };
+                let had = on_board.and_then(|on_board| {
+                    let index = self
+                        .parts
+                        .iter()
+                        .position(|placed| placed.key() == Some(on_board))?;
+                    Some(self.parts.remove(index))
+                });
+                let before = self.off.iter().find(|off| off.key() == Some(key)).cloned();
+                let mut now = before.clone().unwrap_or_else(|| Off {
+                    reference: reference.clone(),
+                    port: port.clone(),
+                    net: net.clone(),
+                    place: String::new(),
+                    to: BTreeMap::new(),
+                });
+                if let Some(place) = place {
+                    now.place = place.trim().to_owned();
+                }
+                now.to.extend(said);
+                if before.as_ref() != Some(&now) || had.is_some() {
+                    changes.push(match (key, &had) {
+                        (OffKey::Net(name), _) => format!(
+                            "net {name} is wired {}: it gets no copper, and what is there stays",
+                            now.place_said()
+                        ),
+                        (_, Some(had)) => format!(
+                            "{key} is {} (it had the footprint {}, {})",
+                            now.place_said(),
+                            had.footprint,
+                            where_said(had)
+                        ),
+                        (_, None) => format!("{key} is {}", now.place_said()),
+                    });
+                    self.off.retain(|off| off.key() != Some(key));
+                    self.off.push(now);
+                    let of = key.to_string();
+                    changes.extend(
+                        self.off_wires(circuit)
+                            .into_iter()
+                            .filter(|wire| wire.of == of)
+                            .map(|wire| wire.text),
+                    );
+                }
+            }
+            BoardOp::On {
+                reference,
+                port,
+                net,
+            } => {
+                let key = off_key(reference, port, net)?;
+                if !self.is_off(key) {
+                    return Err(format!("{key} is not said to be off the board"));
+                }
+                self.off.retain(|off| off.key() != Some(key));
+                changes.push(match key {
+                    OffKey::Net(name) => format!("net {name} is the board's to join again"),
+                    _ => format!("{key} is on the board again: `fill` gives it a footprint"),
+                });
             }
             BoardOp::Prune {} => {
                 let gone: Vec<String> = self
@@ -658,6 +926,23 @@ impl Board {
                         .map(|name| format!("{name} is off the board")),
                 );
                 let nets = nets(circuit);
+                let all = devices(circuit);
+                let before = self.off.len();
+                self.off.retain(|off| match off.key() {
+                    Some(OffKey::Part(name)) => all.iter().any(|device| device.reference == name),
+                    Some(OffKey::Port(name)) => circuit.ports.iter().any(|port| port.name == name),
+                    Some(OffKey::Net(name)) => nets.contains(name),
+                    None => true,
+                });
+                let count = before - self.off.len();
+                if count > 0 {
+                    changes.push(format!(
+                        "{count} thing{} said to be off the board, which the circuit no longer \
+                         has, {} forgotten",
+                        if count == 1 { "" } else { "s" },
+                        if count == 1 { "is" } else { "are" }
+                    ));
+                }
                 let pads = self.parts.len();
                 self.parts
                     .retain(|placed| placed.net.as_deref().is_none_or(|net| nets.contains(net)));
@@ -1038,6 +1323,137 @@ impl Board {
                             match known {
                                 Some(known) => self.keepouts[known] = wanted,
                                 None => self.keepouts.push(wanted),
+                            }
+                        }
+                    }
+                }
+            }
+            BoardOp::Hole {
+                at,
+                drill,
+                plated,
+                clear,
+            } => {
+                let place = format!("{}, {}", said(at[0]).trim_end_matches(" mm"), said(at[1]));
+                let known = self.holes.iter().position(|hole| hole.at == *at);
+                match (drill, known) {
+                    (None, None) => return Err(format!("there is no hole at {place}")),
+                    (None, Some(known)) => {
+                        if plated.is_some() || clear.is_some() {
+                            return Err(
+                                "say the hole's `drill` with what else it is to be".to_owned()
+                            );
+                        }
+                        self.holes.remove(known);
+                        changes.push(format!("the hole at {place} is gone"));
+                    }
+                    (Some(drill), known) => {
+                        if self.strips.is_some() {
+                            return Err(
+                                "a stripboard's holes are its own: drill one by hand".to_owned()
+                            );
+                        }
+                        let before = known.map(|known| self.holes[known].clone());
+                        let wanted = super::Hole {
+                            at: *at,
+                            drill: *drill,
+                            plated: plated
+                                .or(before.as_ref().map(|hole| hole.plated))
+                                .unwrap_or(false),
+                            clear: clear
+                                .or(before.as_ref().map(|hole| hole.clear))
+                                .unwrap_or(0),
+                        };
+                        let mut tried = Self::empty();
+                        tried.holes.push(wanted.clone());
+                        if let Some(problem) = tried.problems().into_iter().next() {
+                            return Err(problem.message);
+                        }
+                        if before.as_ref() != Some(&wanted) {
+                            changes.push(format!(
+                                "a hole of {} at {place}, {}{}",
+                                said(wanted.drill),
+                                if wanted.plated {
+                                    "plated"
+                                } else {
+                                    "not plated"
+                                },
+                                if wanted.clear > 0 {
+                                    format!(
+                                        ", with {} about it kept clear of copper",
+                                        said(wanted.clear)
+                                    )
+                                } else {
+                                    String::new()
+                                }
+                            ));
+                            match known {
+                                Some(known) => self.holes[known] = wanted,
+                                None => self.holes.push(wanted),
+                            }
+                        }
+                    }
+                }
+            }
+            BoardOp::Text {
+                at,
+                text,
+                side,
+                size,
+                rot,
+            } => {
+                let side = side.as_deref().unwrap_or("front");
+                if !SIDES.contains(&side) {
+                    return Err(format!("`{side}` is not a side; `front` or `back`"));
+                }
+                let place = format!(
+                    "{}, {} on the {side}",
+                    said(at[0]).trim_end_matches(" mm"),
+                    said(at[1])
+                );
+                let known = self
+                    .texts
+                    .iter()
+                    .position(|known| known.at == *at && known.side == side);
+                match (text, known) {
+                    (None, None) => return Err(format!("there are no words at {place}")),
+                    (None, Some(known)) => {
+                        let gone = self.texts.remove(known);
+                        changes.push(format!("`{}` at {place} is gone", gone.text));
+                    }
+                    (Some(text), known) => {
+                        if self.strips.is_some() {
+                            return Err("a stripboard has nothing printed on it".to_owned());
+                        }
+                        let before = known.map(|known| self.texts[known].clone());
+                        let wanted = super::Text {
+                            text: text.trim().to_owned(),
+                            at: *at,
+                            side: side.to_owned(),
+                            size: size
+                                .or(before.as_ref().map(|known| known.size))
+                                .unwrap_or(super::PRINT_TALL),
+                            rot: rot.or(before.as_ref().map(|known| known.rot)).unwrap_or(0),
+                        };
+                        let mut tried = Self::empty();
+                        tried.texts.push(wanted.clone());
+                        if let Some(problem) = tried.problems().into_iter().next() {
+                            return Err(problem.message);
+                        }
+                        if before.as_ref() != Some(&wanted) {
+                            changes.push(format!(
+                                "`{}` is printed at {place}, {} tall{}",
+                                wanted.text,
+                                said(wanted.size),
+                                if wanted.rot == 0 {
+                                    String::new()
+                                } else {
+                                    format!(", turned {}°", wanted.rot)
+                                }
+                            ));
+                            match known {
+                                Some(known) => self.texts[known] = wanted,
+                                None => self.texts.push(wanted),
                             }
                         }
                     }

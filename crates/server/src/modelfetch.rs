@@ -104,6 +104,15 @@ pub fn address_problem(address: &str, any_host: bool) -> Option<String> {
             shown(address)
         ));
     }
+    // What is judged below is the address as the one who connects reads
+    // it. A backslash is read there as a slash, so a site's name may
+    // stand after one where nobody is asked.
+    if address.contains('\\') {
+        return Some(format!(
+            "`{}` has a backslash in it, and an address with one is not asked",
+            shown(address)
+        ));
+    }
     let Ok(url) = reqwest::Url::parse(address) else {
         return Some(format!("`{}` is not an address", shown(address)));
     };
@@ -124,7 +133,12 @@ pub fn address_problem(address: &str, any_host: bool) -> Option<String> {
             "a model is fetched from a site by its name, not from an address in numbers".to_owned(),
         );
     }
-    if !any_host && maker_site(address).is_none() {
+    if url.host_str().is_some_and(|host| host.ends_with('.')) {
+        return Some("an address whose site's name ends in a dot is not asked".to_owned());
+    }
+    // The maker is told from the address as it was read, which is where
+    // the request goes, and not from the text that was given.
+    if !any_host && maker_site(url.as_str()).is_none() {
         return Some(format!(
             "{} is not a maker's site that is known here (`docs/models.md` lists them), and a \
              model is fetched only from those. If you have read the page and want it from \
@@ -333,6 +347,10 @@ pub async fn get(address: &str, any_host: bool) -> Result<Got, FetchError> {
         }
         let url = reqwest::Url::parse(&address)
             .map_err(|_| FetchError::Refused("that is not an address".to_owned()))?;
+        // From here on the address is the one that was read: it is what
+        // is asked, what is kept as the source, and what the maker and
+        // the terms are told from.
+        address = url.as_str().to_owned();
         asked.push(address.clone());
         let (status, location, bytes) = once(&url, stand_in.as_deref()).await?;
         if (300..400).contains(&status) {
@@ -508,6 +526,7 @@ mod tests {
             "https://www.ti.com/lit/zip/SLOJ067",
             "https://assets.nexperia.com/documents/spice-model/X.txt",
             "https://www.onsemi.com:443/download/models/txt/x.txt",
+            "https://WWW.TI.COM/lit/zip/SLOJ067",
         ] {
             assert_eq!(address_problem(fine, false), None, "{fine}");
         }
@@ -524,6 +543,14 @@ mod tests {
             ("https://ti.com.example.org/x.lib", "--any-host"),
             ("https://example.org/ti.com/x.lib", "--any-host"),
             ("https://notti.com/x.lib", "--any-host"),
+            // Read as the one who connects reads it: somebody else's site.
+            ("https://evil.example\\@ti.com/x", "a backslash"),
+            ("https://evil.example\\.ti.com/x", "a backslash"),
+            ("https://ti.com@evil.example/x", "a name or a password"),
+            ("https://www.ti.com./x.lib", "ends in a dot"),
+            ("https://www.t\u{456}.com/x.lib", "--any-host"),
+            ("https://evil.example/x?ti.com", "--any-host"),
+            ("https://evil.example#@www.ti.com/x", "--any-host"),
         ] {
             let problem = address_problem(wrong, false).unwrap_or_default();
             assert!(problem.contains(said), "{wrong}: {problem}");
