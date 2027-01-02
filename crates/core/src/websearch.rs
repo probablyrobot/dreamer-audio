@@ -386,21 +386,10 @@ pub fn maker_site(address: &str) -> Option<&'static str> {
         .find(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
-/// Names under a maker's own that hold what its visitors wrote: a forum,
-/// a community, a wiki. What is there is anybody's.
-const ANYBODYS: [&str; 12] = [
-    "community",
-    "communities",
-    "forum",
-    "forums",
-    "e2e",
-    "ez",
-    "blog",
-    "blogs",
-    "wiki",
-    "support",
-    "answers",
-    "users",
+/// What a name under a maker's own has in it where visitors write: a
+/// forum, a community, a wiki. What is there is anybody's.
+const ANYBODYS: [&str; 9] = [
+    "communit", "forum", "e2e", "blog", "wiki", "support", "answers", "users", "discuss",
 ];
 
 /// The maker whose own files an address is among: its site, and not a
@@ -410,10 +399,11 @@ pub fn maker_files_site(address: &str) -> Option<&'static str> {
     let site = maker_site(address)?;
     let host = host(address);
     let under = host.strip_suffix(site).unwrap_or_default();
-    under
-        .split('.')
-        .all(|label| !ANYBODYS.contains(&label))
-        .then_some(site)
+    let anybodys = |label: &str| {
+        ANYBODYS.iter().any(|word| label.contains(word))
+            || label.split('-').any(|part| part == "ez")
+    };
+    (!under.split('.').any(anybodys)).then_some(site)
 }
 
 /// The path of an address, in small letters, without what follows it.

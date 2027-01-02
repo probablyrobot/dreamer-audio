@@ -274,6 +274,37 @@ fn beyond_a_device(trimmed: &str) -> Option<String> {
     None
 }
 
+/// What a model's text holds that goes beyond a device once its lines
+/// are joined as the simulator joins them, if anything. A line that
+/// begins with `+` is more of the one before, with nothing put between,
+/// so a word may be made of the end of one line and the start of the
+/// next, and a `.model`'s kind may be finished on the line after it.
+fn joined_problem(text: &str) -> Option<String> {
+    let mut whole = String::new();
+    let mut problem = None;
+    let mut ask = |whole: &str| {
+        if problem.is_none() && !whole.is_empty() {
+            problem = beyond_a_device(whole);
+        }
+    };
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('*') {
+            continue;
+        }
+        match trimmed.strip_prefix('+') {
+            Some(more) => whole.push_str(more),
+            None => {
+                ask(&whole);
+                whole.clear();
+                whole.push_str(trimmed);
+            }
+        }
+    }
+    ask(&whole);
+    problem
+}
+
 /// What is wrong with a line of a model's text, if anything. The text is
 /// given to the simulator as it is, and the simulator does what a deck
 /// says: a `.control` block runs commands, and `.include` and `.lib`
@@ -392,6 +423,9 @@ impl Library {
             let key = model.name.to_ascii_uppercase();
             if models.contains_key(&key) {
                 return Err(format!("the model {} is there twice", model.name));
+            }
+            if let Some(problem) = joined_problem(&model.text) {
+                return Err(format!("the model {}: {problem}", model.name));
             }
             models.insert(key, model);
             Ok(())
@@ -730,6 +764,15 @@ mod tests {
             (
                 ".model d1 D(IS=1e-14\n+ file=\"x\")\n",
                 "line 2: it names `file`",
+            ),
+            // A word made of the end of one line and the start of the next.
+            (
+                ".model s d\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            (
+                ".model s d(is=1 fi\n+le=x)\n",
+                "the model s: it names `file`",
             ),
             (
                 ".model d1 D(IS=1e-14\n+ note=\"x\")\n",

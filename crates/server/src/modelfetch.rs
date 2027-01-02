@@ -547,6 +547,9 @@ mod tests {
             ("https://e2e.ti.com/cfs-file/x.lib", "--any-host"),
             ("https://ez.analog.com/cfs-file/x.lib", "--any-host"),
             ("https://community.st.com/x.lib", "--any-host"),
+            ("https://e2echina.ti.com/x.lib", "--any-host"),
+            ("https://community-ja.renesas.com/x.lib", "--any-host"),
+            ("https://ez-cn.analog.com/x.lib", "--any-host"),
             // Read as the one who connects reads it: somebody else's site.
             ("https://evil.example\\@ti.com/x", "a backslash"),
             ("https://evil.example\\.ti.com/x", "a backslash"),
