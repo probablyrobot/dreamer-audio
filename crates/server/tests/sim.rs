@@ -745,7 +745,10 @@ async fn ngspice_is_held_to_its_run_directory_and_starts_no_program() {
         return;
     }
     let found = Ngspice::at("ngspice".into()).unwrap();
-    let directory = TempDir::new().unwrap();
+    // Not under /tmp: on Linux a file may be made there, since the C
+    // library's `tmpfile()` goes there whatever it is told
+    // (`docs/ngspice.md`), and this is about everywhere else.
+    let directory = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let hold = daudio_server::sim::held::Hold::of(&found.program, directory.path());
     eprintln!("ngspice here is {}", hold.said());
     if !hold.holds() {
