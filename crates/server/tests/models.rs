@@ -1374,7 +1374,8 @@ async fn a_tubes_model_is_measured_at_its_parts_own_point_and_said_to_play_live_
     // 25 V the plate has 0.9 * (1 - e^(-25/15)) of it and the screen
     // the other 27 %: 2.7 times.
     assert!((rises[0] - 2.7).abs() < 0.1, "{rises:?}");
-    assert!((rises[1] - 1.0).abs() < 0.01, "{rises:?}");
+    // The EL34 that comes with the app: 49.9 mA for the point's 14.9.
+    assert!((rises[1] - 3.34).abs() < 0.05, "{rises:?}");
     assert!(
         imported
             .notes
@@ -1497,4 +1498,75 @@ async fn a_grid_that_takes_current_is_played_as_ngspice_runs_it() {
         second.push(bent[2].ngspice[0]);
     }
     eprintln!("second harmonic at 8 V: {second:?}");
+}
+
+/// The pentodes that come with the app share the cathode's current
+/// between plate and screen, so the screen's rises as the plate is
+/// pulled low. A stage of each, driven from a signal it amplifies
+/// cleanly to one that takes its plate to the knee and its grid
+/// positive: the live engine with the model as it is written, against
+/// ngspice with the same model.
+#[tokio::test]
+async fn a_pentode_whose_screen_takes_what_its_plate_lets_go_is_played_as_ngspice_runs_it() {
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let library = Library::generic();
+    let stage = |model: &str| {
+        let text = serde_json::json!({
+            "format": 1, "name": "Stage",
+            "components": [
+                {"ref": "R1", "kind": "resistor", "value": "5.6k", "pins": {"1": "in", "2": "g"}},
+                {"ref": "V1", "kind": "pentode", "model": model,
+                 "pins": {"p": "p", "g2": "s", "g1": "g", "k": "k"}},
+                {"ref": "R2", "kind": "resistor", "value": "2k", "pins": {"1": "vcc", "2": "p"}},
+                {"ref": "R3", "kind": "resistor", "value": "1k", "pins": {"1": "vcc", "2": "s"}},
+                {"ref": "R4", "kind": "resistor", "value": "220", "pins": {"1": "k", "2": "gnd"}},
+                {"ref": "C1", "kind": "capacitor", "value": "100n", "pins": {"1": "p", "2": "out"}},
+            ],
+            "nets": [{"name": "gnd", "class": "ground"}, {"name": "vcc", "class": "supply"}],
+            "ports": [
+                {"name": "B+", "kind": "supply", "net": "vcc", "voltage": "300"},
+                {"name": "in", "kind": "input", "net": "in", "source": {"kind": "ideal"}},
+                {"name": "out", "kind": "output", "net": "out",
+                 "load": {"kind": "resistive", "resistance": "1M"}},
+            ],
+        });
+        Circuit::from_json(&text.to_string()).unwrap()
+    };
+    let asked = daudio_server::live::Asked {
+        levels: Some([1.0, 10.0, 40.0]),
+        ..Default::default()
+    };
+    for model in ["PENTODE_EL34", "PENTODE_6L6"] {
+        assert!(plays_live(library, model, "pentode").is_ok(), "{model}");
+        let bent = daudio_server::live::bent_with(
+            &runner,
+            library,
+            &daudio_server::sounds::Library::starter_only(),
+            &stage(model),
+            std::path::Path::new(""),
+            &ProjectPath::root(),
+            48_000.0,
+            None,
+            asked,
+        )
+        .await
+        .unwrap();
+        for one in &bent {
+            eprintln!(
+                "{model} at {} V: out {:.3} V in ngspice, {:.3} V live; fundamental {:.3} dB, \
+                 harmonics {:.3} dB{}",
+                one.level,
+                one.out_ngspice,
+                one.out_live,
+                one.fundamental,
+                one.harmonics,
+                if one.meets { "" } else { ": does not meet" }
+            );
+        }
+        assert!(bent.iter().all(|one| one.meets), "{model}: {bent:?}");
+    }
 }

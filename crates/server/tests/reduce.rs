@@ -105,6 +105,22 @@ fn every_chosen_device_of_the_reference_circuits_has_live_figures_from_its_own_m
                 );
                 continue;
             }
+            // A pentode that comes with the app is not written with
+            // Koren's equations, whose figures a tube's record is: it
+            // has none read, and is played as it is written.
+            if device == "pentode" {
+                let why = reduce::read(library, part, TODAY).unwrap_err();
+                assert!(
+                    why.contains("is not written with Koren's equations")
+                        && why.ends_with("The live engine plays it as it is written all the same"),
+                    "{why}"
+                );
+                assert!(
+                    daudio_server::models::plays_live(library, &part.model, "pentode").is_ok(),
+                    "{id}"
+                );
+                continue;
+            }
             let (record, _) = reduce::read(library, part, TODAY)
                 .unwrap_or_else(|why| panic!("{name} {}: {why}", component.reference));
             assert_eq!(record.problems(), Vec::<String>::new(), "{id}");

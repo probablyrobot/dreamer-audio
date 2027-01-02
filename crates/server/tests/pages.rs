@@ -11765,9 +11765,11 @@ async fn the_heat_of_sixty_parts_is_marked_without_covering_the_drawing() {
 /// output stage of two beam tetrodes into a transformer and a
 /// loudspeaker, driven far past cutoff by a square of 20 V, for a
 /// quarter of a second (`common::made::output_stage`). Its plates move
-/// by kilovolts within a step there, and some steps have no answer.
-/// Once such a step is taken in shorter ones this circuit loses none,
-/// and is then the known answer for that.
+/// by kilovolts within a step there. With Koren's tetrodes some steps
+/// had no answer; with the ones that share the cathode's current
+/// between plate and screen, which the app has had since 2 January
+/// 2027, every step has one, and that is held: a count of none is
+/// said as nothing, and the counts that are said are given.
 #[tokio::test]
 async fn the_analysis_pane_says_in_its_lamp_that_steps_had_no_answer() {
     if !ngspice() || !dsp_for_pages() || !live_built() {
@@ -11833,10 +11835,10 @@ async fn the_analysis_pane_says_in_its_lamp_that_steps_had_no_answer() {
     let found = page.eval("window.keptFound").await;
     eprintln!("a made output stage driven past cutoff, in the test browser: {found}");
     assert_eq!(found["failed"], json!(null), "{found}");
-    // It loses steps, more than one, and what comes out stays what
-    // such a stage can give: tens of volts, not the plates' kilovolts.
+    // It loses no step, and what comes out stays what such a stage
+    // can give: tens of volts, not the plates' kilovolts.
     let lost = found["lost"].as_u64().unwrap();
-    assert!(lost > 1, "{found}");
+    assert_eq!(lost, 0, "{found}");
     assert!(found["peak"].as_f64().unwrap() < 100.0, "{found}");
     let kept = "of the model had no answer and kept the last: what is heard there is not the \
                 circuit";
@@ -11851,11 +11853,8 @@ async fn the_analysis_pane_says_in_its_lamp_that_steps_had_no_answer() {
                 "playing"
             ],
             [
-                "warn",
-                format!(
-                    "playing live, worked out ahead: a knob turned is heard 41.5 s later · {lost} \
-                     steps {kept}"
-                ),
+                "run",
+                "playing live, worked out ahead: a knob turned is heard 41.5 s later",
                 "playing"
             ],
             [

@@ -948,13 +948,17 @@ async fn the_tube_amplifier_gives_the_power_its_kind_is_rated_for() {
     // (the "50" in its name, and Mullard's figure for two EL34 on 425 V
     // into 3.4k plate to plate is 55 W at 5 % distortion).
     //
-    // This is the one answer here the workbench does not meet, and the
-    // bound says by how much: the power into 8 ohms at the first of
-    // these drive levels where distortion passes 5 % is not under the
-    // rated 50 W and not over twice that. It is about 90 W. Koren's
-    // pentode has no more screen current as the plate swings low and a
-    // sharper knee than the tube's, so the output stage clips later
-    // than a real one. `docs/models.md` and the model's own note say so.
+    // The workbench gives more, and the bound says by how much: the
+    // power into 8 ohms at the first of these drive levels where
+    // distortion passes 5 % is not under the rated 50 W and not over
+    // half as much again. It is 66 W at 4.4 % and 69 W at 7.0 %. The
+    // output valves share the cathode's current between plate and
+    // screen, so the screens take what the plates let go of and the
+    // stage clips; with Koren's pentodes, whose screens took no more,
+    // it was about 90 W. What is left over the rating is the fixture's
+    // own: its supply is an ideal 470 V behind its filter, where the
+    // amplifier's sags under load, and JJ's typical valve is not
+    // Mullard's. `docs/models.md` says so.
     let text = std::fs::read_to_string(format!(
         "{}/../../fixtures/circuits/tube-amp.json",
         env!("CARGO_MANIFEST_DIR")
@@ -998,13 +1002,13 @@ async fn the_tube_amplifier_gives_the_power_its_kind_is_rated_for() {
     println!("{said}");
     let rated = rated.unwrap_or_else(|| panic!("never reached 5 %: {said}"));
     assert!(
-        (50.0..=100.0).contains(&rated),
+        (50.0..=75.0).contains(&rated),
         "power at 5 %: {rated} W ({said})"
     );
     // Under that the amplifier is clean: the published figure is where
-    // clipping sets in, and at 44 W there is under 2 % here.
+    // clipping sets in, and at 36 W there is under 2 % here.
     assert!(
-        said.contains("5.6 mV: 4") && said.contains(" W at 1."),
+        said.contains("5.6 mV: 3") && said.contains(" W at 1."),
         "{said}"
     );
 }

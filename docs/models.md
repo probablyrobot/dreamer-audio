@@ -17,7 +17,7 @@ The agent's tools are the same: `models_list`, `models_show`, `models_import`, `
 
 ## The models that come with the app
 
-`crates/core/models/generic.lib`. They are generic: each is a parameter set written for this repository, typical of a class of parts and no one part's. None is a vendor's model and none claims to match a datasheet. They are Apache-2.0 like the rest of the repository; the tubes use the equations and parameter sets Norman Koren published (Glass Audio 8(5), 1996), which the file says at each.
+`crates/core/models/generic.lib`. They are generic: each is a parameter set written for this repository, typical of a class of parts and no one part's. None is a vendor's model and none claims to match a datasheet. They are Apache-2.0 like the rest of the repository; the triodes use the equations and parameter sets Norman Koren published (Glass Audio 8(5), 1996), and the two pentodes the equations Derk Reefman published ("Spice models for vacuum tubes using the uTracer", 2019), fitted here to JJ Electronic's sheets; the file says which at each.
 
 | Class | Models | Like |
 | --- | --- | --- |
@@ -34,9 +34,39 @@ The agent's tools are the same: `models_list`, `models_show`, `models_import`, `
 
 A line that starts `*>` before a model in that file says what is known of it: the kinds of component it is `for`, `what` it is, the parts it is `like`. A circuit that names a part as its model (`"model": "2N5088"`) is refused with the model of its class: "QN_SMALL is a generic model of its class, or import the part's own".
 
-What the generic models leave out is said in their notes. The pentodes are Koren's, whose screen takes no more current as the plate swings low and whose knee is sharper than a tube's: an output stage of them clips later than a real one. The reference tube amplifier gives about 90 W at 5 % distortion where its kind is rated 50 W, and a test holds that bound (`crates/server/tests/known_answers.rs`). Trust their bias point and small-signal gain, not their power. The op-amps have one pole and a slew limit (`OPAMP_AUDIO` has none), no noise of their own, and take no current from their supplies. A JFET's is the middle of its type; see below.
+What the generic models leave out is said in their notes. The pentodes are said below. The reference tube amplifier gives 66 W to 69 W at 5 % distortion where its kind is rated 50 W, and a test holds that bound (`crates/server/tests/known_answers.rs`): its supply is an ideal one that does not sag, and the valve is JJ's typical one. The op-amps have one pole and a slew limit (`OPAMP_AUDIO` has none), no noise of their own, and take no current from their supplies. A JFET's is the middle of its type; see below.
 
 A transformer is not a model: its value gives its impedances and, where they are known, its primary inductance, the resistance of each winding and how closely the windings are coupled: `3.4k:8 40H rp=150 rs=0.6 k=0.998 kh=0.9995`. `rp=` and `rs=` are the primary's and the secondary's resistance in ohms, `k=` the coupling between the primary and the secondary, `kh=` the coupling between the two halves of a winding with a centre tap; each is said at most once, in any order after the impedances. What is not said is ours (`crates/core/src/netlist.rs`): an inductance that puts the low corner at 17 Hz, 2.65 % of the primary's impedance and 5 % of the secondary's as resistance, and couplings of 0.9995 and 0.9997. Nothing of the core is said or simulated: no saturation, no losses, no capacitance of the windings.
+
+### The pentodes
+
+`PENTODE_EL34` and `PENTODE_6L6` are written in the form of Derk Reefman, "Spice models for vacuum tubes using the uTracer" (14 March 2019, sections 4.1 to 4.5; https://www.dos4ever.com/uTracer3/EM4_Theory.pdf), which builds on Koren's. The cathode's current is Koren's, of the screen and grid voltages (the paper's eqs. 14 and 15), and it is **shared between plate and screen by the plate's voltage**: what the plate lets go of as it is pulled low, the screen takes. The EL34 has the paper's form for a true pentode (eqs. 23 to 27, the share falling as `1/(1 + beta*Va)`), the 6L6 its form for a beam tetrode (eqs. 28 to 32, `exp(-(beta*Va)^1.5)`, a sharper knee).
+
+| | EL34 | 6L6GC |
+| --- | --- | --- |
+| Fitted to | JJ's sheet: the point's four figures, and the plate chart (screen at 250 V) | JJ's sheet: the point's two figures, and the plate chart (screen at 400 V) |
+| At the sheet's point, `daudio models verify` | 100 mA, 14.9 mA, 11.0 mA/V, 15.0 kΩ: each the sheet's | 72.0 mA, 5.00 mA: each the sheet's. 5.94 mA/V and 44.9 kΩ, which the sheet does not state |
+| Against the chart's readings | within a tenth (the chart's tube is a fifth stronger than the typical one, which the fit allows for) | within a twentieth |
+| Screen with the plate at a tenth of the point's | 49.9 mA (14.9 mA at the point) | 37.8 mA (5.00 mA at the point) |
+
+What is not the sheet's:
+
+- **How the screen's current rises is the form's.** Neither sheet gives a screen current against plate voltage. The one figure that sets it (`beta`) is fitted to the knee of the plate curves, and the cathode's current is kept whole down to a plate at rest (the paper's small loss there is left out, nothing on a sheet fixing it).
+- **The chart's readings are ours**, taken off JJ's printed curves to about a twentieth of a division.
+- `mu` of the EL34 is the sheet's own (11); `kvb` is 1 in both, which only keeps the expression finite with the screen at rest.
+- **Under some 3 V on the plate the form is eased to nothing** with a continuous slope (the plate's voltage times `tanh` of it in volts). That is ours and not the paper's, whose form is for a plate above the cathode: the plate carries nothing at or under the cathode, and a solver has a slope to follow where an output stage's plates ring through it. Above 5 V it differs from the paper's by less than one part in ten thousand.
+- No secondary emission (the paper's section 6), no heater, no ageing.
+
+**Live play** plays both as they are written. A stage of either is within 0.005 dB of ngspice from a clean signal to hard clipping, and the reference tube amplifier, stepping sixteen times a sample, is within the limit at all fifteen settings it is held at; at the eight it is advised, at nine of them (`crates/server/tests/live.rs`). `daudio parts live EL34` has no figures to read from them, and says so: a tube's live figures are Koren's, and these are not his equations.
+
+**What moved in the reference tube amplifier** (two EL34 on 463 V, 1 kΩ to each screen):
+
+| | Koren's pentodes, before | now |
+| --- | --- | --- |
+| Each valve at rest: plate, screen | 39.1 mA, 0.00 mA | 40.3 mA, 4.29 mA |
+| Screen dissipation at rest | 0 W | 1.96 W |
+| Power into 8 Ω where distortion passes 5 % | 87.9 W at 3.3 %, 94.5 W at 6.2 % | 65.6 W at 4.4 %, 69.3 W at 7.0 % |
+| At 5.6 mV in | 44.3 W at 1.7 % | 35.8 W at 1.7 % |
 
 ## Trust
 

@@ -386,7 +386,7 @@ Searching records nothing; what is used is recorded with `daudio ref add`. A key
 
 `crates/server/src/sim/` runs a netlist in ngspice as a job: queued, watched, cancellable, stopped at a time limit, and with its results kept under the hash of what was run, so the same run is never made twice. What ngspice complains about is said about the circuit's parts: "the net mid (on it: C8 and C9) has no defined voltage". `docs/ngspice.md` has the details.
 
-What the workbench reports is held to answers worked out by hand: RC corners, a loaded divider, op-amp stages, a common-emitter stage, a diode clipper, a tone stack and a triode stage, each within a stated tolerance, and the reference circuits against what is published of the designs they follow (`crates/server/tests/known_answers.rs`; the table is in `docs/ngspice.md`). One answer is not met, and is held as a bound instead: the tube amplifier gives about 90 W where its kind is rated 50 W, because the generic pentode clips later than a real one.
+What the workbench reports is held to answers worked out by hand: RC corners, a loaded divider, op-amp stages, a common-emitter stage, a diode clipper, a tone stack and a triode stage, each within a stated tolerance, and the reference circuits against what is published of the designs they follow (`crates/server/tests/known_answers.rs`; the table is in `docs/ngspice.md`). One answer is held as a bound instead: the tube amplifier gives 66 W to 69 W where its kind is rated 50 W, its supply being an ideal one that does not sag.
 
 ## Analyses
 

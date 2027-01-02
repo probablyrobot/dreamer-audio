@@ -337,8 +337,9 @@ pub fn warm_rows(rows: usize) -> Circuit {
 /// grid driven and nothing across the plates. Driven past cutoff by a
 /// square (20 V at the grid), the transformer's leakage and the coil
 /// throw the plates by kilovolts within a step of a live model, in
-/// ngspice as well: a circuit whose steps the solver may have no
-/// answer for.
+/// ngspice as well: a circuit whose steps the solver might have no
+/// answer for, and with the tetrodes that come with the app has one
+/// for each.
 pub fn output_stage() -> Circuit {
     let at = |n: i64| json!([12 * (n / 8), 12 * (n % 8)]);
     let tetrode = |reference: &str, letter: &str, place: i64| {

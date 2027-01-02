@@ -871,81 +871,45 @@ fn the_live_model_plays_an_op_amp_written_from_its_parts_figures() {
     assert_eq!(live.model.devices.len(), 3);
 }
 
-/// The tube amplifier whole against ngspice with a sine, stepping the
-/// eight times a sample it is advised, found on 29 December 2026. At
-/// 10 mV it meets the limit: the fundamental within 0.001 dB and the
-/// harmonics within 0.036 dB. **From 100 mV on it does not**: as its
-/// knobs stand the fundamental is 0.096 dB off and a harmonic
-/// 0.727 dB, at 1 V 0.432 and 6.483 dB, and at 100 mV with a knob at
-/// an end as much as 0.350 and 4.863 dB (the last knob full up). Of
-/// the twelve knob ends two meet it. The solver has an answer for
-/// every step of these.
+/// The tube amplifier whole against ngspice with a sine, found on
+/// 2 January 2027 with its output valves in the form that shares the
+/// cathode's current between plate and screen (`PENTODE_EL34`).
 ///
-/// On the same day, before, it was said to meet the limit at 100 mV:
-/// 0.023 and 0.323 dB, on another computer 0.375, with a bound of 0.45
-/// put here because ngspice's own fifth harmonic of that sine moved
-/// 0.9 dB with its tolerance. That was the reference's doing, twice
-/// over. ngspice at its usual `reltol` of 1e-3 had not settled: its
-/// fundamental for this sine is 39.145 V there, 39.409 V at 1e-4,
-/// 39.475 V at 1e-5, 39.488 V at 1e-6 and 39.486 V at 1e-7, and its
-/// fifth harmonic -22.82, -22.03, -21.85, -21.80 and -21.81 dB. The
-/// model, at 39.04 V and -23.12 dB, was near the unsettled answer and
-/// is 0.1 and 1.3 dB from the settled one. And only the harmonics to
-/// the fifth were judged, where now all up to 20 kHz are. So ngspice
-/// is run at 1e-5 and again at 1e-4, a harmonic is judged where the
-/// two agree within 0.1 dB, and the special bound is gone.
+/// Stepping the eight times a sample it is advised, nine of the fifteen
+/// settings meet the limit and six do not: at 10 mV the fundamental is
+/// within 0.001 dB and the harmonics within 0.069 dB; at 100 mV as its
+/// knobs stand 0.037 and 1.262 dB, at 1 V 0.018 and 0.780 dB, and at
+/// 100 mV with a knob at an end as much as 0.037 and 0.927 dB. Stepping
+/// sixteen times, which is offered to whoever asks and never as advice,
+/// **all fifteen meet it**: the fundamental within 0.011 dB and the
+/// harmonics within 0.236 dB (at 1 V), and ngspice, run with `reltol`
+/// at 1e-5 and again at 1e-4, agrees with itself on every harmonic that
+/// is judged. The solver has an answer for every step of these.
 ///
-/// What is left is the stepping, and stepping more often does not
-/// end it. Sixteen steps a sample are offered since 1 January 2027, to
-/// whoever asks and never as advice, and a sine that is over the limit
-/// is played at them too against the same answers of ngspice. Found
-/// that day: at 100 mV with the knobs as they stand 0.023 and 0.274 dB
-/// where eight steps have 0.096 and 0.727; with a knob at an end, ten
-/// of the twelve within the limit for the harmonics that are judged
-/// where eight steps have two, the other two being the third knob full
-/// up at 0.520 dB and the last full up at 2.970 dB (17 of its harmonics
-/// not settled by ngspice); and at 1 V 0.079 and 3.528 dB where eight
-/// have 0.418 and 5.836. So at 1 V and with the last knob full up no
-/// stepping there is brings it inside, and the check says that, and
-/// that the render is the exact one. Six of the fifteen meet the limit
-/// at sixteen, ngspice having settled on all that is judged of them,
-/// and three at eight.
-///
-/// Thirty-two steps were not offered, being worse: 11 of the 15 within
-/// the limit for what is judged where sixteen had 13, measured so, since a
-/// step the solver has no answer for keeps the last, and there are
-/// more of those the shorter the step is (none at eight, 1 at sixteen
-/// and 114 at thirty-two in 60 ms of the 1 V sine). Why it does not go
-/// to ngspice's answer: the output valves cut off into the leakage of
-/// the transformer, and what comes of that is fast. With every step
-/// that an estimate of its error found too long taken as two halves,
-/// eight deep, the same equations are within 0.03 dB at 100 mV and
-/// 0.04 dB at 1 V, at 354 and 716 times real time, which is what
-/// ngspice takes (about 550 times): the equations are right, and
-/// following that edge is what costs, for ngspice as for this.
-///
-/// These are the harmonics ngspice's two answers agree on, which for
-/// this circuit is not all of them: 5 of the 19 of the 100 mV sine are
-/// not settled here, and 7 on the build of ngspice this repository's
-/// checks run, where the model is within 0.416 dB at the other 12. A
-/// sine with a harmonic that is not settled is not said to meet the
-/// limit, so on either build it is not.
+/// Before that day the output valves were Koren's pentodes, and the
+/// amplifier was outside the limit at 1 V and with the last knob full
+/// up at every stepping there is (0.079 and 3.528 dB at sixteen, 2.970
+/// dB with the knob), with up to 17 harmonics ngspice had not settled
+/// on: those valves cut off into the leakage of the transformer, and
+/// what came of that was fast. The form that replaced them first made
+/// it worse (1.39 dB at 100 mV at sixteen steps, every harmonic
+/// settled), because the plate's current had a corner where the plate
+/// crosses the cathode's voltage, which an amplifier's plates do when
+/// they ring; eased there with a continuous slope, as the models now
+/// are, it is as above. A single stage of either pentode is within
+/// 0.005 dB of ngspice from a clean signal to hard clipping
+/// (`a_pentode_whose_screen_takes_what_its_plate_lets_go_is_played_as_ngspice_runs_it`).
 ///
 /// The bounds below are those figures with room for another build of
-/// ngspice, and hold only that it is no further off than was found;
-/// that it does not meet the limit from 100 mV is held as found too,
-/// so that a change that brings it inside is seen.
+/// ngspice. That eight steps do not bring all of it within the limit is
+/// held as found too, so that a change that does is seen.
 ///
-/// And no cut parts its stages. Tried one at a time, 105 of 362 cuts
-/// keep what it does to a small signal within 0.1 dB; put together they
-/// part its thirty voltages into groups of 9, 3, 14, 2 and 2, a
-/// thousandth of a decibel from the whole for a small signal, and
-/// against ngspice that split is 9.7 dB off at 100 mV and has no answer
-/// with the bass down: a cut that settles at rest does not when a valve
-/// is driven to where it takes more, or gives way less. With a loud
-/// sine required to come out as it does out of the whole, what is left
-/// are the cuts that part each output valve's screen from the rest: 26,
-/// 2 and 2.
+/// And no cut parts its stages: of 362 tried one at a time, 104 keep
+/// what it does to a small signal within 0.1 dB, and none is left when
+/// a loud sine is required to come out as it does out of the whole. Its
+/// thirty-two voltages stay one group. (With Koren's pentodes the
+/// screens could be parted from the rest, their current not depending
+/// on the plate; now it does.)
 #[tokio::test]
 async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     if !ngspice() {
@@ -956,17 +920,15 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     let amp = fixture("tube-amp");
     let found = bent(&runner, &directory, &amp).await;
     // It is advised eight steps and held at them it does not meet the
-    // limit. Whoever checks it is told what sixteen bring within it,
-    // and of what no stepping there is does, that it is outside, by
-    // how much, and that the render is the exact one.
+    // limit. Whoever checks it is told that sixteen bring all of it
+    // within, and nothing is said to be outside at every stepping.
     let said = live::bent_said(&found, live::TONE, 8);
     eprintln!("{said}");
     assert!(
         said.contains("It does not meet the limit of 0.5 dB, which is ours, with")
-            && said.contains("Stepping 16 times a sample (`--over 16`), ")
-            && said.contains("Outside the limit of 0.5 dB at every stepping there is, with 1 V (")
-            && said.contains("Render with ngspice is the exact one.")
-            && said.contains("Live play is not to be taken for the circuit there"),
+            && said.contains("Stepping 16 times a sample (`--over 16`), all ")
+            && said.contains(" are within it: hold it again there.")
+            && !said.contains("at every stepping there is"),
         "{said}"
     );
     // Held at the sixteen that are the most there is.
@@ -974,8 +936,7 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     let said = live::bent_said(&finer, live::TONE, 16);
     eprintln!("{said}");
     assert!(
-        said.contains("Outside the limit of 0.5 dB at every stepping there is, with 1 V (")
-            && !said.contains("`--over"),
+        !said.contains("does not meet") && !said.contains("`--over"),
         "{said}"
     );
     assert_eq!(finer.len(), found.len());
@@ -1017,53 +978,26 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
         }
         assert!(finer.more.is_empty(), "{finer:?}");
     }
-    let at = |level: f64, control: &str, position: f64| {
-        finer
-            .iter()
-            .find(|one| {
-                (one.level - level).abs() < 1e-9
-                    && one.control == control
-                    && (one.position - position).abs() < 1e-9
-            })
-            .unwrap()
-    };
-    // At 100 mV as it stands it is within the limit for what ngspice
-    // settled on, at sixteen.
-    let stands = at(0.1, "", 0.0);
-    assert!(
-        stands.fundamental <= 0.05 && stands.harmonics <= 0.4,
-        "{stands:?}"
-    );
-    // At 1 V and with the last knob full up it is not, and nothing
-    // beyond sixteen is offered: that is what is said to be outside.
-    for outside in [at(1.0, "", 0.0), at(0.1, "RV6", 1.0)] {
+    // At sixteen every one of the fifteen is within the limit, ngspice
+    // having settled on every harmonic that is judged.
+    for one in &finer {
         assert!(
-            outside.why == "over the limit"
-                && outside.fundamental <= 0.2
-                && outside.harmonics <= 4.5
-                && outside.outside(16).is_some(),
-            "{outside:?}"
+            one.meets && one.unsettled == 0 && one.fundamental <= 0.05 && one.harmonics <= 0.4,
+            "{one:?}"
         );
     }
-    // With a knob at an end at 100 mV: ten of the twelve were within
-    // the limit for what is judged, and two at eight.
+    // With a knob at an end at 100 mV: all twelve at sixteen, and
+    // fewer at eight.
     let ends = |all: &[live::Bent]| {
         all.iter()
             .filter(|one| !one.control.is_empty() && one.why != "over the limit")
             .count()
     };
     assert!(
-        ends(&finer) >= 8 && ends(&finer) > ends(&found),
+        ends(&finer) == 12 && ends(&finer) > ends(&found),
         "{} and {}",
         ends(&finer),
         ends(&found)
-    );
-    assert!(
-        finer
-            .iter()
-            .filter(|one| !one.control.is_empty())
-            .all(|one| one.fundamental <= 0.2 && one.harmonics <= 4.0),
-        "{finer:?}"
     );
     for one in &found {
         eprintln!(
@@ -1094,10 +1028,8 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
     for one in found.iter().filter(|one| one.control.is_empty()) {
         let (fundamental, harmonics) = if one.level < 0.05 {
             (0.01, 0.1)
-        } else if one.level < 0.5 {
-            (0.2, 1.1)
         } else {
-            (0.6, 8.0)
+            (0.1, 2.0)
         };
         assert!(
             one.fundamental <= fundamental && one.harmonics <= harmonics,
@@ -1117,15 +1049,16 @@ async fn the_tube_amplifier_is_held_whole_and_no_cut_parts_its_stages() {
         found
             .iter()
             .filter(|one| !one.control.is_empty())
-            .all(|one| one.fundamental <= 0.5 && one.harmonics <= 6.0),
+            .all(|one| one.fundamental <= 0.1 && one.harmonics <= 2.0),
         "{found:?}"
     );
     let (split, proposed) = live::proposed(&amp, Library::generic(), 48_000.0, 4).unwrap();
     eprintln!("the tube amplifier's cuts: {:?} {proposed:?}", split.cut);
-    assert_eq!(proposed.before, [30]);
+    assert_eq!(proposed.before, [32]);
     assert!(proposed.tried > 300 && proposed.kept > 50, "{proposed:?}");
-    assert!(
-        proposed.after.iter().max() >= Some(&26),
+    assert_eq!(
+        proposed.after,
+        [32],
         "a cut parts its stages now: {proposed:?}"
     );
 }

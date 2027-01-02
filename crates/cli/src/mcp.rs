@@ -2006,7 +2006,9 @@ fn catalogue_tools() -> Value {
             "name": "parts_live",
             "description": "A part's live figures: what the live engine plays for a diode, a \
                 transistor, a JFET, a tube or an op-amp, and where that came from. A tube's are \
-                read from its model: the numbers Koren's equations are written with there. An \
+                read from its model: the numbers Koren's equations are written with there (a \
+                tube model written with other equations, as the pentodes that come with the \
+                app are, has none and is played as it is written). An \
                 op-amp whose model was brought in (its maker's) is fitted to runs of that \
                 model with `id` alone: its gain-bandwidth, slew rate and swing, for the one \
                 pole that is played, while ngspice goes on running the model itself. Otherwise an \

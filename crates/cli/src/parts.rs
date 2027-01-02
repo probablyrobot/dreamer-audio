@@ -181,7 +181,9 @@ pub enum PartsCommand {
     /// model, for ngspice and live alike; `--given` does the same with
     /// figures you measured or typed; `--forget` takes the record away.
     /// A tube's figures are read from its model: the numbers Koren's
-    /// equations are written with there. An op-amp whose model was
+    /// equations are written with there; a tube model written with
+    /// other equations, as the pentodes that come with the app are,
+    /// has none, and is played as it is written. An op-amp whose model was
     /// brought in (its maker's) is fitted to runs of that model: its
     /// gain-bandwidth, slew rate and swing as ngspice shows them, in
     /// the one pole that is played, and ngspice goes on running the

@@ -78,7 +78,8 @@ Ro xo out 60
 .ends OPAMP_AUDIO
 
 * --- Vacuum tubes -----------------------------------------------------------
-* Norman Koren's triode and pentode equations, with his parameter sets.
+* Norman Koren's triode equations, with his parameter sets; the pentodes are
+* Derk Reefman's, which share the cathode's current between plate and screen.
 * Pins: plate, grid, cathode (triode); plate, screen, grid, cathode (pentode).
 *> for: triode; what: high-mu twin triode, one half; like: 12AX7, ECC83, 7025; source: equations and parameters of Norman Koren, "Improved vacuum tube models for SPICE simulations", Glass Audio 8(5), 1996
 .subckt TRIODE_12AX7 p g k
@@ -94,14 +95,16 @@ Rgi g gi 2k
 Dgi gi k D_GRID
 .ends TRIODE_12AX7
 
-*> note: its screen takes no more current as the plate swings low and its knee is sharper than the tube's, so an output stage clips later than a real one: the reference amplifier gives 90 W where its kind is rated 50 W. Trust its bias point and its small-signal gain, not its power
-*> for: pentode; what: power pentode, 25 W; like: EL34, 6CA7; source: equations and parameters of Norman Koren, "Improved vacuum tube models for SPICE simulations", Glass Audio 8(5), 1996
+*> note: its screen takes the current its plate lets go of as the plate swings low, the cathode's current staying whole, so an output stage clips where a real one does. Fitted to JJ's sheet: its point's four figures (250 V, screen 265 V, -11.75 V), and its plate chart for the knee and the spacing of the curves, within a tenth of the chart's readings. The sheet gives no screen current against plate voltage: how the screen's rises is the form's, from the plate's knee. No secondary emission, and no loss of cathode current at a low plate. Under some 3 V on the plate the form is eased to nothing with a continuous slope (the plate's voltage times tanh of it in volts, which is ours), so that the plate carries nothing at or under the cathode and a solver has a slope to follow there
+*> for: pentode; what: power pentode, 25 W; like: EL34, 6CA7; source: equations of Derk Reefman, "Spice models for vacuum tubes using the uTracer", 14 March 2019, sections 4.1 to 4.5 (https://www.dos4ever.com/uTracer3/EM4_Theory.pdf), which build on Norman Koren's; parameters fitted here to JJ Electronic's sheet (el34_e34l.pdf), the form for a true pentode (eqs. 14, 15, 23 to 27)
 .subckt PENTODE_EL34 p g2 g k
-.param mu=11 ex=1.35 kg1=650 kp=60 kvb=24 kg2=4200
-Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))
+.param mu=11 ex=1.714 kg1=814.9 kg2=10570 kp=38.76 kvb=1 a=3.952e-4 alphas=11.97 beta=0.05244
+Be1 e1 0 V=V(g2,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(g2,k)*V(g2,k)))))
 Re1 e1 0 1G
-Bg1 p k I=2*uramp(V(e1))**ex/kg1*atan(V(p,k)/kvb)
-Bg2 g2 k I=uramp(V(g2,k)/mu+V(g,k))**ex/kg2
+Bvp vp 0 V=uramp(V(p,k))*tanh(uramp(V(p,k)))
+Rvp vp 0 1G
+Bg1 p k I=uramp(V(e1))**ex*((1/kg1-1/kg2)*(1-1/(1+beta*V(vp)))+a*V(vp)/kg1)
+Bg2 g2 k I=uramp(V(e1))**ex/kg2*(1+alphas/(1+beta*V(vp)))
 Rpk p k 1G
 Cgk g k 15p
 Cgp g p 1p
@@ -244,14 +247,16 @@ Rgi g gi 2k
 Dgi gi k D_GRID
 .ends TRIODE_12AT7
 
-*> note: as PENTODE_EL34: an output stage of these clips later, and gives more power, than a real one
-*> for: pentode; what: beam power tetrode, 30 W; like: 6L6GC, 5881, KT66
+*> note: as PENTODE_EL34, with the sharper knee of a beam tetrode. Fitted to JJ's sheet: its point's two figures (250 V, screen 250 V, -14 V: 72 mA and 5 mA), and its plate chart at a screen of 400 V, within a twentieth of the chart's readings. The sheet states no transconductance and no screen current against plate voltage
+*> for: pentode; what: beam power tetrode, 30 W; like: 6L6GC, 5881, KT66; source: equations of Derk Reefman, "Spice models for vacuum tubes using the uTracer", 14 March 2019, sections 4.1 to 4.5 (https://www.dos4ever.com/uTracer3/EM4_Theory.pdf), which build on Norman Koren's; parameters fitted here to JJ Electronic's sheet (6l6gc.pdf), the form for a beam tetrode (eqs. 14, 15, 28 to 32)
 .subckt PENTODE_6L6 p g2 g k
-.param mu=8.7 ex=1.35 kg1=1460 kp=48 kvb=12 kg2=4500
-Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))
+.param mu=11.91 ex=1.23 kg1=245.6 kg2=3508 kp=28.41 kvb=1 a=3.116e-4 alphas=13.28 beta=0.03171
+Be1 e1 0 V=V(g2,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(g2,k)*V(g2,k)))))
 Re1 e1 0 1G
-Bg1 p k I=2*uramp(V(e1))**ex/kg1*atan(V(p,k)/kvb)
-Bg2 g2 k I=uramp(V(g2,k)/mu+V(g,k))**ex/kg2
+Bvp vp 0 V=uramp(V(p,k))*tanh(uramp(V(p,k)))
+Rvp vp 0 1G
+Bg1 p k I=uramp(V(e1))**ex*((1/kg1-1/kg2)*(1-exp(0-(beta*V(vp))**1.5))+a*V(vp)/kg1)
+Bg2 g2 k I=uramp(V(e1))**ex/kg2*(1+alphas*exp(0-(beta*V(vp))**1.5))
 Rpk p k 1G
 Cgk g k 10p
 Cgp g p 0.6p

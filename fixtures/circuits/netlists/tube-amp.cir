@@ -2,11 +2,13 @@
 * Models
 .model D_GRID D(IS=1n RS=1 CJO=10p TT=1n)
 .subckt PENTODE_EL34 p g2 g k
-.param mu=11 ex=1.35 kg1=650 kp=60 kvb=24 kg2=4200
-Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))
+.param mu=11 ex=1.714 kg1=814.9 kg2=10570 kp=38.76 kvb=1 a=3.952e-4 alphas=11.97 beta=0.05244
+Be1 e1 0 V=V(g2,k)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(g2,k)*V(g2,k)))))
 Re1 e1 0 1G
-Bg1 p k I=2*uramp(V(e1))**ex/kg1*atan(V(p,k)/kvb)
-Bg2 g2 k I=uramp(V(g2,k)/mu+V(g,k))**ex/kg2
+Bvp vp 0 V=uramp(V(p,k))*tanh(uramp(V(p,k)))
+Rvp vp 0 1G
+Bg1 p k I=uramp(V(e1))**ex*((1/kg1-1/kg2)*(1-1/(1+beta*V(vp)))+a*V(vp)/kg1)
+Bg2 g2 k I=uramp(V(e1))**ex/kg2*(1+alphas/(1+beta*V(vp)))
 Rpk p k 1G
 Cgk g k 15p
 Cgp g p 1p

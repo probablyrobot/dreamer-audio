@@ -245,11 +245,41 @@ fn read_tube(
     if !lacks.is_empty() {
         return Err(format!(
             "the model of {}, {}, does not give {} in a `.param` line: it is not written with \
-             Koren's equations as the tubes that come with the app are, and there are no \
+             Koren's equations as the triodes that come with the app are, and there are no \
              figures of his to keep. The live engine plays it as it is written all the same",
             part.id,
             model.name,
             lacks.join(", ")
+        ));
+    }
+    // The figures are Koren's only where the equations are: a model
+    // that gives numbers of those names to other equations (a pentode
+    // whose screen shares the cathode's current with its plate) has
+    // nothing of his to keep, and is not to be written out as his.
+    let sources = |text: &str| -> Vec<String> {
+        let mut lines: Vec<String> = text
+            .lines()
+            .filter(|line| line.starts_with(['B', 'b']))
+            .map(|line| {
+                line.split_whitespace()
+                    .collect::<String>()
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        lines.sort();
+        lines
+    };
+    let his = Reduced {
+        device: device.to_owned(),
+        params: params.clone(),
+        ..Reduced::default()
+    };
+    if sources(&his.card(&model.name)) != sources(&model.text) {
+        return Err(format!(
+            "the model of {}, {}, is not written with Koren's equations as the triodes that \
+             come with the app are (its `B` sources are others), and there are no figures of \
+             his to keep. The live engine plays it as it is written all the same",
+            part.id, model.name
         ));
     }
     let besides: Vec<String> = given

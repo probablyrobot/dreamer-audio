@@ -88,7 +88,7 @@ So dropping `-n` adds one file, the runner's line. ngspice's own `spinit` is rea
 | Tone stack | its node equations solved at every frequency | 0.01 dB, 0.1° |
 | Cathode-biased triode | Koren's equation on the load line | 0.5 % |
 | Overdrive (`fixtures/circuits/overdrive.json`) | the published gain of the clipping amplifier, 21.5 dB to 41.4 dB, and its corners at 720 Hz and 5.7 kHz (R.G. Keen, geofex.com; ElectroSmash), with the diodes at rest and the op-amp's own gain | 0.3 dB across the audio band |
-| Tube amplifier | the 50 W its kind is rated for | not met: held between 50 W and 100 W. It gives about 90 W; see `docs/models.md` on the pentodes |
+| Tube amplifier | the 50 W its kind is rated for | held between 50 W and 75 W. It gives 66 W to 69 W; see `docs/models.md` on the pentodes and the supply |
 | Power amplifier | nothing is published of it: its own design's gain of 23, flat over the audio band, output at rest | 0.5 dB; 20 mV |
 
 They need ngspice. CI builds the pinned one (`tools/build-ngspice.sh`, which checks the source against a hash) in a job of its own and runs every test that makes a simulation there with `DAUDIO_SIM_TESTS=required`. The main job has no ngspice and skips them with a note.

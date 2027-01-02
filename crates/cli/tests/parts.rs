@@ -877,9 +877,25 @@ fn a_parts_live_figures_are_kept_by_the_command_and_the_tool() {
         let all = both(&told[2]).unwrap();
         assert!(all.contains("2N5088: IS ") && all.contains("J201: VTO "), "{all}");
         assert!(!all.contains("1N914: "), "{all}");
+        // What is left each time are the pentodes that come with the
+        // app: their models are not written with Koren's equations,
+        // there is nothing of his to read, and each says so.
+        let left = home.run(&["parts", "live", "--all"]).unwrap();
+        let why = |id: &str, model: &str| {
+            format!(
+                "{id}: the model of {id}, {model}, is not written with Koren's equations as the \
+                 triodes that come with the app are (its `B` sources are others), and there are \
+                 no figures of his to keep. The live engine plays it as it is written all the \
+                 same"
+            )
+        };
         assert_eq!(
-            home.run(&["parts", "live", "--all"]).unwrap(),
-            "every part that has a model the live engine plays has its figures"
+            left,
+            format!(
+                "{}\n{}",
+                why("6L6GC", "PENTODE_6L6"),
+                why("EL34", "PENTODE_EL34")
+            )
         );
         // The bill says them for the line of the booster's transistor.
         let bill = home
