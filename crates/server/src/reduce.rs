@@ -117,7 +117,10 @@ pub fn read(library: &Library, part: &Part, today: &str) -> Result<(Reduced, Vec
     };
     if device == "opamp" {
         return Err(format!(
-            "an op-amp's live figures are not read from its model: they are the ones its own record states, written as a model. `daudio parts live {} --stated` does that",
+            "an op-amp's live figures are not read from its model. One whose model was brought \
+             in (its maker's) has them fitted to runs of that model, and the model that comes \
+             with the app is played as it is written. For any other they are the ones its own \
+             record states, written as a model: `daudio parts live {} --stated` does that",
             part.id
         ));
     }
@@ -589,9 +592,12 @@ pub async fn fit(
     let Some(model) = library.get(&part.model) else {
         return Err(no_model(part));
     };
+    if device_of(&part.kind) == Some("opamp") {
+        return fit_opamp(runner, library, part, today).await;
+    }
     if device_of(&part.kind) != Some("d") {
         return Err(format!(
-            "the model of {}, {}, is a subcircuit, and only a diode's is fitted so far: a {} \
+            "the model of {}, {}, is a subcircuit, and only a diode's and an op-amp's are fitted so far: a {} \
              whose model is a subcircuit is played part by part where the engine plays every \
              part of it, and refused by name where it does not",
             part.id, model.name, part.kind
@@ -687,6 +693,114 @@ pub async fn fit(
             },
         ));
     }
+    Ok(record)
+}
+
+/// An op-amp's live figures from runs of its own model: the
+/// gain-bandwidth product, the slew rate and the swing the model shows
+/// in ngspice, in the one pole the live engine plays. The rest is the
+/// record's, or ours where it states none, each said. The part's model
+/// stays what it is: ngspice runs that, and live play this.
+async fn fit_opamp(
+    runner: &Runner,
+    library: &Library,
+    part: &Part,
+    today: &str,
+) -> Result<Reduced, String> {
+    let Some(model) = library.get(&part.model) else {
+        return Err(no_model(part));
+    };
+    let figures = crate::modelfigures::measured(runner, library, &model.name, "opamp").await?;
+    let of = |name: &str| -> Vec<f64> {
+        figures
+            .iter()
+            .filter(|figure| figure.name == name && figure.value.is_finite() && figure.value > 0.0)
+            .map(|figure| figure.value)
+            .collect()
+    };
+    let (gbw, slew, swing) = (of("gbw"), of("slew"), of("swing"));
+    let lacks: Vec<&str> = [
+        ("its gain-bandwidth product", gbw.is_empty()),
+        ("its slew rate", slew.is_empty()),
+        ("how near its supplies its output goes", swing.is_empty()),
+    ]
+    .into_iter()
+    .filter_map(|(what, lacks)| lacks.then_some(what))
+    .collect();
+    if !lacks.is_empty() {
+        return Err(format!(
+            "{} did not show {} in the test circuits, and an op-amp is not fitted without: \
+             `daudio models verify {}` says what each run gave. `daudio parts live {} --stated` \
+             writes one from the figures its record states",
+            model.name,
+            lacks.join(" or "),
+            model.name,
+            part.id
+        ));
+    }
+    // One figure for the two ways the output goes: their middle.
+    let swing_mid = swing.iter().sum::<f64>() / swing.len() as f64;
+    let mut params = BTreeMap::new();
+    let num = daudio_core::netlist::num;
+    let mut measured = Vec::new();
+    for (name, value, unit) in [
+        ("gbw", gbw[0], "Hz"),
+        ("slew", slew[0], "V/µs"),
+        ("swing", swing_mid, "V"),
+    ] {
+        params.insert(name.to_owned(), num(value));
+        measured.push(daudio_core::reduced::figure(name, value, unit));
+    }
+    let (mut records, mut ours) = (Vec::new(), Vec::new());
+    for (name, unit) in taken("opamp") {
+        if params.contains_key(*name) {
+            continue;
+        }
+        let (value, whose) = match part.number(name) {
+            Some(value) => (value, &mut records),
+            None => {
+                let Some((_, value)) = OURS.iter().find(|(of, _)| of == name) else {
+                    continue;
+                };
+                (*value, &mut ours)
+            }
+        };
+        whose.push(daudio_core::reduced::figure(name, value, unit));
+        params.insert((*name).to_owned(), num(value));
+    }
+    let said = |what: &str, figures: &[String]| {
+        if figures.is_empty() {
+            String::new()
+        } else {
+            format!(" {what}: {}.", figures.join(", "))
+        }
+    };
+    let mut record = Reduced {
+        device: "opamp".to_owned(),
+        params,
+        how: "fitted".to_owned(),
+        of: model.name.clone(),
+        source: String::new(),
+        license: String::new(),
+        day: today.to_owned(),
+        error: format!(
+            "one pole with the model's own {}; nothing else of the model is in it",
+            measured.join(", ")
+        ),
+        note: format!(
+            "One pole, and an input stage that runs out of current at the slew rate, for live \
+             play; ngspice runs the model itself. Measured on the model in ngspice: {}.{}{} \
+             It has no noise of its own and takes no current from its supplies.",
+            measured.join(", "),
+            said("From the part's record", &records),
+            said(
+                "Neither the model's runs nor the record give, and ours are used for",
+                &ours
+            ),
+        ),
+    };
+    (record.source, record.license) = whose(model);
+    record.source = format!("a fit to runs of it in ngspice; {}", record.source);
     Ok(record)
 }
 
@@ -968,7 +1082,21 @@ pub(crate) async fn change(
                 .get(&part.model)
                 .is_some_and(|model| matches!(model.kind, ModelKind::Device(_)))
                 || !is_card(device_of(&part.kind).unwrap_or_default());
-            let record = if read_as_it_is || library.get(&part.model).is_none() {
+            // An op-amp whose model was brought in is fitted to runs of
+            // it; one whose model was written from its own figures
+            // (`--stated`, `--given`) already is those figures.
+            let fits_opamp = device_of(&part.kind) == Some("opamp")
+                && library.get(&part.model).is_some_and(|model| {
+                    matches!(model.kind, ModelKind::Subcircuit(_)) && !model.about.shipped
+                })
+                && !part.live.as_ref().is_some_and(|live| {
+                    live.how != "fitted" && live.of.eq_ignore_ascii_case(&part.model)
+                });
+            let record = if fits_opamp {
+                fit(&shared.runner, &library, &part, today)
+                    .await
+                    .map_err(refused)?
+            } else if read_as_it_is || library.get(&part.model).is_none() {
                 read(&library, &part, today).map_err(refused)?.0
             } else {
                 fit(&shared.runner, &library, &part, today)

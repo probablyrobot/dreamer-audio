@@ -120,6 +120,9 @@ pub struct Listed {
     pub imported: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// `pspice` for one ngspice reads only with its PSpice behaviour set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dialect: String,
     /// A subcircuit's own pins, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<String>,
@@ -161,6 +164,7 @@ impl Listed {
             },
             imported: about.imported.clone(),
             note: about.note.clone(),
+            dialect: about.dialect.clone(),
             pins,
             map: model.pins.clone().unwrap_or_default(),
             needs: model.needs.clone(),
@@ -203,6 +207,15 @@ impl Listed {
         say("license", &self.license);
         say("imported", &self.imported);
         say("note", &self.note);
+        if self.dialect == daudio_core::models::PSPICE {
+            say(
+                "read as",
+                &format!(
+                    "PSpice (ngbehavior={}): so is the whole deck of every run that uses it",
+                    daudio_core::models::PSPICE_BEHAVIOR
+                ),
+            );
+        }
         say("its pins", &self.pins.join(" "));
         say("ours on them", &self.map.join(" "));
         say("uses", &self.needs.join(", "));
@@ -997,7 +1010,7 @@ pub async fn prepare(
                 .any(|model| model.name.eq_ignore_ascii_case(&had.name))
         })
         .cloned();
-    let with = Library::default()
+    let mut with = Library::default()
         .with(kept.chain(models.iter().cloned()))
         .map_err(refused)?;
     let mut imported = Imported {
@@ -1010,9 +1023,52 @@ pub async fn prepare(
     for model in &mut models {
         // One run says what a .model of a diode is, whichever it is used as.
         if let Some(kind) = model.about.kinds.first().cloned() {
-            imported
-                .checks
-                .push(check(runner, &with, &model.name, &kind).await?);
+            let checked = match check(runner, &with, &model.name, &kind).await {
+                // A subcircuit ngspice will not run as it reads one may
+                // be written for PSpice: it is tried once more with
+                // ngspice's PSpice behaviour set, and kept as such if
+                // it then does what its kind does.
+                Err(ImportError::Failed(native))
+                    if matches!(model.kind, ModelKind::Subcircuit(_))
+                        && native.contains(" did not run in the test circuit of ") =>
+                {
+                    if let Some(problem) = daudio_core::models::pspice_problem(&model.text) {
+                        return Err(ImportError::Failed(format!(
+                            "{native}. It was not tried as PSpice: {problem}"
+                        )));
+                    }
+                    let mut other = model.clone();
+                    other.about.dialect = daudio_core::models::PSPICE.to_owned();
+                    let others = with
+                        .models()
+                        .filter(|had| !had.name.eq_ignore_ascii_case(&other.name))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    let as_pspice = Library::default()
+                        .with(others.into_iter().chain([other]))
+                        .map_err(refused)?
+                        .with_parts_of(&with);
+                    match check(runner, &as_pspice, &model.name, &kind).await {
+                        Ok(did) => {
+                            model.about.dialect = daudio_core::models::PSPICE.to_owned();
+                            with = as_pspice;
+                            imported.notes.push(format!(
+                                "{} is read as PSpice: ngspice would not run it as it reads a \
+                                 model itself, and does with its PSpice behaviour set \
+                                 (ngbehavior={}). Every run of a circuit that uses it is read \
+                                 that way, the whole deck",
+                                model.name,
+                                daudio_core::models::PSPICE_BEHAVIOR
+                            ));
+                            did
+                        }
+                        // Not that either: what it said the first time.
+                        Err(_) => return Err(ImportError::Failed(native)),
+                    }
+                }
+                other => other?,
+            };
+            imported.checks.push(checked);
             // A model that does what its kind does is kept whatever its
             // figures are: they are said, and the reader judges.
             if let Some(part) = &import.beside {
@@ -1081,6 +1137,7 @@ pub fn kept_text(model: &Model) -> String {
     say("license", &about.license);
     say("imported", &about.imported);
     say("note", &about.note);
+    say("dialect", &about.dialect);
     text.push_str(&model.text);
     text
 }

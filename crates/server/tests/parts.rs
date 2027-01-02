@@ -356,7 +356,7 @@ fn a_database_from_before_there_were_parts_is_given_the_seed() {
     old.execute_batch(
         "DROP TABLE part_live_param; DROP TABLE part_live; DROP TABLE unit_reading; DROP TABLE unit; DROP TABLE setting; DROP TABLE offer_quote; DROP TABLE offer_break; DROP TABLE offer; \
          DROP TABLE seller_front; DROP TABLE seller; DROP TABLE measurement; DROP TABLE measured; DROP TABLE sound; DROP TABLE reference; DROP TABLE part_alternate; \
-         DROP TABLE part_param; DROP TABLE part; PRAGMA user_version = 2;",
+         DROP TABLE part_param; DROP TABLE part; ALTER TABLE model DROP COLUMN dialect; PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(old);

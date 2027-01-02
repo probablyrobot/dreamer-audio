@@ -1,6 +1,6 @@
 //! The models brought in from outside, one row each.
 
-use daudio_core::models::{About, Library, Model, Trust};
+use daudio_core::models::{About, Library, Model, PSPICE, Trust};
 use rusqlite::params;
 
 use super::{Database, DbError};
@@ -43,10 +43,22 @@ impl Database {
         if !self.has_models()? {
             return Ok((Vec::new(), Vec::new()));
         }
-        let mut rows = self.connection.prepare(
-            "SELECT name, kinds, pins, trust, what, like, source, license, imported, note, text \
-             FROM model ORDER BY name",
-        )?;
+        // A file from before a model had a dialect, opened only to be
+        // read, has no such column: every model in it is ngspice's own.
+        let dialect = if self.connection.query_row(
+            "SELECT count(*) FROM pragma_table_info('model') WHERE name = 'dialect'",
+            [],
+            |row| row.get::<_, u32>(0),
+        )? > 0
+        {
+            "dialect"
+        } else {
+            "''"
+        };
+        let mut rows = self.connection.prepare(&format!(
+            "SELECT name, kinds, pins, trust, what, like, source, license, imported, note, text, \
+             {dialect} FROM model ORDER BY name"
+        ))?;
         let rows = rows.query_map([], |row| {
             let text = |column: usize| row.get::<_, String>(column);
             Ok((
@@ -61,6 +73,13 @@ impl Database {
                     imported: text(8)?,
                     note: text(9)?,
                     shipped: false,
+                    // Only the one other reading there is; anything
+                    // else a database holds is ngspice's own.
+                    dialect: if text(11)? == PSPICE {
+                        PSPICE.to_owned()
+                    } else {
+                        String::new()
+                    },
                 },
                 words(&text(2)?),
                 text(10)?,
@@ -108,8 +127,8 @@ impl Database {
             let about = &model.about;
             transaction.execute(
                 "INSERT OR REPLACE INTO model \
-                 (name, kinds, pins, trust, what, like, source, license, imported, note, text) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 (name, kinds, pins, trust, what, like, source, license, imported, note, text, \
+                 dialect) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     model.name,
                     about.kinds.join(" "),
@@ -122,6 +141,7 @@ impl Database {
                     about.imported,
                     about.note,
                     model.text,
+                    about.dialect,
                 ],
             )?;
         }

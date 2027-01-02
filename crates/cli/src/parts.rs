@@ -171,7 +171,11 @@ pub enum PartsCommand {
     /// model, for ngspice and live alike; `--given` does the same with
     /// figures you measured or typed; `--forget` takes the record away.
     /// A tube's figures are read from its model: the numbers Koren's
-    /// equations are written with there. An op-amp's are the ones its
+    /// equations are written with there. An op-amp whose model was
+    /// brought in (its maker's) is fitted to runs of that model: its
+    /// gain-bandwidth, slew rate and swing as ngspice shows them, in
+    /// the one pole that is played, and ngspice goes on running the
+    /// model itself. Otherwise an op-amp's are the ones its
     /// own record states: `--stated` writes a model from its
     /// gain-bandwidth, its slew rate and what else of it the record
     /// has (`aol`, `swing`, `ib`, `rin`, `cin`, `rout`), says which
