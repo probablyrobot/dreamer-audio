@@ -1639,7 +1639,11 @@ fn sound_tools(project: &Value) -> Value {
                 tolerances, and say how far its gain at 1 kHz, the shape of its response and \
                 its clipping of a 1 kHz sine move over the draws. A component varies if the \
                 part chosen for it states a tolerance; the others are left as written and \
-                listed. `matched` components get the same share of their tolerance. With \
+                listed. A transistor whose part states a range of gain, and a JFET whose part \
+                states its ranges of saturation current and cut-off voltage, is drawn within \
+                them, each draw with a card of its own of the model it names; `values_only` \
+                leaves every device its model. `matched` components get the same share of \
+                their tolerance or range. With \
                 `ngspice`, every draw is run offline too and its range said beside the live \
                 model's. The rule of the draw is said with the answer. Nothing is stored. \
                 Needs the running window.",
@@ -1654,6 +1658,8 @@ fn sound_tools(project: &Value) -> Value {
                     "level": { "type": "string", "description":
                         "The sine's peak: 100mV if not given." },
                     "ngspice": { "type": "boolean" },
+                    "values_only": { "type": "boolean", "description":
+                        "Draw the values alone; transistors and JFETs keep their models." },
                     "rate": { "type": "number" },
                     "over": { "type": "integer", "enum": [1, 2, 4, 8] },
                 },
@@ -3858,6 +3864,8 @@ async fn call(projects: &Path, name: &str, arguments: &Value) -> Option<Result<S
                     arguments["rate"].as_f64(),
                     over_of(arguments)?,
                 )?;
+                let mut asked = asked;
+                asked["values_only"] = json!(arguments["values_only"].as_bool().unwrap_or(false));
                 live::spread_said(&live::spread(projects, project.as_ref(), asked).await?)
             }
             "sim_set" => {

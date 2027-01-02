@@ -882,3 +882,98 @@ async fn a_spread_of_the_overdrive_gives_a_range_for_its_gain_and_its_clipping()
     }
     assert!(both.said.contains("In ngspice: gain at 1 kHz"));
 }
+
+/// The booster is one transistor biased from its own collector, and its
+/// part states a gain from 300 to 900: a spread draws the transistor,
+/// in cards of its model that ngspice and the live engine both get.
+#[tokio::test]
+async fn a_spread_draws_a_transistor_within_the_gain_its_part_states() {
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let (library, catalogue) = (Library::generic(), seed());
+    let sounds = daudio_server::sounds::Library::starter_only();
+    let ask = |asked: spread::Asked| {
+        let (runner, sounds, catalogue) = (&runner, &sounds, &catalogue);
+        async move {
+            spread::spread(
+                runner,
+                library,
+                sounds,
+                &fixture("booster"),
+                catalogue,
+                Path::new(""),
+                &ProjectPath::root(),
+                &asked,
+            )
+            .await
+        }
+    };
+    let asked = spread::Asked {
+        level: Some(0.01),
+        ..spread::Asked::default()
+    };
+    let found = ask(asked.clone()).await.unwrap();
+    eprintln!("{}", found.said);
+    assert!(found.plan.varied.is_empty());
+    assert_eq!(found.plan.devices.len(), 1);
+    let device = &found.plan.devices[0];
+    assert_eq!(
+        (
+            device.reference.as_str(),
+            device.part.as_str(),
+            device.model.as_str()
+        ),
+        ("Q1", "2N5088", "QN_SMALL")
+    );
+    assert_eq!(device.gain, Some((300.0, 900.0)));
+    assert!(
+        found.said.starts_with(
+            "8 draws of 0 components within their parts' tolerances and of 1 transistor or \
+             JFET within the range its part states (seed 1)"
+        ),
+        "{}",
+        found.said
+    );
+    assert!(found.rule.contains("BF drawn evenly within it"));
+    // The draws differ from one another, and are the same again.
+    let gains: Vec<f64> = found.live.iter().map(|one| one.gain).collect();
+    let (least, most) = gains
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(least, most), gain| {
+            (least.min(*gain), most.max(*gain))
+        });
+    assert!(most - least > 0.05 && most - least < 6.0, "{gains:?}");
+    assert_eq!(ask(asked.clone()).await.unwrap().live, found.live);
+    // With the values alone there is nothing to draw here.
+    let none = ask(spread::Asked {
+        values_only: true,
+        ..asked.clone()
+    })
+    .await
+    .unwrap_err()
+    .join("\n");
+    assert!(none.contains("there is nothing to draw"), "{none}");
+    if !ngspice() {
+        return;
+    }
+    // Draw for draw ngspice has the same transistor: its gain moves as
+    // the live model's does.
+    let both = ask(spread::Asked {
+        draws: Some(4),
+        ngspice: true,
+        ..asked
+    })
+    .await
+    .unwrap();
+    eprintln!("{}", both.said);
+    let (_, theirs) = both.ngspice.clone().unwrap();
+    for (ours, theirs) in both.live.iter().zip(&theirs) {
+        assert!((ours.gain - theirs.gain).abs() < 0.2, "{ours:?} {theirs:?}");
+    }
+    let moved = |all: &[spread::Figures]| {
+        let gains: Vec<f64> = all.iter().map(|one| one.gain).collect();
+        gains.iter().copied().fold(f64::MIN, f64::max)
+            - gains.iter().copied().fold(f64::MAX, f64::min)
+    };
+    assert!(moved(&theirs) > 0.05, "{theirs:?}");
+}

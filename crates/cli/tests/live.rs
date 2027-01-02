@@ -368,11 +368,31 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
         );
         home.run(&["live", "stop", "--project", "booster"]).unwrap();
 
-        // A spread draws what has a part with a tolerance: the booster as
-        // it is has none, and is told what to do; with parts chosen for
-        // its resistors it gives a range.
+        // A spread draws what has a part with a tolerance, and a
+        // transistor whose part states a range of gain. The booster as
+        // it is has the transistor alone; with the values alone it has
+        // nothing, and is told what to do; with parts chosen for its
+        // resistors it gives a range for both.
+        let spread = home
+            .run(&["live", "spread", "--draws", "2", "--level", "10mV", "--project", "booster"])
+            .unwrap();
+        assert!(
+            spread.starts_with(
+                "booster: 2 draws of 0 components within their parts' tolerances and of 1 \
+                 transistor or JFET within the range its part states (seed 1)"
+            ),
+            "{spread}"
+        );
+        assert!(
+            spread.contains(
+                "\ndrawn: Q1 a gain of 300 to 900, as its part 2N5088 states, in cards of its \
+                 model QN_SMALL\n"
+            ) && !spread.contains("\ndrawn: \n"),
+            "{spread}"
+        );
+        assert!(spread.contains("BF drawn evenly within it"), "{spread}");
         let refused = home
-            .run(&["live", "spread", "--project", "booster"])
+            .run(&["live", "spread", "--values-only", "--project", "booster"])
             .unwrap_err();
         assert!(
             refused.contains("there is nothing to draw") && refused.contains("no part is chosen for it"),
@@ -387,7 +407,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             .unwrap();
         eprintln!("{spread}");
         assert!(
-            spread.starts_with("booster: 4 draws of 2 components within their parts' tolerances (seed 1), and a 1 kHz sine of 50.0 mV peak. In the live model: gain at 1 kHz "),
+            spread.starts_with("booster: 4 draws of 2 components within their parts' tolerances and of 1 transistor or JFET within the range its part states (seed 1), and a 1 kHz sine of 50.0 mV peak. In the live model: gain at 1 kHz "),
             "{spread}"
         );
         assert_eq!(spread.lines().filter(|line| line.starts_with("  draw ")).count(), 4);
