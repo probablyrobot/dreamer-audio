@@ -285,51 +285,65 @@ fn beyond_a_device(trimmed: &str) -> Option<String> {
     None
 }
 
-/// A line without the comment at its end, as the simulator leaves it
-/// out before it joins lines: from a `;`, from `//`, or from a `$` with
-/// a space or the line's end after it, with the spaces before.
-fn without_its_end(line: &str) -> &str {
-    let ends = line
-        .char_indices()
-        .find(|&(at, c)| {
-            let rest = &line[at + c.len_utf8()..];
-            c == ';'
-                || (c == '/' && rest.starts_with('/'))
-                || (c == '$' && rest.chars().next().is_none_or(char::is_whitespace))
-        })
-        .map_or(line.len(), |(at, _)| at);
-    line[..ends].trim_end()
+/// The ways a line may be read once a comment at its end is left out:
+/// whole, and cut before each `;`, `//` and `$` in it. Which of them
+/// begins a comment depends on what stands about it and on the dialect
+/// the simulator reads in, so none is taken for the one: a model is
+/// held to describing a device under every one of them.
+fn readings(line: &str) -> Vec<&str> {
+    let mut all = vec![line];
+    for (at, c) in line.char_indices() {
+        let rest = &line[at + c.len_utf8()..];
+        if c == ';' || c == '$' || (c == '/' && rest.starts_with('/')) {
+            all.push(line[..at].trim_end());
+        }
+    }
+    all
 }
+
+/// The most ways one joined line is read in before a model is refused
+/// for having too many.
+const MOST_READINGS: usize = 512;
 
 /// What a model's text holds that goes beyond a device once its lines
 /// are joined as the simulator joins them, if anything. A line that
-/// begins with `+` is more of the one before, with nothing put between,
-/// so a word may be made of the end of one line and the start of the
-/// next, and a `.model`'s kind may be finished on the line after it.
+/// begins with `+` is more of the one before, with nothing put between
+/// and the comment at the first one's end left out, so a word may be
+/// made of the end of one line and the start of the next, and a
+/// `.model`'s kind may be finished on the line after it.
 fn joined_problem(text: &str) -> Option<String> {
-    let mut whole = String::new();
-    let mut problem = None;
-    let mut ask = |whole: &str| {
-        if problem.is_none() && !whole.is_empty() {
-            problem = beyond_a_device(whole);
-        }
-    };
+    // The ways the line being joined reads so far.
+    let mut whole: Vec<String> = Vec::new();
+    let ask = |whole: &[String]| whole.iter().find_map(|one| beyond_a_device(one));
     for line in text.lines() {
-        let trimmed = without_its_end(line.trim());
+        let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('*') {
             continue;
         }
         match trimmed.strip_prefix('+') {
-            Some(more) => whole.push_str(more),
+            Some(more) => {
+                let more = readings(more);
+                if whole.len() * more.len() > MOST_READINGS {
+                    return Some(
+                        "a line of it goes on over too many lines with `;`, `$` or `//` in \
+                         them to be read in every way the simulator may read it"
+                            .to_owned(),
+                    );
+                }
+                whole = whole
+                    .iter()
+                    .flat_map(|so_far| more.iter().map(move |more| format!("{so_far}{more}")))
+                    .collect();
+            }
             None => {
-                ask(&whole);
-                whole.clear();
-                whole.push_str(trimmed);
+                if let Some(problem) = ask(&whole) {
+                    return Some(problem);
+                }
+                whole = readings(trimmed).into_iter().map(str::to_owned).collect();
             }
         }
     }
-    ask(&whole);
-    problem
+    ask(&whole)
 }
 
 /// What is wrong with a line of a model's text, if anything. The text is
@@ -869,6 +883,18 @@ mod tests {
             (
                 ".model s d // x\n+_process(process_file=x)\n",
                 "the model s: it names `d_process`",
+            ),
+            (
+                ".model s d $x\n+_process(process_file=x)\n",
+                "the model s: it names `d_process`",
+            ),
+            (
+                ".model s d(is=1$ fi\n+le=x)\n",
+                "the model s: it names `file`",
+            ),
+            (
+                ".model s d(is=1 fi;\n+le=x)\n",
+                "the model s: it names `file`",
             ),
             (
                 ".model s d(is=1 fi\n+le=x)\n",
