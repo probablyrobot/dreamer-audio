@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{Board, FORMAT, Key, LAYER_COUNTS, Point, Problem, SIDES, shipped_named};
+use super::{Board, FORMAT, Key, LAYER_COUNTS, OffKey, Point, Problem, SIDES, shipped_named};
 use crate::circuit::{is_name, split_reference};
 
 /// Two metres either way: farther than any board goes.
@@ -309,6 +309,82 @@ impl Board {
             }
         }
 
+        let mut away = BTreeSet::new();
+        for (index, off) in self.off.iter().enumerate() {
+            let Some(key) = off.key() else {
+                report(
+                    format!("off[{index}]"),
+                    "say what is off the board with exactly one of `ref`, `port` and `net`"
+                        .to_owned(),
+                );
+                continue;
+            };
+            let at = format!("off.{key}");
+            match key {
+                OffKey::Part(reference) => {
+                    if !matches!(split_reference(reference), Some((_, None))) {
+                        report(
+                            at.clone(),
+                            format!(
+                                "`{reference}` is not a part's reference: letters and a number, \
+                                 and no section's letter, since a case is off the board whole"
+                            ),
+                        );
+                    }
+                    if self.placed(Key::Part(reference)).is_some() {
+                        report(
+                            at.clone(),
+                            "it is on the board too: a part is on the board or off it".to_owned(),
+                        );
+                    }
+                }
+                OffKey::Port(name) => {
+                    if !is_name(name) {
+                        report(at.clone(), format!("`{name}` is not a name"));
+                    }
+                    if self.placed(Key::Port(name)).is_some() {
+                        report(
+                            at.clone(),
+                            "it is on the board too: a port is on the board or off it".to_owned(),
+                        );
+                    }
+                }
+                OffKey::Net(name) => {
+                    if !is_name(name) {
+                        report(at.clone(), format!("`{name}` is not a net's name"));
+                    }
+                    if !off.to.is_empty() {
+                        report(
+                            at.clone(),
+                            "a net has no pins to say a pad for; `to` is a part's or a port's"
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
+            if !away.insert(at.clone()) {
+                report(at.clone(), "it is off the board twice".to_owned());
+            }
+            if off.place.len() > 80 || off.place.chars().any(char::is_control) {
+                report(
+                    at.clone(),
+                    "where it is is one line of at most 80 characters".to_owned(),
+                );
+            }
+            for (pin, pad) in &off.to {
+                let plain = |text: &str| {
+                    !text.is_empty() && text.len() <= 80 && !text.chars().any(char::is_control)
+                };
+                let pad_name = pad.strip_prefix("port:").unwrap_or(pad);
+                if !plain(pin) || !is_name(pad_name) {
+                    report(
+                        at.clone(),
+                        format!("`{pin}` to `{pad}` is not a pin and a pad's name"),
+                    );
+                }
+            }
+        }
+
         let layer_problem = |layer: &str| {
             (!layers.iter().any(|known| known == layer)).then(|| {
                 format!(
@@ -392,6 +468,18 @@ impl Board {
                     format!("a hole of {} micrometres there is not a hole", hole.drill),
                 );
             }
+            if !(0..=50_000).contains(&hole.clear) {
+                report(
+                    format!("holes[{index}]"),
+                    "what is kept clear about a hole is from nothing to 50 mm".to_owned(),
+                );
+            }
+            if self.holes[..index].iter().any(|other| other.at == hole.at) {
+                report(
+                    format!("holes[{index}]"),
+                    "there are two holes at this place".to_owned(),
+                );
+            }
         }
         for (index, text) in self.texts.iter().enumerate() {
             let at = format!("texts[{index}]");
@@ -411,7 +499,16 @@ impl Board {
                 );
             }
             if text.size <= 0 || text.size > 50_000 || text.rot >= 360 || !near(text.at) {
-                report(at, "its size, turn or place is not one".to_owned());
+                report(at.clone(), "its size, turn or place is not one".to_owned());
+            }
+            if self.texts[..index]
+                .iter()
+                .any(|other| other.at == text.at && other.side == text.side)
+            {
+                report(
+                    at,
+                    "there are two texts at this place on this side".to_owned(),
+                );
             }
         }
         problems

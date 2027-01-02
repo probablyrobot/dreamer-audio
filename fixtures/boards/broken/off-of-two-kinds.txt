@@ -1,0 +1,2 @@
+off[0]: say what is off the board with exactly one of `ref`, `port` and `net`
+off[1]: say what is off the board with exactly one of `ref`, `port` and `net`

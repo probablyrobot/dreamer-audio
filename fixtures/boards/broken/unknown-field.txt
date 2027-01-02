@@ -1,1 +1,1 @@
-unknown field `copper`, expected one of `format`, `layers`, `outline`, `enclosure`, `keepouts`, `strips`, `rules`, `footprints`, `parts`, `tracks`, `vias`, `zones`, `holes`, `texts` at line 1 column 22
+unknown field `copper`, expected one of `format`, `layers`, `outline`, `enclosure`, `keepouts`, `strips`, `off`, `rules`, `footprints`, `parts`, `tracks`, `vias`, `zones`, `holes`, `texts` at line 1 column 22
