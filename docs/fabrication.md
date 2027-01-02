@@ -10,7 +10,7 @@ For a project called `overdrive`:
 | `overdrive-F_Mask.gbr`, `-B_Mask.gbr` | Where each side's solder mask is open: over every pad, 0.05 mm wider all round. Vias are covered. |
 | `overdrive-F_Silk.gbr`, `-B_Silk.gbr` | What is printed on each side: the outlines of the parts that stand on it, the names of those and of every part whose leads come through to it, and the board's own words. |
 | `overdrive-Edge_Cuts.gbr` | The board's edge. |
-| `overdrive-PTH.drl`, `-NPTH.drl` | The holes with copper walls (pads' and vias'), and those without (for screws). Each is written only where the board has such holes: a drill file with no hole in it is one a maker's reader warns of, so there is none, and the export says which was not written and why. |
+| `overdrive-PTH.drl`, `-NPTH.drl` | The holes with copper walls (pads', vias', and a hole of the board's own that is said to be plated), and those without (for screws). Each is written only where the board has such holes: a drill file with no hole in it is one a maker's reader warns of, so there is none, and the export says which was not written and why. |
 | `overdrive-place.csv` | Where each part goes: its name, value, footprint, middle, turn and side. |
 | `overdrive-bom.csv` | The bill of materials with the footprint of each part. |
 | `overdrive.kicad_pcb` | The board for KiCad, to finish it there. |

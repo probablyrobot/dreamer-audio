@@ -167,7 +167,8 @@ impl Board {
                 .collect(),
         };
         for hole in &self.holes {
-            let half = hole.drill / 2;
+            // With what is kept clear about it: a washer covers a name.
+            let half = hole.drill / 2 + hole.clear;
             taken.areas.push([
                 hole.at[0] - half,
                 hole.at[1] - half,

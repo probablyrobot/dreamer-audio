@@ -66,6 +66,32 @@
       }
     },
     {
+      "description": "Say that something of the circuit is not on the board, with exactly one of `ref`, `port` and `net`: a part or a port that is on the chassis or a panel, each pin wired to a pad of the board on its net, or a net that is joined by wire and gets no copper. A part or a port gives up its footprint and its place, and what is left asks only a pad for each wire.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "off" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "net": { "type": "string" },
+        "where": { "description": "Where it is, in a few words: the chassis. Not given, as it was.", "type": "string", "maxLength": 80 },
+        "to": { "description": "The pad a pin's wire goes to, where its net has more than one: a pin (`V1a.p`, or `p` where the case has one section; a port's own name) to a pad's name, or to `port:NAME` for a port's pad. The ones not given stay.", "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    {
+      "description": "Say that a part, a port or a net is on the board after all: exactly one of `ref`, `port` and `net`.",
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "on" },
+        "ref": { "type": "string" },
+        "port": { "type": "string" },
+        "net": { "type": "string" }
+      }
+    },
+    {
       "description": "Take off the board everything the circuit no longer has, and the copper on nets it no longer has.",
       "type": "object",
       "required": ["op"],
@@ -195,6 +221,33 @@
         "name": { "type": "string" },
         "area": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
         "why": { "type": "string" }
+      }
+    },
+    {
+      "description": "A hole for a screw or a standoff at a place, or another size for the one there. It has no copper and is on no net; nothing is placed over it and no copper comes nearer than what it keeps clear. With no `drill`, takes the hole there away.",
+      "type": "object",
+      "required": ["op", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "hole" },
+        "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+        "drill": { "description": "Its diameter.", "type": "integer", "minimum": 1 },
+        "plated": { "description": "Whether its wall is plated. Not given, as it was, or not.", "type": "boolean" },
+        "clear": { "description": "How far about its edge no copper is to come: the room of a screw's head, a washer or a standoff. Not given, as it was, or no more than the rules ask of any hole.", "type": "integer", "minimum": 0 }
+      }
+    },
+    {
+      "description": "Words printed on a side at a place, the middle of where they go, or other words for the ones there. With no `text`, takes the ones there away.",
+      "type": "object",
+      "required": ["op", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "text" },
+        "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+        "text": { "type": "string" },
+        "side": { "description": "front unless said.", "enum": ["front", "back"] },
+        "size": { "description": "The height of a capital. Not given, as it was, or 1000.", "type": "integer", "minimum": 1 },
+        "rot": { "type": "integer", "minimum": 0, "maximum": 359 }
       }
     },
     {

@@ -29,6 +29,7 @@ mod summary;
 mod template;
 mod write;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -42,7 +43,7 @@ pub use footprint::{
     said, sheet_of, shipped, shipped_named, unverified, usual,
 };
 pub use kicad::from_kicad;
-pub use left::{Airwire, Device, Left, PadAt, devices};
+pub use left::{Airwire, Device, Left, OffWire, PadAt, devices};
 pub use op::{BoardOp, OP_NAMES, OpError, What};
 pub use print::{PRINT_CLEAR, Print, Printed};
 pub use room::Room;
@@ -98,6 +99,10 @@ pub struct Board {
     /// strips has no tracks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strips: Option<Strips>,
+    /// What of the circuit is not on the board: on the chassis or a
+    /// panel, and wired to the board's pads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<Off>,
     /// The rules it is held to, where they are not the usual.
     #[serde(default, skip_serializing_if = "Rules::is_usual")]
     pub rules: Rules,
@@ -134,6 +139,71 @@ pub struct Keepout {
     /// What it is kept free for.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+}
+
+/// Something of the circuit that is not on the board. It is exactly one
+/// of: a part (`ref`, the device's reference) or a port (`port`) that is
+/// on the chassis or a panel, each pin wired to a pad of the board on
+/// its net; or a net (`net`) that is joined by wire and gets no copper.
+/// It has no footprint and no place, and nothing is left to do for it
+/// but a pad for each wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Off {
+    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<String>,
+    /// Where it is, in a few words: `the chassis`, `the front panel`.
+    #[serde(rename = "where", default, skip_serializing_if = "String::is_empty")]
+    pub place: String,
+    /// The pad a pin's wire goes to, where that is said: `V1a.p` to
+    /// `v1-plate`, a port's own name to its pad. A port's pad is
+    /// `port:NAME`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub to: BTreeMap<String, String>,
+}
+
+/// What is off the board, by which it is named in a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OffKey<'a> {
+    Part(&'a str),
+    Port(&'a str),
+    Net(&'a str),
+}
+
+impl fmt::Display for OffKey<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Part(reference) => write!(f, "{reference}"),
+            Self::Port(name) => write!(f, "port {name}"),
+            Self::Net(name) => write!(f, "net {name}"),
+        }
+    }
+}
+
+impl Off {
+    /// What it is; none if the file says none or more than one.
+    pub fn key(&self) -> Option<OffKey<'_>> {
+        match (&self.reference, &self.port, &self.net) {
+            (Some(reference), None, None) => Some(OffKey::Part(reference)),
+            (None, Some(port), None) => Some(OffKey::Port(port)),
+            (None, None, Some(net)) => Some(OffKey::Net(net)),
+            _ => None,
+        }
+    }
+
+    /// Where it is, as the end of a sentence: `on the chassis`, or with
+    /// nothing said only that it is off the board.
+    pub fn place_said(&self) -> String {
+        if self.place.is_empty() {
+            "off the board".to_owned()
+        } else {
+            format!("off the board, on {}", self.place)
+        }
+    }
 }
 
 /// One thing on the board with a footprint. It is exactly one of: a part
@@ -256,12 +326,33 @@ pub struct Zone {
     pub outline: Vec<Point>,
 }
 
-/// A hole with no copper: for a screw or a standoff.
+/// A hole that is no pad's and no via's: for a screw or a standoff. It
+/// has no copper of its own and is on no net.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hole {
     pub at: Point,
     pub drill: i32,
+    /// Whether its wall is plated; a maker drills the two kinds apart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plated: bool,
+    /// How far about its edge no copper is to come: the room a screw's
+    /// head, a washer or a standoff takes. Nothing where the rule
+    /// set's clearance is enough.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub clear: i32,
+}
+
+fn is_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+impl Hole {
+    /// How far from its edge copper is to stay, under a rule set that
+    /// asks `clearance` of any hole: the more of the two.
+    pub fn keeps(&self, clearance: i32) -> i32 {
+        self.clear.max(clearance)
+    }
 }
 
 /// Words printed on a side.
@@ -308,6 +399,7 @@ impl Board {
             outline: Vec::new(),
             enclosure: None,
             keepouts: Vec::new(),
+            off: Vec::new(),
             rules: Rules::default(),
             strips: None,
             footprints: Vec::new(),
@@ -386,6 +478,11 @@ impl Board {
     /// The thing on the board that is `key`.
     pub fn placed(&self, key: Key<'_>) -> Option<&Placed> {
         self.parts.iter().find(|placed| placed.key() == Some(key))
+    }
+
+    /// Whether something of the circuit is said to be off the board.
+    pub fn is_off(&self, key: OffKey<'_>) -> bool {
+        self.off.iter().any(|off| off.key() == Some(key))
     }
 
     /// The names of its copper layers, front to back.

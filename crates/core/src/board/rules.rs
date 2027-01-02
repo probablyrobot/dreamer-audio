@@ -185,8 +185,8 @@ impl Rules {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fault {
     /// `unrouted`, `short`, `clearance`, `creepage`, `width`, `hole`,
-    /// `ring`, `edge`, `courtyard`, `rating`, `panel`, `star_ground`,
-    /// `separation`.
+    /// `ring`, `edge`, `keepout`, `courtyard`, `rating`, `panel`,
+    /// `star_ground`, `separation`.
     pub rule: &'static str,
     /// What it is about: a net, a part, a footprint.
     pub about: String,
@@ -959,20 +959,75 @@ impl Board {
             for hole in &self.holes {
                 for piece in &copper {
                     let gap = piece.away(f(hole.at)) - f64::from(hole.drill) / 2.0;
-                    if gap < f64::from(set.clearance) {
+                    let keeps = hole.keeps(set.clearance);
+                    if gap < f64::from(keeps) {
                         faults.push(Fault::new(
                             "edge",
                             piece.net.clone().unwrap_or_else(|| piece.name.clone()),
                             Some(hole.at),
-                            format!(
-                                "{} is {} from a hole, and the rules ask {}",
-                                piece.name,
-                                said(gap.max(0.0).floor() as i32),
-                                said(set.clearance)
-                            ),
+                            if keeps > set.clearance {
+                                format!(
+                                    "{} is {} from a hole that keeps {} about it clear",
+                                    piece.name,
+                                    said(gap.max(0.0).floor() as i32),
+                                    said(keeps)
+                                )
+                            } else {
+                                format!(
+                                    "{} is {} from a hole, and the rules ask {}",
+                                    piece.name,
+                                    said(gap.max(0.0).floor() as i32),
+                                    said(set.clearance)
+                                )
+                            },
                         ));
                         break;
                     }
+                }
+            }
+        }
+
+        // A track or a via in an area that is kept free. A pad there is
+        // its part's, which what is left says; a pour may lie under
+        // what the area is kept free for.
+        for keepout in &self.keepouts {
+            let [l, t, r, b] = keepout.area.map(f64::from);
+            let area = [[l, t], [r, t], [r, b], [l, b]];
+            let mut told = BTreeSet::new();
+            for piece in copper.iter().filter(|piece| piece.kind != Kind::Pad) {
+                let mut least = f64::INFINITY;
+                for (a, b) in sides(&area) {
+                    for (c, d) in sides(&piece.core) {
+                        least = least.min(segment_segment(a, b, c, d));
+                    }
+                }
+                let in_it = piece.core.iter().any(|p| within(*p, &area)) || least < piece.r;
+                let about = piece.net.clone().unwrap_or_else(|| piece.name.clone());
+                if in_it && told.insert(about.clone()) {
+                    faults.push(Fault::new(
+                        "keepout",
+                        about,
+                        // Where it is in the area if its own place is,
+                        // and the area's middle if not.
+                        Some(if within(f(piece.at), &area) {
+                            piece.at
+                        } else {
+                            [
+                                (keepout.area[0] + keepout.area[2]) / 2,
+                                (keepout.area[1] + keepout.area[3]) / 2,
+                            ]
+                        }),
+                        format!(
+                            "{} is in {}, which is kept free{}",
+                            piece.name,
+                            keepout.name,
+                            if keepout.why.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({})", keepout.why)
+                            }
+                        ),
+                    ));
                 }
             }
         }
