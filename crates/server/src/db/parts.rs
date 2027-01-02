@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use daudio_core::parts::{Part, key, seed};
+use daudio_core::parts::{FigureFrom, Part, key, seed};
 use daudio_core::reduced::Reduced;
 use rusqlite::{Connection, params};
 
@@ -19,6 +19,7 @@ pub(super) fn seed_into(connection: &Connection) -> Result<(), DbError> {
                 params![part.id, name, value],
             )?;
         }
+        write_from(connection, part)?;
     }
     for part in &parts {
         for other in &part.alternates {
@@ -45,6 +46,26 @@ fn write_row(connection: &Connection, part: &Part) -> Result<(), DbError> {
             part.added,
         ],
     )?;
+    Ok(())
+}
+
+/// Writes whose each of a part's parameters is.
+fn write_from(connection: &Connection, part: &Part) -> Result<(), DbError> {
+    for (name, from) in &part.from {
+        connection.execute(
+            "INSERT OR REPLACE INTO part_param_from (part, name, whose, address, day, at, point) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                part.id,
+                name,
+                from.whose,
+                from.address,
+                from.day,
+                from.at,
+                from.point
+            ],
+        )?;
+    }
     Ok(())
 }
 
@@ -92,6 +113,7 @@ impl Database {
                     params: BTreeMap::new(),
                     alternates: Vec::new(),
                     live: None,
+                    from: BTreeMap::new(),
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -133,6 +155,32 @@ impl Database {
             let (first, second) = (parts[one].id.clone(), parts[other].id.clone());
             parts[one].alternates.push(second);
             parts[other].alternates.push(first);
+        }
+        // A database from before a figure said whose it is has none.
+        if self.has_table("part_param_from")? {
+            let mut rows = self.connection.prepare(
+                "SELECT part, name, whose, address, day, at, point FROM part_param_from \
+                 ORDER BY part, name",
+            )?;
+            let rows = rows.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    FigureFrom {
+                        whose: row.get(2)?,
+                        address: row.get(3)?,
+                        day: row.get(4)?,
+                        at: row.get(5)?,
+                        point: row.get(6)?,
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (part, name, from) = row?;
+                if let Some(&at) = at.get(&key(&part)) {
+                    parts[at].from.insert(name, from);
+                }
+            }
         }
         // A database from before there were live figures has none.
         if self.has_table("part_live")? {
@@ -261,6 +309,13 @@ impl Database {
                 )?;
             }
         }
+        if had.as_ref().map(|old| &old.from) != Some(&part.from) {
+            transaction.execute(
+                "DELETE FROM part_param_from WHERE part = ?1",
+                params![part.id],
+            )?;
+            write_from(&transaction, part)?;
+        }
         let was = had.as_ref().and_then(|old| old.live.as_ref());
         if was != part.live.as_ref() {
             transaction.execute(
@@ -323,6 +378,7 @@ impl Database {
             params![id],
         )?;
         transaction.execute("DELETE FROM part_param WHERE part = ?1", params![id])?;
+        transaction.execute("DELETE FROM part_param_from WHERE part = ?1", params![id])?;
         transaction.execute("DELETE FROM part_live_param WHERE part = ?1", params![id])?;
         transaction.execute("DELETE FROM part_live WHERE part = ?1", params![id])?;
         let removed = transaction.execute("DELETE FROM part WHERE id = ?1", params![id])? > 0;

@@ -391,7 +391,49 @@
    "alternates": [
     "BC547B"
    ],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n3903-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n3903-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "10 mA",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "10 mA",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "2N3906",
@@ -416,7 +458,49 @@
    "alternates": [
     "BC557B"
    ],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n3906-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n3906-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "10 mA",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "10 mA",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "2N5088",
@@ -442,7 +526,49 @@
     "2N5089",
     "BC549C"
    ],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "100 µA",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "100 µA",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "2N5089",
@@ -467,7 +593,49 @@
    "alternates": [
     "2N5088"
    ],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "100 µA",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "100 µA",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "BC547B",
@@ -490,7 +658,41 @@
    "alternates": [
     "2N3904"
    ],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc550-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc550-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "BC549C",
@@ -514,7 +716,41 @@
     "BC550C",
     "2N5088"
    ],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc550-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc550-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "BC550C",
@@ -537,7 +773,41 @@
    "alternates": [
     "BC549C"
    ],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc550-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc550-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "BC557B",
@@ -562,7 +832,49 @@
    "alternates": [
     "2N3906"
    ],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc556b-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc556b-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "BC560C",
@@ -585,7 +897,49 @@
    "model": "QP_SMALL",
    "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 2 mA and 5 V, where the sheet's typical is 500.",
    "alternates": [],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc560c-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc560c-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "2 mA",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "J201",
@@ -606,7 +960,41 @@
    "model": "JN_LOW",
    "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet). Its figures are those of its maker's sheet, read on 2027-01-02.",
    "alternates": [],
-   "datasheet": "https://www.interfet.com/wp-content/uploads/jfet-j201-j202-interfet.pdf"
+   "datasheet": "https://www.interfet.com/wp-content/uploads/jfet-j201-j202-interfet.pdf",
+   "from": {
+    "idss_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "most"
+    },
+    "idss_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "vgs_off_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "most"
+    },
+    "vgs_off_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "least"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "2N5457",
@@ -629,7 +1017,41 @@
    "alternates": [
     "2N5458"
    ],
-   "datasheet": "https://my.centralsemi.com/datasheets/2N5457-5459.PDF"
+   "datasheet": "https://my.centralsemi.com/datasheets/2N5457-5459.PDF",
+   "from": {
+    "idss_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "most"
+    },
+    "idss_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "vgs_off_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "most"
+    },
+    "vgs_off_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "least"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "2N5458",
@@ -652,7 +1074,41 @@
    "alternates": [
     "2N5457"
    ],
-   "datasheet": "https://my.centralsemi.com/datasheets/2N5457-5459.PDF"
+   "datasheet": "https://my.centralsemi.com/datasheets/2N5457-5459.PDF",
+   "from": {
+    "idss_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "most"
+    },
+    "idss_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "vgs_off_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "most"
+    },
+    "vgs_off_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "least"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "MPF102",
@@ -696,7 +1152,41 @@
     "NJM4558",
     "OPA2134"
    ],
-   "datasheet": "https://www.ti.com/lit/ds/symlink/tl072.pdf"
+   "datasheet": "https://www.ti.com/lit/ds/symlink/tl072.pdf",
+   "from": {
+    "aol": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gbw": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "ib": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rin": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rout": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "slew": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "supply_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "swing": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "TL071",
@@ -718,7 +1208,41 @@
    "model": "OPAMP_JFET",
    "notes": "JFET inputs. A single: output on 6, V- on 4, V+ on 7. Its figures are those of its maker's sheet, read on 2027-01-02. They are the TL07xC's in a package that is neither NS nor PS, which the sheet gives 3 MHz and 36 V. The slew rate is the typical one, over a least of 8; the gain is the typical 200 V/mV, over a least of 25; the input current is typical, 200 pA at most; the swing is the typical ±13.5 V of ±15 V into 10 kΩ, and ±12 V at worst; the input resistance is the sheet's 1 TΩ; the output's resistance is at 1 MHz.",
    "alternates": [],
-   "datasheet": "https://www.ti.com/lit/ds/symlink/tl072.pdf"
+   "datasheet": "https://www.ti.com/lit/ds/symlink/tl072.pdf",
+   "from": {
+    "aol": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gbw": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "ib": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rin": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rout": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "slew": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "supply_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "swing": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "OP07",
@@ -736,7 +1260,33 @@
    },
    "datasheet": "https://www.ti.com/lit/ds/symlink/op07.pdf",
    "notes": "A slow, precise single op-amp, and the usual stand-in for the LM308 of a well-known distortion, which is no longer made: where the slew rate and the bandwidth are heard. It has no model of ours, so `daudio parts live OP07 --stated` writes one from its figures. Its figures are those of its maker's sheet, read on 2027-01-02. The bandwidth is typical, 400 kHz at least; the gain is the typical 400 V/mV, over a least of 120; the swing is the typical ±12.8 V of ±15 V into 2 kΩ, and ±11.5 V at worst; the input resistance is typical, 7 MΩ at least. The input current is not taken: the sheet's table does not say in this reading which of its columns the figure is in.",
-   "alternates": []
+   "alternates": [],
+   "from": {
+    "aol": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gbw": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rin": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "slew": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "supply_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "swing": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "NE5532",
@@ -759,7 +1309,33 @@
     "TL072",
     "OPA2134"
    ],
-   "datasheet": "https://www.ti.com/lit/ds/symlink/ne5532.pdf"
+   "datasheet": "https://www.ti.com/lit/ds/symlink/ne5532.pdf",
+   "from": {
+    "aol": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gbw": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "ib": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rin": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "slew": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "supply_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "OPA2134",
@@ -785,7 +1361,45 @@
     "TL072",
     "NE5532"
    ],
-   "datasheet": "https://www.ti.com/lit/ds/symlink/opa2134.pdf"
+   "datasheet": "https://www.ti.com/lit/ds/symlink/opa2134.pdf",
+   "from": {
+    "aol": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "cin": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gbw": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "ib": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rin": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rout": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "slew": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "supply_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "swing": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "NJM4558",
@@ -809,7 +1423,41 @@
    "alternates": [
     "TL072"
    ],
-   "datasheet": "https://www.nisshinbo-microdevices.co.jp/en/pdf/datasheet/NJM4558_E.pdf"
+   "datasheet": "https://www.nisshinbo-microdevices.co.jp/en/pdf/datasheet/NJM4558_E.pdf",
+   "from": {
+    "aol": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gbw": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "ib": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rin": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "slew": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "supply_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "swing": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N4148",
@@ -829,7 +1477,29 @@
    "alternates": [
     "1N914"
    ],
-   "datasheet": "https://www.vishay.com/docs/81857/1n4148.pdf"
+   "datasheet": "https://www.vishay.com/docs/81857/1n4148.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N914",
@@ -849,7 +1519,29 @@
    "alternates": [
     "1N4148"
    ],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/1n914-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/1n914-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N4001",
@@ -869,7 +1561,25 @@
     "1N4004",
     "1N4007"
    ],
-   "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf"
+   "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N4004",
@@ -888,7 +1598,25 @@
    "alternates": [
     "1N4007"
    ],
-   "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf"
+   "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N4007",
@@ -905,7 +1633,25 @@
    "model": "D_RECT",
    "notes": "Rectifier. Its figures are those of its maker's sheet, read on 2027-01-02. The thermal resistance is typical, on a board with 9.5 mm of lead.",
    "alternates": [],
-   "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf"
+   "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N5817",
@@ -924,7 +1670,25 @@
    "alternates": [
     "1N5819"
    ],
-   "datasheet": "https://www.st.com/resource/en/datasheet/1n5817.pdf"
+   "datasheet": "https://www.st.com/resource/en/datasheet/1n5817.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N5819",
@@ -941,7 +1705,25 @@
    "model": "D_SCHOTTKY",
    "notes": "Schottky rectifier. Simulated with the small-signal Schottky model. Its figures are those of its maker's sheet, read on 2027-01-02. The thermal resistance is with 10 mm of lead.",
    "alternates": [],
-   "datasheet": "https://www.st.com/resource/en/datasheet/1n5817.pdf"
+   "datasheet": "https://www.st.com/resource/en/datasheet/1n5817.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "BAT41",
@@ -959,7 +1741,29 @@
    "model": "D_SCHOTTKY",
    "notes": "Small-signal Schottky diode. Its figures are those of its maker's sheet, read on 2027-01-02. The power is at 65 °C of air. Its maker here was STMicroelectronics, whose sheet is now of the surface-mount cases only; the one in a DO-35 is Vishay's.",
    "alternates": [],
-   "datasheet": "https://www.vishay.com/docs/85659/bat41.pdf"
+   "datasheet": "https://www.vishay.com/docs/85659/bat41.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N34A",
@@ -989,7 +1793,29 @@
    "model": "D_Z3",
    "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is at 76 mA. The power and the thermal resistance are with the leads held at the air's temperature 4 mm from the case.",
    "alternates": [],
-   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf"
+   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf",
+   "from": {
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tolerance": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "zener_voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N4733A",
@@ -1007,7 +1833,29 @@
    "model": "D_Z5",
    "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is at 49 mA. The power and the thermal resistance are with the leads held at the air's temperature 4 mm from the case.",
    "alternates": [],
-   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf"
+   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf",
+   "from": {
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tolerance": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "zener_voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N4739A",
@@ -1025,7 +1873,29 @@
    "model": "D_Z9",
    "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is at 28 mA. The power and the thermal resistance are with the leads held at the air's temperature 4 mm from the case.",
    "alternates": [],
-   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf"
+   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf",
+   "from": {
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tolerance": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "zener_voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "1N4742A",
@@ -1043,7 +1913,29 @@
    "model": "D_Z12",
    "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is at 21 mA. The power and the thermal resistance are with the leads held at the air's temperature 4 mm from the case.",
    "alternates": [],
-   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf"
+   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf",
+   "from": {
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tolerance": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "zener_voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "LED-RED-5MM",
@@ -1101,7 +1993,49 @@
    "model": "TRIODE_12AX7",
    "notes": "High-mu twin triode: ECC83, 7025. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit. Its typical characteristics are at 250 V on the plate and -2 V on the grid: those are the operating point and the figures there.",
    "alternates": [],
-   "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc83s.pdf"
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc83s.pdf",
+   "from": {
+    "gm": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -2 V on the grid",
+     "point": "typical"
+    },
+    "mu": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -2 V on the grid",
+     "point": "typical"
+    },
+    "plate_current": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -2 V on the grid",
+     "point": "typical"
+    },
+    "plate_resistance": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -2 V on the grid",
+     "point": "typical"
+    },
+    "point_grid": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_plate": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "12AT7",
@@ -1123,7 +2057,49 @@
    "model": "TRIODE_12AT7",
    "notes": "Twin triode: ECC81. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit. Its typical characteristics are at 250 V on the plate and -2 V on the grid: those are the operating point and the figures there.",
    "alternates": [],
-   "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc81.pdf"
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc81.pdf",
+   "from": {
+    "gm": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -2 V on the grid",
+     "point": "typical"
+    },
+    "mu": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -2 V on the grid",
+     "point": "typical"
+    },
+    "plate_current": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -2 V on the grid",
+     "point": "typical"
+    },
+    "plate_resistance": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -2 V on the grid",
+     "point": "typical"
+    },
+    "point_grid": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_plate": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "12AU7",
@@ -1145,7 +2121,49 @@
    "model": "TRIODE_12AU7",
    "notes": "Medium-mu twin triode: ECC82. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit. Its typical characteristics are at 250 V on the plate and -8.5 V on the grid: those are the operating point and the figures there.",
    "alternates": [],
-   "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc82.pdf"
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc82.pdf",
+   "from": {
+    "gm": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -8.5 V on the grid",
+     "point": "typical"
+    },
+    "mu": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -8.5 V on the grid",
+     "point": "typical"
+    },
+    "plate_current": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -8.5 V on the grid",
+     "point": "typical"
+    },
+    "plate_resistance": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, -8.5 V on the grid",
+     "point": "typical"
+    },
+    "point_grid": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_plate": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "EL34",
@@ -1170,7 +2188,57 @@
    "alternates": [
     "6L6GC"
    ],
-   "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/el34_e34l.pdf"
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/el34_e34l.pdf",
+   "from": {
+    "gm": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 265 V on the screen, -10 V to -13.5 V on the grid",
+     "point": "typical"
+    },
+    "plate_current": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 265 V on the screen, -10 V to -13.5 V on the grid",
+     "point": "typical"
+    },
+    "plate_resistance": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 265 V on the screen, -10 V to -13.5 V on the grid",
+     "point": "typical"
+    },
+    "point_grid_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_grid_min": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_plate": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_screen": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "screen_current": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 265 V on the screen, -10 V to -13.5 V on the grid",
+     "point": "typical"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "6L6GC",
@@ -1192,7 +2260,41 @@
    "alternates": [
     "EL34"
    ],
-   "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/6l6gc.pdf"
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/6l6gc.pdf",
+   "from": {
+    "plate_current": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 250 V on the screen, -14 V on the grid",
+     "point": "typical"
+    },
+    "point_grid": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_plate": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_screen": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "screen_current": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 250 V on the screen, -14 V on the grid",
+     "point": "typical"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "EL84",
@@ -1214,7 +2316,53 @@
    "model": "",
    "notes": "Power pentode: 6BQ5. The power is the plate's. No model of it comes with the app. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit, and the screen's. Its typical characteristics are at 250 V on plate and screen and -7.3 V on the grid: those are the operating point and the figures there.",
    "alternates": [],
-   "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/el84.pdf"
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/el84.pdf",
+   "from": {
+    "gm": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 250 V on the screen, -7.3 V on the grid",
+     "point": "typical"
+    },
+    "plate_current": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 250 V on the screen, -7.3 V on the grid",
+     "point": "typical"
+    },
+    "plate_resistance": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 250 V on the screen, -7.3 V on the grid",
+     "point": "typical"
+    },
+    "point_grid": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_plate": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "point_screen": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "screen_current": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "250 V on the plate, 250 V on the screen, -7.3 V on the grid",
+     "point": "typical"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "GZ34",
@@ -1247,7 +2395,38 @@
    "model": "QN_DRIVER",
    "notes": "Driver for a power amplifier. The power is with its case held at 25 °C: on no heatsink it may dissipate 2 W. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is the least at 0.5 A and 5 V; the sheet states no most, and at least 50 at 1 A and 10 at 2 A.",
    "alternates": [],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/mje15032-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/mje15032-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "MJE15033",
@@ -1268,7 +2447,38 @@
    "model": "QP_DRIVER",
    "notes": "Driver for a power amplifier. The power is with its case held at 25 °C: on no heatsink it may dissipate 2 W. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is the least at 0.5 A and 5 V; the sheet states no most, and at least 50 at 1 A and 10 at 2 A.",
    "alternates": [],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/mje15032-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/mje15032-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_ja": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "MJL3281A",
@@ -1290,7 +2500,45 @@
    "model": "QN_POWER",
    "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is from 0.5 A to 5 A at 5 V, and `gain_at` is 1 A, within that; at 8 A the sheet states at least 45.",
    "alternates": [],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/mjl3281a-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/mjl3281a-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "1 A",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "1 A",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "MJL1302A",
@@ -1312,7 +2560,45 @@
    "model": "QP_POWER",
    "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is from 0.5 A to 5 A at 5 V, and `gain_at` is 1 A, within that; at 8 A the sheet states at least 45.",
    "alternates": [],
-   "datasheet": "https://www.onsemi.com/pdf/datasheet/mjl3281a-d.pdf"
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/mjl3281a-d.pdf",
+   "from": {
+    "current": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_at": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "gain_max": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "1 A",
+     "point": "most"
+    },
+    "gain_min": {
+     "whose": "sheet",
+     "day": "2027-01-02",
+     "at": "1 A",
+     "point": "least"
+    },
+    "power": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "rth_jc": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "tj_max": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    },
+    "voltage": {
+     "whose": "sheet",
+     "day": "2027-01-02"
+    }
+   }
   },
   {
    "id": "HS-20",

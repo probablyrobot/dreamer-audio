@@ -229,7 +229,7 @@ fn a_database_from_before_there_were_sellers_reads_as_the_seed_untouched() {
     // As schema 6 left it.
     let old = rusqlite::Connection::open(repository.database()).unwrap();
     old.execute_batch(
-        "DROP TABLE part_live_param; DROP TABLE part_live; DROP TABLE unit_reading; DROP TABLE unit; DROP TABLE setting; DROP TABLE offer_quote; DROP TABLE offer_break; DROP TABLE offer; \
+        "DROP TABLE part_param_from; DROP TABLE part_live_param; DROP TABLE part_live; DROP TABLE unit_reading; DROP TABLE unit; DROP TABLE setting; DROP TABLE offer_quote; DROP TABLE offer_break; DROP TABLE offer; \
          DROP TABLE seller_front; DROP TABLE seller; ALTER TABLE model DROP COLUMN dialect; PRAGMA user_version = 6;",
     )
     .unwrap();

@@ -328,6 +328,9 @@ fn own(component: &Component, library: &Library) -> Option<Own> {
                 ", which does not say at what current (that one is ours)"
             }
         ));
+        if let Some(whose) = library.whose(part, &["gain_min", "gain_max"]) {
+            said.push(format!("which are {whose}"));
+        }
     }
     if let (Some(idss), Some(cut_off)) = (ranges.idss, ranges.cut_off) {
         let (amperes, volts) = (Ranges::middle(idss), Ranges::middle(cut_off));
@@ -344,6 +347,12 @@ fn own(component: &Component, library: &Library) -> Option<Own> {
             eng(cut_off.0, "V"),
             eng(cut_off.1, "V"),
         ));
+        if let Some(whose) = library.whose(
+            part,
+            &["idss_min", "idss_max", "vgs_off_min", "vgs_off_max"],
+        ) {
+            said.push(format!("which are {whose}"));
+        }
     }
     if figures.is_empty() {
         return None;
@@ -356,7 +365,8 @@ fn own(component: &Component, library: &Library) -> Option<Own> {
         said: format!(
             "{} with {}, and the rest of it {}'s, a model of its class",
             component.reference,
-            said.join(" and "),
+            said.join(", ")
+                .replacen(", a saturation", " and a saturation", 1),
             model.name
         ),
     })
@@ -463,6 +473,10 @@ fn own_opamp(component: &Component, library: &Library) -> Option<Own> {
     let class = opamp_of_class(&model.text)?;
     let stated = library.opamp(part).filter(|stated| !stated.is_empty())?;
     let (mut params, mut own_, mut classes) = (BTreeMap::new(), Vec::new(), Vec::new());
+    let stated_names: Vec<&str> = stated.keys().copied().collect();
+    let whose = library
+        .whose(part, &stated_names)
+        .map_or(String::new(), |whose| format!(" ({whose})"));
     for (name, unit) in crate::reduced::taken("opamp") {
         let (value, said) = match (stated.get(name), class.get(name)) {
             (Some(value), _) => (*value, &mut own_),
@@ -506,7 +520,7 @@ fn own_opamp(component: &Component, library: &Library) -> Option<Own> {
         name,
         text,
         said: format!(
-            "{} with {}, as its part {part} states{}",
+            "{} with {}, as its part {part} states{whose}{}",
             component.reference,
             own_.join(", "),
             if classes.is_empty() {
@@ -2468,16 +2482,16 @@ mod tests {
                 "run with their parts' own figures: U1a with a gain-bandwidth of 5.25 MHz, a \
                  slew rate of 20.0 V/µs, a gain of 106 dB, an output that stops short of each \
                  supply by 1.50 V, an input current of 65.0 pA, an input resistance of 1000 \
-                 GΩ, an output resistance of 125 Ω, as its part TL072 states, and with an \
+                 GΩ, an output resistance of 125 Ω, as its part TL072 states (its sheet's, read 2027-01-02), and with an \
                  input capacitance of 3.00 pF of OPAMP_JFET, a model of its class; U2 with a \
                  gain-bandwidth of 12.0 MHz, a slew rate of 5.00 V/µs, a gain of 100 dB, an \
                  input current of 200 nA, an input resistance of 300 kΩ, as its part NE5532 \
-                 states, and with an output that stops short of each supply by 2.00 V, an \
+                 states (its sheet's, read 2027-01-02), and with an output that stops short of each supply by 2.00 V, an \
                  input capacitance of 5.00 pF, an output resistance of 30.0 Ω of \
                  OPAMP_LOWNOISE, a model of its class; U3 with a gain-bandwidth of 3.00 MHz, a \
                  slew rate of 1.00 V/µs, a gain of 100 dB, an output that stops short of each \
                  supply by 2.00 V, an input current of 25.0 nA, an input resistance of 5.00 \
-                 MΩ, as its part NJM4558 states, and with an input capacitance of 2.00 pF, an \
+                 MΩ, as its part NJM4558 states (its sheet's, read 2027-01-02), and with an input capacitance of 2.00 pF, an \
                  output resistance of 60.0 Ω of OPAMP_AUDIO, a model of its class.",
                 "run with their class's figures, which are not the part's: U4 as OPAMP_JFET: \
                  no part is chosen",

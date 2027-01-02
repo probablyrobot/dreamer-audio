@@ -62,6 +62,90 @@ pub struct Part {
     /// What the live engine plays for it, and where that came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<crate::reduced::Reduced>,
+    /// Whose each parameter's value is, by the parameter's name: a
+    /// parameter with no entry does not say.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub from: BTreeMap<String, FigureFrom>,
+}
+
+/// Whose a figure can be: read on the maker's sheet, measured on the
+/// part in hand, read from a model, or typed with nothing to show for
+/// it.
+pub const WHOSE: [&str; 4] = ["sheet", "measured", "model", "typed"];
+
+/// Which point of a part's spread a figure is.
+pub const POINTS: [&str; 3] = ["typical", "least", "most"];
+
+/// Whose one figure of a record is, and where and when it was got. All
+/// but `whose` may be left out.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FigureFrom {
+    /// One of [`WHOSE`].
+    pub whose: String,
+    /// Where it was read, where that is not the record's datasheet.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub address: String,
+    /// The day it was read or measured: `2027-01-02`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub day: String,
+    /// The conditions it holds under, in words: `100 µA, 5 V`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+    /// One of [`POINTS`], where that is known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub point: String,
+}
+
+impl FigureFrom {
+    /// In words, after a figure: `its sheet's, typical, at 100 µA, read
+    /// 2027-01-02`.
+    pub fn said(&self) -> String {
+        let (whose, got) = match self.whose.as_str() {
+            "sheet" => ("its sheet's", "read"),
+            "measured" => ("measured on the part", "on"),
+            "model" => ("its model's", "read"),
+            _ => ("typed, with no source", "on"),
+        };
+        let mut said = whose.to_owned();
+        if !self.point.is_empty() {
+            said.push_str(&format!(", {}", self.point));
+        }
+        if !self.at.is_empty() {
+            said.push_str(&format!(", at {}", self.at));
+        }
+        if !self.day.is_empty() {
+            said.push_str(&format!(", {got} {}", self.day));
+        }
+        if !self.address.is_empty() {
+            said.push_str(&format!(", {}", self.address));
+        }
+        said
+    }
+
+    fn problems(&self, name: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        if !WHOSE.contains(&self.whose.as_str()) {
+            found.push(format!("whose {name} is: one of {}", WHOSE.join(", ")));
+        }
+        if !self.point.is_empty() && !POINTS.contains(&self.point.as_str()) {
+            found.push(format!(
+                "which point {name} is: one of {}",
+                POINTS.join(", ")
+            ));
+        }
+        if !self.day.is_empty() && !crate::reference::is_day(&self.day) {
+            found.push(format!("the day {name} was got is written like 2027-01-02"));
+        }
+        if !self.address.is_empty() && !is_address(&self.address) {
+            found.push(format!(
+                "where {name} was read is an address that begins http:// or https://, with no \
+                 spaces"
+            ));
+        }
+        found.extend(text_problem(&format!("the conditions of {name}"), &self.at));
+        found
+    }
 }
 
 /// The ranges a transistor's record states, each from its least to its
@@ -761,6 +845,16 @@ impl Part {
                 ));
             }
         }
+        for (name, from) in &self.from {
+            if self.params.contains_key(name) {
+                found.extend(from.problems(name));
+            } else {
+                found.push(format!(
+                    "whose `{}` is cannot be said: the record has no such parameter",
+                    name.replace(|c: char| c.is_control(), " ")
+                ));
+            }
+        }
         for (name, text) in &self.params {
             let plain = !name.is_empty()
                 && name.len() <= LONGEST_NAME
@@ -997,9 +1091,22 @@ impl Part {
         }
         for name in &change.unset {
             part.params.remove(name);
+            part.from.remove(name);
         }
         for (name, value) in &change.set {
-            part.params.insert(name.clone(), value.trim().to_owned());
+            let value = value.trim().to_owned();
+            // A value that changes is no longer the one somebody said
+            // the source of.
+            if part.params.get(name) != Some(&value) {
+                part.from.remove(name);
+            }
+            part.params.insert(name.clone(), value);
+        }
+        for (name, from) in &change.from {
+            part.from.insert(name.clone(), from.clone());
+        }
+        for name in &change.no_from {
+            part.from.remove(name);
         }
         part.alternates.retain(|other| {
             !change
@@ -1060,7 +1167,10 @@ impl Part {
         say("manufacturer", &self.manufacturer);
         say("number", &self.number);
         for (name, value) in &self.params {
-            say(name, value);
+            match self.from.get(name) {
+                Some(from) => say(name, &format!("{value} ({})", from.said())),
+                None => say(name, value),
+            }
         }
         say("model", &self.model);
         say("datasheet", &self.datasheet);
@@ -1100,6 +1210,13 @@ pub struct Change {
     /// Parts that cannot after all.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub no_alternates: Vec<String>,
+    /// Whose a parameter's value is, by its name: of one being set, or
+    /// of one that is there.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub from: BTreeMap<String, FigureFrom>,
+    /// Parameters to say nothing of whose they are any more.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub no_from: Vec<String>,
 }
 
 impl Change {
@@ -1407,6 +1524,11 @@ pub struct Gain {
     /// The parameters the seed states and the catalogue's record lacks.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, String>,
+    /// Whose a parameter's value is, where the seed says and the
+    /// catalogue's record does not: of the parameters above, and of
+    /// those the record has with the seed's own value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub from: BTreeMap<String, FigureFrom>,
 }
 
 impl Gain {
@@ -1414,15 +1536,26 @@ impl Gain {
     pub fn said(&self) -> String {
         match &self.record {
             Some(part) => format!("{}: a new record, {}", self.id, part.kind),
-            None => format!(
-                "{}: {}",
-                self.id,
-                self.params
+            None => {
+                let mut said: Vec<String> = self
+                    .params
                     .iter()
                     .map(|(name, value)| format!("{name}={value}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+                    .collect();
+                let whose: Vec<&str> = self
+                    .from
+                    .keys()
+                    .filter(|name| !self.params.contains_key(*name))
+                    .map(String::as_str)
+                    .collect();
+                if !whose.is_empty() {
+                    said.push(format!(
+                        "whose the value is, and of what day, for {}",
+                        whose.join(" ")
+                    ));
+                }
+                format!("{}: {}", self.id, said.join(", "))
+            }
         }
     }
 }
@@ -1440,20 +1573,46 @@ pub fn seed_gain(have: &[Part]) -> Vec<Gain> {
                     id: part.id.clone(),
                     record: Some(part),
                     params: BTreeMap::new(),
+                    from: BTreeMap::new(),
                 });
             };
+            // Whose a value is goes with a value the catalogue lacks,
+            // or has as the seed has it: never with one that is other.
+            let from: BTreeMap<String, FigureFrom> = part
+                .from
+                .iter()
+                .filter(|(name, _)| !had.from.contains_key(*name))
+                .filter(
+                    |(name, _)| match (had.params.get(*name), part.params.get(*name)) {
+                        (None, _) => true,
+                        (Some(have), Some(seed)) => same_value(&part.kind, name, have, seed),
+                        (Some(_), None) => false,
+                    },
+                )
+                .map(|(name, from)| (name.clone(), from.clone()))
+                .collect();
             let params: BTreeMap<String, String> = part
                 .params
                 .into_iter()
                 .filter(|(name, _)| !had.params.contains_key(name))
                 .collect();
-            (!params.is_empty()).then(|| Gain {
+            (!params.is_empty() || !from.is_empty()).then(|| Gain {
                 id: had.id.clone(),
                 record: None,
                 params,
+                from,
             })
         })
         .collect()
+}
+
+/// Whether two values of a parameter are one: as numbers where both
+/// are, so that `3M` and `3000k` are the same.
+fn same_value(kind: &str, name: &str, one: &str, other: &str) -> bool {
+    match (number(kind, name, one), number(kind, name, other)) {
+        (Some(one), Some(other)) => one == other,
+        _ => one.trim() == other.trim(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1542,13 +1701,8 @@ pub fn seed_differs(have: &[Part]) -> Vec<Differs> {
         .filter_map(|part| {
             let had = have.iter().find(|had| key(&had.id) == key(&part.id))?;
             let earlier = was.was.get(&part.id);
-            let same = |name: &str, one: &str, other: &str| match (
-                number(&part.kind, name, one),
-                number(&part.kind, name, other),
-            ) {
-                (Some(one), Some(other)) => one == other,
-                _ => one.trim() == other.trim(),
-            };
+            let same =
+                |name: &str, one: &str, other: &str| same_value(&part.kind, name, one, other);
             let was_the_seeds = |name: &str, value: &str| {
                 earlier
                     .and_then(|earlier| earlier.get(name))
@@ -1622,6 +1776,10 @@ pub fn seed_taken(had: &Part, names: &[String]) -> Result<(Part, Vec<Differing>)
     if !problems.is_empty() {
         return Err(problems);
     }
+    let of_seed = seed()
+        .into_iter()
+        .find(|part| key(&part.id) == key(&had.id))
+        .unwrap_or_default();
     let mut part = had.clone();
     let mut taken = Vec::new();
     for one in differs.figures {
@@ -1635,6 +1793,12 @@ pub fn seed_taken(had: &Part, names: &[String]) -> Result<(Part, Vec<Differing>)
             "notes" => part.notes.clone_from(&one.seed),
             name => {
                 part.params.insert(name.to_owned(), one.seed.clone());
+                // Whose it is goes with the value: the seed's, or
+                // nothing where the seed does not say.
+                match of_seed.from.get(name) {
+                    Some(from) => part.from.insert(name.to_owned(), from.clone()),
+                    None => part.from.remove(name),
+                };
             }
         }
         taken.push(one);
@@ -2080,9 +2244,12 @@ mod tests {
         );
         assert_eq!(
             get("2N5088").text(),
-            "2N5088 (npn)\n  manufacturer: onsemi\n  number: 2N5088\n  current: 100m\n  gain_at: \
-             100u\n  gain_max: 900\n  gain_min: 300\n  package: TO-92\n  pinout: EBC\n  power: 625m\n  rth_ja: \
-             200\n  rth_jc: 83.3\n  tj_max: 150\n  voltage: 30\n  model: QN_SMALL\n  datasheet: \
+            "2N5088 (npn)\n  manufacturer: onsemi\n  number: 2N5088\n  current: 100m (its sheet's, read 2027-01-02)\n  \
+             gain_at: 100u (its sheet's, read 2027-01-02)\n  gain_max: 900 (its sheet's, most, at 100 µA, \
+             read 2027-01-02)\n  gain_min: 300 (its sheet's, least, at 100 µA, read \
+             2027-01-02)\n  package: TO-92\n  pinout: EBC\n  power: 625m (its sheet's, read 2027-01-02)\n  \
+             rth_ja: 200 (its sheet's, read 2027-01-02)\n  rth_jc: 83.3 (its sheet's, read 2027-01-02)\n  tj_max: 150 (its sheet's, read 2027-01-02)\n  \
+             voltage: 30 (its sheet's, read 2027-01-02)\n  model: QN_SMALL\n  datasheet: \
              https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf\n  alternates: 2N5089, BC549C\n  \
              notes: Its figures are those of its maker's sheet, read on 2027-01-02. The gain is \
              at 100 µA and 5 V; at 1 mA the sheet states at least 350.\n  source: the seed that \
@@ -2175,5 +2342,108 @@ mod tests {
                 assert!(!values.iter().any(|value| value == now), "{id} {name}");
             }
         }
+    }
+
+    /// Whose a figure is is kept beside it, said with it, dropped when
+    /// the value is changed without saying whose the new one is, and
+    /// refused where it is not one of the ways a figure is got.
+    #[test]
+    fn whose_a_figure_is_is_kept_said_and_dropped_with_a_value_that_changes() {
+        let sheet = |at: &str, point: &str| FigureFrom {
+            whose: "sheet".to_owned(),
+            day: "2027-01-02".to_owned(),
+            at: at.to_owned(),
+            point: point.to_owned(),
+            ..FigureFrom::default()
+        };
+        let had = part("T1", "npn", &[("gain_min", "300"), ("voltage", "30")]);
+        let change = Change {
+            set: BTreeMap::from([("gain_max".to_owned(), "900".to_owned())]),
+            from: BTreeMap::from([
+                ("gain_max".to_owned(), sheet("100 µA, 5 V", "most")),
+                ("gain_min".to_owned(), sheet("100 µA, 5 V", "least")),
+            ]),
+            ..Change::default()
+        };
+        let now = had.changed(&change);
+        assert_eq!(now.problems(), Vec::<String>::new());
+        assert!(
+            now.text().contains(
+                "  gain_max: 900 (its sheet's, most, at 100 µA, 5 V, read 2027-01-02)\n  \
+                 gain_min: 300 (its sheet's, least, at 100 µA, 5 V, read 2027-01-02)\n  \
+                 voltage: 30\n"
+            ),
+            "{}",
+            now.text()
+        );
+        assert_eq!(
+            FigureFrom {
+                whose: "measured".to_owned(),
+                day: "2027-01-02".to_owned(),
+                ..FigureFrom::default()
+            }
+            .said(),
+            "measured on the part, on 2027-01-02"
+        );
+        // The same value again keeps it; another value does not.
+        let set = |value: &str| Change {
+            set: BTreeMap::from([("gain_min".to_owned(), value.to_owned())]),
+            ..Change::default()
+        };
+        assert!(now.changed(&set("300")).from.contains_key("gain_min"));
+        let other = now.changed(&set("250"));
+        assert!(!other.from.contains_key("gain_min") && other.from.contains_key("gain_max"));
+        // Taken away with its parameter, or alone.
+        let gone = now.changed(&Change {
+            unset: vec!["gain_max".to_owned()],
+            no_from: vec!["gain_min".to_owned()],
+            ..Change::default()
+        });
+        assert!(gone.from.is_empty() && gone.params.contains_key("gain_min"));
+        // What cannot be kept.
+        let mut bad = now.clone();
+        bad.from.insert(
+            "voltage".to_owned(),
+            FigureFrom {
+                whose: "heard".to_owned(),
+                day: "yesterday".to_owned(),
+                address: "the sheet".to_owned(),
+                point: "middle".to_owned(),
+                ..FigureFrom::default()
+            },
+        );
+        bad.from.insert("colour".to_owned(), sheet("", ""));
+        assert_eq!(
+            bad.problems(),
+            [
+                "whose `colour` is cannot be said: the record has no such parameter",
+                "whose voltage is: one of sheet, measured, model, typed",
+                "which point voltage is: one of typical, least, most",
+                "the day voltage was got is written like 2027-01-02",
+                "where voltage was read is an address that begins http:// or https://, with no \
+                 spaces",
+            ]
+        );
+        // A catalogue with the seed's values and nothing of whose they
+        // are is given that, and only for values that are the seed's.
+        let mut have = seed();
+        let tl072 = have.iter_mut().find(|part| part.id == "TL072").unwrap();
+        tl072.from.clear();
+        tl072.params.insert("slew".to_owned(), "16".to_owned());
+        let gain = seed_gain(&have);
+        assert_eq!(gain.len(), 1);
+        assert!(gain[0].params.is_empty());
+        assert!(gain[0].from.contains_key("gbw") && !gain[0].from.contains_key("slew"));
+        assert!(
+            gain[0]
+                .said()
+                .starts_with("TL072: whose the value is, and of what day, for aol gbw ib "),
+            "{}",
+            gain[0].said()
+        );
+        // Taking the seed's value takes whose it is.
+        let had = have.iter().find(|part| part.id == "TL072").unwrap();
+        let (taken, _) = seed_taken(had, &["slew".to_owned()]).unwrap();
+        assert_eq!(taken.from["slew"].whose, "sheet");
     }
 }
