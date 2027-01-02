@@ -3746,3 +3746,108 @@ fn a_stripboard_is_made_by_hand_and_held_to_its_circuit() {
         .to_string();
     assert!(said.contains("R1 is locked"), "{said}");
 }
+
+/// A footprint smaller than the body its part's record states is said,
+/// with what would take it: one given by hand, and the largest of its
+/// kind where the body is larger than any that comes with the app.
+#[test]
+fn a_footprint_smaller_than_its_parts_stated_body_is_said() {
+    let part = |id: &str, kind: &str, package: &str| -> Part {
+        serde_json::from_value(json!({
+            "id": id, "manufacturer": "any", "number": "made up", "kind": kind,
+            "params": { "package": package },
+        }))
+        .unwrap()
+    };
+    let catalogue = vec![
+        part("FILM-A", "capacitor", "axial 26 x 10 mm"),
+        part("CAN-A", "capacitor_polarized", "radial 16x31.5"),
+        part("CAN-B", "capacitor_polarized", "axial 60 x 30 mm"),
+        part("RES-A", "resistor", "axial 11.5 x 4.5 mm"),
+        part("RES-B", "resistor", "axial"),
+    ];
+    let circuit = Circuit::from_json(
+        &json!({
+            "format": 1,
+            "components": [
+                { "ref": "C1", "kind": "capacitor", "value": "100n", "part": "FILM-A",
+                  "pins": { "1": "in", "2": "a" } },
+                { "ref": "C2", "kind": "capacitor_polarized", "value": "47u", "part": "CAN-A",
+                  "pins": { "+": "a", "-": "gnd" } },
+                { "ref": "C3", "kind": "capacitor_polarized", "value": "220u", "part": "CAN-B",
+                  "pins": { "+": "a", "-": "gnd" } },
+                { "ref": "R1", "kind": "resistor", "value": "100k", "part": "RES-A",
+                  "pins": { "1": "a", "2": "gnd" } },
+                { "ref": "R2", "kind": "resistor", "value": "100k", "part": "RES-B",
+                  "pins": { "1": "a", "2": "gnd" } },
+            ],
+            "nets": [{ "name": "gnd", "class": "ground" }],
+            "ports": [
+                { "name": "in", "kind": "input", "net": "in", "source": { "kind": "ideal" } },
+                { "name": "out", "kind": "output", "net": "a",
+                  "load": { "kind": "resistive", "resistance": "1M" } },
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let bodies = |board: &Board| -> Vec<String> {
+        board
+            .faults(&circuit, &catalogue, None)
+            .into_iter()
+            .filter(|fault| fault.rule == "body")
+            .map(|fault| fault.text)
+            .collect()
+    };
+    // Filled, each has the footprint its body asks for; the one whose
+    // body is larger than any here has the largest, and that is said.
+    let (board, _) = Board::started(&circuit, &catalogue).unwrap();
+    let largest = "C3 has the footprint AXIAL-POLAR-50x26, which is made for a body of 50 by \
+                   26 mm, and its part CAN-B states a body of 60 by 30 mm (`axial 60 x 30 mm`): \
+                   no footprint that comes with the app takes it, so it needs one of its own";
+    assert_eq!(bodies(&board), [largest]);
+    // Given smaller ones by hand. A package that states no body (R2's
+    // `axial`) asks nothing.
+    let change = |given: Value| {
+        let ops: Vec<BoardOp> = serde_json::from_value(given).unwrap();
+        board.changed_by(&ops, &circuit, &catalogue).unwrap().0
+    };
+    let by_hand = change(json!([
+        { "op": "footprint", "ref": "C1", "footprint": "AXIAL-FILM-19x8" },
+        { "op": "footprint", "ref": "C2", "footprint": "RADIAL-10" },
+        { "op": "footprint", "ref": "R1", "footprint": "AXIAL-10.16" },
+        { "op": "footprint", "ref": "R2", "footprint": "AXIAL-7.62" },
+    ]));
+    assert_eq!(
+        bodies(&by_hand),
+        [
+            "C1 has the footprint AXIAL-FILM-19x8, which is made for a body of 19 by 8 mm, and \
+             its part FILM-A states a body of 26 by 10 mm (`axial 26 x 10 mm`): AXIAL-FILM-26x10 \
+             takes it",
+            "C2 has the footprint RADIAL-10, which is made for a can 10 mm across, and its part \
+             CAN-A states a can 16 mm across (`radial 16x31.5`): RADIAL-16 takes it",
+            largest,
+            "R1 has the footprint AXIAL-10.16, which is made for a body of 6.5 by 2.5 mm, and \
+             its part RES-A states a body of 11.5 by 4.5 mm (`axial 11.5 x 4.5 mm`): AXIAL-15.24 \
+             takes it",
+        ]
+    );
+    // A footprint that is not sized by a body is held by its courtyard,
+    // which a body must at least be inside. One of another family that
+    // takes the body is no fault, and neither are pads for the wires of
+    // a part that is off the board.
+    let other = change(json!([
+        { "op": "footprint", "ref": "C1", "footprint": "WIRE-2" },
+        { "op": "footprint", "ref": "C2", "footprint": "BOX-7.5" },
+        { "op": "footprint", "ref": "R1", "footprint": "AXIAL-FILM-13x6" },
+    ]));
+    assert_eq!(
+        bodies(&other),
+        [
+            "C2 has the footprint BOX-7.5, whose courtyard has room for a can 5 mm across at \
+             most, and its part CAN-A states a can 16 mm across (`radial 16x31.5`): RADIAL-16 \
+             takes it",
+            largest,
+        ]
+    );
+}

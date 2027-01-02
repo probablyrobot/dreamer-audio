@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::enclosure::controls_across_before;
-use super::footprint::By;
+use super::footprint::{By, on_wires, shipped_named, smaller_than_body};
 use super::left::devices;
 use super::{Board, Key, Point, said};
 use crate::circuit::{Circuit, Unit, parse_quantity};
@@ -1750,6 +1750,80 @@ impl Board {
                     ));
                 }
             }
+        }
+
+        // A footprint smaller than the body its part's record states:
+        // one given by hand, or the largest of its kind where the body
+        // is larger than any here.
+        for device in devices(circuit) {
+            let Some(placed) = self.placed(Key::Part(&device.reference)) else {
+                continue;
+            };
+            let Some(part) = device.part(catalogue) else {
+                continue;
+            };
+            let (Some(package), Some(footprint)) = (
+                part.params.get("package"),
+                self.footprint(&placed.footprint),
+            ) else {
+                continue;
+            };
+            // Pads for its wires: the part is not on the board.
+            if on_wires(&footprint.name) {
+                continue;
+            }
+            let Some(smaller) = smaller_than_body(package, footprint) else {
+                continue;
+            };
+            let sized = |size: [f64; 2]| {
+                if smaller.stands {
+                    format!("a can {} mm across", size[0])
+                } else {
+                    format!("a body of {} by {} mm", size[0], size[1])
+                }
+            };
+            let takes = if smaller.made_for {
+                format!("which is made for {}", sized(smaller.takes))
+            } else if smaller.stands {
+                format!(
+                    "whose courtyard has room for {} at most",
+                    sized(smaller.takes)
+                )
+            } else {
+                format!(
+                    "whose courtyard is {} by {} mm",
+                    smaller.takes[0], smaller.takes[1]
+                )
+            };
+            // What the record alone would have given it, where that
+            // takes the body.
+            let fits = device
+                .chosen(circuit, catalogue, None)
+                .map(|(name, _)| name)
+                .filter(|name| *name != placed.footprint)
+                .filter(|name| {
+                    shipped_named(name)
+                        .is_some_and(|found| smaller_than_body(package, found).is_none())
+                });
+            faults.push(Fault::new(
+                "body",
+                &device.reference,
+                placed.at,
+                format!(
+                    "{} has the footprint {}, {takes}, and its part {} states {} (`{}`): {}",
+                    device.reference,
+                    placed.footprint,
+                    part.id,
+                    sized(smaller.stated),
+                    package.trim(),
+                    match fits {
+                        Some(name) => format!("{name} takes it"),
+                        None => "no footprint that comes with the app takes it, so it needs \
+                                 one of its own"
+                            .to_owned(),
+                    }
+                ),
+            ));
         }
 
         if self.rules.also.iter().any(|rule| rule == "star_ground") {
