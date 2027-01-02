@@ -4678,4 +4678,54 @@ fn a_folded_chassis_gives_a_board_its_room_and_says_whether_it_fits() {
     assert_eq!(drawn.bounds, [129.5, 2.5, 229.5, 62.5]);
     assert!(board_under(&chassis, Some(&small), Seen::default()).is_none());
     assert!(board_under(&sat, None, Seen::default()).is_none());
+
+    // Two controls of the usual depth, which end above where the board
+    // hangs: they are not in its way, and the room's answer and the
+    // fit's both name them as not counted.
+    let shallow = made(
+        &circuit,
+        Some(&small),
+        &[],
+        &chassis,
+        json!([
+            { "op": "place", "what": "tone", "kind": "control", "panel": "top", "at": [180000, 40000] },
+            { "op": "place", "what": "gain", "kind": "control", "panel": "top", "at": [210000, 40000] },
+        ]),
+    );
+    let room = shallow.board_room(None).unwrap();
+    assert_eq!((room.at, room.size), ([129_500, 2_500], [168_000, 175_000]));
+    let not_counted = "Not counted as in its way, since they end above a board 10.7 mm under \
+                       the top: gain (reaches 9.1 mm), tone (reaches 9.1 mm); the board is taken \
+                       to go under them, and the room their lugs and wires need is not checked";
+    let left = about_the_board(&shallow.check(&circuit, Some(&small), &[])).0;
+    assert!(
+        left[0].ends_with(&format!(
+            "fits in it: `board` with `at` 129.5, 2.5 puts it there. {not_counted}"
+        )),
+        "{left:?}"
+    );
+    // Put under them, the fit says so; put clear of them, it has
+    // nothing to add.
+    let fit = |at: [i32; 2]| -> String {
+        let sat = made(
+            &circuit,
+            Some(&small),
+            &[],
+            &shallow,
+            json!([{ "op": "board", "at": at }]),
+        );
+        let (left, faults, notes) = about_the_board(&sat.check(&circuit, Some(&small), &[]));
+        assert_eq!((left, faults), (vec![], vec![]));
+        notes[0].clone()
+    };
+    assert!(
+        fit(room.at).ends_with(&format!("of which 1 mm is to be kept. {not_counted}")),
+        "{}",
+        fit(room.at)
+    );
+    assert!(
+        fit([130_000, 100_000]).ends_with("of which 1 mm is to be kept"),
+        "{}",
+        fit([130_000, 100_000])
+    );
 }

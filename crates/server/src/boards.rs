@@ -285,10 +285,11 @@ pub fn edit_at(
         changes.push(format!(
             "that is the room the project's box leaves under its top, inside its walls and \
              clear of what is on its panels, for a board {} under the top whose parts stand \
-             {} from it, taken down to the half millimetre{}; a smaller board is `outline` \
+             {} from it, taken down to the half millimetre{}{}; a smaller board is `outline` \
              with its own size",
             board::said(room.under),
             board::said(room.tall),
+            daudio_core::enclosure::above_said(&room.above, room.under),
             if changed.enclosure.is_some() {
                 ". The board is still laid out for a standard box's face: `enclosure none` \
                  takes that away"

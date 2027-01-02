@@ -443,8 +443,8 @@ The pane refuses no place: a thing over an edge, in another's way or under a mar
 | --- | --- |
 | a control, port, tube or LED of the circuit that is through no panel | left |
 | a control, switch, jack or tube socket on a panel for something the circuit has not | left |
-| no box, no material, or where the board sits not said while there is a board. For the board it says the largest room under the top that nothing on a panel reaches into, where that is, and whether the board fits in it | left |
-| the board fits where it sits: its size and place, and how far it is from the nearest wall | to know |
+| no box, no material, or where the board sits not said while there is a board. For the board it says the largest room under the top that nothing on a panel reaches into, where that is, and whether the board fits in it. A thing behind a panel that ends above where the board hangs (a control 9.1 mm deep over a board 10.7 mm under the top) is not in the board's way and is not counted: the answer names each such thing over the room with how far it reaches, and says that the board is taken to go under it and that the room its lugs and wires need is not checked | left |
+| the board fits where it sits: its size and place, and how far it is from the nearest wall; and the things over it that end above it and were not counted, as above | to know |
 | the board laid out for one standard box and the enclosure another | left |
 | a thing too near a panel's edge: what is behind the panel would be in the wall | wrong |
 | two things in each other's way, on one panel or round a corner behind two | wrong |
