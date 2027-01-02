@@ -211,7 +211,23 @@ The tubes state the operating point of their sheet's typical characteristics and
 
 Not read, and as they were typed (from memory of the sheets): the MPF102 and the GZ34, whose makers' sheets were not got, and each says so in its note. A class of part (`manufacturer: any`: the resistors, capacitors, potentiometers, LEDs, the 1N34A, the heatsinks and the materials) has no one sheet: its figures are the usual ones for the class, and the one bought should be checked.
 
-A sheet is its maker's to change, and some have: the NE5532's of December 2025 states 12 MHz and 5 V/µs where it stated 10 MHz and 9 V/µs, and the TL07x's gives two sets of figures by package. The record is what the sheet said on its day. A catalogue made before these figures keeps its own: `daudio parts seed --add` adds what a record lacks and changes no value that is there, so a record there may hold an older figure beside a newer one it was given. No command lists yet where a catalogue's value differs from the seed's.
+A sheet is its maker's to change, and some have: the NE5532's of December 2025 states 12 MHz and 5 V/µs where it stated 10 MHz and 9 V/µs, and the TL07x's gives two sets of figures by package. The record is what the sheet said on its day. A catalogue made before these figures keeps its own: `daudio parts seed --add` adds what a record lacks and changes no value that is there, so a record there may hold an older figure beside a newer one it was given.
+
+**Where a catalogue says otherwise than the seed.** `daudio parts seed` also lists, part by part, each thing a record says otherwise than the seed of this build: a parameter both state with another value (compared as numbers, so `3M` and `3000k` are the same), and the maker, the model, the datasheet and the notes. It changes nothing.
+
+```
+$ daudio parts seed
+1 record of the catalogue says otherwise than the seed of this build:
+  TL072
+    gbw: 3M here, 5.25M in the seed (what the seed said before: nobody set it here)
+    slew: 16 here, 20 in the seed (not what the seed ever said: set here, or from elsewhere)
+    datasheet: none here, https://www.ti.com/lit/ds/symlink/tl072.pdf in the seed
+    notes: the seed's are other (not what the seed ever said: set here, or from elsewhere)
+```
+
+- **Whose the catalogue's value is.** The build knows every value an earlier seed stated where this one states otherwise (`crates/core/parts/seed-was.json`, from the repository's history). A catalogue's value that is one of them was the seed's, and nobody set it. One that is not was set by somebody, or came from a maker's sheet or a supplier; the seed's is not better for being the seed's.
+- **Taking them.** `daudio parts seed --take TL072` gives that one part the seed's for everything listed under it, through the backend, and says what it had. `--figure gbw --figure datasheet` takes only those. There is no way to take them for every part at once. The seed's notes say where its figures were read and on what day: a figure taken without the notes is in a record that does not say so.
+- `--add` never does any of this, and `daudio doctor` says when there is something listed.
 
 **The models are not the sheets'.** A seed part is simulated with a model of its class (`OPAMP_JFET` for the TL072), and where that differs from what the part's record states `daudio models verify MODEL --part ID` says so: the TL072's record states 5.25 MHz and 20 V/µs, its class's model measures 2.93 MHz and 12.7 V/µs. `daudio parts live ID --stated` writes an op-amp a model from its own record (`docs/live.md`).
 

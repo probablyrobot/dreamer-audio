@@ -219,6 +219,23 @@ pub fn take_seed(database: &mut Database) -> Result<Vec<daudio_core::parts::Gain
     Ok(gain)
 }
 
+/// Gives one part of the catalogue the seed's value for each named
+/// thing its record says otherwise (a parameter, or its maker, model,
+/// datasheet or notes), or for all of them with no name, and says what
+/// was changed. Only what is asked for, and only for the one part.
+pub fn take_seed_of(
+    database: &mut Database,
+    id: &str,
+    names: &[String],
+) -> Result<(Part, Vec<daudio_core::parts::Differing>), PartError> {
+    let parts = all(database)?;
+    let had = find(&parts, id)?;
+    let (part, taken) = daudio_core::parts::seed_taken(had, names).map_err(PartError::Refused)?;
+    let part = fitted(database, &parts, part)?;
+    database.put_part(&part).map_err(|error| io(&error))?;
+    Ok((part, taken))
+}
+
 /// Changes a part, and says whether anything was different.
 pub fn edit(database: &mut Database, id: &str, change: &Change) -> Result<(Part, bool), PartError> {
     let parts = all(database)?;

@@ -161,6 +161,16 @@ pub enum PartsCommand {
     Seed {
         #[arg(long)]
         add: bool,
+        /// Give one part the seed's values where its record says
+        /// otherwise: all that `daudio parts seed` lists for it, or
+        /// only those named with `--figure`. Needs the backend.
+        #[arg(long, value_name = "ID", conflicts_with = "add")]
+        take: Option<String>,
+        /// With `--take`: one thing to take, a parameter's name or
+        /// `manufacturer`, `model`, `datasheet`, `notes`. May be given
+        /// more than once.
+        #[arg(long = "figure", value_name = "NAME", requires = "take")]
+        figures: Vec<String>,
     },
     /// A part's live figures: what the live engine plays for it, and
     /// where that came from. With an id alone, get them from the part's
@@ -300,6 +310,70 @@ pub(crate) async fn add(projects: &Path, part: &Part) -> Result<Part, Failure> {
     }
 }
 
+/// Where the catalogue's records say otherwise than the seed, in
+/// lines; nothing where they do not.
+fn differs_said(projects: &Path) -> Result<String, Failure> {
+    let differs = daudio_core::parts::seed_differs(&all(projects)?);
+    if differs.is_empty() {
+        return Ok(String::new());
+    }
+    let mut text = format!(
+        "{} of the catalogue {} otherwise than the seed of this build:\n",
+        if differs.len() == 1 {
+            "1 record".to_owned()
+        } else {
+            format!("{} records", differs.len())
+        },
+        if differs.len() == 1 { "says" } else { "say" },
+    );
+    for one in &differs {
+        text.push_str(&format!("  {}\n", one.id));
+        for figure in &one.figures {
+            text.push_str(&format!("    {}\n", figure.said()));
+        }
+    }
+    text.push_str(
+        "none of these is changed by `--add`, and none without being asked for: `daudio parts \
+         seed --take ID` gives one part the seed's for all that is listed under it, and with \
+         `--figure NAME` (more than once) only for those. A value that is said to be set here \
+         is its owner's: take the seed's only where the seed's is the better sourced\n",
+    );
+    Ok(text)
+}
+
+/// Gives one part the seed's values where its record says otherwise,
+/// all of them or those named; with what to print.
+pub(crate) async fn seed_taken(
+    projects: &Path,
+    id: &str,
+    figures: &[String],
+) -> Result<(Value, String), Failure> {
+    let Backend::Running(info) = backend(projects).await? else {
+        return Err(NEEDS_BACKEND.into());
+    };
+    let answer = client::post(
+        &info,
+        "/api/parts/seed",
+        &json!({ "take": id, "figures": figures }),
+    )
+    .await
+    .map_err(without_status)?;
+    let taken: Vec<daudio_core::parts::Differing> =
+        serde_json::from_value(answer["taken"].clone())?;
+    let mut text = format!(
+        "{} now has the seed's for:\n",
+        answer["part"]["id"].as_str().unwrap_or(id)
+    );
+    for one in &taken {
+        text.push_str(&match (one.name.as_str(), one.have.is_empty()) {
+            ("notes", _) => "  notes\n".to_owned(),
+            (name, true) => format!("  {name}: {}, where it had none\n", one.seed),
+            (name, false) => format!("  {name}: {}, where it had {}\n", one.seed, one.have),
+        });
+    }
+    Ok((answer, text))
+}
+
 /// What the seed has that the catalogue has not, and with `add` given
 /// to it; with what to print.
 pub(crate) async fn seeded(
@@ -322,6 +396,7 @@ pub(crate) async fn seeded(
     let mut text = String::new();
     if gained.is_empty() {
         text.push_str("the catalogue has everything the seed of this build has\n");
+        text.push_str(&differs_said(projects)?);
         return Ok((gained, text));
     }
     let records = gained.iter().filter(|one| one.record.is_some()).count();
@@ -354,6 +429,7 @@ pub(crate) async fn seeded(
              changes no value that is there\n",
         );
     }
+    text.push_str(&differs_said(projects)?);
     Ok((gained, text))
 }
 
@@ -682,10 +758,30 @@ pub async fn run(
                 print!("{}", found.text(&project.to_string()));
             }
         }
-        PartsCommand::Seed { add } => {
+        PartsCommand::Seed {
+            add: _,
+            take: Some(id),
+            figures,
+        } => {
+            let (answer, text) = seed_taken(&projects, &id, &figures).await?;
+            if as_json {
+                println!("{answer:#}");
+            } else {
+                print!("{text}");
+            }
+        }
+        PartsCommand::Seed {
+            add,
+            take: None,
+            figures: _,
+        } => {
             let (gained, text) = seeded(&projects, add).await?;
             if as_json {
-                println!("{:#}", json!({ "gained": gained, "added": add }));
+                let differs = daudio_core::parts::seed_differs(&all(&projects)?);
+                println!(
+                    "{:#}",
+                    json!({ "gained": gained, "added": add, "differs": differs })
+                );
             } else {
                 print!("{text}");
             }

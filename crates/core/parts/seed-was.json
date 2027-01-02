@@ -1,0 +1,101 @@
+{
+ "format": 1,
+ "about": "What the seed of an earlier build stated where this one states otherwise, by part and by parameter or field: a catalogue's value that is one of these was the seed's and was not set by its owner. Add to it whenever a value of seed.json is changed.",
+ "was": {
+  "1N4728A": {
+   "power": [
+    "1"
+   ]
+  },
+  "1N4733A": {
+   "power": [
+    "1"
+   ]
+  },
+  "1N4739A": {
+   "power": [
+    "1"
+   ]
+  },
+  "1N4742A": {
+   "power": [
+    "1"
+   ]
+  },
+  "2N5088": {
+   "current": [
+    "50m"
+   ]
+  },
+  "2N5089": {
+   "current": [
+    "50m"
+   ]
+  },
+  "BAT41": {
+   "manufacturer": [
+    "STMicroelectronics"
+   ]
+  },
+  "BC557B": {
+   "power": [
+    "500m"
+   ],
+   "gain_min": [
+    "200"
+   ],
+   "gain_max": [
+    "450"
+   ]
+  },
+  "BC560C": {
+   "power": [
+    "500m"
+   ],
+   "gain_min": [
+    "420"
+   ]
+  },
+  "NE5532": {
+   "supply_max": [
+    "44"
+   ],
+   "gbw": [
+    "10M"
+   ],
+   "slew": [
+    "9"
+   ]
+  },
+  "OP07": {
+   "supply_max": [
+    "36"
+   ],
+   "datasheet": [
+    "https://www.ti.com/lit/gpn/OP07"
+   ]
+  },
+  "TL071": {
+   "supply_max": [
+    "36"
+   ],
+   "gbw": [
+    "3M"
+   ],
+   "slew": [
+    "13"
+   ]
+  },
+  "TL072": {
+   "supply_max": [
+    "36"
+   ],
+   "gbw": [
+    "3M"
+   ],
+   "slew": [
+    "13"
+   ]
+  }
+ }
+}
