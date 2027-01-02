@@ -670,3 +670,181 @@ fn a_database_from_elsewhere_cannot_carry_a_command_or_a_path() {
     assert!(now.get("D_OWN").is_some());
     assert_eq!(notes.len(), 2);
 }
+
+#[tokio::test]
+async fn a_models_figures_are_measured_and_held_against_a_parts_record() {
+    use daudio_core::modelfigures::{Verdict, compared};
+    use daudio_core::parts::Part;
+    use daudio_server::modelfigures::measured;
+    if !ngspice() {
+        return;
+    }
+    let directory = TempDir::new().unwrap();
+    let runner = runner(&directory);
+    let library = Library::generic().clone();
+    let of = |figures: &[daudio_core::modelfigures::Figure], name: &str| -> Vec<f64> {
+        figures
+            .iter()
+            .filter(|figure| figure.name == name)
+            .map(|figure| figure.value)
+            .collect()
+    };
+
+    // A transistor's gain at three currents, a decade apart: the models
+    // that come with the app have a BF of 450 and of 380, and less gain
+    // at a small current, as ISE says.
+    for (model, kind, least, most) in [
+        ("QN_SMALL", "npn", 250.0, 450.0),
+        ("QP_SMALL", "pnp", 220.0, 380.0),
+    ] {
+        let figures = measured(&runner, &library, model, kind).await.unwrap();
+        let gains = of(&figures, "gain");
+        assert_eq!(gains.len(), 3, "{figures:?}");
+        assert!(
+            gains.iter().all(|gain| (least..most).contains(gain)),
+            "{gains:?}"
+        );
+        assert!(gains[0] < gains[1] && gains[1] < gains[2], "{gains:?}");
+        assert!(figures[0].how.starts_with("at 10"), "{figures:?}");
+        assert!(figures[1].how.contains("1.00 mA with 5.6"), "{figures:?}");
+    }
+
+    // A JFET: what it carries with its gate at its source, and the gate
+    // voltage that cuts it off, which is its VTO.
+    let figures = measured(&runner, &library, "JN_LOW", "jfet_n")
+        .await
+        .unwrap();
+    let (idss, cut_off) = (of(&figures, "idss")[0], of(&figures, "vgs_off")[0]);
+    assert!((0.5e-3..0.7e-3).contains(&idss), "{figures:?}");
+    assert!((-0.85..-0.75).contains(&cut_off), "{figures:?}");
+    let j201 = daudio_core::parts::seed()
+        .into_iter()
+        .find(|part| part.id == "J201")
+        .unwrap();
+    assert!(
+        compared(&figures, &j201)
+            .iter()
+            .all(|one| one.verdict == Verdict::Agrees)
+    );
+
+    // A zener holds its voltage; a diode that is none breaks down where
+    // its model says, which is no 5.1 V.
+    let figures = measured(&runner, &library, "D_Z5", "zener").await.unwrap();
+    assert!((5.0..5.3).contains(&figures[0].value), "{figures:?}");
+    let zener = Part {
+        id: "Z5V1".to_owned(),
+        kind: "zener".to_owned(),
+        params: [("zener_voltage".to_owned(), "5.1".to_owned())].into(),
+        ..Part::default()
+    };
+    assert_eq!(compared(&figures, &zener)[0].verdict, Verdict::Agrees);
+    let other = measured(&runner, &library, "D_SIGNAL", "zener")
+        .await
+        .unwrap();
+    assert_eq!(compared(&other, &zener)[0].verdict, Verdict::Differs);
+
+    // An op-amp: the macro-model in the range of a TL072 was written to
+    // 3 MHz and 13 V/µs, and stops short of its supplies.
+    let figures = measured(&runner, &library, "OPAMP_JFET", "opamp")
+        .await
+        .unwrap();
+    let gbw = of(&figures, "gbw")[0];
+    let slew = of(&figures, "slew")[0];
+    let swing = of(&figures, "swing");
+    assert!((2.7e6..3.3e6).contains(&gbw), "{figures:?}");
+    assert!((11.0..15.0).contains(&slew), "{figures:?}");
+    assert_eq!(swing.len(), 2, "{figures:?}");
+    assert!(
+        swing.iter().all(|short| (1.0..3.0).contains(short)),
+        "{figures:?}"
+    );
+    let tl072 = daudio_core::parts::seed()
+        .into_iter()
+        .find(|part| part.id == "TL072")
+        .unwrap();
+    let held = compared(&figures, &tl072);
+    assert!(
+        held.iter()
+            .filter(|one| one.name != "swing")
+            .all(|one| one.verdict == Verdict::Agrees),
+        "{held:?}"
+    );
+
+    // A kind whose record has no figure a circuit measures gives none.
+    assert!(
+        measured(&runner, &library, "TRIODE_12AX7", "triode")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Brought in beside a record: what it did is said, and kept in the
+    // model's note. One that is not the part's is still a model, and is
+    // kept with that said.
+    let record = |least: &str, most: &str| Part {
+        id: "2N5088".to_owned(),
+        kind: "npn".to_owned(),
+        params: [
+            ("gain_min".to_owned(), least.to_owned()),
+            ("gain_max".to_owned(), most.to_owned()),
+        ]
+        .into(),
+        ..Part::default()
+    };
+    let import = Import {
+        beside: Some(record("300", "900")),
+        ..bjt()
+    };
+    let (models, imported) = prepare(&runner, &library, &import, TODAY).await.unwrap();
+    let text = imported.text();
+    assert!(
+        text.contains("Q2N5088_CLASS beside the record of 2N5088:"),
+        "{text}"
+    );
+    assert!(
+        text.contains("agrees with the record's 300 to 900"),
+        "{text}"
+    );
+    assert!(!text.contains("DIFFERS"), "{text}");
+    assert!(text.contains("not its datasheet read again"), "{text}");
+    assert_eq!(
+        models[0].about.note,
+        "Held against the record of 2N5088 on 2026-12-25: gain as the record says."
+    );
+    assert_eq!(imported.models[0].note, models[0].about.note);
+
+    let import = Import {
+        beside: Some(record("50", "150")),
+        ..bjt()
+    };
+    let (models, imported) = prepare(&runner, &library, &import, TODAY).await.unwrap();
+    assert!(
+        imported
+            .text()
+            .contains("DIFFERS from the record's 50 to 150"),
+        "{}",
+        imported.text()
+    );
+    assert!(
+        models[0]
+            .about
+            .note
+            .ends_with("gain NOT as the record says."),
+        "{}",
+        models[0].about.note
+    );
+
+    // A record that is none is refused before anything is run.
+    let import = Import {
+        beside: Some(Part {
+            id: "X\n.control".to_owned(),
+            ..record("1", "2")
+        }),
+        ..bjt()
+    };
+    assert!(!refusal(prepare(&runner, &library, &import, TODAY).await).is_empty());
+
+    // Without a record nothing is measured and nothing is said of one.
+    let (models, imported) = prepare(&runner, &library, &bjt(), TODAY).await.unwrap();
+    assert!(imported.figures.is_empty() && models[0].about.note.is_empty());
+}

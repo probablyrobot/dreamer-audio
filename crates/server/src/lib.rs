@@ -25,6 +25,7 @@ pub mod live;
 pub(crate) mod live_native;
 pub mod measure;
 pub mod modelfetch;
+pub mod modelfigures;
 pub mod models;
 pub mod parts;
 pub mod playback;

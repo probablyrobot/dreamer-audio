@@ -733,7 +733,11 @@ fn a_model_is_taken_from_its_makers_site_with_where_it_came_from_and_what_was_ve
         );
         assert!(said.contains("\nchecked: QT88 as npn: a current gain of "), "{said}");
         assert!(
-            said.contains("\nnot verified: its figures were not compared with its datasheet\n"),
+            said.contains(
+                "\nnot verified: its datasheet was not read, and its figures were held against \
+                 nothing: QT88 is not a part of the catalogue. With a record of it (`daudio \
+                 parts add`), `daudio models verify QT88 --part ID` holds them against that\n"
+            ),
             "{said}"
         );
         assert!(said.contains("\nterms: onsemi: not established"), "{said}");
@@ -759,8 +763,10 @@ fn a_model_is_taken_from_its_makers_site_with_where_it_came_from_and_what_was_ve
         assert!(
             note.ends_with(
                 "Verified when it was brought in: that it reads as a device's description, and \
-                 what it did in its kind's test circuit. Not verified: its figures were not \
-                 compared with its datasheet"
+                 what it did in its kind's test circuit. Not verified: its datasheet was not \
+                 read, and its figures were held against nothing: QT88 is not a part of the \
+                 catalogue. With a record of it (`daudio parts add`), `daudio models verify QT88 \
+                 --part ID` holds them against that."
             ),
             "{note}"
         );
@@ -775,7 +781,7 @@ fn a_model_is_taken_from_its_makers_site_with_where_it_came_from_and_what_was_ve
         // model of, and its record is changed only with --use.
         home.run(&[
             "parts", "add", "OA72CP", "--kind", "opamp", "--manufacturer", "TI", "--number",
-            "OA72CP", "--model", "OPAMP_JFET",
+            "OA72CP", "--model", "OPAMP_JFET", "--param", "gbw=3M", "--param", "slew=0.1",
         ])
         .unwrap();
         let zip = "https://www.ti.com/lit/zip/OA72";
@@ -787,6 +793,20 @@ fn a_model_is_taken_from_its_makers_site_with_where_it_came_from_and_what_was_ve
             "{said}"
         );
         assert!(said.contains("\nchecked: OA72 as opamp: "), "{said}");
+        // Its figures are measured and held against the part's record:
+        // what agrees, what does not, and what the record does not say.
+        assert!(said.contains("\nOA72 beside the record of OA72CP:\n"), "{said}");
+        assert!(
+            said.contains(": agrees with the record's 3.00 MHz\n")
+                && said.contains(": DIFFERS from the record's 0.10 V/µs\n")
+                && said.contains("into 10 kΩ on +-15 V: the record states none\n"),
+            "{said}"
+        );
+        assert!(
+            said.contains("\nnot verified: its datasheet was not read; its figures are held \
+                 against the catalogue's record of OA72CP\n"),
+            "{said}"
+        );
         assert!(
             said.contains("\nlive: OA72: a maker's op-amp is a macromodel"),
             "{said}"
@@ -811,7 +831,12 @@ fn a_model_is_taken_from_its_makers_site_with_where_it_came_from_and_what_was_ve
         let note = shown["note"].as_str().unwrap();
         assert!(
             note.contains(" from https://www.ti.com/lit/mo/oa72/oa72.zip?ts=1: ")
-                && note.contains(", the file OA72.301 of the ZIP. Verified"),
+                && note.contains(", the file OA72.301 of the ZIP. Verified")
+                && note.contains(&format!(
+                    "record of OA72CP. Held against the record of OA72CP on {}: gbw as the \
+                     record says; slew NOT as the record says; swing not in the record.",
+                    shown["imported"].as_str().unwrap()
+                )),
             "{note}"
         );
         let part = home.run(&["parts", "show", "OA72CP", "--json"]).unwrap();

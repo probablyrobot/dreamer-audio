@@ -816,6 +816,7 @@ pub fn taking(part: &Part, from: &str) -> Result<(Import, Reduced), String> {
         license: origin.license.clone(),
         note: record.note.clone(),
         replace: true,
+        beside: None,
     };
     Ok((import, record))
 }
@@ -1066,6 +1067,7 @@ async fn made(
         license: record.license.clone(),
         note: record.note.clone(),
         replace: true,
+        beside: None,
     };
     let checks = imported(shared, library, &import, today).await?;
     Ok((record, name, checks))
