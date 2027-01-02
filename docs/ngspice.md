@@ -30,7 +30,7 @@ The Linux steps are written from ngspice's own instructions and have not been ru
 
 As a subprocess in batch mode, one process per run: `ngspice -n -b -r out.raw deck.cir` (`crates/server/src/sim/`). Measured against the shared library on the reference circuits, the subprocess costs about 40 ms to start and is otherwise as fast; a run is cancelled by ending the process; and several runs use several cores.
 
-**A run is a job.** It waits in a queue until a processor is free, runs, and ends with results or a reason. The backend says `run.started`, `run.progress` and `run.finished` over the WebSocket. A job can be cancelled while it waits or runs, and is stopped when it reaches its time limit.
+**A run is a job.** It waits in a queue until a processor is free, runs, and ends with results or a reason. The backend says `run.started`, `run.progress` and `run.finished` over the WebSocket. A job can be cancelled while it waits or runs, and is stopped when it reaches its time limit. An analysis asked of the backend is cancelled whole: a cancel of its project also ends it between its runs and while it works on a sound of its own (bringing it to the simulation's rate, and the result back), and no run is started for it afterwards.
 
 **It runs in a directory of its own**, which is also its home, with nothing of the environment but the path, and `-n`: nobody's `.spiceinit` is read.
 

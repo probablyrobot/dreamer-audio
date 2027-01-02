@@ -17,7 +17,7 @@ use daudio_core::circuit::{Circuit, Unit};
 use daudio_core::netlist::hash_of;
 use daudio_dsp::level::level;
 use daudio_dsp::wav::{self, Format, Wav};
-use daudio_dsp::{decibels, filter, resample};
+use daudio_dsp::{decibels, filter};
 
 use super::super::report::{Column, Rendered, RunError, Table, db, eng};
 use super::{Bench, Driven, Part};
@@ -218,7 +218,7 @@ impl Bench<'_> {
                 if own == fast {
                     source.clone()
                 } else {
-                    resample::to_rate(&source, own, fast)
+                    self.at_rate(&source, own, fast)?
                 },
                 points,
             )),
@@ -238,8 +238,8 @@ impl Bench<'_> {
         // Down to the sound's rate: what is above half of it is taken
         // off first.
         let count = (length * rate + 1e-6).floor() as usize + 1;
-        let dry = exactly(resample::to_rate(out, fast, rate), count);
-        let went_in = exactly(resample::to_rate(&source, own, rate), count);
+        let dry = exactly(self.at_rate(out, fast, rate)?, count);
+        let went_in = exactly(self.at_rate(&source, own, rate)?, count);
 
         // A cabinet, after the simulation: the circuit never saw it.
         let mut cabinet_key = String::new();
@@ -254,7 +254,7 @@ impl Bench<'_> {
                         .collect::<String>(),
                 );
                 let answer: Vec<f64> = sound.mono().iter().map(|s| f64::from(*s)).collect();
-                let answer = resample::to_rate(&answer, f64::from(sound.rate), rate);
+                let answer = self.at_rate(&answer, f64::from(sound.rate), rate)?;
                 Some(exactly(filter::convolved(&dry, &answer), count))
             }
         };

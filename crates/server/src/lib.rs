@@ -171,6 +171,12 @@ pub(crate) struct Shared {
     pub history: Mutex<circuits::History>,
     /// The queue of simulations. Its results are kept in the cache.
     pub runner: sim::Runner,
+    /// The analyses being worked out for a pane or a command that asked
+    /// through the backend, each with its project and the way to tell
+    /// it to give up. What an analysis does itself before and after
+    /// ngspice (a sound brought to the simulation's rate, and back) is
+    /// no job of the runner's, and a cancel reaches it here.
+    pub working: Mutex<BTreeMap<u64, (ProjectPath, watch::Sender<bool>)>>,
     /// What the last runs of each project reported, newest last, and
     /// what the last one at rest found, until the backend stops. In
     /// memory only: the database stays quiet, and the cache has the runs
@@ -437,6 +443,7 @@ impl Server {
             runner,
             reports: Mutex::new(BTreeMap::new()),
             trial: Mutex::new(BTreeMap::new()),
+            working: Mutex::new(BTreeMap::new()),
             splits: Mutex::new(BTreeMap::new()),
             looks: Mutex::new(BTreeMap::new()),
             reported: std::sync::atomic::AtomicU64::new(0),

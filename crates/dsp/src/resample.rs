@@ -73,19 +73,33 @@ const SHAPE: f64 = 10.06;
 /// Where the filter is half way down, as a part of the slower rate.
 const CUTOFF: f64 = 0.475;
 
+/// How many samples are made between two looks at whether they are
+/// still wanted: some milliseconds of work.
+const BETWEEN_LOOKS: usize = 256;
+
 /// Evenly spaced samples at one rate as samples at another: the same
 /// signal, less whatever the new rate cannot hold. Before and after the
 /// samples there is taken to be nothing.
 pub fn to_rate(samples: &[f64], from: f64, to: f64) -> Vec<f64> {
+    to_rate_while(samples, from, to, || true).unwrap_or_default()
+}
+
+/// [`to_rate`], for as long as `wanted` says so: seconds of sound take
+/// seconds to bring to another rate, and whoever asked may have given
+/// up by then. `wanted` is asked every few milliseconds of the work,
+/// and there is nothing once it has said no.
+pub fn to_rate_while(
+    samples: &[f64],
+    from: f64,
+    to: f64,
+    mut wanted: impl FnMut() -> bool,
+) -> Option<Vec<f64>> {
     if samples.is_empty() || from <= 0.0 || to <= 0.0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     if from == to {
         // The same rate holds all of it.
-        return samples.to_vec();
-    }
-    if from == to {
-        return samples.to_vec();
+        return Some(samples.to_vec());
     }
     // In the input's samples: the filter passes up to `pass` of a cycle a
     // sample, and reaches `reach` samples either way.
@@ -95,6 +109,9 @@ pub fn to_rate(samples: &[f64], from: f64, to: f64) -> Vec<f64> {
     let count = (samples.len() as f64 * to / from).round() as usize;
     (0..count)
         .map(|n| {
+            if n % BETWEEN_LOOKS == 0 && !wanted() {
+                return None;
+            }
             let at = n as f64 * from / to;
             let first = ((at - reach).ceil().max(0.0)) as usize;
             let last = ((at + reach).floor() as usize).min(samples.len() - 1);
@@ -111,7 +128,7 @@ pub fn to_rate(samples: &[f64], from: f64, to: f64) -> Vec<f64> {
                 let weight = bessel(SHAPE * (1.0 - along * along).max(0.0).sqrt()) / window;
                 sum += sample * pass * sinc * weight;
             }
-            sum
+            Some(sum)
         })
         .collect()
 }
@@ -169,6 +186,24 @@ mod tests {
         }
         assert_eq!(to_rate(&[1.0, 2.0], 48_000.0, 48_000.0), [1.0, 2.0]);
         assert!(to_rate(&[], 48_000.0, 44_100.0).is_empty());
+    }
+
+    #[test]
+    fn samples_nobody_wants_any_more_are_not_made() {
+        let samples: Vec<f64> = (0..4800).map(|n| f64::from(n % 7)).collect();
+        // Wanted all the way, they are the ones made without asking.
+        assert_eq!(
+            to_rate_while(&samples, 48_000.0, 96_000.0, || true),
+            Some(to_rate(&samples, 48_000.0, 96_000.0))
+        );
+        // Given up at the third look: there is nothing, and it was not
+        // asked again.
+        let mut looks = 0;
+        let found = to_rate_while(&samples, 48_000.0, 96_000.0, || {
+            looks += 1;
+            looks < 3
+        });
+        assert_eq!((found, looks), (None, 3));
     }
 
     #[test]
