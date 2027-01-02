@@ -1,0 +1,2 @@
+{"format": 1, "off": [{"ref": "V1a"}, {"ref": "R1"}, {"port": "in"}, {"ref": "T1"}, {"ref": "T1"}, {"net": "heater", "to": {"1": "a"}}, {"ref": "V2", "where": "a\tb", "to": {"V2.p": "not a name"}}],
+ "parts": [{"ref": "R1", "footprint": "AXIAL-10.16"}, {"port": "in", "footprint": "WIRE-1"}]}

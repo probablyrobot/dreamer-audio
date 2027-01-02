@@ -436,6 +436,147 @@ fn a_board_is_started_from_the_circuit_and_follows_it() {
     assert!(json["left"].as_array().unwrap().len() >= 12);
 }
 
+/// A switch that stays on the face of its box is said to be off the
+/// board, by the command and by the tool: it is asked no footprint, and
+/// each of its wires a pad.
+#[test]
+fn what_is_not_on_the_board_is_said_and_wired_to_its_pads() {
+    let home = Home::new();
+    home.board(&["new", "--size", "50x30", "--no-run"]).unwrap();
+    assert_eq!(
+        home.board(&["off"]).unwrap(),
+        "booster: nothing is said to be off the board"
+    );
+    let off = home.board(&["off", "SW1", "--where", "the face"]).unwrap();
+    assert!(
+        off.contains(
+            "  SW1 is off the board, on the face (it had the footprint TOGGLE-3, not placed)\n  \
+             SW1.1 (net o) has no pad on the board for its wire: `daudio board pad NAME o` \
+             makes one\n"
+        ),
+        "{off}"
+    );
+    home.board(&["pad", "bright-a", "o"]).unwrap();
+    home.board(&["pad", "bright-b", "sw"]).unwrap();
+    let left = home.ran(&["board", "--project", "booster", "left"]).1;
+    assert!(!left.contains("SW1") && !left.contains("wire"), "{left}");
+    assert_eq!(
+        home.board(&["off"]).unwrap(),
+        "booster:\n  SW1 (switch_spst): off the board, on the face\n    SW1.1 (net o) goes to \
+         pad bright-a\n    SW1.2 (net sw) goes to pad bright-b"
+    );
+    let shown = home.board(&[]).unwrap();
+    assert!(shown.contains("; 1 thing off the board\n"), "{shown}");
+    assert!(
+        shown.contains("    SW1.2 (net sw) goes to pad bright-b\n"),
+        "{shown}"
+    );
+    for (arguments, said) in [
+        (
+            &["off", "SW1", "--to", "1=bright-b"][..],
+            "pad bright-b is on net sw, and SW1.1 is on o",
+        ),
+        (&["off", "SW1", "--to", "1"], "`1` is not PIN=PAD"),
+        (&["off", "--where", "x"], "say what is off the board"),
+        (&["off", "net:nowhere"], "the circuit has no net `nowhere`"),
+        (&["on", "R1"], "R1 is not said to be off the board"),
+        (
+            &["footprint", "SW1", "WIRE-2"],
+            "SW1 is said to be off the board, where it has no footprint",
+        ),
+    ] {
+        let refused = home.board(arguments).unwrap_err();
+        assert!(refused.contains(said), "{arguments:?}: {refused}");
+    }
+    let made = home.tools(&[
+        (
+            "board_edit",
+            json!({ "project": "booster", "run": false, "ops": [
+                { "op": "off", "port": "out" }, { "op": "off", "net": "vcc" },
+                { "op": "on", "ref": "SW1" }, { "op": "fill" },
+            ] }),
+        ),
+        ("board_read", json!({ "project": "booster" })),
+    ]);
+    let edited = made[0].as_deref().unwrap();
+    assert!(
+        edited.contains("  SW1 is on the board again: `fill` gives it a footprint\n"),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("  net vcc is wired off the board: it gets no copper"),
+        "{edited}"
+    );
+    let read = made[1].as_deref().unwrap();
+    assert!(
+        read.contains("  port out: off the board\n") && read.contains("; 2 things off the board"),
+        "{read}"
+    );
+}
+
+/// A hole for a screw and words on the board, by the commands and by
+/// the tool, and in what a maker is given.
+#[test]
+fn a_hole_and_words_are_put_on_the_board_and_given_to_a_maker() {
+    let home = Home::new();
+    home.board(&["new", "--size", "50x30", "--no-run"]).unwrap();
+    let hole = home
+        .board(&["hole", "3.5,3.5", "3.2", "--clear", "2"])
+        .unwrap();
+    assert!(
+        hole.contains(
+            "  a hole of 3.2 mm at 3.5, 3.5 mm, not plated, with 2 mm about it kept clear of \
+             copper\n"
+        ),
+        "{hole}"
+    );
+    let plated = home.board(&["hole", "3.5,3.5", "3.2", "--plated"]).unwrap();
+    assert!(
+        plated.contains("  a hole of 3.2 mm at 3.5, 3.5 mm, plated, with 2 mm about it kept"),
+        "{plated}"
+    );
+    let words = home
+        .board(&["text", "25,3", "REV A", "--size", "1.5", "--side", "back"])
+        .unwrap();
+    assert!(
+        words.contains("  `REV A` is printed at 25, 3 mm on the back, 1.5 mm tall\n"),
+        "{words}"
+    );
+    for (arguments, said) in [
+        (&["hole", "9,9"][..], "there is no hole at 9, 9 mm"),
+        (&["hole", "9", "3"], "`9` is not a place"),
+        (
+            &["text", "9,9"],
+            "there are no words at 9, 9 mm on the front",
+        ),
+    ] {
+        let refused = home.board(arguments).unwrap_err();
+        assert!(refused.contains(said), "{arguments:?}: {refused}");
+    }
+    let made = home.tools(&[(
+        "board_edit",
+        json!({ "project": "booster", "run": false, "ops": [
+            { "op": "hole", "at": [46500, 26500], "drill": 3200 },
+            { "op": "text", "at": [25000, 3000], "side": "back" },
+            { "op": "place_all" },
+        ] }),
+    )]);
+    let edited = made[0].as_deref().unwrap();
+    assert!(
+        edited.contains("  a hole of 3.2 mm at 46.5, 26.5 mm, not plated\n")
+            && edited.contains("  `REV A` at 25, 3 mm on the back is gone\n"),
+        "{edited}"
+    );
+    // Both holes are drilled, each in the file of its kind.
+    let out = home.dir.path().join("made");
+    home.board(&["export", out.to_str().unwrap()]).unwrap();
+    let read = |name: &str| fs::read_to_string(out.join(name)).unwrap();
+    // A drill file's Y grows upwards, from the board's lower edge.
+    let (bare, walled) = (read("booster-NPTH.drl"), read("booster-PTH.drl"));
+    assert!(bare.contains("X46.500Y3.500"), "{bare}");
+    assert!(walled.contains("X3.500Y26.500"), "{walled}");
+}
+
 #[test]
 fn a_new_board_and_its_tools_work_on_a_project_named_to_them() {
     let home = Home::new();
