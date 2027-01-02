@@ -2886,6 +2886,33 @@ pub fn bent_outside(bent: &[Bent], over: usize) -> Option<String> {
     })
 }
 
+/// The same in brief, for where there is little room: the one that is
+/// furthest at its best, and how many more there are. The list is
+/// [`bent_outside`]'s.
+#[must_use]
+pub fn bent_outside_short(bent: &[Bent], over: usize) -> Option<String> {
+    let far = |one: &More| larger(one.fundamental, one.harmonics);
+    let outside: Vec<(&Bent, More)> = bent
+        .iter()
+        .filter_map(|one| one.outside(over).map(|nearest| (one, nearest)))
+        .collect();
+    let (worst, nearest) = outside
+        .iter()
+        .max_by(|a, b| far(&a.1).total_cmp(&far(&b.1)))?;
+    let more = outside.len() - 1;
+    Some(format!(
+        "Outside {BENT_LIMIT} dB at every stepping: {:.2} dB at best at {}{}. Render with \
+         ngspice is the exact one.",
+        far(nearest),
+        setting_said(worst),
+        match more {
+            0 => String::new(),
+            1 => ", and 1 more setting".to_owned(),
+            more => format!(", and {more} more settings"),
+        }
+    ))
+}
+
 /// What is said of sines that are over the limit at the stepping they
 /// were held at: what stepping more often brings within it, and what
 /// no stepping does.
@@ -3202,6 +3229,93 @@ pub fn keep(
 #[cfg(test)]
 mod tests {
     use super::larger;
+
+    /// A sine as a check leaves it: over the limit by `far` at the
+    /// eight steps it was held at, and by `best` at sixteen.
+    fn over(level: f64, control: &str, position: f64, far: f64, best: f64) -> super::Bent {
+        super::Bent {
+            level,
+            control: control.to_owned(),
+            position,
+            fundamental: 0.1,
+            harmonics: far,
+            out_ngspice: 1.0,
+            out_live: 1.0,
+            ngspice: Vec::new(),
+            live: Vec::new(),
+            own: 0.0,
+            apart: Vec::new(),
+            judged: Vec::new(),
+            unsettled: 0,
+            floor: -100.0,
+            thd_ngspice: 0.0,
+            thd_live: 0.0,
+            wave: 0.0,
+            meets: best <= super::BENT_LIMIT,
+            why: if far > super::BENT_LIMIT {
+                "over the limit".to_owned()
+            } else {
+                String::new()
+            },
+            more: if far > super::BENT_LIMIT {
+                vec![super::More {
+                    over: 16,
+                    fundamental: 0.05,
+                    harmonics: best,
+                    within: best <= super::BENT_LIMIT,
+                }]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// The line for where there is little room names the setting that
+    /// is furthest at its best and counts the others; the list names
+    /// each. Neither says anything where sixteen steps bring every sine
+    /// within the limit.
+    #[test]
+    fn what_is_outside_at_every_stepping_is_said_in_brief_by_the_furthest_and_a_count() {
+        let within = over(0.1, "", 0.0, 0.7, 0.3);
+        let small = over(0.01, "", 0.0, 0.1, 0.1);
+        let far = over(1.0, "", 0.0, 5.836, 3.528);
+        let nearer = over(0.1, "RV3", 1.0, 0.9, 0.52);
+        let other = over(0.1, "RV6", 1.0, 4.0, 2.97);
+        assert_eq!(
+            super::bent_outside_short(&[within.clone(), small.clone()], 8),
+            None
+        );
+        assert_eq!(
+            super::bent_outside(&[within.clone(), small.clone()], 8),
+            None
+        );
+        assert_eq!(
+            super::bent_outside_short(&[small.clone(), nearer.clone()], 8).as_deref(),
+            Some(
+                "Outside 0.5 dB at every stepping: 0.52 dB at best at 0.1 V and RV3 at 1. \
+                 Render with ngspice is the exact one."
+            )
+        );
+        assert_eq!(
+            super::bent_outside_short(&[nearer.clone(), far.clone()], 8).as_deref(),
+            Some(
+                "Outside 0.5 dB at every stepping: 3.53 dB at best at 1 V, and 1 more setting. \
+                 Render with ngspice is the exact one."
+            )
+        );
+        let all = [within, nearer, small, far, other];
+        assert_eq!(
+            super::bent_outside_short(&all, 8).as_deref(),
+            Some(
+                "Outside 0.5 dB at every stepping: 3.53 dB at best at 1 V, and 2 more settings. \
+                 Render with ngspice is the exact one."
+            )
+        );
+        let list = super::bent_outside(&all, 8).unwrap();
+        for named in ["1 V (3.53 dB", "RV3 at 1 (0.52 dB", "RV6 at 1 (2.97 dB"] {
+            assert!(list.contains(named), "{list}");
+        }
+    }
 
     /// What is worked out side by side comes back in the order it was
     /// asked in, each thing once, however many there are.
