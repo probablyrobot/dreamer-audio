@@ -132,8 +132,9 @@ pub enum ModelsCommand {
     /// Measure what a model does and hold it against a part's record: a
     /// transistor's current gain, a JFET's saturation current and
     /// cut-off voltage, a zener's voltage, an op-amp's gain-bandwidth
-    /// product, slew rate and output swing. Runs ngspice here; changes
-    /// nothing.
+    /// product, slew rate and output swing; a tube's figures at the
+    /// operating point its part's record states. Runs ngspice here;
+    /// changes nothing.
     #[command(after_help = VERIFY_ABOUT)]
     Verify {
         /// The model: one that was imported, or one that comes with the app.
@@ -622,7 +623,11 @@ where it measured, and holds each figure against the part's record in the catalo
 (`daudio parts show ID`). The record is the catalogue's: no datasheet is read, so a
 record that is wrong makes a sound model look wrong. A range (a gain from 300 to
 900) is agreed with inside it; a single figure (a gain-bandwidth product of 3 MHz)
-from a third less to a half more.";
+from a third less to a half more.
+
+A tube is measured at the operating point its own record states (point_plate,
+point_grid, and point_screen for a pentode), which is its sheet's, and at no other:
+a record with no point is held against nothing, and the answer says what to give.";
 
 /// What a model was measured to do, and how that stands to the records
 /// of the parts it is held against: as a value and as text.
@@ -686,10 +691,45 @@ pub(crate) async fn verify(
         found
     };
     let runner = daudio_server::sim::Runner::new(repository.cache_dir().join("sim"), |_| {});
+    // A tube is measured at the point each part's own record states.
+    let tube = matches!(kind.as_str(), "triode" | "pentode");
     let figures = daudio_server::modelfigures::measured(&runner, &library, &name, &kind).await?;
     let mut text = String::new();
     let mut held = Vec::new();
-    if figures.is_empty() {
+    if tube {
+        if beside.is_empty() {
+            text.push_str(&format!(
+                "{name} as {kind}: a tube's figures are measured at the operating point its \
+                 part's record states, and no part of the catalogue names this model; say one \
+                 with --part\n"
+            ));
+        }
+        for part in &beside {
+            if part.kind != kind {
+                text.push_str(&format!(
+                    "{} is a {}, and {name} is measured as a {kind}\n",
+                    part.id, part.kind
+                ));
+                continue;
+            }
+            match daudio_server::modelfigures::measured_beside(
+                &runner, &library, &name, &kind, part,
+            )
+            .await
+            {
+                Ok(figures) => {
+                    let compared = modelfigures::compared(&figures, part);
+                    text.push_str(&modelfigures::text(&name, part, &compared));
+                    held.push(json!({ "part": part.id, "figures": compared }));
+                }
+                Err(problem) => text.push_str(&format!("{problem}\n")),
+            }
+        }
+        if !held.is_empty() {
+            text.push_str(modelfigures::TUBE_LIMITS);
+            text.push('\n');
+        }
+    } else if figures.is_empty() {
         text.push_str(&format!(
             "{name} as {kind}: no figure a record has is measured from a model of this kind\n"
         ));

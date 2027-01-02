@@ -1,0 +1,19 @@
+* A made-up power pentode whose screen takes what the plate gives up,
+* written for the tests of this repository. It is no tube's and no
+* maker's. The cathode's current is Koren's equation with numbers of
+* ours; the plate has nine tenths of it where it is well above its
+* knee and less as it comes down, by an exponential of 15 V, and the
+* screen has the rest. Its grid takes current from 0.4 V under the
+* cathode. Apache-2.0, as the repository.
+.subckt PENTODE_KNEE_CLASS p g2 g k
+.param mu=10 ex=1.35 kg1=600 kp=60
+Be1 e1 0 V=max(V(g2,k),1)/kp*ln(1+exp(kp*(1/mu+V(g,k)/max(V(g2,k),1))))
+Re1 e1 0 1G
+Bg1 p k I=2*uramp(V(e1))**ex/kg1*0.9*(1-exp(-uramp(V(p,k))/15))
+Bg2 g2 k I=2*uramp(V(e1))**ex/kg1*(1-0.9*(1-exp(-uramp(V(p,k))/15)))
+Bgk g k I=6e-4*uramp(V(g,k)+0.4)**1.5
+Rpk p k 1G
+Cgk g k 15p
+Cgp g p 1p
+Cpk p k 8p
+.ends PENTODE_KNEE_CLASS

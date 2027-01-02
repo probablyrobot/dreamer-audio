@@ -482,8 +482,12 @@ fn a_model_is_brought_in_used_and_taken_out() {
         let said = tools[1].as_ref().unwrap();
         assert!(
             said.contains("checked: TRIODE_12AX7_CLASS as triode: from 250 V through 100k")
-                // The file it was read from stands as its source.
-                && !said.contains("note:"),
+                // The file it was read from stands as its source: the
+                // one note is whether the live engine plays the tube.
+                && said.matches("note:").count() == 1
+                && said.contains(
+                    "note: TRIODE_12AX7_CLASS is played live as it is written"
+                ),
             "{said}"
         );
         let said = tools[2].as_ref().unwrap();
@@ -606,10 +610,47 @@ fn a_models_figures_are_held_against_the_records_of_its_parts() {
         said.starts_with("TL072 is a opamp, and QN_SMALL was measured as a npn\n"),
         "{said}"
     );
+    // A tube is measured at the point its own record states, and a
+    // record with none says what to give.
+    let said = home.run(&["models", "verify", "TRIODE_12AX7"]).unwrap();
+    assert!(
+        said.starts_with(
+            "the record of 12AX7 does not state the operating point its sheet's figures are at \
+             (`point_plate`, `point_grid` are missing): a tube's figures are measured at its own \
+             sheet's point and at no other."
+        ),
+        "{said}"
+    );
+    home.with_backend(|| {
+        home.run(&[
+            "parts",
+            "edit",
+            "12AX7",
+            "--param",
+            "point_plate=250",
+            "--param",
+            "point_grid=-2",
+        ])
+        .unwrap();
+    });
+    let said = home.run(&["models", "verify", "TRIODE_12AX7"]).unwrap();
+    assert!(
+        said.starts_with("TRIODE_12AX7 beside the record of 12AX7:\n  plate current ")
+            && said.contains(
+                " at 250 V on its plate and -2.00 V on its grid: the record states none\n"
+            )
+            && said.contains("\n  amplification factor ")
+            && said.contains(": agrees with the record's 100\n")
+            && said.contains("\n  grid current ")
+            && said.contains(
+                "Each figure was measured at the operating point the part's record states"
+            ),
+        "{said}"
+    );
     // What has no figure, what is no model, what is not for the kind.
     assert_eq!(
-        home.run(&["models", "verify", "TRIODE_12AX7"]).unwrap(),
-        "TRIODE_12AX7 as triode: no figure a record has is measured from a model of this kind"
+        home.run(&["models", "verify", "MN_SMALL"]).unwrap(),
+        "MN_SMALL as mosfet_n: no figure a record has is measured from a model of this kind"
     );
     assert_eq!(
         home.run(&["models", "verify", "NOPE"]).unwrap_err(),

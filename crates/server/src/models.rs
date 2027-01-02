@@ -610,6 +610,34 @@ pub(crate) fn circuit(components: Vec<Value>, ports: Vec<Value>) -> Value {
     })
 }
 
+/// Whether the live engine plays a tube's model: a stage of one tube
+/// with it is compiled as any circuit is, and what the engine refuses
+/// is the answer.
+pub fn plays_live(library: &Library, model: &str, kind: &str) -> Result<(), Vec<String>> {
+    let mut pins = vec![("p", "p"), ("k", "k")];
+    if kind == "pentode" {
+        pins.extend([("g2", "vcc"), ("g1", "in")]);
+    } else {
+        pins.push(("g", "in"));
+    }
+    let load = if kind == "pentode" { "2k" } else { "100k" };
+    let stage = circuit(
+        vec![
+            part("R1", "resistor", load, &[("1", "vcc"), ("2", "p")]),
+            part("R2", "resistor", "1k", &[("1", "k"), ("2", "gnd")]),
+            device("X1", kind, model, &pins),
+        ],
+        vec![
+            supply("B+", "vcc", 250.0),
+            json!({ "name": "in", "kind": "input", "net": "in", "source": { "kind": "ideal" } }),
+            json!({ "name": "out", "kind": "output", "net": "p",
+                    "load": { "kind": "resistive", "resistance": "1M" } }),
+        ],
+    );
+    let stage = Circuit::from_json(&stage.to_string()).map_err(|error| vec![error.to_string()])?;
+    crate::live::compile(&stage, library, 48_000.0, None, None).map(|_| ())
+}
+
 /// The test circuit of a kind of component, with `model` in it.
 fn bench(kind: &str, model: &str) -> Option<Bench> {
     let sign = if matches!(kind, "pnp" | "jfet_p" | "mosfet_p") {
@@ -1064,10 +1092,34 @@ pub async fn prepare(
                 other => other?,
             };
             imported.checks.push(checked);
+            // Whether it can be heard as a knob is turned is said when
+            // it is brought in, not found out at the first note.
+            if matches!(kind.as_str(), "triode" | "pentode") {
+                imported
+                    .notes
+                    .push(match plays_live(&with, &model.name, &kind) {
+                        Ok(()) => format!(
+                            "{} is played live as it is written: the live engine plays every \
+                         source of it, so what it says of its grid's current, and of its \
+                         screen's, is heard as ngspice runs it",
+                            model.name
+                        ),
+                        Err(why) => format!(
+                            "{} is not played live: {}. ngspice runs it, so every analysis and \
+                         every render of a circuit with it is the model's; live play of such \
+                         a circuit is refused, and is not made to work with another model in \
+                         its place",
+                            model.name,
+                            why.join("; ")
+                        ),
+                    });
+            }
             // A model that does what its kind does is kept whatever its
             // figures are: they are said, and the reader judges.
             if let Some(part) = &import.beside {
-                match crate::modelfigures::measured(runner, &with, &model.name, &kind).await {
+                match crate::modelfigures::measured_beside(runner, &with, &model.name, &kind, part)
+                    .await
+                {
                     Ok(figures) => {
                         let compared = daudio_core::modelfigures::compared(&figures, part);
                         imported.figures.push(daudio_core::modelfigures::text(
