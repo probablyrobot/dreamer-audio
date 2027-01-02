@@ -320,7 +320,7 @@ pub const CATALOGUE_ONLY: [&str; 3] = ["heatsink", "material", SPEAKER];
 pub const SPEAKER: &str = "speaker";
 
 /// Further ones: `mu` is here and not above only to keep tubes together.
-const MORE: [Param; 21] = [
+const MORE: [Param; 28] = [
     param(
         "primary_inductance",
         Measure::Of(Unit::Henry),
@@ -410,6 +410,43 @@ const MORE: [Param; 21] = [
          turned all the way there (its residual resistance)",
     ),
     param("mu", Measure::Number, "a triode's amplification factor"),
+    param(
+        "point_plate",
+        Measure::Of(Unit::Volt),
+        "the plate voltage of the operating point a tube's sheet states its figures at. A \
+         model's figures are measured there (`daudio models verify`)",
+    ),
+    param(
+        "point_grid",
+        Measure::Of(Unit::Volt),
+        "the control grid's voltage at that operating point, against the cathode: `-2`",
+    ),
+    param(
+        "point_screen",
+        Measure::Of(Unit::Volt),
+        "a pentode's screen voltage at that operating point",
+    ),
+    param(
+        "plate_current",
+        Measure::Of(Unit::Ampere),
+        "the plate current a tube's sheet states at that operating point",
+    ),
+    param(
+        "screen_current",
+        Measure::Of(Unit::Ampere),
+        "the screen current a pentode's sheet states at that operating point",
+    ),
+    param(
+        "gm",
+        Measure::Number,
+        "the transconductance a tube's sheet states at that operating point, in milliamperes \
+         a volt as sheets have it: `1.6`",
+    ),
+    param(
+        "plate_resistance",
+        Measure::Of(Unit::Ohm),
+        "the plate resistance a tube's sheet states at that operating point",
+    ),
     param(
         "esr",
         Measure::Of(Unit::Ohm),

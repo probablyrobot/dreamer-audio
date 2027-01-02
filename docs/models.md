@@ -187,15 +187,42 @@ What is measured, each in a circuit of ours (`crates/server/src/modelfigures.rs`
 | `opamp` | gain-bandwidth product | wired for a gain of 101 on ±15 V into 10 kΩ: where the response is 3 dB down, times the gain | `gbw` |
 | | slew rate | as a follower given a step from −5 V to 5 V: a tenth to nine tenths of the way | `slew` |
 | | how far short of each supply the output stops | wired for a gain of two and asked for 20 V, into 10 kΩ | `swing` |
+| `triode`, `pentode` | plate current | at the operating point the part's record states, ideal supplies on every electrode | `plate_current` |
+| | transconductance | there, from 0.1 V either way on the grid | `gm` (mA/V) |
+| | plate resistance | there, from a fiftieth either way on the plate | `plate_resistance` |
+| `triode` | amplification factor | the two above together | `mu` |
+| `pentode` | screen current | at the point | `screen_current` |
+| | screen current with the plate pulled low | the plate at a tenth of the point's | nothing: it says whether the model has it |
+| `triode`, `pentode` | grid current | the grid at the cathode through 1 kΩ | nothing: it says whether the model has it |
 
 A figure **agrees**, **DIFFERS**, or the record states none. A range is agreed with inside it. A single figure of a record is a typical one, and a model agrees with it from a third less to a half more; the zener's tenth and this band are ours.
+
+**A tube is measured at its own sheet's point and at no other.** A tube's sheet states its figures at an operating point, and a record keeps it: `point_plate`, `point_grid`, and `point_screen` for a pentode, with what the sheet states there. A record without a point is held against nothing, and the answer says which of them to give; nothing is measured at a point of ours in its place.
+
+```
+TRIODE_GRID_CLASS beside the record of TRI-TEST:
+  plate current 6.41 mA at 250 V on its plate and -2.00 V on its grid: agrees with the record's 6.40 mA
+  transconductance 3.82 mA/V at 250 V on its plate and -2.00 V on its grid, from 0.1 V either way on the grid: agrees with the record's 3.80 mA/V
+  plate resistance 15.4 kΩ at 250 V on its plate and -2.00 V on its grid, from 5.00 V either way on the plate: DIFFERS from the record's 46.0 kΩ
+  amplification factor 58.8 at 250 V on its plate and -2.00 V on its grid, as the two above together: agrees with the record's 60.0
+  grid current 74.3 µA with its grid at its cathode through 1 kΩ and 250 V on its plate: the record states none
+```
+
+That model and its record are made up for the tests (`fixtures/models/triode-grid-current.lib`). The two figures no record has are there to be read: the triodes that come with the app take under a tenth of a microampere with the grid at the cathode, since their grid conducts through a diode, and Koren's pentodes take the same screen current with the plate at a tenth as at the point, where a made-up one written to give the screen what the plate gives up takes 2.7 times (`a_tubes_model_is_measured_at_its_parts_own_point_and_said_to_play_live_or_not`). The tubes of the seed state no point yet: their sheets' figures have to be typed from the sheets, with where each was read.
+
+### A tube's model and live play
+
+A tube's model that is brought in is also put in a stage of one tube and given to the live engine (`plays_live` in `crates/server/src/models.rs`), and the answer of the import says what came of it:
+
+- **Played live as it is written** where the engine plays every source of it: expressions of voltages with the functions it has (`docs/live.md`). A grid current or a screen current written so is heard as ngspice runs it. A triode whose grid takes current by a three-halves law from 0.4 V under the cathode, driven through 220 kΩ until it does, is within 0.001 dB of ngspice's fundamental and 0.005 dB of its harmonics at 0.1 V, 2 V and 8 V (`a_grid_that_takes_current_is_played_as_ngspice_runs_it`).
+- **Not played live**, with the engine's own reason, where it is not: a source that reads a current, a function the engine has not. The model is kept all the same. ngspice runs it, so every analysis and every render is the model's, and live play of a circuit with it is refused. Nothing stands in for it unasked.
 
 What this does not do:
 
 - **It reads no datasheet.** The record is what the catalogue says of the part, typed by somebody or taken from a source the record names. A record that is wrong makes a sound model look wrong, and a part with no record, or a record without the figure, is held against nothing.
 - **A record does not say where its figures hold**, and a sheet does: a 2N5088's gain is stated at 100 µA, a BC550C's at 2 mA, a J201's cut-off at 10 nA and 20 V. That is why a gain is measured at three currents and each figure says where it was measured. One of three outside a range is said as it is.
 - **A model with no slew limit in it has no slew rate.** What is measured is then its bandwidth's rise, and is far above any sheet's figure; the line says how long the step took.
-- Noise, distortion, input current, capacitances, and anything of a tube, a MOSFET, a plain diode or an LED are not measured.
+- Noise, distortion, input current, capacitances, and anything of a MOSFET, a plain diode or an LED are not measured. Of a tube, only what is in the table: not its curves away from the point, its capacitances, or its heater.
 - A model that differs is still imported: it did what its kind does. The model's note keeps the outcome and the day (`Held against the record of BC550C on 2027-01-02: gain NOT as the record says.`), and `models verify` says it again whenever it is asked.
 
 `models find --take` does this by itself where the part is in the catalogue.

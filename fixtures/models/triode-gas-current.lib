@@ -1,0 +1,18 @@
+* A made-up triode the live engine does not play, written for the
+* tests of this repository. It is no tube's and no maker's. Its grid
+* takes a share of the plate's current, as a gassy tube's does, and it
+* says so with the current of a source, which ngspice reads and the
+* live engine's expressions do not. Apache-2.0, as the repository.
+.subckt TRIODE_GAS_CLASS p g k
+.param mu=60 ex=1.35 kg1=900 kp=400 kvb=300
+Be1 e1 0 V=V(p,pk)/kp*ln(1+exp(kp*(1/mu+V(g,k)/sqrt(kvb+V(p,pk)*V(p,pk)))))
+Re1 e1 0 1G
+Bg1 p pk I=2*uramp(V(e1))**ex/kg1
+Vpk pk k 0
+Bgas k g I=1e-4*i(Vpk)
+Rpk p k 1G
+Rgk g k 1G
+Cgk g k 1.6p
+Cgp g p 1.7p
+Cpk p k 0.5p
+.ends TRIODE_GAS_CLASS

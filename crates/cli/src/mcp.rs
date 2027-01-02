@@ -417,7 +417,11 @@ pub fn tools() -> Value {
             "description": "Measure what a model does and hold it against the record of the \
                 part it stands for: a transistor's current gain at three currents, a JFET's \
                 saturation current and cut-off voltage, a zener's voltage, an op-amp's \
-                gain-bandwidth product, slew rate and output swing. Each figure says where it \
+                gain-bandwidth product, slew rate and output swing; a tube's plate current, \
+                transconductance, plate resistance and amplification factor at the operating \
+                point its part's record states (`point_plate`, `point_grid`, `point_screen`: a \
+                record with none says what to give), with its grid current and a pentode's \
+                screen current as its plate comes down. Each figure says where it \
                 was measured and whether it agrees with the record, differs from it, or the \
                 record states none. The record is the catalogue's; no datasheet is read. \
                 Without `parts`: every part that names the model. Runs ngspice; changes nothing.",
