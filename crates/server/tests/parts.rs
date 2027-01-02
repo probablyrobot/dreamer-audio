@@ -104,7 +104,7 @@ fn a_new_database_holds_the_seed_and_is_searched_by_kind_and_range() {
     )
     .unwrap();
     assert_eq!(ids(&found), ["J201"]);
-    let found = search(&parts, &asked("opamp", &["slew>=9", "gbw>=8M"])).unwrap();
+    let found = search(&parts, &asked("opamp", &["slew>=5", "gbw>=8M"])).unwrap();
     assert_eq!(ids(&found), ["NE5532", "OPA2134"]);
     assert_eq!(
         refusal(search(&parts, &asked("opamp", &["gbw>=fast"]))),
@@ -327,8 +327,8 @@ fn a_part_taken_out_is_in_the_trash_and_stays_out() {
         fewer.iter().all(|line| line.contains("'TL072'")),
         "{fewer:?}"
     );
-    // The part, its five parameters and its three alternates.
-    assert_eq!(fewer.len(), 9, "{fewer:?}");
+    // The part, its ten parameters and its three alternates.
+    assert_eq!(fewer.len(), 14, "{fewer:?}");
     let parts = all(&database).unwrap();
     assert_eq!(find(&parts, "NE5532").unwrap().alternates, ["OPA2134"]);
     assert_eq!(parts.len(), seed().len() - 1);

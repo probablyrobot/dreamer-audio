@@ -202,7 +202,7 @@ fn the_dump_is_text_and_the_same_for_the_same_rows() {
         "{empty}"
     );
     assert!(
-        empty.contains("\nINSERT INTO \"part_param\" VALUES('TL072', 'supply_max', '36');\n"),
+        empty.contains("\nINSERT INTO \"part_param\" VALUES('TL072', 'supply_max', '42');\n"),
         "{empty}"
     );
     // FTS5's internal tables are not shown.

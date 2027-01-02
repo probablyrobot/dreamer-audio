@@ -443,7 +443,7 @@ async fn live_figures_are_kept_taken_and_forgotten_through_the_backend() {
         stated["part"]["live"]["source"]
             .as_str()
             .unwrap()
-            .contains("whose datasheet is https://www.ti.com/lit/gpn/OP07"),
+            .contains("whose datasheet is https://www.ti.com/lit/ds/symlink/op07.pdf"),
         "{stated}"
     );
     assert!(
@@ -458,7 +458,7 @@ async fn live_figures_are_kept_taken_and_forgotten_through_the_backend() {
         said.contains("GBW 600 kHz, SLEW 300 mV/µs")
             && said
                 .contains("as the part's record states them, and written as the model OP07_LIVE")
-            && said.contains("ours are used for: AOL 100 dB"),
+            && said.contains("ours are used for: IB 0 A, CIN 3.00 pF, ROUT 100 Ω."),
         "{said}"
     );
     let again = ask(json!({ "id": "OP07", "op": "stated" })).await.unwrap();

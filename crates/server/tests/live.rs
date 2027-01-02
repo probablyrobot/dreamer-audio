@@ -692,7 +692,7 @@ async fn two_real_op_amps_in_the_same_distortion_differ_in_the_live_model_as_in_
     assert!(
         said[0]
             .0
-            .starts_with("GBW 3.00 MHz, SLEW 13.0 V/µs, AOL 100 dB"),
+            .starts_with("GBW 5.25 MHz, SLEW 20.0 V/µs, AOL 106 dB"),
         "{}",
         said[0].0
     );
@@ -702,9 +702,9 @@ async fn two_real_op_amps_in_the_same_distortion_differ_in_the_live_model_as_in_
         said[1].0
     );
     assert!(
-        said[1]
-            .1
-            .contains("The record does not state, and ours are used for: AOL 100 dB, SWING"),
+        said[1].1.contains(
+            "The record does not state, and ours are used for: IB 0 A, CIN 3.00 pF, ROUT 100 Ω."
+        ),
         "{}",
         said[1].1
     );
@@ -797,23 +797,25 @@ async fn two_real_op_amps_in_the_same_distortion_differ_in_the_live_model_as_in_
             (a.thd_live - a.thd_ngspice).abs() < 0.01 && (b.thd_live - b.thd_ngspice).abs() < 0.01
         );
     }
-    // At 10 mV the fast one clips and the slow one has not the gain to:
-    // it comes out clean, and more than 3 dB lower.
+    // At 10 mV the fast one clips and the slow one has not the gain
+    // left at 3 kHz to clip as hard: a fifth of the distortion, and
+    // more than 3 dB lower.
     let (a, b) = (&found[0][0], &found[1][0]);
     assert!(a.thd_ngspice > 0.15 && a.thd_live > 0.15, "{a:?}");
-    assert!(b.thd_ngspice < 0.01 && b.thd_live < 0.01, "{b:?}");
+    assert!(b.thd_ngspice < 0.05 && b.thd_live < 0.05, "{b:?}");
     assert!(decibels(b.out_ngspice, a.out_ngspice) < -3.0);
     assert!(decibels(b.out_live, a.out_live) < -3.0);
     // At 100 mV and at 1 V both clip, and the slow one's fifth harmonic
     // is lower by its slew rate: by the same in both to half a decibel.
-    for at in [1, 2] {
+    // At 100 mV that is more than 2 dB; at 1 V, where both are driven
+    // square, under 1 dB.
+    for (at, least) in [(1, -2.0), (2, -0.4)] {
         let (a, b) = (&found[0][at], &found[1][at]);
         let theirs = b.ngspice[3] - a.ngspice[3];
         let ours = b.live[3] - a.live[3];
-        assert!(theirs < -0.8 && ours < -0.8, "{theirs} {ours}");
+        assert!(theirs < least && ours < least, "{theirs} {ours}");
         assert!((theirs - ours).abs() < 0.5, "{theirs} {ours}");
     }
-    assert!(found[1][1].ngspice[3] - found[0][1].ngspice[3] < -3.0);
 }
 
 /// The ideal op-amp is a model like another, chosen where what a

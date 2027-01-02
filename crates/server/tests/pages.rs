@@ -1213,7 +1213,16 @@ async fn the_canvas_links_a_part_to_its_datasheet_and_its_references() {
     page.wait_for("document.querySelectorAll('[data-scene] > [data-key]').length === 22")
         .await;
 
-    // Q1 is a 2N5088, which the catalogue has, with nothing to read yet.
+    // Q1 is a 2N5088, which the catalogue has. The seed's names its
+    // maker's sheet; this catalogue's owner has taken that out, so
+    // there is nothing to read yet.
+    client::post(
+        &info,
+        "/api/parts/edit",
+        &json!({ "id": "2N5088", "change": { "datasheet": "" } }),
+    )
+    .await
+    .unwrap();
     page.hover("[data-key='component:Q1'] .hit").await;
     page.wait_for("!document.querySelector('[data-info]').hidden")
         .await;
@@ -1664,15 +1673,19 @@ async fn the_canvas_shows_what_a_run_at_rest_found_and_marks_it_stale_after_an_e
         .iter()
         .find(|part| part["ref"] == "Q1")
         .unwrap_or_else(|| panic!("{}", drawn["results"]["heat"]));
-    // The 2N5088's record states a power and no thermal resistance: it is
-    // held to the power, and no temperature is made up for it.
+    // The 2N5088's record states its power, its junction's limit and
+    // its thermal resistance in free air, all its maker's sheet's: it
+    // is held to the power, and its junction's temperature is said.
     assert_eq!(of_q1["state"], "fine");
-    assert!(of_q1["junction"].is_null(), "{of_q1}");
     assert!(
-        of_q1["text"]
-            .as_str()
-            .unwrap()
-            .contains(" at rest, under 1 % of what it may take; it may dissipate 625 mW"),
+        (25.0..25.1).contains(&of_q1["junction"].as_f64().unwrap()),
+        "{of_q1}"
+    );
+    assert!(
+        of_q1["text"].as_str().unwrap().contains(
+            " at rest, under 1 % of what it may take; in free air: its junction at about 25 °C \
+             of 150 °C"
+        ),
         "{of_q1}"
     );
     let shown_heat = page

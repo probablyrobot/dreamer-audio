@@ -759,17 +759,32 @@ async fn a_models_figures_are_measured_and_held_against_a_parts_record() {
         swing.iter().all(|short| (1.0..3.0).contains(short)),
         "{figures:?}"
     );
+    // Beside a record that states what this class of op-amp is, it
+    // agrees; beside the TL072's, which states its maker's sheet (a
+    // faster part than the class), it is said to differ in both.
     let tl072 = daudio_core::parts::seed()
         .into_iter()
         .find(|part| part.id == "TL072")
         .unwrap();
-    let held = compared(&figures, &tl072);
+    let class = Part {
+        params: [("gbw", "3M"), ("slew", "13")]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect(),
+        ..tl072.clone()
+    };
+    let held = compared(&figures, &class);
     assert!(
         held.iter()
             .filter(|one| one.name != "swing")
             .all(|one| one.verdict == Verdict::Agrees),
         "{held:?}"
     );
+    let held = compared(&figures, &tl072);
+    let verdict = |name: &str| held.iter().find(|one| one.name == name).unwrap().verdict;
+    assert_eq!(verdict("swing"), Verdict::Agrees, "{held:?}");
+    assert_eq!(verdict("gbw"), Verdict::Differs, "{held:?}");
+    assert_eq!(verdict("slew"), Verdict::Differs, "{held:?}");
 
     // A kind whose record has no figure a circuit measures gives none.
     assert!(

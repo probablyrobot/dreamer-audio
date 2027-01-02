@@ -386,10 +386,11 @@
     "rth_jc": "83.3"
    },
    "model": "QN_GP",
-   "notes": "",
+   "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 10 mA and 1 V.",
    "alternates": [
     "BC547B"
-   ]
+   ],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n3903-d.pdf"
   },
   {
    "id": "2N3906",
@@ -409,10 +410,11 @@
     "rth_jc": "83.3"
    },
    "model": "QP_GP",
-   "notes": "",
+   "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 10 mA and 1 V.",
    "alternates": [
     "BC557B"
-   ]
+   ],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n3906-d.pdf"
   },
   {
    "id": "2N5088",
@@ -421,19 +423,23 @@
    "kind": "npn",
    "params": {
     "voltage": "30",
-    "current": "50m",
+    "current": "100m",
     "power": "625m",
     "gain_min": "300",
     "gain_max": "900",
     "package": "TO-92",
-    "pinout": "EBC"
+    "pinout": "EBC",
+    "tj_max": "150",
+    "rth_ja": "200",
+    "rth_jc": "83.3"
    },
    "model": "QN_SMALL",
-   "notes": "",
+   "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 100 µA and 5 V; at 1 mA the sheet states at least 350.",
    "alternates": [
     "2N5089",
     "BC549C"
-   ]
+   ],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf"
   },
   {
    "id": "2N5089",
@@ -442,18 +448,22 @@
    "kind": "npn",
    "params": {
     "voltage": "25",
-    "current": "50m",
+    "current": "100m",
     "power": "625m",
     "gain_min": "400",
     "gain_max": "1200",
     "package": "TO-92",
-    "pinout": "EBC"
+    "pinout": "EBC",
+    "tj_max": "150",
+    "rth_ja": "200",
+    "rth_jc": "83.3"
    },
    "model": "QN_SMALL",
-   "notes": "",
+   "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 100 µA and 5 V; at 1 mA the sheet states at least 450.",
    "alternates": [
     "2N5088"
-   ]
+   ],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/2n5088-d.pdf"
   },
   {
    "id": "BC547B",
@@ -467,13 +477,15 @@
     "gain_min": "200",
     "gain_max": "450",
     "package": "TO-92",
-    "pinout": "CBE"
+    "pinout": "CBE",
+    "tj_max": "150"
    },
    "model": "QN_GP",
-   "notes": "Its pins are in the other order from the 2N types: collector, base, emitter.",
+   "notes": "Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is its class's, B, at 2 mA and 5 V. The sheet states no thermal resistance.",
    "alternates": [
     "2N3904"
-   ]
+   ],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc550-d.pdf"
   },
   {
    "id": "BC549C",
@@ -487,14 +499,16 @@
     "gain_min": "420",
     "gain_max": "800",
     "package": "TO-92",
-    "pinout": "CBE"
+    "pinout": "CBE",
+    "tj_max": "150"
    },
    "model": "QN_SMALL",
-   "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter.",
+   "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is its class's, C, at 2 mA and 5 V. The sheet states no thermal resistance.",
    "alternates": [
     "BC550C",
     "2N5088"
-   ]
+   ],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc550-d.pdf"
   },
   {
    "id": "BC550C",
@@ -508,13 +522,15 @@
     "gain_min": "420",
     "gain_max": "800",
     "package": "TO-92",
-    "pinout": "CBE"
+    "pinout": "CBE",
+    "tj_max": "150"
    },
    "model": "QN_SMALL",
-   "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter.",
+   "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is its class's, C, at 2 mA and 5 V. The sheet states no thermal resistance.",
    "alternates": [
     "BC549C"
-   ]
+   ],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc550-d.pdf"
   },
   {
    "id": "BC557B",
@@ -524,17 +540,21 @@
    "params": {
     "voltage": "45",
     "current": "100m",
-    "power": "500m",
-    "gain_min": "200",
-    "gain_max": "450",
+    "power": "625m",
+    "gain_min": "180",
+    "gain_max": "460",
     "package": "TO-92",
-    "pinout": "CBE"
+    "pinout": "CBE",
+    "tj_max": "150",
+    "rth_ja": "200",
+    "rth_jc": "83.3"
    },
    "model": "QP_GP",
-   "notes": "Its pins are in the other order from the 2N types: collector, base, emitter.",
+   "notes": "Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is the B series', at 2 mA and 5 V, where the sheet's typical is 290.",
    "alternates": [
     "2N3906"
-   ]
+   ],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc556b-d.pdf"
   },
   {
    "id": "BC560C",
@@ -544,15 +564,19 @@
    "params": {
     "voltage": "45",
     "current": "100m",
-    "power": "500m",
-    "gain_min": "420",
+    "power": "625m",
+    "gain_min": "380",
     "gain_max": "800",
     "package": "TO-92",
-    "pinout": "CBE"
+    "pinout": "CBE",
+    "tj_max": "150",
+    "rth_ja": "200",
+    "rth_jc": "83.3"
    },
    "model": "QP_SMALL",
-   "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter.",
-   "alternates": []
+   "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 2 mA and 5 V, where the sheet's typical is 500.",
+   "alternates": [],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/bc560c-d.pdf"
   },
   {
    "id": "J201",
@@ -566,11 +590,14 @@
     "vgs_off_min": "-1.5",
     "vgs_off_max": "-0.3",
     "package": "TO-92",
-    "pinout": "DSG"
+    "pinout": "DSG",
+    "power": "360m",
+    "tj_max": "125"
    },
    "model": "JN_LOW",
-   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet).",
-   "alternates": []
+   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet). Its figures are those of its maker's sheet, read on 2027-01-02.",
+   "alternates": [],
+   "datasheet": "https://www.interfet.com/wp-content/uploads/jfet-j201-j202-interfet.pdf"
   },
   {
    "id": "2N5457",
@@ -584,13 +611,16 @@
     "vgs_off_min": "-6",
     "vgs_off_max": "-0.5",
     "package": "TO-92",
-    "pinout": "DSG"
+    "pinout": "DSG",
+    "power": "310m",
+    "tj_max": "150"
    },
    "model": "JN_MID",
-   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet).",
+   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet). Its figures are those of its maker's sheet, read on 2027-01-02.",
    "alternates": [
     "2N5458"
-   ]
+   ],
+   "datasheet": "https://my.centralsemi.com/datasheets/2N5457-5459.PDF"
   },
   {
    "id": "2N5458",
@@ -604,13 +634,16 @@
     "vgs_off_min": "-7",
     "vgs_off_max": "-1",
     "package": "TO-92",
-    "pinout": "DSG"
+    "pinout": "DSG",
+    "power": "310m",
+    "tj_max": "150"
    },
    "model": "JN_HIGH",
-   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet).",
+   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet). Its figures are those of its maker's sheet, read on 2027-01-02.",
    "alternates": [
     "2N5457"
-   ]
+   ],
+   "datasheet": "https://my.centralsemi.com/datasheets/2N5457-5459.PDF"
   },
   {
    "id": "MPF102",
@@ -627,7 +660,7 @@
     "pinout": "DSG"
    },
    "model": "JN_HIGH",
-   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet).",
+   "notes": "One part to the next differs by as much as the ranges say: measure the one in hand (daudio models jfet). No sheet of its maker's was got for it on 2027-01-02: its figures are as they were typed, from no sheet named here.",
    "alternates": []
   },
   {
@@ -637,18 +670,24 @@
    "kind": "opamp",
    "params": {
     "channels": "2",
-    "supply_max": "36",
-    "gbw": "3M",
-    "slew": "13",
-    "package": "DIP-8"
+    "supply_max": "42",
+    "gbw": "5.25M",
+    "slew": "20",
+    "package": "DIP-8",
+    "aol": "106",
+    "swing": "1.5",
+    "ib": "65p",
+    "rin": "1000G",
+    "rout": "125"
    },
    "model": "OPAMP_JFET",
-   "notes": "JFET inputs. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8.",
+   "notes": "JFET inputs. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. Its figures are those of its maker's sheet, read on 2027-01-02. They are the TL07xC's in a package that is neither NS nor PS, which the sheet gives 3 MHz and 36 V. The slew rate is the typical one, over a least of 8; the gain is the typical 200 V/mV, over a least of 25; the input current is typical, 200 pA at most; the swing is the typical ±13.5 V of ±15 V into 10 kΩ, and ±12 V at worst; the input resistance is the sheet's 1 TΩ; the output's resistance is at 1 MHz.",
    "alternates": [
     "NE5532",
     "NJM4558",
     "OPA2134"
-   ]
+   ],
+   "datasheet": "https://www.ti.com/lit/ds/symlink/tl072.pdf"
   },
   {
    "id": "TL071",
@@ -657,14 +696,20 @@
    "kind": "opamp",
    "params": {
     "channels": "1",
-    "supply_max": "36",
-    "gbw": "3M",
-    "slew": "13",
-    "package": "DIP-8"
+    "supply_max": "42",
+    "gbw": "5.25M",
+    "slew": "20",
+    "package": "DIP-8",
+    "aol": "106",
+    "swing": "1.5",
+    "ib": "65p",
+    "rin": "1000G",
+    "rout": "125"
    },
    "model": "OPAMP_JFET",
-   "notes": "JFET inputs. A single: output on 6, V- on 4, V+ on 7.",
-   "alternates": []
+   "notes": "JFET inputs. A single: output on 6, V- on 4, V+ on 7. Its figures are those of its maker's sheet, read on 2027-01-02. They are the TL07xC's in a package that is neither NS nor PS, which the sheet gives 3 MHz and 36 V. The slew rate is the typical one, over a least of 8; the gain is the typical 200 V/mV, over a least of 25; the input current is typical, 200 pA at most; the swing is the typical ±13.5 V of ±15 V into 10 kΩ, and ±12 V at worst; the input resistance is the sheet's 1 TΩ; the output's resistance is at 1 MHz.",
+   "alternates": [],
+   "datasheet": "https://www.ti.com/lit/ds/symlink/tl072.pdf"
   },
   {
    "id": "OP07",
@@ -673,14 +718,16 @@
    "kind": "opamp",
    "params": {
     "channels": "1",
-    "supply_max": "36",
+    "supply_max": "44",
     "gbw": "600k",
-    "slew": "0.3"
+    "slew": "0.3",
+    "aol": "112",
+    "swing": "2.2",
+    "rin": "33M"
    },
-   "datasheet": "https://www.ti.com/lit/gpn/OP07",
-   "notes": "A slow, precise single op-amp, and the usual stand-in for the LM308 of a well-known distortion, which is no longer made: where the slew rate and the bandwidth are heard. Its figures are those of the maker's product page, read on 2026-12-27; it has no model of ours, so `daudio parts live OP07 --stated` writes one from them.",
-   "alternates": [],
-   "source": "https://www.ti.com/product/OP07"
+   "datasheet": "https://www.ti.com/lit/ds/symlink/op07.pdf",
+   "notes": "A slow, precise single op-amp, and the usual stand-in for the LM308 of a well-known distortion, which is no longer made: where the slew rate and the bandwidth are heard. It has no model of ours, so `daudio parts live OP07 --stated` writes one from its figures. Its figures are those of its maker's sheet, read on 2027-01-02. The bandwidth is typical, 400 kHz at least; the gain is the typical 400 V/mV, over a least of 120; the swing is the typical ±12.8 V of ±15 V into 2 kΩ, and ±11.5 V at worst; the input resistance is typical, 7 MΩ at least. The input current is not taken: the sheet's table does not say in this reading which of its columns the figure is in.",
+   "alternates": []
   },
   {
    "id": "NE5532",
@@ -689,17 +736,21 @@
    "kind": "opamp",
    "params": {
     "channels": "2",
-    "supply_max": "44",
-    "gbw": "10M",
-    "slew": "9",
-    "package": "DIP-8"
+    "supply_max": "36",
+    "gbw": "12M",
+    "slew": "5",
+    "package": "DIP-8",
+    "aol": "100",
+    "ib": "200n",
+    "rin": "300k"
    },
    "model": "OPAMP_LOWNOISE",
-   "notes": "Low noise, bipolar inputs, drives 600 ohms. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8.",
+   "notes": "Low noise, bipolar inputs, drives 600 ohms. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. Its figures are those of its maker's sheet, read on 2027-01-02. The sheet's revision of December 2025 changed them: the bandwidth from 10 MHz to 12 MHz, the slew rate from 9 V/µs to 5 V/µs, the supply from ±22 V to ±18 V. The gain is the typical 100 V/mV into 2 kΩ, over a least of 25; the input current is typical, 800 nA at most; the input resistance is typical, 30 kΩ at least. That revision states no output swing and no output resistance.",
    "alternates": [
     "TL072",
     "OPA2134"
-   ]
+   ],
+   "datasheet": "https://www.ti.com/lit/ds/symlink/ne5532.pdf"
   },
   {
    "id": "OPA2134",
@@ -711,14 +762,21 @@
     "supply_max": "36",
     "gbw": "8M",
     "slew": "20",
-    "package": "DIP-8"
+    "package": "DIP-8",
+    "aol": "120",
+    "swing": "1.5",
+    "ib": "5p",
+    "rin": "10000G",
+    "cin": "8p",
+    "rout": "10"
    },
    "model": "OPAMP_JFET",
-   "notes": "FET inputs, low distortion. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. Simulated with the generic JFET-input model, which is slower than it.",
+   "notes": "FET inputs, low distortion. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. Simulated with the generic JFET-input model, which is slower than it. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is typical, 104 dB at least; the input current is typical, 100 pA at most; the swing is into 2 kΩ at the positive supply, and 1.2 V at the negative; the input resistance is the sheet's 10 TΩ, between the inputs; the output's resistance is at 10 kHz.",
    "alternates": [
     "TL072",
     "NE5532"
-   ]
+   ],
+   "datasheet": "https://www.ti.com/lit/ds/symlink/opa2134.pdf"
   },
   {
    "id": "NJM4558",
@@ -730,13 +788,19 @@
     "supply_max": "36",
     "gbw": "3M",
     "slew": "1",
-    "package": "DIP-8"
+    "package": "DIP-8",
+    "aol": "100",
+    "swing": "2",
+    "ib": "25n",
+    "rin": "5M",
+    "power": "500m"
    },
    "model": "OPAMP_AUDIO",
-   "notes": "The JRC4558 of many overdrive pedals. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8.",
+   "notes": "The JRC4558 of many overdrive pedals. A dual in the usual pinout: outputs on 1 and 7, V- on 4, V+ on 8. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is typical, 86 dB at least; the input current is typical, 500 nA at most; the input resistance is typical, 300 kΩ at least; the swing is the typical ±13 V of ±15 V into 2 kΩ, and ±10 V at worst. The sheet marks the DIP-8 as discontinued.",
    "alternates": [
     "TL072"
-   ]
+   ],
+   "datasheet": "https://www.nisshinbo-microdevices.co.jp/en/pdf/datasheet/NJM4558_E.pdf"
   },
   {
    "id": "1N4148",
@@ -745,13 +809,18 @@
    "kind": "diode",
    "params": {
     "voltage": "100",
-    "package": "DO-35"
+    "package": "DO-35",
+    "current": "300m",
+    "power": "500m",
+    "tj_max": "175",
+    "rth_ja": "350"
    },
    "model": "D_SIGNAL",
-   "notes": "Small-signal silicon switching diode.",
+   "notes": "Small-signal silicon switching diode. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the repetitive peak; in steady reverse it is 75 V. The current is the continuous forward one, 150 mA on average.",
    "alternates": [
     "1N914"
-   ]
+   ],
+   "datasheet": "https://www.vishay.com/docs/81857/1n4148.pdf"
   },
   {
    "id": "1N914",
@@ -760,13 +829,18 @@
    "kind": "diode",
    "params": {
     "voltage": "100",
-    "package": "DO-35"
+    "package": "DO-35",
+    "current": "300m",
+    "power": "500m",
+    "tj_max": "175",
+    "rth_ja": "300"
    },
    "model": "D_SIGNAL",
-   "notes": "Small-signal silicon switching diode.",
+   "notes": "Small-signal silicon switching diode. Its figures are those of its maker's sheet, read on 2027-01-02. The current is the direct forward one, 200 mA on average rectified.",
    "alternates": [
     "1N4148"
-   ]
+   ],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/1n914-d.pdf"
   },
   {
    "id": "1N4001",
@@ -776,14 +850,17 @@
    "params": {
     "voltage": "50",
     "current": "1",
-    "package": "DO-41"
+    "package": "DO-41",
+    "tj_max": "150",
+    "rth_ja": "50"
    },
    "model": "D_RECT",
-   "notes": "Rectifier.",
+   "notes": "Rectifier. Its figures are those of its maker's sheet, read on 2027-01-02. The thermal resistance is typical, on a board with 9.5 mm of lead.",
    "alternates": [
     "1N4004",
     "1N4007"
-   ]
+   ],
+   "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf"
   },
   {
    "id": "1N4004",
@@ -793,13 +870,16 @@
    "params": {
     "voltage": "400",
     "current": "1",
-    "package": "DO-41"
+    "package": "DO-41",
+    "tj_max": "150",
+    "rth_ja": "50"
    },
    "model": "D_RECT",
-   "notes": "Rectifier.",
+   "notes": "Rectifier. Its figures are those of its maker's sheet, read on 2027-01-02. The thermal resistance is typical, on a board with 9.5 mm of lead.",
    "alternates": [
     "1N4007"
-   ]
+   ],
+   "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf"
   },
   {
    "id": "1N4007",
@@ -809,11 +889,14 @@
    "params": {
     "voltage": "1000",
     "current": "1",
-    "package": "DO-41"
+    "package": "DO-41",
+    "tj_max": "150",
+    "rth_ja": "50"
    },
    "model": "D_RECT",
-   "notes": "Rectifier.",
-   "alternates": []
+   "notes": "Rectifier. Its figures are those of its maker's sheet, read on 2027-01-02. The thermal resistance is typical, on a board with 9.5 mm of lead.",
+   "alternates": [],
+   "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf"
   },
   {
    "id": "1N5817",
@@ -823,13 +906,16 @@
    "params": {
     "voltage": "20",
     "current": "1",
-    "package": "DO-41"
+    "package": "DO-41",
+    "tj_max": "150",
+    "rth_ja": "100"
    },
    "model": "D_SCHOTTKY",
-   "notes": "Schottky rectifier: the usual guard against a supply put in backwards. Simulated with the small-signal Schottky model.",
+   "notes": "Schottky rectifier: the usual guard against a supply put in backwards. Simulated with the small-signal Schottky model. Its figures are those of its maker's sheet, read on 2027-01-02. The thermal resistance is with 10 mm of lead.",
    "alternates": [
     "1N5819"
-   ]
+   ],
+   "datasheet": "https://www.st.com/resource/en/datasheet/1n5817.pdf"
   },
   {
    "id": "1N5819",
@@ -839,25 +925,32 @@
    "params": {
     "voltage": "40",
     "current": "1",
-    "package": "DO-41"
+    "package": "DO-41",
+    "tj_max": "150",
+    "rth_ja": "100"
    },
    "model": "D_SCHOTTKY",
-   "notes": "Schottky rectifier. Simulated with the small-signal Schottky model.",
-   "alternates": []
+   "notes": "Schottky rectifier. Simulated with the small-signal Schottky model. Its figures are those of its maker's sheet, read on 2027-01-02. The thermal resistance is with 10 mm of lead.",
+   "alternates": [],
+   "datasheet": "https://www.st.com/resource/en/datasheet/1n5817.pdf"
   },
   {
    "id": "BAT41",
-   "manufacturer": "STMicroelectronics",
+   "manufacturer": "Vishay",
    "number": "BAT41",
    "kind": "diode",
    "params": {
     "voltage": "100",
     "current": "100m",
-    "package": "DO-35"
+    "package": "DO-35",
+    "power": "200m",
+    "tj_max": "125",
+    "rth_ja": "300"
    },
    "model": "D_SCHOTTKY",
-   "notes": "Small-signal Schottky diode.",
-   "alternates": []
+   "notes": "Small-signal Schottky diode. Its figures are those of its maker's sheet, read on 2027-01-02. The power is at 65 °C of air. Its maker here was STMicroelectronics, whose sheet is now of the surface-mount cases only; the one in a DO-35 is Vishay's.",
+   "alternates": [],
+   "datasheet": "https://www.vishay.com/docs/85659/bat41.pdf"
   },
   {
    "id": "1N34A",
@@ -878,13 +971,16 @@
    "kind": "zener",
    "params": {
     "zener_voltage": "3.3",
-    "power": "1",
+    "power": "1.3",
     "tolerance": "5%",
-    "package": "DO-41"
+    "package": "DO-41",
+    "tj_max": "175",
+    "rth_ja": "110"
    },
    "model": "D_Z3",
-   "notes": "",
-   "alternates": []
+   "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is at 76 mA. The power and the thermal resistance are with the leads held at the air's temperature 4 mm from the case.",
+   "alternates": [],
+   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf"
   },
   {
    "id": "1N4733A",
@@ -893,13 +989,16 @@
    "kind": "zener",
    "params": {
     "zener_voltage": "5.1",
-    "power": "1",
+    "power": "1.3",
     "tolerance": "5%",
-    "package": "DO-41"
+    "package": "DO-41",
+    "tj_max": "175",
+    "rth_ja": "110"
    },
    "model": "D_Z5",
-   "notes": "",
-   "alternates": []
+   "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is at 49 mA. The power and the thermal resistance are with the leads held at the air's temperature 4 mm from the case.",
+   "alternates": [],
+   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf"
   },
   {
    "id": "1N4739A",
@@ -908,13 +1007,16 @@
    "kind": "zener",
    "params": {
     "zener_voltage": "9.1",
-    "power": "1",
+    "power": "1.3",
     "tolerance": "5%",
-    "package": "DO-41"
+    "package": "DO-41",
+    "tj_max": "175",
+    "rth_ja": "110"
    },
    "model": "D_Z9",
-   "notes": "",
-   "alternates": []
+   "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is at 28 mA. The power and the thermal resistance are with the leads held at the air's temperature 4 mm from the case.",
+   "alternates": [],
+   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf"
   },
   {
    "id": "1N4742A",
@@ -923,13 +1025,16 @@
    "kind": "zener",
    "params": {
     "zener_voltage": "12",
-    "power": "1",
+    "power": "1.3",
     "tolerance": "5%",
-    "package": "DO-41"
+    "package": "DO-41",
+    "tj_max": "175",
+    "rth_ja": "110"
    },
    "model": "D_Z12",
-   "notes": "",
-   "alternates": []
+   "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is at 21 mA. The power and the thermal resistance are with the leads held at the air's temperature 4 mm from the case.",
+   "alternates": [],
+   "datasheet": "https://www.vishay.com/docs/85816/1n4728a.pdf"
   },
   {
    "id": "LED-RED-5MM",
@@ -976,11 +1081,13 @@
     "mu": "100",
     "power": "1",
     "package": "noval B9A",
-    "channels": "2"
+    "channels": "2",
+    "voltage": "300"
    },
    "model": "TRIODE_12AX7",
-   "notes": "High-mu twin triode: ECC83, 7025. The power is one plate's.",
-   "alternates": []
+   "notes": "High-mu twin triode: ECC83, 7025. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit.",
+   "alternates": [],
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc83s.pdf"
   },
   {
    "id": "12AT7",
@@ -991,11 +1098,13 @@
     "mu": "60",
     "power": "2.5",
     "package": "noval B9A",
-    "channels": "2"
+    "channels": "2",
+    "voltage": "300"
    },
    "model": "TRIODE_12AT7",
-   "notes": "Twin triode: ECC81. The power is one plate's.",
-   "alternates": []
+   "notes": "Twin triode: ECC81. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit.",
+   "alternates": [],
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc81.pdf"
   },
   {
    "id": "12AU7",
@@ -1006,11 +1115,13 @@
     "mu": "17",
     "power": "2.75",
     "package": "noval B9A",
-    "channels": "2"
+    "channels": "2",
+    "voltage": "300"
    },
    "model": "TRIODE_12AU7",
-   "notes": "Medium-mu twin triode: ECC82. The power is one plate's.",
-   "alternates": []
+   "notes": "Medium-mu twin triode: ECC82. The power is one plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit.",
+   "alternates": [],
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/preamplifying_tubes/pdf/ecc82.pdf"
   },
   {
    "id": "EL34",
@@ -1019,13 +1130,15 @@
    "kind": "pentode",
    "params": {
     "power": "25",
-    "package": "octal"
+    "package": "octal",
+    "voltage": "800"
    },
    "model": "PENTODE_EL34",
-   "notes": "Power pentode: 6CA7. The power is the plate's.",
+   "notes": "Power pentode: 6CA7. The power is the plate's. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit; the screen's is 450 V.",
    "alternates": [
     "6L6GC"
-   ]
+   ],
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/el34_e34l.pdf"
   },
   {
    "id": "6L6GC",
@@ -1034,13 +1147,15 @@
    "kind": "pentode",
    "params": {
     "power": "30",
-    "package": "octal"
+    "package": "octal",
+    "voltage": "500"
    },
    "model": "PENTODE_6L6",
-   "notes": "Beam power tetrode. The power is the plate's. In place of an EL34 only where the amplifier's bias and heater supply allow it.",
+   "notes": "Beam power tetrode. The power is the plate's. In place of an EL34 only where the amplifier's bias and heater supply allow it. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit as a pentode; the screen's is 450 V.",
    "alternates": [
     "EL34"
-   ]
+   ],
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/6l6gc.pdf"
   },
   {
    "id": "EL84",
@@ -1049,11 +1164,13 @@
    "kind": "pentode",
    "params": {
     "power": "12",
-    "package": "noval B9A"
+    "package": "noval B9A",
+    "voltage": "300"
    },
    "model": "",
-   "notes": "Power pentode: 6BQ5. The power is the plate's. No model of it comes with the app.",
-   "alternates": []
+   "notes": "Power pentode: 6BQ5. The power is the plate's. No model of it comes with the app. Its figures are those of its maker's sheet, read on 2027-01-02. The voltage is the plate's limit, and the screen's.",
+   "alternates": [],
+   "datasheet": "https://www.jj-electronic.com/images/stories/product/power_tubes/pdf/el84.pdf"
   },
   {
    "id": "GZ34",
@@ -1064,7 +1181,7 @@
     "package": "octal"
    },
    "model": "RECT_GZ34",
-   "notes": "Full-wave rectifier: 5AR4.",
+   "notes": "Full-wave rectifier: 5AR4. No sheet of its maker's was got for it on 2027-01-02.",
    "alternates": []
   },
   {
@@ -1080,11 +1197,13 @@
     "rth_jc": "2.5",
     "rth_ja": "62.5",
     "package": "TO-220",
-    "pinout": "BCE"
+    "pinout": "BCE",
+    "gain_min": "70"
    },
    "model": "QN_DRIVER",
-   "notes": "Driver for a power amplifier. The power is with its case held at 25 °C: on no heatsink it may dissipate 2 W.",
-   "alternates": []
+   "notes": "Driver for a power amplifier. The power is with its case held at 25 °C: on no heatsink it may dissipate 2 W. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is the least at 0.5 A and 5 V; the sheet states no most, and at least 50 at 1 A and 10 at 2 A.",
+   "alternates": [],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/mje15032-d.pdf"
   },
   {
    "id": "MJE15033",
@@ -1099,11 +1218,13 @@
     "rth_jc": "2.5",
     "rth_ja": "62.5",
     "package": "TO-220",
-    "pinout": "BCE"
+    "pinout": "BCE",
+    "gain_min": "70"
    },
    "model": "QP_DRIVER",
-   "notes": "Driver for a power amplifier. The power is with its case held at 25 °C: on no heatsink it may dissipate 2 W.",
-   "alternates": []
+   "notes": "Driver for a power amplifier. The power is with its case held at 25 °C: on no heatsink it may dissipate 2 W. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is the least at 0.5 A and 5 V; the sheet states no most, and at least 50 at 1 A and 10 at 2 A.",
+   "alternates": [],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/mje15032-d.pdf"
   },
   {
    "id": "MJL3281A",
@@ -1117,11 +1238,14 @@
     "tj_max": "150",
     "rth_jc": "0.625",
     "package": "TO-264",
-    "pinout": "BCE"
+    "pinout": "BCE",
+    "gain_min": "75",
+    "gain_max": "150"
    },
    "model": "QN_POWER",
-   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature.",
-   "alternates": []
+   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is from 0.5 A to 5 A at 5 V; at 8 A the sheet states at least 45.",
+   "alternates": [],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/mjl3281a-d.pdf"
   },
   {
    "id": "MJL1302A",
@@ -1135,11 +1259,14 @@
     "tj_max": "150",
     "rth_jc": "0.625",
     "package": "TO-264",
-    "pinout": "BCE"
+    "pinout": "BCE",
+    "gain_min": "75",
+    "gain_max": "150"
    },
    "model": "QP_POWER",
-   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature.",
-   "alternates": []
+   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is from 0.5 A to 5 A at 5 V; at 8 A the sheet states at least 45.",
+   "alternates": [],
+   "datasheet": "https://www.onsemi.com/pdf/datasheet/mjl3281a-d.pdf"
   },
   {
    "id": "HS-20",
