@@ -62,14 +62,14 @@ pub struct Asked {
     /// sound output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
-    /// How many times a sample the model steps: 1, 2, 4 or 8. What is
+    /// How many times a sample the model steps: 1, 2, 4, 8 or 16. What is
     /// advised for the circuit, if it is not said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<usize>,
 }
 
 /// How many times a sample a model may step.
-pub const OVER: [usize; 4] = [1, 2, 4, 8];
+pub const OVER: [usize; 5] = [1, 2, 4, 8, 16];
 
 /// The top of the band a live model is judged in, in hertz: its gain
 /// against ngspice's from 20 Hz to this, and the harmonics of a sine it
@@ -222,7 +222,7 @@ impl Asked {
             )),
             _ => match self.over {
                 Some(over) if !OVER.contains(&over) => Some(format!(
-                    "a model steps 1, 2, 4 or 8 times a sample, not {over}"
+                    "a model steps 1, 2, 4, 8 or 16 times a sample, not {over}"
                 )),
                 _ => None,
             },
@@ -1012,7 +1012,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_model_steps_one_two_four_or_eight_times_a_sample() {
+    fn a_model_steps_one_two_four_eight_or_sixteen_times_a_sample() {
         let asked = |over: usize| -> Asked {
             serde_json::from_value(serde_json::json!({
                 "signal": {"kind": "generator", "wave": "sine", "frequency": "1kHz"},
@@ -1025,7 +1025,7 @@ mod tests {
         }
         assert_eq!(
             asked(3).problem().as_deref(),
-            Some("a model steps 1, 2, 4 or 8 times a sample, not 3")
+            Some("a model steps 1, 2, 4, 8 or 16 times a sample, not 3")
         );
     }
 

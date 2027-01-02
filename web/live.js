@@ -104,9 +104,10 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
   const [inLamp, inPlay, inFull, inNative, inTrip, inRecord, inSays] = ["state", "play", "full", "native", "trip", "record", "says"].map((name) =>
     bar.querySelector(`[data-live-in-${name}]`),
   );
-  const [lamp, says, taken, heldSays, heldRows, check, figures, over, advice] = [
+  const [lamp, says, outside, taken, heldSays, heldRows, check, figures, over, advice] = [
     "state",
     "says",
+    "outside",
     "taken",
     "held-says",
     "held",
@@ -249,6 +250,10 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     lamp.textContent = text;
     lamp.dataset.doing = doing;
     says.textContent = playing() ? [made?.said, told].filter(Boolean).join(" · ") : "";
+    // Where the check found it outside the limit at every stepping
+    // there is, that is said beside what plays, and not only among the
+    // check's figures.
+    outside.textContent = playing() && held && held !== "going" && held.outside ? plain(held.outside) : "";
     // How often the model steps is what was asked, and the backend's
     // advice is beside it in the backend's words.
     able(
@@ -715,6 +720,9 @@ export function live(root, { bar, project, dsp, sound, onChange = () => {} }) {
     word: () => lamp.textContent,
     lampKind: () => lamp.dataset.lamp,
     state: () => ({ live: state, made, held, state: lamp.dataset.doing, told }),
+    // What is said beside what plays of a circuit the check found
+    // outside the limit at every stepping; nothing where it is not.
+    outsideSaid: () => outside.textContent,
     // How far the model that plays is from ngspice, in a line: what the
     // check found, or that none has run.
     heldSaid: () =>

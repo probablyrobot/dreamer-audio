@@ -792,9 +792,7 @@ async fn a_circuit_that_a_volt_does_not_bend_is_held_where_it_does() {
         "{bent:?}"
     );
     assert!(bent.iter().all(|one| one.meets), "{bent:?}");
-    assert!(
-        live::bent_said(&bent, live::TONE, 8, 48_000.0).contains("sine of 0.1 V, 1 V, 10 V peak")
-    );
+    assert!(live::bent_said(&bent, live::TONE, 8).contains("sine of 0.1 V, 1 V, 10 V peak"));
 }
 
 /// A stage round an op-amp between supplies of so many volts either

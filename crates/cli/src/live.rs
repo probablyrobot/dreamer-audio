@@ -73,7 +73,7 @@ pub enum LiveCommand {
         /// the backend's, and not in the analysis pane.
         #[arg(long)]
         native: bool,
-        /// How many times a sample the model steps: 1, 2, 4 or 8. What
+        /// How many times a sample the model steps: 1, 2, 4, 8 or 16. What
         /// is advised for the circuit if not given.
         #[arg(long, value_name = "TIMES")]
         over: Option<usize>,
@@ -144,7 +144,7 @@ pub enum LiveCommand {
         /// such as 44100, 48000, 96000 or 192000.
         #[arg(long, value_name = "HZ", default_value_t = 48_000.0)]
         rate: f64,
-        /// How many times a sample the model steps: 1, 2, 4 or 8. What
+        /// How many times a sample the model steps: 1, 2, 4, 8 or 16. What
         /// is advised for the circuit if not given.
         #[arg(long, value_name = "TIMES")]
         over: Option<usize>,
@@ -217,7 +217,7 @@ pub enum LiveCommand {
         /// 48000 unless said.
         #[arg(long, value_name = "HZ")]
         rate: Option<f64>,
-        /// How many times a sample the model steps: 1, 2, 4 or 8.
+        /// How many times a sample the model steps: 1, 2, 4, 8 or 16.
         #[arg(long, value_name = "TIMES")]
         over: Option<usize>,
     },

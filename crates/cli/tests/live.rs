@@ -363,7 +363,7 @@ fn the_native_engine_plays_the_tone_stack_and_says_how_long_a_block_takes() {
             .run(&["live", "start", "--over", "3", "--project", "booster"])
             .unwrap_err();
         assert!(
-            refused.contains("a model steps 1, 2, 4 or 8 times a sample, not 3"),
+            refused.contains("a model steps 1, 2, 4, 8 or 16 times a sample, not 3"),
             "{refused}"
         );
         home.run(&["live", "stop", "--project", "booster"]).unwrap();

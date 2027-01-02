@@ -2151,7 +2151,7 @@ async fn live_check(
         && !daudio_core::live::OVER.contains(&over)
     {
         return Err(refused(vec![format!(
-            "a model steps 1, 2, 4 or 8 times a sample, not {over}"
+            "a model steps 1, 2, 4, 8 or 16 times a sample, not {over}"
         )]));
     }
     let asked = of.asked().map_err(|problem| refused(vec![problem]))?;
@@ -2237,7 +2237,7 @@ async fn live_check(
     );
     if !bent.is_empty() {
         said.push(' ');
-        said.push_str(&crate::live::bent_said(&bent, tone, live.model.over, rate));
+        said.push_str(&crate::live::bent_said(&bent, tone, live.model.over));
         // Why it is held at these levels where nobody asked for them,
         // or that they were asked for.
         said.push(' ');
@@ -2344,6 +2344,9 @@ async fn live_check(
         "reltol": [crate::live::HELD_AT, crate::live::ASKED_AGAIN_AT],
         "agrees": crate::live::AGREES,
         "levels": asked.levels.unwrap_or(live.levels),
+        // In a line, the sines no stepping there is brings within the
+        // limit; nothing where there is none.
+        "outside": crate::live::bent_outside(&bent, live.model.over),
         "bent": bent,
         "meets": meets,
         "said": said,

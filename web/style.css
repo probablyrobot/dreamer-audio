@@ -1978,6 +1978,17 @@ body.pane {
   color: var(--mark);
 }
 
+/* What the check found outside the limit at every stepping: a line of
+   its own, which may fold. */
+.analysis-pane .readout.lamp {
+  display: flex;
+  white-space: normal;
+}
+
+.analysis-pane .readout.lamp:empty {
+  display: none;
+}
+
 .analysis-pane .readout.delta:empty {
   display: none;
 }

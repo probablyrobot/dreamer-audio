@@ -97,7 +97,7 @@ pub struct Control {
 }
 
 /// The steps of oversampling a model may be played at.
-pub const OVER: [usize; 4] = [1, 2, 4, 8];
+pub const OVER: [usize; 5] = [1, 2, 4, 8, 16];
 
 /// A circuit as the runtime plays it. With `n` states, `v` variable
 /// resistances and devices of `p` voltages and currents between them:
@@ -109,7 +109,7 @@ pub const OVER: [usize; 4] = [1, 2, 4, 8];
 pub struct Compiled {
     /// Samples a second it takes and gives.
     pub rate: f64,
-    /// How many steps it makes for each of them: 1, 2, 4 or 8.
+    /// How many steps it makes for each of them: 1, 2, 4, 8 or 16.
     pub over: usize,
     /// How many states: one for each capacitor and inductor.
     pub states: usize,

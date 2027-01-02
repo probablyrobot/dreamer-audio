@@ -40,7 +40,7 @@ pub enum Knob {
 pub struct Wanted {
     /// Samples a second.
     pub rate: f64,
-    /// How many steps the model makes for each: 1, 2, 4 or 8.
+    /// How many steps the model makes for each: 1, 2, 4, 8 or 16.
     pub over: usize,
     /// The node whose voltage is the output.
     pub output: String,
