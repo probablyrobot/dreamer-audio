@@ -157,6 +157,25 @@ Ours: a summary of what a page said on a day (`TERMS` in `crates/core/src/modelf
 
 **Tried once against a real site.** On 2027-01-01 Texas Instruments' TL072 model was fetched by hand: a plain request for `https://www.ti.com/lit/zip/SLOJ067` redirects once, on the same site, to a ZIP of 668 bytes with one file of SPICE text, which states no terms of its own. Given to `models find --take` through a stand-in, it was read, run as a follower by ngspice 47 and kept. Every test asks stand-ins on this computer, with models written for the tests; no other maker's site has been tried, and several refuse a program (above), so the first take from each is its first real test.
 
+## A part's own figure
+
+A model that comes with the app is a class's: `QN_SMALL` stands for the 2N5088, the 2N5089, the BC549C and the BC550C, whose gains do not overlap, and it cannot be each of them. So a transistor is not run with its class's model as it is where its part says more:
+
+- **A bipolar transistor whose part states its range of gain** (`gain_min`, `gain_max`) is run with a card of its own: the class's, moved so that its gain is the middle of that range at the collector current the record states the range for (`gain_at`). The middle is by ratio (the root of least times most: 520 for 300 to 900), since a sheet that gives a least and a most says no more, and gains lie nearer so than evenly. Where the record states no current, 1 mA is taken, which is ours, and the run says so.
+- **How it is moved.** A transistor's gain falls at small currents because its base takes a second current that grows more slowly than the collector's (`ISE`, `NE`). The card's `BF` is multiplied and its `ISE` divided by the same number, so its gain at every current moves by as much and the shape of the class's curve stays. That number is worked out from the card's `IS`, `BF`, `ISE`, `NE` and `NF` alone; what the card says of large currents and of the collector's voltage is left out, which is a few parts in a hundred where a sheet states a gain.
+- **A JFET whose part states both ranges** (`idss_min`, `idss_max`, `vgs_off_min`, `vgs_off_max`) is run with `VTO` at the middle of its cut-off voltage and `BETA` what that and the middle of its saturation current make.
+- **Everything else on the card is the class's**: capacitances, the Early voltage, resistances, noise.
+- **A model that is not a class's is run as it is**: a maker's own that was brought in, one fitted to the part, a spread's card of one draw.
+- **A part that states no range, or no part at all**, runs on the class's model as it is.
+
+Every run says which of these each transistor is, in its notes: "run with their parts' own figures: Q1 with a gain of 520 at 100 µA, the middle by ratio of the 300 to 900 its part 2N5088 states for that current, and the rest of it QN_SMALL's, a model of its class", "run with their class's figures, which are not the part's: Q2, Q3 as QN_GP: no part is chosen", "run with a model of their own, as it is". The netlist has the cards under `* Models of parts`, named `MODEL_OF_REFERENCE`, and the live engine plays the same ones.
+
+A part is anywhere in its range; the middle is only the one point a single run takes. A spread draws the rest (`docs/live.md`), by the same card at another gain.
+
+A test gives each transistor that comes with the app and states a range its card, measures it in ngspice, and holds the gain to the middle of the range within one part in ten at the current the range is stated for (`every_seed_transistor_that_states_a_range_is_run_within_it`). The two power transistors are stated at an ampere, where the measuring circuit does not go: their cards are made the same way and not measured.
+
+Op-amps are not yet run so: one is run with its class's model whatever its record states, and `daudio models verify MODEL --part ID` says where they differ.
+
 ## Holding a model against its part's record
 
 A model that loads and does what its kind does may still be another part's, or a typical one where the part's sheet gives a range. `daudio models verify NAME` (the tool `models_verify`) measures what the model does and holds it against the record of the part it stands for (`docs/parts.md`). It runs ngspice in the command's own process, needs no backend, and changes nothing.
