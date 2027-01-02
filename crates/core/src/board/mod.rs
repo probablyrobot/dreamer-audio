@@ -39,8 +39,8 @@ pub use enclosure::{Enclosure, controls_across, enclosure_named, enclosures, lam
 pub use fab::{Drilled, EDGE_LINE, FabFile, MASK_BACK, PRINT_LINE, PRINT_TALL};
 pub use footprint::{
     By, Footprint, Held, OVER_LEAD, PAD_SHAPES, Pad, PinPads, Section, Seen, USUAL_CAN_VOLTS,
-    USUAL_FILM_VOLTS, USUAL_WATTS, Wanted, chosen, mm, name_problem, of_package, on_wires, pads_of,
-    said, sheet_of, shipped, shipped_named, unverified, usual,
+    USUAL_FILM_VOLTS, USUAL_WATTS, Wanted, body_of, can_across, chosen, mm, name_problem,
+    of_package, on_wires, pads_of, said, sheet_of, shipped, shipped_named, unverified, usual,
 };
 pub use kicad::from_kicad;
 pub use left::{Airwire, Device, Left, OffWire, PadAt, devices};

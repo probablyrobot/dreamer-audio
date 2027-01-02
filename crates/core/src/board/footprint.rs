@@ -380,6 +380,42 @@ impl Make {
     }
 }
 
+/// The resistors that lie down: how far apart the leads are, the body's
+/// length and how far across it is, and the hole, by rising size.
+const RESISTORS: &[[f64; 4]] = &[
+    [7.62, 3.6, 1.8, 0.7],
+    [10.16, 6.5, 2.5, 0.8],
+    [12.7, 9.0, 3.2, 0.8],
+    [15.24, 11.9, 4.5, 1.0],
+    [20.32, 15.0, 5.0, 1.0],
+    [25.4, 17.0, 6.0, 1.0],
+    [30.48, 24.0, 8.0, 1.2],
+];
+
+/// The bodies the capacitors that lie down are made for: so long, so
+/// far across, in millimetres, by rising size. Ours.
+const AXIAL_FILM: &[[f64; 2]] = &[
+    [13.0, 6.0],
+    [19.0, 8.0],
+    [26.0, 10.0],
+    [32.0, 13.0],
+    [40.0, 17.0],
+];
+const AXIAL_POLAR: &[[f64; 2]] = &[
+    [20.0, 10.0],
+    [28.0, 14.0],
+    [36.0, 16.0],
+    [40.0, 21.0],
+    [50.0, 26.0],
+];
+
+/// How far apart the leads of a part that lies down are, for a body so
+/// long: room to bend each lead 2.5 mm from the body's end, and on a
+/// grid of a tenth of an inch. Ours.
+fn lying_pitch(length: f64) -> f64 {
+    ((length + 5.0) / 2.54).ceil() * 2.54
+}
+
 /// A part lying down with a lead at each end.
 fn axial(name: &str, about: &str, pitch: f64, length: f64, width: f64, drill: f64) -> Footprint {
     let (half, pad) = (pitch / 2.0, drill * 2.0 + 0.2);
@@ -525,15 +561,15 @@ fn socket(
 
 fn made() -> Vec<Footprint> {
     let mut all = Vec::new();
-    for (pitch, about, length, width, drill) in [
-        (7.62, "an eighth-watt resistor", 3.6, 1.8, 0.7),
-        (10.16, "a quarter-watt resistor", 6.5, 2.5, 0.8),
-        (12.7, "a half-watt resistor", 9.0, 3.2, 0.8),
-        (15.24, "a one-watt resistor", 11.9, 4.5, 1.0),
-        (20.32, "a two-watt resistor", 15.0, 5.0, 1.0),
-        (25.4, "a three-watt resistor", 17.0, 6.0, 1.0),
-        (30.48, "a five-watt resistor", 24.0, 8.0, 1.2),
-    ] {
+    for ([pitch, length, width, drill], about) in RESISTORS.iter().copied().zip([
+        "an eighth-watt resistor",
+        "a quarter-watt resistor",
+        "a half-watt resistor",
+        "a small one-watt resistor (0414)",
+        "a one-watt or two-watt resistor",
+        "a three-watt resistor",
+        "a five-watt resistor",
+    ]) {
         all.push(axial(
             &format!("AXIAL-{pitch}"),
             &format!("{about}, lying down, its leads {pitch} mm apart"),
@@ -670,6 +706,41 @@ fn made() -> Vec<Footprint> {
             pitch,
         ));
     }
+    // Capacitors lying down, by the body they are made for: a film
+    // capacitor with a lead at each end, and an electrolytic one.
+    for (family, what, polar, sizes) in [
+        ("AXIAL-FILM", "a film capacitor", false, AXIAL_FILM),
+        (
+            "AXIAL-POLAR",
+            "an electrolytic capacitor",
+            true,
+            AXIAL_POLAR,
+        ),
+    ] {
+        for [length, across] in sizes {
+            let pitch = lying_pitch(*length);
+            let drill = if *length >= 36.0 { 1.2 } else { 1.0 };
+            let mut made = axial(
+                &format!("{family}-{length}x{across}"),
+                &format!(
+                    "{what} lying down, a lead at each end, its body up to {length} mm long and \
+                     {across} mm across, its leads {pitch} mm apart{}",
+                    if polar { "; pad 1 is the positive" } else { "" }
+                ),
+                pitch,
+                *length,
+                *across,
+                drill,
+            );
+            if polar {
+                // The plus, over the lead of the positive end.
+                let (x, y) = (-length / 2.0 - 1.4, -across / 2.0);
+                made.lines.push([mm(x - 0.7), mm(y), mm(x + 0.7), mm(y)]);
+                made.lines.push([mm(x), mm(y - 0.7), mm(x), mm(y + 0.7)]);
+            }
+            all.push(made);
+        }
+    }
     all.push(
         row(
             "TO-92",
@@ -799,6 +870,31 @@ fn made() -> Vec<Footprint> {
                 .panel(0.0, -away, 7.5)
                 .clear(clear)
                 .done(),
+        );
+    }
+    // The 24 mm one has its three pins on a circle about the shaft, 25
+    // degrees apart: the middle one is the footprint's middle.
+    {
+        let (away, turn): (f64, f64) = (18.8, 25.0);
+        let (across, back) = (
+            away * turn.to_radians().sin(),
+            away - away * turn.to_radians().cos(),
+        );
+        all.push(
+            Make::new(
+                "POT-24",
+                "a 24 mm potentiometer standing on its pins, bent back (Alpha RV24AF-40): its \
+                 shaft 18.8 mm from the middle pin; pads 1 to 3 from the left, the shaft towards \
+                 you",
+            )
+            .pad("1", -across, -back, 2.4, 1.2)
+            .pad("2", 0.0, 0.0, 2.4, 1.2)
+            .pad("3", across, -back, 2.4, 1.2)
+            .circle(0.0, -away, 12.0)
+            .line(-across, -back, -across, -away + 10.4)
+            .line(across, -back, across, -away + 10.4)
+            .panel(0.0, -away, 8.5)
+            .done(),
         );
     }
     all.push(
@@ -1364,6 +1460,38 @@ const NOT_HELD: &[(&[&str], &str)] = &[
          series could not be fetched)",
     ),
     (
+        &[
+            "AXIAL-FILM-13x6",
+            "AXIAL-FILM-19x8",
+            "AXIAL-FILM-26x10",
+            "AXIAL-FILM-32x13",
+            "AXIAL-FILM-40x17",
+        ],
+        "it is ours, by the body it is named for: no maker's sheet was read for a film capacitor \
+         that lies down, whose bodies differ from maker to maker. Hold the part's own body and \
+         leads against it",
+    ),
+    (
+        &[
+            "AXIAL-POLAR-20x10",
+            "AXIAL-POLAR-28x14",
+            "AXIAL-POLAR-36x16",
+            "AXIAL-POLAR-40x21",
+            "AXIAL-POLAR-50x26",
+        ],
+        "it is ours, by the body it is named for: no maker's sheet was read for an electrolytic \
+         capacitor that lies down, whose bodies differ from maker to maker. Hold the part's own \
+         body and leads against it",
+    ),
+    (
+        &["POT-24"],
+        "it is drawn after the drawing in Taiwan Alpha's sheet for its 24 mm metal shaft series \
+         (RV24AF-40: three holes of 1.2 mm on a circle of 18.8 mm about the shaft, 25 degrees \
+         apart, a body of 24 mm, a bush of M8), read from the drawing's picture and not held to \
+         it figure by figure; the hole of 8.5 mm for its bush is ours. Hold a part against it before a \
+         board is made",
+    ),
+    (
         &["DO-7"],
         "no sheet was read for a DO-7 diode (a seller's for a germanium diode could not be \
          fetched)",
@@ -1409,6 +1537,10 @@ pub fn of_package(kind: &str, package: &str) -> Option<&'static str> {
         // The terminal a 16 mm one states, as Alpha's order code has it
         // (`16 mm, RV16AF-30`): the long pins bent back where it states
         // none.
+        // One that has lugs to solder wires to and no pins for a board
+        // is not on the board: a pad for each of its three wires.
+        ("potentiometer", _) if words.contains("lug") && !words.contains("pcb") => Some("WIRE-3"),
+        ("potentiometer", "24") => Some("POT-24"),
         ("potentiometer", "16") if words.contains("-30") => Some("POT-16-30"),
         ("potentiometer", "16") if words.contains("-40") => Some("POT-16-40"),
         ("potentiometer", "16") => Some("POT-16"),
@@ -1416,6 +1548,230 @@ pub fn of_package(kind: &str, package: &str) -> Option<&'static str> {
         ("led", "5") => Some("LED-5"),
         ("led", "3") => Some("LED-3"),
         _ => None,
+    }
+}
+
+/// The two sizes a package's words state, in millimetres, in the order
+/// they are written: `axial 12 x 5 mm`, `radial 16x31.5`. None where
+/// they state one size or none: `radial 5 mm` is the distance between
+/// its leads.
+pub fn body_of(package: &str) -> Option<[f64; 2]> {
+    let words = package.to_lowercase().replace('×', "x");
+    let parts: Vec<&str> = words.split('x').collect();
+    parts.windows(2).find_map(|pair| {
+        let size = |word: Option<&str>| -> Option<f64> {
+            word?
+                .trim_end_matches("mm")
+                .parse::<f64>()
+                .ok()
+                .filter(|size| size.is_finite() && *size > 0.0 && *size <= 200.0)
+        };
+        Some([
+            size(pair[0].split_whitespace().next_back())?,
+            size(pair[1].split_whitespace().next())?,
+        ])
+    })
+}
+
+/// The smallest of a family of footprints that lie down whose body
+/// takes one so long and so far across; the largest where none does.
+fn lying(family: &str, sizes: &[[f64; 2]], length: f64, across: f64) -> Option<&'static str> {
+    let [long, wide] = sizes
+        .iter()
+        .find(|size| length <= size[0] && across <= size[1])
+        .or(sizes.last())?;
+    shipped_named(&format!("{family}-{long}x{wide}")).map(|found| found.name.as_str())
+}
+
+/// Nichicon's UVR series, as the table of sizes in its sheet has it
+/// (CAT.8100M, read 2027-01-02): for each rated voltage, the most
+/// microfarads a can of each diameter holds. It lists no can under 8 mm
+/// across and none over 18.
+const UVR_CANS: &[(f64, &[(f64, f64)])] = &[
+    (
+        6.3,
+        &[
+            (1000.0, 8.0),
+            (3300.0, 10.0),
+            (6800.0, 12.5),
+            (15000.0, 16.0),
+            (22000.0, 18.0),
+        ],
+    ),
+    (
+        10.0,
+        &[
+            (2200.0, 10.0),
+            (4700.0, 12.5),
+            (10000.0, 16.0),
+            (15000.0, 18.0),
+        ],
+    ),
+    (
+        16.0,
+        &[
+            (470.0, 8.0),
+            (1000.0, 10.0),
+            (3300.0, 12.5),
+            (6800.0, 16.0),
+            (10000.0, 18.0),
+        ],
+    ),
+    (
+        25.0,
+        &[
+            (220.0, 8.0),
+            (1000.0, 10.0),
+            (2200.0, 12.5),
+            (4700.0, 16.0),
+            (6800.0, 18.0),
+        ],
+    ),
+    (
+        35.0,
+        &[
+            (470.0, 10.0),
+            (1000.0, 12.5),
+            (3300.0, 16.0),
+            (4700.0, 18.0),
+        ],
+    ),
+    (
+        50.0,
+        &[
+            (100.0, 8.0),
+            (330.0, 10.0),
+            (1000.0, 12.5),
+            (2200.0, 16.0),
+            (3300.0, 18.0),
+        ],
+    ),
+    (
+        63.0,
+        &[(330.0, 10.0), (470.0, 12.5), (1000.0, 16.0), (2200.0, 18.0)],
+    ),
+    (
+        100.0,
+        &[
+            (33.0, 8.0),
+            (100.0, 10.0),
+            (330.0, 12.5),
+            (470.0, 16.0),
+            (1000.0, 18.0),
+        ],
+    ),
+    (
+        160.0,
+        &[
+            (10.0, 8.0),
+            (33.0, 10.0),
+            (100.0, 12.5),
+            (220.0, 16.0),
+            (330.0, 18.0),
+        ],
+    ),
+    (
+        200.0,
+        &[
+            (4.7, 8.0),
+            (22.0, 10.0),
+            (47.0, 12.5),
+            (100.0, 16.0),
+            (220.0, 18.0),
+        ],
+    ),
+    (
+        250.0,
+        &[(4.7, 8.0), (10.0, 10.0), (47.0, 12.5), (100.0, 16.0)],
+    ),
+    (
+        315.0,
+        &[
+            (2.2, 8.0),
+            (10.0, 10.0),
+            (22.0, 12.5),
+            (47.0, 16.0),
+            (100.0, 18.0),
+        ],
+    ),
+    (
+        350.0,
+        &[
+            (2.2, 8.0),
+            (10.0, 10.0),
+            (22.0, 12.5),
+            (47.0, 16.0),
+            (100.0, 18.0),
+        ],
+    ),
+    (
+        400.0,
+        &[(1.0, 8.0), (4.7, 10.0), (10.0, 12.5), (47.0, 16.0)],
+    ),
+    (
+        450.0,
+        &[
+            (1.0, 8.0),
+            (4.7, 10.0),
+            (10.0, 12.5),
+            (33.0, 16.0),
+            (47.0, 18.0),
+        ],
+    ),
+];
+
+/// How far across the can of an electrolytic capacitor is, for what it
+/// holds and the voltage it is for: the can Nichicon's UVR series has
+/// for the least of its rated voltages that is enough, where its table
+/// has one. Where it has none the size is ours: a smaller can under
+/// what the table starts at, up to 100 V (microfarads times volts, to
+/// 250 for 5 mm and to 1000 for 6.3 mm); a can that snaps in over what
+/// it ends at (22 mm to 2.2 times its last, 30 mm to 5 times, then
+/// 35 mm); and over 450 V the row for 450 V, for as many microfarads
+/// more as the voltage squared is more.
+pub fn can_across(farads: f64, volts: f64) -> f64 {
+    let mut micro = farads * 1e6;
+    let row = match UVR_CANS.iter().find(|(rated, _)| volts <= *rated) {
+        Some((_, row)) => row,
+        None => {
+            micro *= (volts / 450.0).powi(2);
+            UVR_CANS[UVR_CANS.len() - 1].1
+        }
+    };
+    if let Some((_, across)) = row.iter().find(|(most, _)| micro <= *most) {
+        // Under the least the table lists at this voltage it lists no
+        // can at all: a smaller one, where such are made.
+        let listed = row[0].0;
+        if *across <= 8.0 && micro < listed && volts <= 100.0 {
+            return match micro * volts {
+                cv if cv <= 250.0 => 5.0,
+                cv if cv <= 1000.0 => 6.3,
+                _ => 8.0,
+            };
+        }
+        return *across;
+    }
+    let last = row[row.len() - 1].0;
+    match micro / last {
+        over if over <= 2.2 => 22.0,
+        over if over <= 5.0 => 30.0,
+        _ => 35.0,
+    }
+}
+
+/// The can's footprint, by how far across it is.
+fn can_named(across: f64) -> &'static str {
+    match across {
+        across if across <= 5.0 => "RADIAL-5",
+        across if across <= 6.3 => "RADIAL-6.3",
+        across if across <= 8.0 => "RADIAL-8",
+        across if across <= 10.0 => "RADIAL-10",
+        across if across <= 12.5 => "RADIAL-12.5",
+        across if across <= 16.0 => "RADIAL-16",
+        across if across <= 18.0 => "RADIAL-18",
+        across if across <= 22.0 => "RADIAL-22",
+        across if across <= 30.0 => "RADIAL-30",
+        _ => "RADIAL-35",
     }
 }
 
@@ -1498,6 +1854,48 @@ pub fn chosen(wanted: &Wanted<'_>) -> Option<(&'static str, By)> {
     {
         return Some((found, By::Record));
     }
+    // A body the record states is the part's own size, and is taken
+    // before any rating: a resistor of one watt is not one size.
+    let package = part
+        .and_then(|part| part.params.get("package"))
+        .map(|package| package.trim().to_lowercase());
+    let lies = package
+        .as_deref()
+        .is_some_and(|package| package.starts_with("axial"));
+    let body = package.as_deref().and_then(body_of);
+    match (kind, lies, body) {
+        ("resistor", true, Some(body)) => {
+            let (length, across) = (body[0].max(body[1]), body[0].min(body[1]));
+            if let Some(found) = RESISTORS
+                .iter()
+                .find(|size| length <= size[1] && across <= size[2])
+                .or(RESISTORS.last())
+                .and_then(|size| shipped_named(&format!("AXIAL-{}", size[0])))
+            {
+                return Some((found.name.as_str(), By::Record));
+            }
+        }
+        ("capacitor" | "capacitor_polarized", true, Some(body)) => {
+            let (length, across) = (body[0].max(body[1]), body[0].min(body[1]));
+            let found = if kind == "capacitor" {
+                lying("AXIAL-FILM", AXIAL_FILM, length, across)
+            } else {
+                lying("AXIAL-POLAR", AXIAL_POLAR, length, across)
+            };
+            if let Some(found) = found {
+                return Some((found, By::Record));
+            }
+        }
+        // A can that stands: so far across, then so tall.
+        ("capacitor" | "capacitor_polarized", false, Some(body))
+            if package
+                .as_deref()
+                .is_some_and(|package| package.starts_with("radial")) =>
+        {
+            return Some((can_named(body[0]), By::Record));
+        }
+        _ => {}
+    }
     let rated = |name: &str| part.and_then(|part| part.number(name));
     // A working voltage: the record's, or what the run found with room,
     // or half again what the supplies give; never under the least such
@@ -1543,13 +1941,44 @@ pub fn chosen(wanted: &Wanted<'_>) -> Option<(&'static str, By)> {
             .and_then(|value| parse_quantity(value, Unit::Farad))
     };
     Some(match kind {
+        // One that lies down and states no body: the size is ours, by
+        // what it holds and the voltage it is for.
+        "capacitor" if lies => {
+            let (volts, by) = volts(USUAL_FILM_VOLTS);
+            let farads = farads().unwrap_or(100e-9);
+            let size = match farads * 1e6 * volts * volts {
+                cvv if cvv <= 2e3 => AXIAL_FILM[0],
+                cvv if cvv <= 8e3 => AXIAL_FILM[1],
+                cvv if cvv <= 40e3 => AXIAL_FILM[2],
+                cvv if cvv <= 150e3 => AXIAL_FILM[3],
+                _ => AXIAL_FILM[4],
+            };
+            (lying("AXIAL-FILM", AXIAL_FILM, size[0], size[1])?, by)
+        }
+        "capacitor_polarized" if lies => {
+            let (volts, by) = volts(USUAL_CAN_VOLTS);
+            let size = match can_across(farads().unwrap_or(10e-6), volts) {
+                across if across <= 10.0 => AXIAL_POLAR[0],
+                across if across <= 12.5 => AXIAL_POLAR[1],
+                across if across <= 16.0 => AXIAL_POLAR[2],
+                across if across <= 18.0 => AXIAL_POLAR[3],
+                _ => AXIAL_POLAR[4],
+            };
+            (lying("AXIAL-POLAR", AXIAL_POLAR, size[0], size[1])?, by)
+        }
         "resistor" => {
             let (watts, by) = watts(USUAL_WATTS);
             let footprint = match watts {
                 watts if watts <= 0.125 => "AXIAL-7.62",
                 watts if watts <= 0.25 => "AXIAL-10.16",
                 watts if watts <= 0.5 => "AXIAL-12.7",
-                watts if watts <= 1.0 => "AXIAL-15.24",
+                // One watt and no body on record: the resistors of
+                // carbon and of metal film sold for a watt are mostly
+                // 11 to 12.5 mm long and up to 5 mm across, which
+                // leaves no room to bend the leads to 15.24 mm. The one
+                // `AXIAL-15.24` is held to is its maker's small one, and
+                // is for a part whose record states a body that small.
+                // Ours.
                 watts if watts <= 2.0 => "AXIAL-20.32",
                 watts if watts <= 3.0 => "AXIAL-25.4",
                 _ => "AXIAL-30.48",
@@ -1559,22 +1988,10 @@ pub fn chosen(wanted: &Wanted<'_>) -> Option<(&'static str, By)> {
         "capacitor" | "capacitor_polarized" => {
             let farads = farads().unwrap_or(100e-9);
             if kind == "capacitor_polarized" || farads > 2.2e-6 {
-                // An electrolytic's can grows with what it stores:
-                // microfarads times volts.
+                // An electrolytic's can grows with what it stores and
+                // with the voltage it is for, as a maker's table has it.
                 let (volts, by) = volts(USUAL_CAN_VOLTS);
-                let footprint = match farads * 1e6 * volts {
-                    cv if cv <= 250.0 => "RADIAL-5",
-                    cv if cv <= 1000.0 => "RADIAL-6.3",
-                    cv if cv <= 4000.0 => "RADIAL-8",
-                    cv if cv <= 12e3 => "RADIAL-10",
-                    cv if cv <= 30e3 => "RADIAL-12.5",
-                    cv if cv <= 80e3 => "RADIAL-16",
-                    cv if cv <= 150e3 => "RADIAL-18",
-                    cv if cv <= 300e3 => "RADIAL-22",
-                    cv if cv <= 600e3 => "RADIAL-30",
-                    _ => "RADIAL-35",
-                };
-                (footprint, by)
+                (can_named(can_across(farads, volts)), by)
             } else {
                 let (volts, by) = volts(USUAL_FILM_VOLTS);
                 if farads <= 1e-9 && volts <= 100.0 {
@@ -2222,7 +2639,9 @@ mod tests {
         // On 470 V the same values are larger things.
         assert_eq!(of("capacitor", Some("22n"), 470.0), Some("BOX-10"));
         assert_eq!(of("capacitor", Some("100n"), 470.0), Some("BOX-15"));
-        assert_eq!(of("capacitor", Some("50u"), 470.0), Some("RADIAL-16"));
+        // Half again what the supply gives is over any can the table
+        // has: the row for 450 V, for more, which is one that snaps in.
+        assert_eq!(of("capacitor", Some("50u"), 470.0), Some("RADIAL-30"));
         assert_eq!(of("capacitor", Some("470p"), 470.0), Some("BOX-5"));
         // What its record says it withstands counts before the supply.
         let rated = part("capacitor", &[("voltage", "630")]);
