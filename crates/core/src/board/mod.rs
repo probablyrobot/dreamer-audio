@@ -19,6 +19,8 @@ mod kicad;
 mod left;
 mod op;
 mod place;
+mod pour;
+pub use pour::Poured;
 mod print;
 mod room;
 mod route;

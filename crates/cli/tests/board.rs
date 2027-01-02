@@ -1680,3 +1680,32 @@ fn a_pour_is_held_back_for_voltage_in_the_files_a_maker_gets() {
         made[0]
     );
 }
+
+/// A pour that, as it is made, joins nothing of its net is said by the
+/// check, which had taken it to join every pad inside it.
+#[test]
+fn the_check_says_what_a_pour_as_it_is_made_leaves_open() {
+    let home = Home::new();
+    home.board(&["new", "--size", "60x40", "--no-run"]).unwrap();
+    home.board(&["place-all", "--no-run"]).unwrap();
+    home.board(&["zone", "gnd", "back"]).unwrap();
+    let faults = |home: &Home| {
+        home.ran(&["board", "--project", "booster", "faults", "--no-run"])
+            .1
+    };
+    let before = faults(&home);
+    assert!(!before.contains("the pour of gnd"), "{before}");
+    // Kept out of the whole board, the pour is no copper at all.
+    home.board(&["keepout", "all", "0,0", "60,40", "--no-pour"])
+        .unwrap();
+    let after = faults(&home);
+    for pad in ["RV1.1", "pad gnd"] {
+        let line = format!(
+            "  pour: the pour of gnd does not join {pad} to the rest of gnd as it is made, held \
+             back from other copper, the edge, holes and keep-outs (by the rules, and by \
+             voltage where that is known and asks more): none of its copper reaches it. Lay a \
+             track to it, or make room for the pour, at "
+        );
+        assert!(after.contains(&line), "no `{line}` in:\n{after}");
+    }
+}

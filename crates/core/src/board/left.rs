@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::footprint::{By, Section, Seen, Wanted, chosen, pads_of};
+use super::pour::Poured;
 use super::{Board, Footprint, Key, OffKey, Placed, Point, said};
 use crate::bom::NOT_PARTS;
 use crate::circuit::{Circuit, Component, natural_order, split_reference};
@@ -232,6 +233,16 @@ impl PadAt {
             _ if self.of.contains(' ') => self.of.clone(),
             _ => format!("{} pad {}", self.of, self.pad),
         }
+    }
+
+    /// The pieces of a zone's pour, as it is made, that its copper
+    /// touches.
+    pub(super) fn poured_at(&self, poured: &Poured, zone: usize) -> BTreeSet<u32> {
+        let reach = f64::from(self.size[0]).hypot(f64::from(self.size[1])) / 2.0;
+        let (x, y) = (f64::from(self.at[0]), f64::from(self.at[1]));
+        poured.touched(zone, [x - reach, y - reach, x + reach, y + reach], |at| {
+            self.holds([at[0].round() as i32, at[1].round() as i32])
+        })
     }
 
     /// Whether a point is on its copper.
@@ -488,6 +499,17 @@ impl Board {
     /// The pads of each net, and which of them the copper joins: for
     /// each net, its pads' places in `pads` by piece.
     pub(super) fn pieces(&self, pads: &[PadAt]) -> BTreeMap<String, Vec<Vec<usize>>> {
+        self.pieces_as(pads, None)
+    }
+
+    /// The same, with the pours as they are made where that is given: a
+    /// pour then joins only the copper of its net that a piece of it
+    /// touches, and each of its pieces joins its own.
+    pub(super) fn pieces_as(
+        &self,
+        pads: &[PadAt],
+        poured: Option<&Poured>,
+    ) -> BTreeMap<String, Vec<Vec<usize>>> {
         if let Some(strips) = &self.strips {
             return self.strip_pieces(strips, pads);
         }
@@ -506,14 +528,29 @@ impl Board {
                 .filter(|track| track.net == net)
                 .collect();
             let vias: Vec<_> = self.vias.iter().filter(|via| via.net == net).collect();
-            let zones: Vec<_> = self.zones.iter().filter(|zone| zone.net == net).collect();
+            let zones: Vec<_> = self
+                .zones
+                .iter()
+                .enumerate()
+                .filter(|(_, zone)| zone.net == net)
+                .collect();
             // The pads, then the tracks, then the vias, then the zones.
             let (first_track, first_via, first_zone) = (
                 of_net.len(),
                 of_net.len() + tracks.len(),
                 of_net.len() + tracks.len() + vias.len(),
             );
-            let mut joined = Joined::new(first_zone + zones.len());
+            // Where the pours are given as made, each piece of one is a
+            // thing of its own, after the zones.
+            let mut first_piece = Vec::new();
+            let mut things = first_zone + zones.len();
+            if let Some(poured) = poured {
+                for (index, _) in &zones {
+                    first_piece.push(things);
+                    things += poured.pieces_of(*index);
+                }
+            }
+            let mut joined = Joined::new(things);
             for (t, track) in tracks.iter().enumerate() {
                 let reach = f64::from(track.width) / 2.0;
                 let stretches = || track.points.windows(2).map(|pair| (pair[0], pair[1]));
@@ -554,8 +591,57 @@ impl Board {
                 }
             }
             // A zone joins whatever of its net lies in it, on its layer.
-            for (z, zone) in zones.iter().enumerate() {
+            for (z, (index, zone)) in zones.iter().enumerate() {
                 if !layers.contains(&zone.layer) {
+                    continue;
+                }
+                if let Some(poured) = poured {
+                    // The pieces of this zone, numbered as they come.
+                    let mut numbered: BTreeMap<u32, usize> = BTreeMap::new();
+                    let mut thing = |piece: u32| {
+                        let next = first_piece[z] + numbered.len();
+                        *numbered.entry(piece).or_insert(next)
+                    };
+                    let whole = |p: [f64; 2]| [p[0].round() as i32, p[1].round() as i32];
+                    for (p, &pad) in of_net.iter().enumerate() {
+                        let pad = &pads[pad];
+                        if !pad.on(&zone.layer) {
+                            continue;
+                        }
+                        for piece in pad.poured_at(poured, *index) {
+                            joined.join(p, thing(piece));
+                        }
+                    }
+                    for (t, track) in tracks.iter().enumerate() {
+                        if track.layer != zone.layer {
+                            continue;
+                        }
+                        let reach = f64::from(track.width) / 2.0;
+                        for pair in track.points.windows(2) {
+                            let bounds = [
+                                f64::from(pair[0][0].min(pair[1][0])) - reach,
+                                f64::from(pair[0][1].min(pair[1][1])) - reach,
+                                f64::from(pair[0][0].max(pair[1][0])) + reach,
+                                f64::from(pair[0][1].max(pair[1][1])) + reach,
+                            ];
+                            for piece in poured.touched(*index, bounds, |at| {
+                                from_segment(whole(at), pair[0], pair[1]) <= reach
+                            }) {
+                                joined.join(first_track + t, thing(piece));
+                            }
+                        }
+                    }
+                    for (v, via) in vias.iter().enumerate() {
+                        let reach = f64::from(via.size) / 2.0;
+                        let (x, y) = (f64::from(via.at[0]), f64::from(via.at[1]));
+                        for piece in poured.touched(
+                            *index,
+                            [x - reach, y - reach, x + reach, y + reach],
+                            |at| (at[0] - x).hypot(at[1] - y) <= reach,
+                        ) {
+                            joined.join(first_via + v, thing(piece));
+                        }
+                    }
                     continue;
                 }
                 for (p, &pad) in of_net.iter().enumerate() {

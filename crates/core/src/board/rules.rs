@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::enclosure::controls_across_before;
 use super::footprint::{By, on_wires, shipped_named, smaller_than_body};
 use super::left::devices;
-use super::{Board, Key, Point, said};
+use super::{Board, Key, OffKey, Point, said};
 use crate::circuit::{Circuit, Unit, parse_quantity};
 use crate::parts::Part;
 use crate::results::{OperatingPoint, eng};
@@ -349,8 +349,8 @@ impl Rules {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fault {
     /// `unrouted`, `short`, `clearance`, `creepage`, `width`, `hole`,
-    /// `ring`, `edge`, `keepout`, `courtyard`, `rating`, `panel`,
-    /// `star_ground`, `separation`.
+    /// `ring`, `edge`, `keepout`, `courtyard`, `rating`, `body`, `pour`,
+    /// `panel`, `star_ground`, `separation`.
     pub rule: &'static str,
     /// What it is about: a net, a part, a footprint.
     pub about: String,
@@ -1701,6 +1701,71 @@ impl Board {
                             asked.said
                         ),
                     ));
+                }
+            }
+        }
+
+        // A pour as it is made. The connections take a pour as whole:
+        // it joins whatever of its net lies in it. Held back from
+        // everything else it may not reach a pad, or be in pieces, and
+        // what then hangs on the pour alone is open.
+        if let Some(poured) = self.poured(circuit, catalogue, point) {
+            let pads = self.pads(circuit, catalogue);
+            let whole = self.pieces(&pads);
+            for (net, made) in self.pieces_as(&pads, Some(&poured)) {
+                let zones: Vec<usize> = (0..self.zones.len())
+                    .filter(|index| self.zones[*index].net == net)
+                    .collect();
+                if zones.is_empty() || self.is_off(OffKey::Net(&net)) {
+                    continue;
+                }
+                for group in whole.get(&net).into_iter().flatten() {
+                    // What the whole pour joins, and the pour as made
+                    // leaves in more than one piece: the largest is the
+                    // rest, and each other is cut off from it.
+                    let mut parts: Vec<&Vec<usize>> = made
+                        .iter()
+                        .filter(|part| group.contains(&part[0]))
+                        .collect();
+                    if parts.len() < 2 {
+                        continue;
+                    }
+                    parts.sort_by_key(|part| std::cmp::Reverse(part.len()));
+                    for cut in &parts[1..] {
+                        let reached = cut.iter().any(|pad| {
+                            zones
+                                .iter()
+                                .any(|zone| !pads[*pad].poured_at(&poured, *zone).is_empty())
+                        });
+                        let names: Vec<String> = cut.iter().map(|pad| pads[*pad].name()).collect();
+                        let (them, is) = if names.len() == 1 {
+                            ("it", "is")
+                        } else {
+                            ("them", "are")
+                        };
+                        faults.push(Fault::new(
+                            "pour",
+                            &net,
+                            Some(pads[cut[0]].at),
+                            format!(
+                                "the pour of {net} does not join {} to the rest of {net} as it \
+                                 is made, held back from other copper, the edge, holes and \
+                                 keep-outs (by the rules, and by voltage where that is known \
+                                 and asks more): {}. Lay a track to {them}, or make room for \
+                                 the pour",
+                                names.join(", "),
+                                if reached {
+                                    format!(
+                                        "the copper of it that {them} {is} on is an island, \
+                                         with no neck to the rest as wide as the least track, {}",
+                                        said(self.rules.set().track)
+                                    )
+                                } else {
+                                    format!("none of its copper reaches {them}")
+                                }
+                            ),
+                        ));
+                    }
                 }
             }
         }
