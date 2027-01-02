@@ -383,7 +383,8 @@
     "pinout": "EBC",
     "tj_max": "150",
     "rth_ja": "200",
-    "rth_jc": "83.3"
+    "rth_jc": "83.3",
+    "gain_at": "10m"
    },
    "model": "QN_GP",
    "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 10 mA and 1 V.",
@@ -407,7 +408,8 @@
     "pinout": "EBC",
     "tj_max": "150",
     "rth_ja": "200",
-    "rth_jc": "83.3"
+    "rth_jc": "83.3",
+    "gain_at": "10m"
    },
    "model": "QP_GP",
    "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 10 mA and 1 V.",
@@ -431,7 +433,8 @@
     "pinout": "EBC",
     "tj_max": "150",
     "rth_ja": "200",
-    "rth_jc": "83.3"
+    "rth_jc": "83.3",
+    "gain_at": "100u"
    },
    "model": "QN_SMALL",
    "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 100 µA and 5 V; at 1 mA the sheet states at least 350.",
@@ -456,7 +459,8 @@
     "pinout": "EBC",
     "tj_max": "150",
     "rth_ja": "200",
-    "rth_jc": "83.3"
+    "rth_jc": "83.3",
+    "gain_at": "100u"
    },
    "model": "QN_SMALL",
    "notes": "Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 100 µA and 5 V; at 1 mA the sheet states at least 450.",
@@ -478,7 +482,8 @@
     "gain_max": "450",
     "package": "TO-92",
     "pinout": "CBE",
-    "tj_max": "150"
+    "tj_max": "150",
+    "gain_at": "2m"
    },
    "model": "QN_GP",
    "notes": "Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is its class's, B, at 2 mA and 5 V. The sheet states no thermal resistance.",
@@ -500,7 +505,8 @@
     "gain_max": "800",
     "package": "TO-92",
     "pinout": "CBE",
-    "tj_max": "150"
+    "tj_max": "150",
+    "gain_at": "2m"
    },
    "model": "QN_SMALL",
    "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is its class's, C, at 2 mA and 5 V. The sheet states no thermal resistance.",
@@ -523,7 +529,8 @@
     "gain_max": "800",
     "package": "TO-92",
     "pinout": "CBE",
-    "tj_max": "150"
+    "tj_max": "150",
+    "gain_at": "2m"
    },
    "model": "QN_SMALL",
    "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is its class's, C, at 2 mA and 5 V. The sheet states no thermal resistance.",
@@ -547,7 +554,8 @@
     "pinout": "CBE",
     "tj_max": "150",
     "rth_ja": "200",
-    "rth_jc": "83.3"
+    "rth_jc": "83.3",
+    "gain_at": "2m"
    },
    "model": "QP_GP",
    "notes": "Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is the B series', at 2 mA and 5 V, where the sheet's typical is 290.",
@@ -571,7 +579,8 @@
     "pinout": "CBE",
     "tj_max": "150",
     "rth_ja": "200",
-    "rth_jc": "83.3"
+    "rth_jc": "83.3",
+    "gain_at": "2m"
    },
    "model": "QP_SMALL",
    "notes": "Low noise. Its pins are in the other order from the 2N types: collector, base, emitter. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is at 2 mA and 5 V, where the sheet's typical is 500.",
@@ -1275,10 +1284,11 @@
     "package": "TO-264",
     "pinout": "BCE",
     "gain_min": "75",
-    "gain_max": "150"
+    "gain_max": "150",
+    "gain_at": "1"
    },
    "model": "QN_POWER",
-   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is from 0.5 A to 5 A at 5 V; at 8 A the sheet states at least 45.",
+   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is from 0.5 A to 5 A at 5 V, and `gain_at` is 1 A, within that; at 8 A the sheet states at least 45.",
    "alternates": [],
    "datasheet": "https://www.onsemi.com/pdf/datasheet/mjl3281a-d.pdf"
   },
@@ -1296,10 +1306,11 @@
     "package": "TO-264",
     "pinout": "BCE",
     "gain_min": "75",
-    "gain_max": "150"
+    "gain_max": "150",
+    "gain_at": "1"
    },
    "model": "QP_POWER",
-   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is from 0.5 A to 5 A at 5 V; at 8 A the sheet states at least 45.",
+   "notes": "Power output transistor. The power is with its case held at 25 °C, which no heatsink does: see its junction temperature. Its figures are those of its maker's sheet, read on 2027-01-02. The gain is from 0.5 A to 5 A at 5 V, and `gain_at` is 1 A, within that; at 8 A the sheet states at least 45.",
    "alternates": [],
    "datasheet": "https://www.onsemi.com/pdf/datasheet/mjl3281a-d.pdf"
   },

@@ -28,11 +28,12 @@ pub const USUAL: usize = 8;
 pub const RULE: &str = "each value is drawn evenly within its part's tolerance, and components \
     said to be matched get the same share of theirs; a maker's parts are not spread evenly \
     within a tolerance, and no record says how they are, so the range found is a wide one. A \
-    transistor whose part states a range of gain has its model's BF drawn evenly within it, \
-    and a JFET whose part states its ranges has one share drawn for both, its saturation \
+    transistor whose part states a range of gain has its gain drawn evenly within it, at the \
+    collector current its record states that range for (1 mA, ours, where it states none): its \
+    model's BF and ISE are moved together, so that its gain at every current moves by as \
+    much. A JFET whose part states its ranges has one share drawn for both, its saturation \
     current and its cut-off voltage going up together as they do from one part to the next, \
-    with BETA what those two make; the model's other figures stay. BF is the gain a model \
-    tends to, and what it has at a given current is a little under it. A potentiometer whose \
+    with BETA what those two make; the model's other figures stay. A potentiometer whose \
     part states from and to how much of its track is under the wiper at half its rotation has \
     that share drawn evenly between them, each potentiometer its own";
 
@@ -59,6 +60,11 @@ pub struct Device {
     /// A transistor's gain: the least and the most its part states.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gain: Option<(f64, f64)>,
+    /// The collector current its record states that gain at, in
+    /// amperes. Where it states none the draw is at
+    /// [`crate::parts::Ranges::GAIN_AT`], which is ours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_at: Option<f64>,
     /// A JFET's saturation current, in amperes: the least and the most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idss: Option<(f64, f64)>,
@@ -155,6 +161,7 @@ fn device(
         part: part.id.clone(),
         model: model.name.clone(),
         gain: None,
+        gain_at: None,
         idss: None,
         cut_off: None,
     };
@@ -170,6 +177,7 @@ fn device(
         }
     } else {
         device.gain = range("gain_min", "gain_max");
+        device.gain_at = part.ranges().and_then(|ranges| ranges.gain_at);
         if device.gain.is_none() {
             return Err(format!(
                 "{reference}: its part, {}, does not state its gain from and to",
@@ -306,7 +314,7 @@ pub struct Card {
 
 /// A card's text under another name, with figures of it changed or
 /// added. Nothing for text that is no `.model`.
-fn card_text(text: &str, name: &str, figures: &[(&'static str, f64)]) -> Option<String> {
+pub(crate) fn card_text(text: &str, name: &str, figures: &[(&'static str, f64)]) -> Option<String> {
     let mut joined = String::new();
     for line in text.lines() {
         let line = line.trim();
@@ -362,10 +370,13 @@ pub fn with_cards(library: &Library, cards: &[Card]) -> Result<Library, String> 
 }
 
 /// The circuit of one draw, what each drawn component is in it, as a
-/// share of its value, and the cards its devices name.
+/// share of its value, and the cards its devices name. `library` is
+/// the one the plan was made with: a transistor's card is its model's
+/// there, moved.
 pub fn drawn(
     circuit: &Circuit,
     plan: &Plan,
+    library: &Library,
     matched: &[Vec<String>],
     seed: u64,
     draw: usize,
@@ -385,7 +396,17 @@ pub fn drawn(
         let within = |(least, most): (f64, f64)| least + (most - least) * along;
         let mut figures = Vec::new();
         if let Some(gain) = device.gain {
-            figures.push(("BF", within(gain)));
+            // Its gain at the current its range is stated for, by the
+            // model's whole curve moved there, as a single run does it
+            // for the middle of the range.
+            let at = device.gain_at.unwrap_or(crate::parts::Ranges::GAIN_AT);
+            match library
+                .get(&device.model)
+                .and_then(|model| crate::netlist::Gain::of(&model.text))
+            {
+                Some(class) => figures.extend(class.moved_to(within(gain), at)),
+                None => figures.push(("BF", within(gain))),
+            }
         }
         if let (Some(idss), Some(cut_off)) = (device.idss, device.cut_off) {
             let (amperes, volts) = (within(idss), within(cut_off));
@@ -544,9 +565,15 @@ mod tests {
         let plan = plan(&circuit, &catalogue, Library::generic());
         let (mut least, mut most) = (f64::MAX, f64::MIN);
         for draw in 0..MOST {
-            let (one, factors, _) = drawn(&circuit, &plan, &[], 7, draw);
-            assert_eq!(drawn(&circuit, &plan, &[], 7, draw).0, one);
-            assert_ne!(drawn(&circuit, &plan, &[], 8, draw).0, one);
+            let (one, factors, _) = drawn(&circuit, &plan, Library::generic(), &[], 7, draw);
+            assert_eq!(
+                drawn(&circuit, &plan, Library::generic(), &[], 7, draw).0,
+                one
+            );
+            assert_ne!(
+                drawn(&circuit, &plan, Library::generic(), &[], 8, draw).0,
+                one
+            );
             assert_eq!(factors.len(), 4);
             for (reference, factor) in &factors {
                 let varied = plan
@@ -594,7 +621,7 @@ mod tests {
             // Unmatched, two resistors of one part go their own ways.
             assert!((factors[0].1 - factors[1].1).abs() > 1e-12);
             let pair = [vec!["R2".to_owned(), "R1".to_owned()]];
-            let (_, together, _) = drawn(&circuit, &plan, &pair, 7, draw);
+            let (_, together, _) = drawn(&circuit, &plan, Library::generic(), &pair, 7, draw);
             assert!((together[0].1 - together[1].1).abs() < 1e-15);
         }
         assert!(least < 0.96 && most > 1.04, "{least} to {most}");
@@ -681,10 +708,13 @@ mod tests {
 
         let (mut least, mut most) = (f64::MAX, f64::MIN);
         for draw in 0..MOST {
-            let (one, factors, cards) = drawn(&circuit, &plan, &[], 3, draw);
+            let (one, factors, cards) = drawn(&circuit, &plan, Library::generic(), &[], 3, draw);
             assert!(factors.is_empty());
             assert_eq!(cards.len(), 3);
-            assert_eq!(cards, drawn(&circuit, &plan, &[], 3, draw).2);
+            assert_eq!(
+                cards,
+                drawn(&circuit, &plan, Library::generic(), &[], 3, draw).2
+            );
             // Each device names its own card, which the library has once
             // they are put in, as the model it is of but for the figures.
             assert_eq!(
@@ -694,21 +724,26 @@ mod tests {
             assert_eq!(cards[0].name, format!("QN_SMALL_D{draw}_Q1"));
             let drawn_library = with_cards(library, &cards).unwrap();
             let text = &drawn_library.get(&cards[0].name).unwrap().text;
-            let gain = cards[0].figures[0].1;
-            assert!((300.0..=900.0).contains(&gain), "{gain}");
+            // Its gain at 1 mA, ours for a part that states no current,
+            // is what is drawn: the card's BF and ISE give it.
+            let forward = cards[0].figures[0].1;
+            let gain = crate::netlist::Gain::of(text).unwrap().at(1e-3);
+            assert!((299.999..=900.001).contains(&gain), "{gain}");
             assert!(
                 text.starts_with(&format!(
                     ".model QN_SMALL_D{draw}_Q1 NPN(IS=20f NF=1 VAF=100 "
-                )) && text.contains(&format!(" BF={}", num(gain)))
-                    && !text.contains("BF=450"),
+                )) && text.contains(&format!(" BF={}", num(forward)))
+                    && text.contains(&format!(" ISE={}", num(cards[0].figures[1].1)))
+                    && !text.contains("BF=450")
+                    && !text.contains("ISE=50f"),
                 "{text}"
             );
             least = least.min(gain);
             most = most.max(gain);
             // Two of one part go their own ways unless they are matched.
-            assert!((gain - cards[1].figures[0].1).abs() > 1e-9);
+            assert!((forward - cards[1].figures[0].1).abs() > 1e-9);
             let pair = [vec!["Q2".to_owned(), "Q1".to_owned()]];
-            let together = drawn(&circuit, &plan, &pair, 3, draw).2;
+            let together = drawn(&circuit, &plan, Library::generic(), &pair, 3, draw).2;
             assert!((together[0].figures[0].1 - together[1].figures[0].1).abs() < 1e-12);
             // A JFET: more cut-off with more current, and a BETA that
             // gives that current at that cut-off.
@@ -782,8 +817,11 @@ mod tests {
         assert_eq!(plan.varied.len(), 2);
         let (mut least, mut most) = (f64::MAX, f64::MIN);
         for draw in 0..MOST {
-            let (one, ..) = drawn(&circuit, &plan, &[], 5, draw);
-            assert_eq!(one, drawn(&circuit, &plan, &[], 5, draw).0);
+            let (one, ..) = drawn(&circuit, &plan, Library::generic(), &[], 5, draw);
+            assert_eq!(
+                one,
+                drawn(&circuit, &plan, Library::generic(), &[], 5, draw).0
+            );
             let value =
                 |n: usize| parse_pot_made(one.components[n].value.as_deref().unwrap()).unwrap();
             let first = value(0);

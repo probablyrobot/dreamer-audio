@@ -329,7 +329,7 @@ pub async fn spread<'a>(
     let mut live = Vec::new();
     let mut circuits = Vec::new();
     for draw in 0..count {
-        let (one, _, cards) = drawn(circuit, &plan, &asked.matched, seed, draw);
+        let (one, _, cards) = drawn(circuit, &plan, library, &asked.matched, seed, draw);
         // Each library gets the cards made of its own model: the one
         // that plays may have a part's fitted figures under the name.
         let with = with_cards(playing, &cards).map_err(|problem| vec![problem])?;

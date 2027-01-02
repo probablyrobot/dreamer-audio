@@ -355,14 +355,24 @@ fn the_same_commands_work_on_disk_when_no_backend_runs() {
             .contains("npn              c b e")
     );
 
-    // The netlist the simulator is given: the stored one, every time.
+    // The netlist the simulator is given: the stored one, every time,
+    // with the transistor on the card of its part. The stored one is
+    // made with no catalogue; here the seed is the catalogue, and its
+    // 2N5088 states a gain of 300 to 900 at 100 µA.
     let netlist = home
         .run(&["sim", "netlist", "--project", "booster"])
         .unwrap();
-    assert_eq!(
-        netlist.trim_end(),
-        fixture("netlists/booster.cir").trim_end()
-    );
+    let stored = fixture("netlists/booster.cir")
+        .replace(
+            "* Supplies, source and load\n",
+            "* Models of parts: a class's, with what the part's record states\n\
+             .model QN_SMALL_OF_Q1 NPN(IS=20f NF=1 VAF=100 IKF=0.1 NE=1.5 BR=6 VAR=30 RB=120 \
+             RE=0.5 RC=1 CJE=11p VJE=0.7 MJE=0.33 CJC=4p VJC=0.55 MJC=0.33 TF=450p TR=50n \
+             XTB=1.5 BF=8.61472184e2 ISE=2.61180807e-14)\n\
+             * Supplies, source and load\n",
+        )
+        .replace("\nQ1 c b 0 QN_SMALL\n", "\nQ1 c b 0 QN_SMALL_OF_Q1\n");
+    assert_eq!(netlist.trim_end(), stored.trim_end());
     let hash = home
         .run(&["sim", "netlist", "--hash", "--project", "booster"])
         .unwrap();

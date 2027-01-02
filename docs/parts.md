@@ -37,6 +37,7 @@ A value is text, written as on a schematic: `400`, `625m`, `10M`, `1%`. These na
 | `pinout` | words | its pins from left to right, flat side or label facing: EBC, CBE, DSG |
 | `taper` | words | a potentiometer's: A logarithmic, B linear, C reverse logarithmic |
 | `gain_min`, `gain_max` | number | the current gain (hFE) of its class |
+| `gain_at` | current | the collector current its sheet states that gain at. Simulated: a run gives the transistor the middle of its range there (`docs/models.md`) |
 | `idss_min`, `idss_max` | amperes | a JFET's drain current with the gate at the source |
 | `vgs_off_min`, `vgs_off_max` | volts | the gate voltage that cuts a JFET off |
 | `zener_voltage` | volts | what a zener holds |

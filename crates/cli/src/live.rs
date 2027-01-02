@@ -332,7 +332,13 @@ pub(crate) fn spread_said(answer: &Value) -> String {
             })
         };
         let what = match (range("gain", ""), range("idss", "A"), range("cut_off", "V")) {
-            (Some(gain), _, _) => format!("a gain of {gain}"),
+            (Some(gain), _, _) => match one["gain_at"].as_f64() {
+                Some(at) => format!("a gain of {gain} at {}", daudio_core::results::eng(at, "A")),
+                None => format!(
+                    "a gain of {gain} at {}, a current that is ours (its part states none)",
+                    daudio_core::results::eng(daudio_core::parts::Ranges::GAIN_AT, "A")
+                ),
+            },
             (None, Some(current), Some(cut_off)) => format!(
                 "a saturation current of {current} with a cut-off {cut_off} from its source"
             ),

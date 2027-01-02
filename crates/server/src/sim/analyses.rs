@@ -21,9 +21,10 @@ use daudio_dsp::level::level;
 use daudio_dsp::{decibels, resample, response, tone};
 
 use super::report::{Column, Rendered, Report, RunError, Table, db, eng, percent};
-use super::{Analysis as Deck, Follow, Outcome, Plot, Request, Runner, Tran};
+use super::{Analysis as Deck, Follow, Outcome, Plot, Request, Runner, SimError, Tran};
 use crate::circuits;
 use crate::projects::CIRCUIT_FILE;
+use tokio::sync::watch;
 
 mod generated;
 mod render;
@@ -846,6 +847,8 @@ struct Bench<'a> {
     volume: Option<(f64, f64)>,
     /// The sound of the library the analysis plays, when it plays one.
     played: Option<&'a Played>,
+    /// Whether whoever asked has given up.
+    given_up: &'a watch::Receiver<bool>,
 }
 
 /// A sound of the library, read for a run.
@@ -894,7 +897,24 @@ impl Bench<'_> {
             analysis: deck,
             limit: self.limit,
         };
+        // A run asked for after the giving up would be one nobody stops.
+        self.wanted()?;
         Ok(self.runner.run(request).await?)
+    }
+
+    /// An end, once whoever asked has given up.
+    fn wanted(&self) -> Result<(), RunError> {
+        if *self.given_up.borrow() {
+            return Err(RunError::Sim(SimError::Cancelled));
+        }
+        Ok(())
+    }
+
+    /// A sound at another rate, which takes seconds for seconds of it:
+    /// given up with the analysis.
+    fn at_rate(&self, samples: &[f64], from: f64, to: f64) -> Result<Vec<f64>, RunError> {
+        resample::to_rate_while(samples, from, to, || !*self.given_up.borrow())
+            .ok_or(RunError::Sim(SimError::Cancelled))
     }
 
     async fn one(&self, circuit: &Circuit) -> Result<Part, RunError> {
@@ -2638,10 +2658,34 @@ pub async fn run_on(
     runner: &Runner,
     library: &Library,
     sounds: &crate::sounds::Library,
+    circuit: Circuit,
+    directory: &Path,
+    project: &ProjectPath,
+    analysis: &Analysis,
+) -> Result<Report, RunError> {
+    // Nobody can give this one up: its runs of ngspice are stopped
+    // through the runner, and its own work goes to its end.
+    let (_, never) = watch::channel(false);
+    run_on_until(
+        runner, library, sounds, circuit, directory, project, analysis, &never,
+    )
+    .await
+}
+
+/// [`run_on`], until `given_up` holds `true`: from then on it starts no
+/// run of ngspice, and ends as a cancelled run does at the next run it
+/// would have started or within milliseconds of work on a sound. The
+/// runs of ngspice that are going are the runner's to stop.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_on_until(
+    runner: &Runner,
+    library: &Library,
+    sounds: &crate::sounds::Library,
     mut circuit: Circuit,
     directory: &Path,
     project: &ProjectPath,
     analysis: &Analysis,
+    given_up: &watch::Receiver<bool>,
 ) -> Result<Report, RunError> {
     let problems = analysis.problems();
     if !problems.is_empty() {
@@ -2788,6 +2832,7 @@ pub async fn run_on(
         limit: Duration::from_secs_f64(limit.clamp(0.1, 3600.0)),
         volume,
         played: played.as_ref(),
+        given_up,
     };
     let mut report = Report {
         project: project.clone(),
@@ -2818,6 +2863,9 @@ pub async fn run_on(
     report
         .notes
         .extend(daudio_core::netlist::records_said(&circuit, library));
+    report
+        .notes
+        .extend(daudio_core::netlist::transistors_said(&circuit, library));
     let mut take = |part: Part, at: Option<&str>| {
         report.cached &= part.cached;
         report.seconds += part.seconds;
