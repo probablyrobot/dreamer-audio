@@ -313,10 +313,61 @@ pub const PARAMS: [Param; 46] = [
 
 /// Kinds of part that the catalogue has and no circuit does: they are
 /// not components, and are chosen for something a circuit has.
-pub const CATALOGUE_ONLY: [&str; 2] = ["heatsink", "material"];
+pub const CATALOGUE_ONLY: [&str; 3] = ["heatsink", "material", SPEAKER];
+
+/// The kind of a loudspeaker's record: what an output's speaker load
+/// names as its `part`.
+pub const SPEAKER: &str = "speaker";
 
 /// Further ones: `mu` is here and not above only to keep tubes together.
-const MORE: [Param; 9] = [
+const MORE: [Param; 18] = [
+    param(
+        "primary_inductance",
+        Measure::Of(Unit::Henry),
+        "a transformer's primary's inductance, as its sheet states it. Simulated",
+    ),
+    param(
+        "primary_dcr",
+        Measure::Of(Unit::Ohm),
+        "the resistance of a transformer's whole primary winding to a direct current. Simulated",
+    ),
+    param(
+        "secondary_dcr",
+        Measure::Of(Unit::Ohm),
+        "the resistance of a transformer's whole secondary winding to a direct current. Simulated",
+    ),
+    param(
+        "leakage_inductance",
+        Measure::Of(Unit::Henry),
+        "a transformer's leakage inductance: what its primary measures with its secondary \
+         shorted. Simulated, as the coupling between the sides",
+    ),
+    param(
+        "re",
+        Measure::Of(Unit::Ohm),
+        "a loudspeaker's voice coil's resistance to a direct current (Re). Simulated",
+    ),
+    param(
+        "le",
+        Measure::Of(Unit::Henry),
+        "a loudspeaker's voice coil's inductance (Le). Simulated",
+    ),
+    param(
+        "fs",
+        Measure::Of(Unit::Hertz),
+        "where a loudspeaker's cone resonates in free air (fs). Simulated",
+    ),
+    param(
+        "qms",
+        Measure::Number,
+        "a loudspeaker's mechanical Q at that resonance (Qms). Simulated",
+    ),
+    param(
+        "qes",
+        Measure::Number,
+        "a loudspeaker's electrical Q at that resonance (Qes). Simulated, with `re` and `qms`, \
+         as how high its impedance rises there",
+    ),
     param(
         "taper_mid",
         Measure::Percent,
@@ -388,6 +439,42 @@ pub struct Track {
     pub mid_range: Option<(f64, f64)>,
     /// Its `end_resistance`, in ohms.
     pub end: Option<f64>,
+}
+
+/// What a part's record states of a transformer's windings.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Wound {
+    /// Its `primary_inductance`, in henries.
+    pub henries: Option<f64>,
+    /// Its `primary_dcr` and `secondary_dcr`, in ohms.
+    pub primary_ohms: Option<f64>,
+    pub secondary_ohms: Option<f64>,
+    /// Its `leakage_inductance`, in henries, seen from the primary.
+    pub leakage: Option<f64>,
+}
+
+/// What a part's record states of a loudspeaker, as its sheet's
+/// small-signal figures have it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Driver {
+    /// Its voice coil's resistance (`re`) in ohms and inductance (`le`)
+    /// in henries.
+    pub re: Option<f64>,
+    pub le: Option<f64>,
+    /// Where its cone resonates (`fs`), in hertz.
+    pub fs: Option<f64>,
+    /// Its mechanical and electrical Q there.
+    pub qms: Option<f64>,
+    pub qes: Option<f64>,
+}
+
+impl Driver {
+    /// What the cone's resonance adds to the voice coil's resistance at
+    /// its peak, in ohms: `re` times `qms` over `qes`. All three or
+    /// nothing.
+    pub fn cone_ohms(&self) -> Option<f64> {
+        Some(self.re? * self.qms? / self.qes?)
+    }
 }
 
 impl Passive {
@@ -679,6 +766,43 @@ impl Part {
                 .filter(|ohms| (0.0..=1e4).contains(ohms)),
         };
         (track != Track::default()).then_some(track)
+    }
+
+    /// What the record states of a transformer's windings; nothing for
+    /// another kind, or for a record that states none of it.
+    pub fn wound(&self) -> Option<Wound> {
+        if self.kind != "transformer" {
+            return None;
+        }
+        let stated = |name: &str| self.number(name).filter(|value| *value > 0.0);
+        let wound = Wound {
+            henries: stated("primary_inductance"),
+            primary_ohms: stated("primary_dcr"),
+            secondary_ohms: stated("secondary_dcr"),
+            leakage: stated("leakage_inductance"),
+        };
+        (wound != Wound::default()).then_some(wound)
+    }
+
+    /// What the record states of a loudspeaker; nothing for another
+    /// kind, or for a record that states none of it. Each figure within
+    /// what a load may say of itself.
+    pub fn driver(&self) -> Option<Driver> {
+        if self.kind != SPEAKER {
+            return None;
+        }
+        let within = |name: &str, least: f64, most: f64| {
+            self.number(name)
+                .filter(|value| (least..=most).contains(value))
+        };
+        let driver = Driver {
+            re: within("re", 1e-3, 1e4),
+            le: within("le", 1e-9, 1e4),
+            fs: within("fs", 1.0, 20e3),
+            qms: within("qms", 0.1, 100.0),
+            qes: within("qes", 0.01, 100.0),
+        };
+        (driver != Driver::default()).then_some(driver)
     }
 
     /// What the record states of a capacitor or an inductor that a

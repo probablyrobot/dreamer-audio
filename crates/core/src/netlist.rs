@@ -212,6 +212,150 @@ pub fn passives_said(circuit: &Circuit, library: &Library) -> Option<String> {
     })
 }
 
+/// A transformer's windings as they are simulated: what its value
+/// says, then what the record of its part states, then ours.
+struct Wound {
+    henries: f64,
+    primary_ohms: f64,
+    secondary_ohms: f64,
+    coupling: f64,
+    /// What of those the part's record gave, in words.
+    from_part: Vec<String>,
+}
+
+impl Wound {
+    fn of(read: &crate::circuit::Transformer, part: Option<&str>, library: &Library) -> Self {
+        let record = part
+            .and_then(|part| library.wound(part))
+            .copied()
+            .unwrap_or_default();
+        let mut from_part = Vec::new();
+        let mut pick =
+            |own: Option<f64>, record: Option<f64>, ours: f64, what: &str, unit: &str| match (
+                own, record,
+            ) {
+                (Some(own), _) => own,
+                (None, Some(stated)) => {
+                    from_part.push(format!("{what} of {}", crate::results::eng(stated, unit)));
+                    stated
+                }
+                (None, None) => ours,
+            };
+        let henries = pick(
+            read.henries,
+            record.henries,
+            read.primary / (TAU * TRANSFORMER_CORNER),
+            "a primary",
+            "H",
+        );
+        let primary_ohms = pick(
+            read.primary_ohms,
+            record.primary_ohms,
+            read.primary * PRIMARY_LOSS,
+            "a primary winding",
+            "Ω",
+        );
+        let secondary_ohms = pick(
+            read.secondary_ohms,
+            record.secondary_ohms,
+            read.secondary * SECONDARY_LOSS,
+            "a secondary winding",
+            "Ω",
+        );
+        // A leakage inductance is what the primary measures with the
+        // secondary shorted: the primary's, times one less the
+        // coupling squared. One that is not under the primary's own is
+        // no leakage of this transformer and is left.
+        let coupling = match (read.coupling, record.leakage) {
+            (Some(own), _) => own,
+            (None, Some(leakage)) if leakage < henries => {
+                from_part.push(format!(
+                    "a leakage inductance of {}",
+                    crate::results::eng(leakage, "H")
+                ));
+                (1.0 - leakage / henries).sqrt()
+            }
+            _ => COUPLING,
+        };
+        Self {
+            henries,
+            primary_ohms,
+            secondary_ohms,
+            coupling,
+            from_part,
+        }
+    }
+}
+
+/// The transformers and speaker loads of a circuit that are run with
+/// what the record of their part states, in sentences; and the speaker
+/// loads that name a part whose record states nothing of a speaker.
+pub fn records_said(circuit: &Circuit, library: &Library) -> Vec<String> {
+    let mut said = Vec::new();
+    let wound: Vec<String> = circuit
+        .components
+        .iter()
+        .filter(|component| component.kind == "transformer")
+        .filter_map(|component| {
+            let read = component.value.as_deref().and_then(parse_transformer)?;
+            let part = component.part.as_deref()?;
+            let wound = Wound::of(&read, Some(part), library);
+            (!wound.from_part.is_empty()).then(|| {
+                format!(
+                    "{} with {}, as its part {part} states",
+                    component.reference,
+                    wound.from_part.join(", ")
+                )
+            })
+        })
+        .collect();
+    if !wound.is_empty() {
+        said.push(format!("run as wound: {}", wound.join("; ")));
+    }
+    for port in &circuit.ports {
+        let Some(load) = port.load.as_ref().filter(|load| load.kind == "speaker") else {
+            continue;
+        };
+        let Some(part) = load.part.as_deref() else {
+            continue;
+        };
+        let Some(record) = library.driver(part) else {
+            said.push(format!(
+                "the load of {} names the part {part}, and the catalogue has no speaker of that \
+                 id that states a figure: it is run as the usual speaker of its impedance",
+                port.name
+            ));
+            continue;
+        };
+        let mut figures = Vec::new();
+        let eng = crate::results::eng;
+        if let Some(ohms) = record.re {
+            figures.push(format!("a voice coil of {}", eng(ohms, "Ω")));
+        }
+        if let (None, Some(henries)) = (&load.inductance, record.le) {
+            figures.push(format!("{} of inductance", eng(henries, "H")));
+        }
+        if let (None, Some(hertz)) = (&load.resonance, record.fs) {
+            figures.push(format!("a resonance at {}", eng(hertz, "Hz")));
+        }
+        if let (None, Some(q)) = (&load.q, record.qms) {
+            figures.push(format!("a Q of {q} there"));
+        }
+        if let Some(ohms) = record.cone_ohms() {
+            figures.push(format!("{} more at its peak", eng(ohms, "Ω")));
+        }
+        if !figures.is_empty() {
+            said.push(format!(
+                "the load of {} is the speaker {part}, with {} as its record states; what the \
+                 load says of itself goes first, and the rest is the usual speaker's",
+                port.name,
+                figures.join(", ")
+            ));
+        }
+    }
+    said
+}
+
 /// The potentiometers of a circuit whose track is run as their value
 /// or their part states it is made, in a sentence; nothing where none
 /// states anything.
@@ -279,11 +423,42 @@ const SPEAKER_CONE_HENRIES: f64 = 18e-3;
 const SPEAKER_CONE_FARADS: f64 = 350e-6;
 
 impl Speaker {
-    /// A driver of this nominal impedance: what its load says of it, and
-    /// the usual for the rest.
-    fn of(ohms: f64, load: &Termination) -> Self {
+    /// A driver of this nominal impedance: what its load says of it,
+    /// then what the record of the part it names states, and the usual
+    /// for the rest.
+    fn of(ohms: f64, load: &Termination, library: &Library) -> Self {
+        let record = load
+            .part
+            .as_deref()
+            .and_then(|part| library.driver(part))
+            .copied()
+            .unwrap_or_default();
+        // The record's, in the words a load says its own in.
+        let stated = Termination {
+            inductance: load.inductance.clone(),
+            resonance: load
+                .resonance
+                .clone()
+                .or_else(|| record.fs.map(|hertz| format!("{hertz}Hz"))),
+            q: load.q.clone().or_else(|| record.qms.map(|q| q.to_string())),
+            ..Termination::default()
+        };
+        let mut speaker = Self::usual(ohms, &stated, record.cone_ohms());
+        if let Some(ohms) = record.re {
+            speaker.coil_ohms = ohms;
+        }
+        if let (None, Some(henries)) = (&load.inductance, record.le) {
+            speaker.coil_henries = henries;
+        }
+        speaker
+    }
+
+    /// The same from a load alone, with what the cone's resonance adds
+    /// at its peak where a record states it.
+    fn usual(ohms: f64, load: &Termination, cone: Option<f64>) -> Self {
         let scale = ohms / 8.0;
-        let cone_ohms = SPEAKER_CONE_OHMS * scale;
+        let usual_ohms = SPEAKER_CONE_OHMS * scale;
+        let cone_ohms = cone.unwrap_or(usual_ohms);
         let (usual_henries, usual_farads) =
             (SPEAKER_CONE_HENRIES * scale, SPEAKER_CONE_FARADS / scale);
         // The cone as the amplifier sees it is a resistor, an inductor
@@ -298,13 +473,14 @@ impl Speaker {
             .q
             .as_deref()
             .and_then(|text| text.parse::<f64>().ok())
-            .unwrap_or_else(|| cone_ohms * (usual_farads / usual_henries).sqrt());
-        let (cone_henries, cone_farads) = if load.resonance.is_none() && load.q.is_none() {
-            // Nothing said: the usual, to the digit.
-            (usual_henries, usual_farads)
-        } else {
-            (cone_ohms / (TAU * hertz * q), q / (TAU * hertz * cone_ohms))
-        };
+            .unwrap_or_else(|| usual_ohms * (usual_farads / usual_henries).sqrt());
+        let (cone_henries, cone_farads) =
+            if load.resonance.is_none() && load.q.is_none() && cone.is_none() {
+                // Nothing said: the usual, to the digit.
+                (usual_henries, usual_farads)
+            } else {
+                (cone_ohms / (TAU * hertz * q), q / (TAU * hertz * cone_ohms))
+            };
         Self {
             coil_ohms: SPEAKER_COIL_OHMS * scale,
             coil_henries: load
@@ -322,7 +498,11 @@ impl Speaker {
 /// The impedance of a load as the netlist has it, at a frequency: its
 /// real and imaginary parts in ohms. `None` for a load with no
 /// resistance written.
-pub fn load_impedance(load: &crate::circuit::Termination, frequency: f64) -> Option<(f64, f64)> {
+pub fn load_impedance(
+    load: &crate::circuit::Termination,
+    frequency: f64,
+    library: &Library,
+) -> Option<(f64, f64)> {
     let ohms = parse_quantity(load.resistance.as_deref()?, Unit::Ohm)?;
     let omega = TAU * frequency;
     // One over a complex number.
@@ -331,7 +511,7 @@ pub fn load_impedance(load: &crate::circuit::Termination, frequency: f64) -> Opt
         (re / size, -im / size)
     };
     if load.kind == "speaker" {
-        let speaker = Speaker::of(ohms, load);
+        let speaker = Speaker::of(ohms, load, library);
         let cone = over((
             1.0 / speaker.cone_ohms,
             omega * speaker.cone_farads - 1.0 / (omega * speaker.cone_henries),
@@ -726,7 +906,7 @@ impl<'a> Writer<'a> {
                     if load.kind == "speaker" {
                         // A voice coil and the cone's resonance, scaled
                         // from an 8 ohm driver to this impedance.
-                        let speaker = Speaker::of(ohms, load);
+                        let speaker = Speaker::of(ohms, load, self.library);
                         let coil = self.inner(&format!("{}_coil", port.name), origin.clone());
                         let cone = self.inner(&format!("{}_cone", port.name), origin.clone());
                         for (letter, what, from, to, value) in [
@@ -1037,10 +1217,11 @@ impl<'a> Writer<'a> {
         let Some(read) = component.value.as_deref().and_then(parse_transformer) else {
             return;
         };
+        let wound = Wound::of(&read, component.part.as_deref(), self.library);
         let (primary, secondary) = (read.primary, read.secondary);
-        let henries = read.henries.unwrap_or(primary / (TAU * TRANSFORMER_CORNER));
+        let henries = wound.henries;
         let (between, halves) = (
-            read.coupling.unwrap_or(COUPLING),
+            wound.coupling,
             read.halves_coupling.unwrap_or(HALVES_COUPLING),
         );
         let tap = |pin: &str| match component.pins.get(pin) {
@@ -1054,7 +1235,7 @@ impl<'a> Writer<'a> {
                 &nodes[1],
                 tap("pct"),
                 henries,
-                read.primary_ohms.unwrap_or(primary * PRIMARY_LOSS),
+                wound.primary_ohms,
             ),
             (
                 "s",
@@ -1062,7 +1243,7 @@ impl<'a> Writer<'a> {
                 &nodes[3],
                 tap("sct"),
                 henries * secondary / primary,
-                read.secondary_ohms.unwrap_or(secondary * SECONDARY_LOSS),
+                wound.secondary_ohms,
             ),
         ];
         // Each winding: its name, and which side it is of.

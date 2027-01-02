@@ -176,6 +176,10 @@ pub struct Library {
     passives: BTreeMap<String, crate::parts::Passive>,
     /// What they state of how a potentiometer is made, the same way.
     tracks: BTreeMap<String, crate::parts::Track>,
+    /// What they state of a transformer's windings.
+    wound: BTreeMap<String, crate::parts::Wound>,
+    /// What they state of a loudspeaker.
+    drivers: BTreeMap<String, crate::parts::Driver>,
 }
 
 /// The words of a line: letters, digits and `_`, in capitals.
@@ -562,6 +566,8 @@ impl Library {
             models,
             passives: BTreeMap::new(),
             tracks: BTreeMap::new(),
+            wound: BTreeMap::new(),
+            drivers: BTreeMap::new(),
         })
     }
 
@@ -577,7 +583,25 @@ impl Library {
             .iter()
             .filter_map(|part| Some((crate::parts::key(&part.id), part.track()?)))
             .collect();
+        self.wound = parts
+            .iter()
+            .filter_map(|part| Some((crate::parts::key(&part.id), part.wound()?)))
+            .collect();
+        self.drivers = parts
+            .iter()
+            .filter_map(|part| Some((crate::parts::key(&part.id), part.driver()?)))
+            .collect();
         self
+    }
+
+    /// What the part of this id states of a transformer's windings.
+    pub fn wound(&self, part: &str) -> Option<&crate::parts::Wound> {
+        self.wound.get(&crate::parts::key(part))
+    }
+
+    /// What the part of this id states of a loudspeaker.
+    pub fn driver(&self, part: &str) -> Option<&crate::parts::Driver> {
+        self.drivers.get(&crate::parts::key(part))
     }
 
     /// What the part of this id states of how a potentiometer is made.
@@ -590,6 +614,8 @@ impl Library {
     pub fn with_parts_of(mut self, other: &Self) -> Self {
         self.passives.clone_from(&other.passives);
         self.tracks.clone_from(&other.tracks);
+        self.wound.clone_from(&other.wound);
+        self.drivers.clone_from(&other.drivers);
         self
     }
 

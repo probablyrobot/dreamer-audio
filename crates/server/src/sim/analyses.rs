@@ -1372,16 +1372,16 @@ impl Bench<'_> {
             output_ohms = frequency
                 .iter()
                 .zip(&measured)
-                .map(
-                    |(f, with_load)| match load.and_then(|load| load_impedance(load, *f)) {
+                .map(|(f, with_load)| {
+                    match load.and_then(|load| load_impedance(load, *f, self.library)) {
                         None => size(*with_load),
                         Some(load) => {
                             let all = divide((1.0, 0.0), *with_load);
                             let of_load = divide((1.0, 0.0), load);
                             size(divide((1.0, 0.0), (all.0 - of_load.0, all.1 - of_load.1)))
                         }
-                    },
-                )
+                    }
+                })
                 .collect();
         }
 
@@ -2801,6 +2801,9 @@ pub async fn run_on(
     report
         .notes
         .extend(daudio_core::netlist::tracks_said(&circuit, library));
+    report
+        .notes
+        .extend(daudio_core::netlist::records_said(&circuit, library));
     let mut take = |part: Part, at: Option<&str>| {
         report.cached &= part.cached;
         report.seconds += part.seconds;

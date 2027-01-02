@@ -258,6 +258,12 @@ pub enum CircuitCommand {
         /// A speaker's: its resonance's Q, like 3.1.
         #[arg(long)]
         q: Option<String>,
+        /// A speaker's: the id of its record in the catalogue
+        /// (`daudio parts add ID --kind speaker --param fs=75Hz ...`),
+        /// whose figures are simulated where the load says none of its
+        /// own.
+        #[arg(long, value_name = "ID")]
+        part: Option<String>,
         /// A supply's voltage.
         #[arg(long, allow_hyphen_values = true)]
         voltage: Option<String>,
@@ -656,6 +662,7 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
             capacitance,
             resonance,
             q,
+            part,
             voltage,
             level,
             at,
@@ -675,6 +682,9 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
             if load.as_deref() != Some("speaker") && (resonance.is_some() || q.is_some()) {
                 return Err("only a speaker has a resonance and a q: --load speaker".into());
             }
+            if load.as_deref() != Some("speaker") && part.is_some() {
+                return Err("only a speaker is a part of the catalogue: --load speaker".into());
+            }
             let termination = |kind: Option<String>| {
                 kind.map(|kind| Termination {
                     kind,
@@ -683,6 +693,7 @@ fn operations(command: CircuitCommand) -> Result<Vec<CircuitOp>, Failure> {
                     capacitance: capacitance.clone(),
                     resonance: resonance.clone(),
                     q: q.clone(),
+                    part: part.clone(),
                 })
             };
             vec![CircuitOp::AddPort {

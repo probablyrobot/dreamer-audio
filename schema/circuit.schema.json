@@ -292,6 +292,10 @@
         "q": {
           "description": "A speaker's only: its resonance's Q as the amplifier sees it, a number from 0.1 to 100.",
           "type": "string"
+        },
+        "part": {
+          "description": "A speaker's only: the id of its record in the catalogue, a part of the kind speaker, whose figures are simulated where the load says none of its own.",
+          "type": "string"
         }
       },
       "allOf": [
